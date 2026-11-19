@@ -67,6 +67,13 @@ class ColumnRule:
     #: extreme: PON scoring could vanish entirely and the gate would pass.
     #: `{sample}.metadata.pon_applied` is what tells the two apart.
     requires_pon: bool = False
+    #: Why this column is expected to be mostly NaN. A column empty almost
+    #: everywhere gives every sample the same all-NaN fingerprint, which the
+    #: degeneracy gate would read as "identical in every sample". Declaring
+    #: the emptiness -- in writing, like `constant_reason` -- makes the gate
+    #: judge the column only on samples that have values, and report a SKIP
+    #: quoting this reason, never a pass, when none do.
+    sparse_reason: Optional[str] = None
     #: Required only when `{sample}.metadata` records this stage (`COLUMN_STAGES`) as `ran`.
     #:
     #: For a column another stage adds to the table: `mds_z` is written only when the PON has
@@ -226,7 +233,16 @@ _WPS_COLS = (
     ColumnRule("wps_nuc", Kind.LIST, Vary.BOTH),
     ColumnRule("wps_tf", Kind.LIST, Vary.BOTH),
     ColumnRule("prot_frac_nuc", Kind.LIST, Vary.BOTH),
-    ColumnRule("prot_frac_tf", Kind.LIST, Vary.BOTH),
+    ColumnRule(
+        "prot_frac_tf",
+        Kind.LIST,
+        Vary.BOTH,
+        sparse_reason=(
+            "NaN wherever no TF-length (35-80 bp) fragment reaches the bin, and on "
+            "panel data almost none reach the WPS anchors: ~99.5% NaN on an XS2 "
+            "sample in Step 0 of the fragment-model release"
+        ),
+    ),
 )
 
 #: What FSD PON scoring produces, by fixed name. The 67 per-bin `{bin}_logR`
