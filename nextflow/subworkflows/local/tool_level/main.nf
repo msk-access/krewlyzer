@@ -40,20 +40,25 @@ workflow TOOL_LEVEL {
     // over a run-all sample, a new BED, new GC factor tables and new feature tables replaced
     // run-all's while its record still said `ran`, and a factor table the new extract did not fit
     // was left as it was. The CLI refuses such a rerun, but each task starts in an empty work
-    // folder and never sees the published one, so the check is made here, before any task runs.
+    // folder and never sees the published one, so each sample is checked here, before any of its
+    // tool-level tasks: other samples' tasks may already have published when one is refused.
     // Tool-level mode publishes no record, so `-resume` of a tool-level run is not refused.
+    //
+    // Any record in the folder, by suffix rather than by `meta.id`: run-all names it by its
+    // `task.ext.prefix`. `glob: false`, since `publishDir` takes the path literally and a `[` in
+    // a sample id would otherwise make `file()` a pattern.
     def refuse_a_published_record = { row ->
         def meta = row[0]
-        def folder = file("${params.outdir}/${meta.id}")
-        def records = ['.parquet', '.tsv', '.tsv.gz']
-            .collect { ext -> folder.resolve("${meta.id}.metadata${ext}") }
-            .findAll { it.exists() }
+        def folder = file("${params.outdir}/${meta.id}", glob: false)
+        def records = folder.isDirectory()
+            ? folder.listFiles().findAll { it.name ==~ /.*\.metadata\.(parquet|tsv|tsv\.gz)/ }
+            : []
         if (records) {
-            error "Sample '${meta.id}': ${folder} holds ${records.collect { it.name }.join(', ')}, the record a " +
-                "run-all published. Tool-level mode would publish a new BED and new tables under " +
-                "it, and leave it describing the earlier run. Use a fresh --outdir."
+            error "Sample '${meta.id}': ${folder} holds ${records.collect { it.name }.join(', ')}, " +
+                "the record a run-all published. Tool-level mode would publish a new BED and new " +
+                "tables under it, and leave it describing the earlier run. Use a fresh --outdir."
         }
-        row
+        return row
     }
     ch_extract = ch_extract_in.map(refuse_a_published_record)
     ch_beds    = ch_beds_in.map(refuse_a_published_record)

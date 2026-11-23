@@ -244,9 +244,8 @@ def _channel_size(subworkflow: str, argument: str) -> int:
     )
     if defined:
         # The refusal passes each row on unchanged: the size is the input channel's.
-        passed = re.match(
-            r"\s*(\w+)\.map\(refuse_a_published_record\)$", defined.group(1), re.M
-        )
+        first = defined.group(1).strip().splitlines()[0].strip()
+        passed = re.fullmatch(r"(\w+)\.map\(refuse_a_published_record\)", first)
         if passed:
             return _channel_size(subworkflow, passed.group(1))
         return _items(_last_list(defined.group(1)))
@@ -347,26 +346,40 @@ def _main_block(source: str) -> str:
     return source[source.index("\n    main:") : source.index("\n    emit:")]
 
 
+def _refusal() -> str:
+    main = _main_block(nf.TOOL_LEVEL.read_text())
+    check = main[main.index("def refuse_a_published_record") :]
+    return check[: check.index("\n    }\n") + 6]
+
+
 def test_tool_level_refuses_a_sample_run_all_published():
     """Every module publishes into `{outdir}/{sample}/`, so over a run-all sample tool-level mode
     replaced the BED, the factor tables and the feature tables under run-all's record, which
     still said `ran`. Each task starts in an empty work folder and never sees the published
-    folder, so the CLI's refusal cannot fire: the subworkflow checks that folder for the record,
-    in every format the record is written in, and stops."""
+    folder, so the CLI's refusal cannot fire: the subworkflow lists that folder for a record, in
+    every format the record is written in, and stops when it finds one."""
     from krewlyzer.core.output_utils import TABLE_EXTENSIONS
 
-    main = _main_block(nf.TOOL_LEVEL.read_text())
-    check = main[main.index("def refuse_a_published_record") :]
-    check = check[: check.index("\n    }\n") + 6]
-    # The folder every module publishes into.
+    check = _refusal()
+    # The folder every module publishes into, taken literally as `publishDir` takes it.
     assert '"${params.outdir}/${meta.id}"' in _RUN_ALL_PUBLISH
-    assert 'file("${params.outdir}/${meta.id}")' in check
-    assert '"${meta.id}.metadata${ext}"' in check
-    extensions = re.search(r"\[([^\]]*)\]\s*\.collect", check).group(1)
-    assert {e.strip().strip("'\"") for e in extensions.split(",")} == set(
-        TABLE_EXTENSIONS
-    )
+    assert 'file("${params.outdir}/${meta.id}", glob: false)' in check
+    # Any record there, whatever prefix run-all named it with, in every format.
+    listed = re.search(r"listFiles\(\)\.findAll \{ it\.name ==~ /(.*)/ \}", check)
+    assert listed, "the folder's files are not what is searched"
+    pattern = re.compile(listed.group(1))
+    for ext in TABLE_EXTENSIONS:
+        assert pattern.fullmatch(f"P-0000000.metadata{ext}"), ext
+    for other in (
+        "P-0000000.FSD.parquet",
+        "P-0000000.metadata.json",
+        "P-0000000.bed.gz",
+    ):
+        assert not pattern.fullmatch(other), other
     assert re.search(r"if \(records\) \{\s*error ", check), "found, and not refused"
+    assert re.search(
+        r"return row\s*\}$", check
+    ), "a passed row is not passed on unchanged"
 
 
 @pytest.mark.parametrize("channel", ["ch_extract", "ch_beds", "ch_methyl", "ch_mfsd"])

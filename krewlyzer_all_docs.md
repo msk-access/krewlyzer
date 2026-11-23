@@ -8221,9 +8221,9 @@ nextflow run msk-access/krewlyzer \
     different settings (another `--assay`, no targets, another `output_format`, another
     `--use_runall`) into the same `--outdir` would leave the first run's extra tables beside the
     second run's record, read as current. The CLI refuses such a rerun; the pipeline's tasks
-    cannot see the published folder, so use a fresh `--outdir`. Tool-level mode
-    (`--use_runall false`) checks it: a sample run-all published there is refused before any task
-    runs. `krewlyzer validate-output` on the published folder reports tables in two
+    cannot see the published folder, so use a fresh `--outdir`. One case is checked: tool-level
+    mode (`--use_runall false`) refuses a sample run-all published there, before that sample's
+    tasks run. Nothing else is, run-all over an earlier tool-level or run-all folder included. `krewlyzer validate-output` on the published folder reports tables in two
     formats as `FORMAT.MIXED`; another assay or targets it cannot see.
 
 ## Workflow Architecture
@@ -8417,13 +8417,16 @@ into.
     for a cohort.
 
 !!! warning "Refused over a run-all sample"
-    A sample whose `{outdir}/{sample}/` already holds `{sample}.metadata.*` (`.parquet`, `.tsv`
-    or `.tsv.gz`), which only run-all publishes, stops the pipeline before any task runs. Every
-    tool-level module publishes into that folder, so the run would replace run-all's BED, GC
-    factor tables and feature tables while run-all's record still said `ran`, and keep a factor
-    table the new extraction did not fit. Use a fresh `--outdir`. Over an earlier tool-level
-    run's folder it is not refused (there is no record, so `-resume` works), and files the second
-    run does not write, such as a factor table it could not fit, stay.
+    A sample whose `{outdir}/{sample}/` already holds a record (`*.metadata.parquet`, `.tsv` or
+    `.tsv.gz`), which only run-all publishes, stops the pipeline before any of that sample's
+    tool-level tasks runs. Every tool-level module publishes into that folder, so the run would
+    replace run-all's BED, GC factor tables and feature tables while run-all's record still said
+    `ran`, and keep a factor table the new extraction did not fit. Use a fresh `--outdir`. Samples
+    are checked as they arrive, so other samples' tasks may already have published when one is
+    refused. Not covered: over an earlier tool-level run's folder nothing is refused (there is no
+    record, so `-resume` works), and files the second run does not write, such as a factor table
+    it could not fit, stay; nor is run-all over a tool-level folder, where tool-level tables
+    run-all does not write stay beside its new record.
 
 Not published: `fsr`'s copy of `fsc_counts` (`fsc` publishes the same table), and the Rust
 intermediates `region-entropy` leaves (`*.raw.tsv`).

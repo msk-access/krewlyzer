@@ -17,9 +17,9 @@ nextflow run msk-access/krewlyzer \
     different settings (another `--assay`, no targets, another `output_format`, another
     `--use_runall`) into the same `--outdir` would leave the first run's extra tables beside the
     second run's record, read as current. The CLI refuses such a rerun; the pipeline's tasks
-    cannot see the published folder, so use a fresh `--outdir`. Tool-level mode
-    (`--use_runall false`) checks it: a sample run-all published there is refused before any task
-    runs. `krewlyzer validate-output` on the published folder reports tables in two
+    cannot see the published folder, so use a fresh `--outdir`. One case is checked: tool-level
+    mode (`--use_runall false`) refuses a sample run-all published there, before that sample's
+    tasks run. Nothing else is, run-all over an earlier tool-level or run-all folder included. `krewlyzer validate-output` on the published folder reports tables in two
     formats as `FORMAT.MIXED`; another assay or targets it cannot see.
 
 ## Workflow Architecture

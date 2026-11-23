@@ -508,10 +508,12 @@ All notable changes to this project will be documented in this file.
   factor tables and feature tables while run-all's `{sample}.metadata.*` -- downstream's
   completion marker -- still said `ran`, and a factor table the new extraction did not fit was
   left in place. The CLI refuses such a rerun, but each task starts in an empty work folder and
-  never sees the published one. The `TOOL_LEVEL` subworkflow now checks each sample's published
-  folder for the record, in every format, before any task runs, and stops with an error naming
-  the sample and the file. A tool-level run publishes no record, so its own `-resume` is not
-  refused (`tests/unit/test_tool_level_modules.py`).
+  never sees the published one. The `TOOL_LEVEL` subworkflow now lists each sample's published
+  folder for a record (`*.metadata.parquet`, `.tsv`, `.tsv.gz`, whatever its prefix) before any of
+  that sample's tool-level tasks runs, and stops with an error naming the sample and the file;
+  samples are checked as they arrive, so others may already have published. A tool-level run
+  publishes no record, so its own `-resume` is not refused. run-all over a tool-level folder is
+  still not checked (`tests/unit/test_tool_level_modules.py`).
 - **Tool-level Nextflow mode (`--use_runall false`) runs, and publishes run-all's tables.**
   Measured on the synthetic sample, it could not produce a sample. Eight outputs in six modules
   required a `*.X.tsv` under the Parquet default (`fsc`, `fsr`, `fsd`, `ocf`, `motif` twice,
