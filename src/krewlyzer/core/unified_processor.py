@@ -42,7 +42,7 @@ from .fsc_processor import process_fsc
 from .fsr_processor import process_fsr
 from .fsd_processor import process_fsd
 from .wps_processor import post_process_wps
-from .pon_integration import load_requested_pon
+from .pon_integration import load_requested_pon, refuse_uncorrected_scoring
 from .gene_bed import load_gene_bed
 from .output_provenance import Outcome
 
@@ -250,6 +250,7 @@ def run_features(
             "genome": genome,
             "assay": resolved_assay,
             "target_regions": resolved_target_regions,
+            "gc_correct": gc_correct,
         }
         if gene_fsc_requested:  # E1 decides a table only gene FSC writes
             settings["fsc_e1_aggregation"] = not disable_e1_aggregation
@@ -267,6 +268,9 @@ def run_features(
         sample=sample_name,
         output_format=resolved_output_format,
         compress=resolved_compress,
+    )
+    refuse_uncorrected_scoring(
+        loaded_pon, gc_correct=gc_correct, skip_pon=skip_pon_zscore
     )
     resolved_fsc_bins = _resolve_path(fsc_bins)
     resolved_fsd_arms = _resolve_path(fsd_arms)
@@ -1509,7 +1513,10 @@ def run_features(
         compress=resolved_compress,
         gc_factors=outputs.gc_factors_choice,
         owns_record=owns_sample_record,
-        settings={"fsc_e1_aggregation": not disable_e1_aggregation},
+        settings={
+            "fsc_e1_aggregation": not disable_e1_aggregation,
+            "gc_correct": gc_correct,
+        },
     )
     # A separate call: the stamp returns early for a single tool that keeps the record, and a
     # single tool's own stages must still be recorded. Only what this run attempted: gene FSC

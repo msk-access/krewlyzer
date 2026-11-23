@@ -453,6 +453,13 @@ krewlyzer fsr -i motif_out/sample.bed.gz -b targets.bed -w 1 -c 1 --output out_d
 !!! note
     Without `--bin-input`, FSC/FSR will produce zeros for targeted panels since data only covers specific gene regions, not genome-wide bins. The `--output` argument for individual tools specifies the **output directory**, not a filename.
 
+## GC Correction (`--no-gc-correct`)
+
+On by default. `--no-gc-correct` fits no factor table and corrects no stage -- FSC, FSR, FSD,
+WPS, OCF, TFBS, ATAC, gene FSC and mFSD alike -- and records `gc_correct = False` in the sample's
+metadata. A rerun into the same folder with the other setting is refused. See
+[GC Correction](../guides/gc-correction.md).
+
 ## PON and Z-Score Normalization
 
 ### Auto-PON with Assay Flag
@@ -1865,7 +1872,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for auto-loading bundled targets |
 | `--target-regions` | `-T` | PATH | | Target BED (panel mode: GC from off-target) |
 | `--skip-target-regions` | | FLAG | | Disable panel mode even when --assay is specified |
-| `--gc-correct` | | FLAG | True | Compute GC correction factors |
+| `--gc-correct` | | FLAG | True | Compute GC correction factors. `--no-gc-correct` writes none; the BED is the same either way |
 | `--exclude-regions` | `-x` | PATH | | BED file of regions to exclude |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
@@ -7233,8 +7240,18 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output/
 ### Disable GC Correction
 
 ```bash
+krewlyzer run-all -i sample.bam -r hg19.fa -o output/ --no-gc-correct
 krewlyzer fsc -i sample.bed.gz --no-gc-correct -o output/
 ```
+
+`run-all --no-gc-correct` fits no factor table and corrects no stage, mFSD included: mFSD is
+handed no table, even one an earlier run left in the folder. `extract --no-gc-correct` writes
+no factor table and the same BED as with correction on (the blacklist and the assay's targets
+still apply), so a tool run on it has nothing to correct with. The sample's record holds the
+setting (`gc_correct`), and a rerun into the folder with the other one is refused before it
+writes anything: its tables would sit beside the first run's under one record. In Nextflow,
+`--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every tool that
+takes it in tool-level mode.
 
 ### Using Pre-computed Factors
 
@@ -7252,6 +7269,7 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 
 | Tool | GC Option | Source | Notes |
 |------|-----------|--------|-------|
+| **run-all** | `--gc-correct` | Computes factors | Every stage below follows it, mFSD included |
 | **extract** | `--gc-correct` | Computes factors | Generates `.correction_factors.tsv` |
 | **FSC** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
 | **FSR** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
@@ -8353,9 +8371,6 @@ Still different from run-all:
 - A sample with no variants in the MAF gets a 0-row `mFSD` table. Run-all writes none and records
   `mfsd_status = no_variants`. Tool-level mode drops only filtered MAFs of 100 bytes or less, and a
   real MAF's header alone is longer.
-- `--gc_correct false` turns GC correction off in `fsc`, `fsr`, `ocf` and `wps` only. `extract`
-  still writes its factor tables, so `fsd` and `region-entropy` stay corrected, and run-all
-  ignores the parameter. A sample's tables then mix corrected and uncorrected.
 - On a genome with no bundled OCF regions (hg38), `krewlyzer ocf` writes nothing and exits 0, so
   the `ocf` task fails for want of its tables and, under a retry-then-ignore error strategy, is
   dropped. Run-all skips OCF on that genome.
@@ -8477,7 +8492,7 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--compress_tsv` | `false` | Gzip-compress all TSV outputs (`.tsv.gz`). Applies only when `output_format` is `tsv` or `both`. Maps to the `--compress` flag in the Python CLI. |
 | `--strict_validation` | `false` | Fail a sample when its output violates the contract. The report and fingerprint are written either way; this only controls whether a violation stops the run. |
 | `--validate_min_samples` | `3` | Minimum samples before cross-sample degeneracy checks are meaningful. Below this the cohort step reports SKIP, never PASS. |
-| `--gc_correct` | `true` | Apply GC bias correction. Read only in tool-level mode (`--use_runall false`), and there only by `fsc`, `fsr`, `ocf` and `wps`: `false` leaves their tables uncorrected, while `fsd`, `region-entropy` and run-all mode still correct (`extract` writes its factor tables regardless). |
+| `--gc_correct` | `true` | Apply GC bias correction. `false` passes `--no-gc-correct` to run-all, or in tool-level mode (`--use_runall false`) to `extract` and every tool that takes it: no factor table is fitted and no table is corrected, mFSD included. The sample's record holds the setting (`gc_correct`). A PON's baselines are GC-corrected, so a sample with a PON fails under `false` unless `--skip_pon` is set too. |
 | `--queue_size` | `100` | Maximum concurrent executor jobs; also derives `FILTER_MAF` maxForks. |
 | `--long_partition` | `null` | Partition for **retried** `run-all` tasks whose grown time request no longer fits the shortest partition in `--partition`. See below. |
 
@@ -10869,11 +10884,12 @@ mean.
 | `pon_digest` | str | sha256 of the PON's baseline rows: answers "the same baselines?". A PON rebuilt from the same donors keeps its name and cohort digest and gets a new `pon_digest`; `stamp-pon` leaves it unchanged. run-all reuses cached motif tables only under the same `pon_digest`, and a single tool refuses a PON with another one. Absent from directories written before this release |
 | `pon_krewlyzer_version` | str | The release the PON was stamped with |
 | `fsc_e1_aggregation` | bool | run-all's E1 setting (`False` with `--disable-e1-aggregation`). Recorded so a rerun with the other setting is refused; absent from directories written before this release |
+| `gc_correct` | bool | The GC setting the sample was run with (`False` with `--no-gc-correct`): the setting, not whether a fit succeeded, which `gc_correction_applied_*` say. Written by `extract` and run-all. Recorded so a rerun with the other setting is refused; absent from directories written before this release |
 | `table_formats` | str | The extensions the folder's tables are written in: `.parquet`, `.tsv`, `.tsv.gz`, `.parquet,.tsv` or `.parquet,.tsv.gz` (from `--output-format` and `--compress`; compression changes no Parquet file). Recorded so a rerun in another format is refused; absent from directories written before this release |
 
 **One folder, one configuration.** A rerun into a sample's folder must use the settings
 recorded there: `genome` (`hg19` and `GRCh37` are one build), `assay`, the target regions (by
-file name) and, where gene FSC is written, `fsc_e1_aggregation`. run-all, `extract` and every
+file name), `gc_correct` and, where gene FSC is written, `fsc_e1_aggregation`. run-all, `extract` and every
 feature tool that takes these settings refuse a run with others before writing anything, naming
 the setting; `uxm` compares the genome, which picks its markers. `extract` rewrites this table
 but keeps the recorded E1 setting, which it does not decide. Without that, a rerun that writes fewer tables (a panel folder rerun without its

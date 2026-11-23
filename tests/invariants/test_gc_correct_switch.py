@@ -1,0 +1,346 @@
+"""`--gc-correct/--no-gc-correct` decides every corrected table, in both modes (invariant #1, #6).
+
+`--gc_correct false` reached only `fsc`, `fsr`, `ocf` and `wps` in tool-level mode: `extract` still
+wrote its factor tables, so `fsd` and `region-entropy` stayed corrected and one sample's tables
+mixed the two; run-all's CLI had no such option, so run-all mode ignored the parameter. A switch
+that changes nothing is a constant (invariant #1): here each mode runs with it on and off, and every
+table GC correction weights must change, and nothing else.
+
+On `GC_FIT`, which is large enough for extract to fit factors. On BASELINE nothing is fitted, the
+corrected tables are uncorrected either way, and this test would pass for nothing.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+from pathlib import Path
+from typing import Dict
+
+import pandas as pd
+import pytest
+
+import nextflow_modules as nf
+from conftest import requires_data
+
+from .runall import SAMPLE, record, synth_run_all, write_vcf
+from .synth import GC_FIT, make_sample
+from .tool_level import run_tools
+
+pytestmark = [pytest.mark.invariant, pytest.mark.slow, requires_data]
+
+#: The tables GC correction weights: every fragment count behind them is multiplied by its factor.
+CORRECTED = (
+    "*.FSC.parquet",
+    "*.FSC.ontarget.parquet",
+    "*.FSR.parquet",
+    "*.FSR.ontarget.parquet",
+    "*.FSD.parquet",
+    "*.FSD.ontarget.parquet",
+    "*.WPS.parquet",
+    "*.OCF.parquet",
+    "*.OCF.sync.parquet",
+    "*.OCF.offtarget.parquet",
+    "*.OCF.offtarget.sync.parquet",
+    "*.TFBS.parquet",
+    "*.ATAC.parquet",
+)
+
+#: Tables nothing corrects: they must not move with the switch.
+UNCORRECTED = (
+    "*.EndMotif*.parquet",
+    "*.BreakPointMotif*.parquet",
+    "*.MDS.parquet",
+    "*.MDS.ontarget.parquet",
+    "*.UXM.parquet",
+    # `WpsBackgroundConsumer::new` takes no factor table: the Alu background is stacked from raw
+    # fragments while the foreground WPS is weighted. If that changes, move it to CORRECTED.
+    "*.WPS_background.parquet",
+)
+
+#: Corrected by run-all only. Run-all hands mFSD extract's factor table (`NonREF_Weighted` moves);
+#: tool-level passes it none, the difference `docs/nextflow/outputs.md` lists, so there it must
+#: not move.
+RUN_ALL_ONLY = ("*.mFSD.parquet",)
+
+#: Corrected tables with no rows on the synthetic sample, by layout, with the reason: equal on
+#: and off because both are empty. Checked to be empty, so an entry goes stale when it is not.
+NO_ROWS = {
+    (
+        "wgs",
+        "*.FSC.parquet",
+    ): "6 bins of 100 kb, and a WGS row is WGS_CONTINUE_N (50) bins",
+    ("wgs", "*.FSR.parquet"): "as FSC",
+}
+
+MODES = ("run-all", "tool-level")
+LAYOUTS = ("panel", "wgs")
+
+
+def _tables(folder_of: Dict[str, Path]) -> Dict[str, pd.DataFrame]:
+    return {
+        name: pd.read_parquet(folder / name).reset_index(drop=True)
+        for name, folder in folder_of.items()
+        if name.endswith(".parquet")
+        and ".metadata." not in name
+        and ".correction_factors" not in name  # written only with it on: the first test
+    }
+
+
+def _run(
+    mode: str, layout: str, gc_correct: bool, root: Path, s, vcf
+) -> Dict[str, Path]:
+    """``{file name: the folder holding it}``: what the mode publishes."""
+    panel = layout == "panel"
+    if mode == "run-all":
+        out = root / "runall"
+        layout_options = (
+            dict(
+                skip_target_regions=False, target_regions=s.assets.targets, assay="xs1"
+            )
+            if panel
+            else {}
+        )
+        code = synth_run_all(
+            s,
+            out,
+            no_tfbs=False,
+            no_atac=False,
+            variants=vcf,
+            gc_correct=gc_correct,
+            **layout_options,
+        )
+        assert code in (None, 0), f"run-all exited {code}"
+        return {f.name: out for f in out.iterdir() if f.is_file()}
+    published: Dict[str, Path] = {}
+    folders = run_tools(
+        s, root, ["--output-format", "parquet"], panel, vcf, gc_correct=gc_correct
+    )
+    for module, folder in folders.items():
+        declared = nf.outputs(module)
+        for f in folder.iterdir():
+            if not f.is_symlink() and any(o.matches(f.name) for o in declared):
+                published[f.name] = folder
+    return published
+
+
+@pytest.fixture(scope="module")
+def sample(tmp_path_factory):
+    root = tmp_path_factory.mktemp("gc_switch_in")
+    return make_sample(root / "in", GC_FIT), write_vcf(root / "v.vcf")
+
+
+@pytest.fixture(
+    scope="module", params=[(m, where) for m in MODES for where in LAYOUTS], ids=str
+)
+def on_and_off(request, sample, tmp_path_factory):
+    """(with it on, with it off, mode, layout)."""
+    mode, layout = request.param
+    s, vcf = sample
+    root = tmp_path_factory.mktemp(f"{mode}-{layout}")
+    return (
+        _run(mode, layout, True, root / "on", s, vcf),
+        _run(mode, layout, False, root / "off", s, vcf),
+        mode,
+        layout,
+    )
+
+
+def test_gc_correct_writes_factor_tables_and_no_gc_correct_none(on_and_off):
+    on, off = on_and_off[:2]
+    assert any(
+        "correction_factors" in n for n in on
+    ), "nothing was fitted: the test is void"
+    assert not [n for n in off if "correction_factors" in n]
+
+
+def test_the_switch_moves_every_corrected_table(on_and_off):
+    on, off = map(_tables, on_and_off[:2])
+    mode, layout = on_and_off[2:]
+    assert set(on) == set(off), "the switch changed which tables are written"
+    no_rows = [g for (where, g) in NO_ROWS if where == layout]
+    globs = CORRECTED + (RUN_ALL_ONLY if mode == "run-all" else ())
+    assert mode == "tool-level" or any(
+        fnmatch.fnmatchcase(n, RUN_ALL_ONLY[0]) for n in on
+    ), "run-all wrote no mFSD table"
+    corrected = [n for n in on if any(fnmatch.fnmatchcase(n, g) for g in globs)]
+    empty = [n for n in corrected if any(fnmatch.fnmatchcase(n, g) for g in no_rows)]
+    assert all(on[n].empty for n in empty), f"carry rows now, off NO_ROWS: {empty}"
+    corrected = [n for n in corrected if n not in empty]
+    assert corrected, "no corrected table was written"
+    same = []
+    for name in corrected:
+        try:
+            pd.testing.assert_frame_equal(on[name], off[name], check_dtype=False)
+            same.append(name)
+        except AssertionError:
+            pass
+    assert not same, f"unchanged by --no-gc-correct: {same}"
+
+
+def test_the_switch_moves_nothing_else(on_and_off):
+    on, off = map(_tables, on_and_off[:2])
+    globs = UNCORRECTED + (RUN_ALL_ONLY if on_and_off[2] == "tool-level" else ())
+    for name in on:
+        if any(fnmatch.fnmatchcase(name, g) for g in globs):
+            pd.testing.assert_frame_equal(on[name], off[name], check_dtype=False)
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_without_gc_correction_tool_level_equals_run_all(sample, tmp_path, layout):
+    """Invariant #6 under the other setting. With it on, mFSD is the one listed difference
+    (`docs/nextflow/outputs.md`); off, nothing corrects it in either mode."""
+    s, vcf = sample
+    runall = _tables(_run("run-all", layout, False, tmp_path / "r", s, vcf))
+    tools = _tables(_run("tool-level", layout, False, tmp_path / "t", s, vcf))
+    differ = []
+    for name, frame in sorted(tools.items()):
+        if name not in runall:
+            continue
+        try:
+            pd.testing.assert_frame_equal(
+                frame, runall[name], check_dtype=False, rtol=1e-9
+            )
+        except AssertionError:
+            differ.append(name)
+    assert (
+        not differ
+    ), f"tool-level differs from run-all without GC correction: {differ}"
+
+
+def test_the_record_says_whether_gc_correction_ran(sample, tmp_path):
+    s, vcf = sample
+    for gc_correct in (True, False):
+        out = tmp_path / str(gc_correct)
+        assert synth_run_all(s, out, gc_correct=gc_correct) in (None, 0)
+        row = record(out)
+        assert bool(row["gc_correction_applied_offtarget"]) is gc_correct
+        assert str(row["gc_correct"]).lower() == str(gc_correct).lower()
+
+
+def test_run_all_hands_mfsd_no_factors_without_gc_correction(
+    sample, tmp_path, monkeypatch
+):
+    """mFSD runs after `run_features`, in the CLI: it follows the switch too. Left here beside a
+    BED run-all reuses (a fresh extraction clears them): an earlier run's factor tables, with no
+    record to refuse the rerun (`refuse_a_different_configuration` needs one; a folder from
+    before the field has none). Run-all removes them under `--no-gc-correct`; mFSD's own check
+    of the setting is a second line behind that, which this test no longer reaches alone.
+    """
+    import shutil
+
+    import krewlyzer.mfsd
+
+    s, vcf = sample
+    given = {}
+
+    def capture(**kwargs):
+        given[kwargs["output"].name] = kwargs.get("correction_factors")
+
+    monkeypatch.setattr(krewlyzer.mfsd, "mfsd_stage", capture)
+    on, off = tmp_path / "on", tmp_path / "off"
+    assert synth_run_all(s, on, variants=vcf, gc_correct=True) in (None, 0)
+    off.mkdir()
+    for left in [*on.glob("*.correction_factors*"), *on.glob(f"{SAMPLE}.bed.gz*")]:
+        shutil.copy(left, off / left.name)
+    assert synth_run_all(s, off, variants=vcf, gc_correct=False) in (None, 0)
+    left = sorted(p.name for p in off.glob("*.correction_factors*"))
+    assert (
+        not left
+    ), f"the earlier run's factor tables stay beside a record saying none: {left}"
+    assert given["on"] is not None, "mFSD was given no factors with GC correction on"
+    assert (
+        given["off"] is None
+    ), f"mFSD corrected with {given['off']} under --no-gc-correct"
+
+
+def test_extract_reads_the_same_fragments_with_or_without_gc_correction(
+    sample, tmp_path
+):
+    """`extract --no-gc-correct` loaded no assets, so it took no bundled blacklist and no assay
+    targets, and wrote another BED than run-all's: here the bundled hg19 blacklist, which covers
+    the whole synthetic chr1. Not passed `-x`, as the Nextflow module passes none."""
+    import gzip
+
+    from .tool_level import run
+
+    s, _ = sample
+    beds = []
+    for gc in ([], ["--no-gc-correct"]):
+        out = tmp_path / ("off" if gc else "on")
+        run(
+            "extract",
+            "-i",
+            s.bam,
+            "-r",
+            s.reference,
+            "-o",
+            out,
+            "-s",
+            SAMPLE,
+            "--skip-target-regions",
+            "--output-format",
+            "parquet",
+            *gc,
+        )
+        beds.append(gzip.open(out / f"{SAMPLE}.bed.gz").read())
+    assert beds[0] == beds[1]
+
+
+def _pon(path: Path) -> Path:
+    """A PON that loads: every PON is built from GC-corrected donors (`require_gc_for_pon`)."""
+    pd.DataFrame(
+        [
+            {
+                "table": "metadata",
+                "schema_version": "1.0",
+                "assay": "xs1",
+                "n_samples": 21.0,
+                "krewlyzer_version": "0.9.0",
+            }
+        ]
+    ).to_parquet(path)
+    return path
+
+
+def test_run_all_refuses_to_score_uncorrected_features_against_a_pon(sample, tmp_path):
+    """Uncorrected FSC, FSD, WPS... z-scored against corrected baselines read as signal under
+    `pon_applied=True`. Run-all ignored `--gc_correct false` before, so it never got here.
+    """
+    s, _ = sample
+    out = tmp_path / "out"
+    pon = _pon(tmp_path / "p.pon.parquet")
+    code = synth_run_all(s, out, gc_correct=False, pon_model=pon, skip_pon=False)
+    assert code == 1
+    assert not out.exists() or not any(
+        out.iterdir()
+    ), "a refused run wrote into the folder"
+    # Passing with --skip-pon, which writes them unscored (`-P` and `--skip-pon` exclude each
+    # other on the CLI, so the auto-PON is the case it serves).
+    from krewlyzer.core.pon_integration import refuse_uncorrected_scoring
+
+    refuse_uncorrected_scoring(object(), gc_correct=False, skip_pon=True)
+    refuse_uncorrected_scoring(object(), gc_correct=True, skip_pon=False)
+    refuse_uncorrected_scoring(None, gc_correct=False, skip_pon=False)
+
+
+@pytest.mark.parametrize("command", ["fsd", "region-entropy"])
+def test_a_tool_refuses_to_score_uncorrected_features_against_a_pon(
+    sample, tmp_path, command
+):
+    from .tool_level import run_tools
+
+    s, vcf = sample
+    extracted = run_tools(
+        s, tmp_path, ["--output-format", "parquet"], False, vcf, False
+    )
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    out = tmp_path / "scored"
+    args = [command, "-i", extracted["extract"] / f"{SAMPLE}.bed.gz", "-o", out]
+    args += ["-s", SAMPLE, "--skip-target-regions", "--output-format", "parquet"]
+    args += ["--no-gc-correct", "-P", _pon(tmp_path / "p.pon.parquet")]
+    result = CliRunner().invoke(app, [str(a) for a in args])
+    assert result.exit_code == 1, result.output
+    assert "--skip-pon" in result.output and "Traceback" not in result.output

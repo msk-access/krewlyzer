@@ -222,6 +222,8 @@ def test_extract_target_regions_panel_mode(tmp_path):
     pysam.faidx(str(genome_file))
 
     output_dir = tmp_path / "output"
+    empty_blacklist = tmp_path / "blacklist.bed"
+    empty_blacklist.write_text("")
 
     # Run extract with --target-regions (panel mode)
     runner = CliRunner()
@@ -238,6 +240,10 @@ def test_extract_target_regions_panel_mode(tmp_path):
             "--target-regions",
             str(target_file),
             "--no-gc-correct",  # Skip GC factor computation for this test
+            # An empty blacklist: the bundled hg19 one covers this toy chr1 whole. Assets load
+            # whatever --gc-correct says, so --no-gc-correct no longer skips it.
+            "--exclude-regions",
+            str(empty_blacklist),
         ],
     )
 

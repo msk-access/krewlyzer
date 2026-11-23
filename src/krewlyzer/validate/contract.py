@@ -543,6 +543,17 @@ CONTRACT: Tuple[TableRule, ...] = (
                 ),
             ),
             ColumnRule(
+                "gc_correct",
+                Kind.NUMERIC,
+                Vary.NEVER,
+                required=False,
+                constant_reason=(
+                    "a run setting (--gc-correct/--no-gc-correct), recorded so a rerun with the "
+                    "other one is refused; one pipeline configuration gives every sample the "
+                    "same value"
+                ),
+            ),
+            ColumnRule(
                 "table_formats",
                 Kind.STRING,
                 Vary.NEVER,

@@ -251,7 +251,6 @@ def test_a_single_tool_never_writes_not_requested_over_run_all(sample, tmp_path)
         assay="xs1",
         enable_fsc=True,
         fsc_bins=sample.assets.bins,
-        gc_correct=False,
         output_format="parquet",
         threads=1,
         compress=False,
@@ -468,7 +467,6 @@ def test_a_single_region_entropy_after_a_failed_run_all_records_ran(sample, tmp_
             "S",
             "--no-atac",
             "--skip-pon",
-            "--no-gc-correct",
             "--output-format",
             "parquet",
         ],
@@ -507,7 +505,6 @@ def test_a_single_tool_in_another_format_leaves_a_stale_parquet_table_flagged(
             "S",
             "--no-atac",
             "--skip-pon",
-            "--no-gc-correct",
         ],
     )
     assert result.exit_code == 1, result.output
@@ -739,7 +736,6 @@ def test_a_single_tool_still_leaves_a_table_stage_it_did_not_run_alone(
         sample_name="S",
         enable_fsc=True,
         fsc_bins=sample.assets.bins,
-        gc_correct=False,
         threads=1,
         output_format="parquet",
         compress=False,

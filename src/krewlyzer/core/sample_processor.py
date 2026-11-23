@@ -856,6 +856,10 @@ def write_extraction_outputs(
         except Exception as e:
             logger.debug(f"  GC factor computation failed: {e}")
 
+    # The setting, not the outcome (`gc_correction_computed`): a rerun with GC correction switched
+    # is refused by it (`refuse_a_different_configuration`), even where this run fitted nothing.
+    meta_flat["gc_correct"] = bool(compute_gc_factors)
+
     # The record is rewritten from scratch, but a setting extraction does not decide (run-all's E1
     # aggregation) is the folder's, not this run's: carried over, so a later rerun with the other
     # value is still refused (`refuse_a_different_configuration`).

@@ -237,6 +237,45 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`--gc_correct false` turns GC correction off for the whole sample, in both Nextflow modes.**
+  In tool-level mode (`--use_runall false`) only `fsc`, `fsr`, `ocf` and `wps` were passed
+  `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed
+  corrected and one sample's tables mixed the two. In run-all mode the parameter was ignored:
+  `krewlyzer run-all` had no such option. `run-all` now takes `--gc-correct/--no-gc-correct`,
+  threaded to extraction (no factor table is fitted), to every stage of `run_features`, and to
+  mFSD, which is handed no factor table even when an earlier run left one beside a reused BED. The
+  run-all module and every tool-level module whose tool takes the option pass it, under one
+  condition. Run-all under `--no-gc-correct` also removes the factor tables an earlier run left
+  beside a BED it reuses (a folder from before the setting was recorded): nothing reads them, and
+  they were published beside a record saying none was used. Measured on a synthetic sample large enough to fit factors (`GC_FIT`), the switch now
+  changes every GC-weighted table in both modes, and with it off tool-level tables equal
+  run-all's. The `WPS_background` table does not move: its consumer takes no factor table.
+- **`--no-gc-correct` with a PON is refused before any work.** Every PON baseline is fitted to
+  GC-corrected donors (`require_gc_for_pon`), so uncorrected FSC, FSR, FSD, WPS, OCF, TFBS or ATAC
+  z-scored against one carried the sample's GC bias as signal, under `pon_applied=True`. The
+  single tools allowed it before; run-all, by ignoring the setting, never reached it, and would
+  now. Run-all, the `run_features` tools and `region-entropy` refuse it
+  (`pon_integration.refuse_uncorrected_scoring`) and name `--skip-pon`, which writes the features
+  unscored. Motif and region-MDS z-score tables nothing GC-weights and are not refused. In
+  Nextflow, `--gc_correct false` therefore needs `--skip_pon` for a sample with a PON.
+- **`extract --no-gc-correct` writes the same BED as with correction on.** It skipped loading the
+  genome's assets, so it took no bundled blacklist and no assay targets: on the synthetic sample
+  it kept the chr1 fragments the blacklist removes. Assets now load whatever the setting; only an
+  unknown genome turns correction off.
+- **The GC setting is part of a sample's configuration.** The record gains `gc_correct`, written
+  by `extract` and run-all, and a rerun into the folder with the other setting is refused before
+  it writes anything (run-all, `extract` and every tool that takes the option), as for the genome,
+  assay, targets and format: the first run's factor or corrected tables would otherwise read as
+  the second's. Folders written before this release lack the column and are not compared. The
+  column is in the output contract, optional.
+- **The flag-parity check between the tool-level modules and run-all's runs both ways.**
+  `tests/unit/test_tool_level_modules.py` held only that each flag run-all's module passes, a tool
+  module passes too; a flag only tool modules passed, as `--no-gc-correct` was, went unseen. Every
+  flag a tool module passes must now be passed by run-all's module under the same condition (under
+  run-all's spelling where it differs: `--debug` for `--verbose`, `--wps-background` for
+  `--background`), or be listed with its reason, and every flag a module passes must be an option
+  of its tool.
+
 - **Tool-level Nextflow mode (`--use_runall false`) runs, and publishes run-all's tables.**
   Measured on the synthetic sample, it could not produce a sample. Eight outputs in six modules
   required a `*.X.tsv` under the Parquet default (`fsc`, `fsr`, `fsd`, `ocf`, `motif` twice,
@@ -268,9 +307,8 @@ All notable changes to this project will be documented in this file.
     GC-corrected (run-all passes extract's factors; the GC redesign decides how a BAM-only tool
     chooses its table); `--region_mds_e1_only` is not applied, as `region-mds` has no such
     option; a sample with no variants gets a 0-row mFSD table, where run-all records
-    `no_variants` and writes none; `--gc_correct false` turns correction off in `fsc`, `fsr`,
-    `ocf` and `wps` only, while run-all ignores it; and on a genome with no bundled OCF regions
-    (hg38) the `ocf` task fails for want of its tables, where run-all skips OCF.
+    `no_variants` and writes none; and on a genome with no bundled OCF regions (hg38) the `ocf`
+    task fails for want of its tables, where run-all skips OCF.
   - **No completion marker yet.** Extraction's record is deliberately not published: it has no
     `krewlyzer_version` or `pon_applied` and would appear before any feature table. So a
     tool-level sample is not yet read downstream, and `validate-output` reports

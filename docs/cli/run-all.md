@@ -149,6 +149,13 @@ krewlyzer fsr -i motif_out/sample.bed.gz -b targets.bed -w 1 -c 1 --output out_d
 !!! note
     Without `--bin-input`, FSC/FSR will produce zeros for targeted panels since data only covers specific gene regions, not genome-wide bins. The `--output` argument for individual tools specifies the **output directory**, not a filename.
 
+## GC Correction (`--no-gc-correct`)
+
+On by default. `--no-gc-correct` fits no factor table and corrects no stage -- FSC, FSR, FSD,
+WPS, OCF, TFBS, ATAC, gene FSC and mFSD alike -- and records `gc_correct = False` in the sample's
+metadata. A rerun into the same folder with the other setting is refused. See
+[GC Correction](../guides/gc-correction.md).
+
 ## PON and Z-Score Normalization
 
 ### Auto-PON with Assay Flag

@@ -60,7 +60,11 @@ from .core.asset_resolution import (
     resolve_target_regions,
 )
 from .core.fsc_processor import default_continue_n
-from .core.gc_assets import factor_table_path, resolve_gc_factors
+from .core.gc_assets import (
+    factor_table_path,
+    remove_factor_tables,
+    resolve_gc_factors,
+)
 
 # Import startup banner logging
 from .core.logging import log_startup_banner, ResolvedAsset
@@ -228,6 +232,12 @@ def run_all(
         "--region-mds-e1-only",
         help="Run region-MDS on E1 (first exon) only for promoter-focused analysis",
     ),
+    gc_correct: bool = typer.Option(
+        True,
+        "--gc-correct/--no-gc-correct",
+        help="Apply GC bias correction. --no-gc-correct fits no factor tables and corrects no "
+        "stage, mFSD included",
+    ),
     # JSON output option
     generate_json: bool = typer.Option(
         False,
@@ -293,6 +303,7 @@ def run_all(
         )
         resolved_output_format = "tsv"
     resolved_compress = _resolve_bool(compress, False)
+    resolved_gc_correct = _resolve_bool(gc_correct, True)
     # Parquet doesn't benefit from gzip (it compresses internally with Snappy)
     if resolved_output_format == "parquet" and resolved_compress:
         logger.warning(
@@ -448,6 +459,7 @@ def run_all(
                 "genome": genome,
                 "assay": resolved_assay,
                 "target_regions": resolved_target_path,
+                "gc_correct": resolved_gc_correct,
                 # E1 decides a table only gene FSC writes, which needs an assay: as run_features.
                 **(
                     {
@@ -525,6 +537,18 @@ def run_all(
         from .core.pon_integration import load_pon_model
 
         pon = load_pon_model(resolved_pon_path)  # raises if unusable
+        from .core.output_provenance import ConfigurationMismatch
+        from .core.pon_integration import refuse_uncorrected_scoring
+
+        try:  # before any work, as run_features checks again after extraction
+            refuse_uncorrected_scoring(
+                pon,
+                gc_correct=resolved_gc_correct,
+                skip_pon=_resolve_bool(skip_pon, False),
+            )
+        except ConfigurationMismatch as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+            raise typer.Exit(1)
         logger.debug(f"PON model loaded: {pon.assay} (n={pon.n_samples})")
         # Log component availability
         components = []
@@ -605,7 +629,16 @@ def run_all(
             console.print(f"  • {issue}")
         console.print()
 
-    if is_panel_mode:
+    if not resolved_gc_correct:
+        logger.info(
+            "GC correction off (--no-gc-correct): no factor tables, no stage corrected"
+        )
+        # A reused BED keeps the tables an earlier run fitted beside it (a fresh extraction clears
+        # them). Read by nothing now, but published beside a record saying none were used. The
+        # guard has refused a folder whose record holds the other setting; this is one written
+        # before the setting was recorded.
+        remove_factor_tables(output, sample)
+    elif is_panel_mode:
         # resolved_target_path is guaranteed non-None when is_panel_mode=True
         assert resolved_target_path is not None
         logger.info(
@@ -792,7 +825,7 @@ def run_all(
                         output_dir=output,
                         genome=genome,
                         assay=resolved_assay,
-                        compute_gc_factors=True,
+                        compute_gc_factors=resolved_gc_correct,
                         output_format=resolved_output_format,
                         compress=resolved_compress,
                     )
@@ -801,7 +834,8 @@ def run_all(
                     # Compute on-target GC factors for panel mode
                     # These are used by mFSD and gene-level FSC for accurate panel analysis
                     if (
-                        is_panel_mode
+                        resolved_gc_correct
+                        and is_panel_mode
                         and len(extraction_result.gc_observations_ontarget) > 0
                     ):
                         try:
@@ -904,7 +938,7 @@ def run_all(
                 wps_background=resolved_wps_background,
                 wps_bait_padding=resolved_bait_padding,
                 ocf_regions=resolved_ocr_file,
-                gc_correct=True,
+                gc_correct=resolved_gc_correct,
                 threads=threads,
                 verbose=debug,
                 output_format=resolved_output_format,
@@ -999,8 +1033,12 @@ def run_all(
 
                 # GC factors through the one resolver. Panel mode prefers the on-target table:
                 # variants sit in captured regions, whose GC bias differs from off-target.
+                # None under --no-gc-correct: a table an earlier run left in the folder must
+                # not correct this one's mFSD.
                 gc_choice = None
-                if is_panel_mode:
+                if not resolved_gc_correct:
+                    logger.info("mFSD: GC correction off (--no-gc-correct)")
+                elif is_panel_mode:
                     gc_choice = resolve_gc_factors(
                         bedgz_file, output, sample, "on_target"
                     )
@@ -1013,15 +1051,17 @@ def run_all(
                             f"mFSD: on-target GC factors not found ({gc_choice.reason}); "
                             "using the off-target table"
                         )
-                if gc_choice is None or not gc_choice.found:
+                if resolved_gc_correct and (gc_choice is None or not gc_choice.found):
                     gc_choice = resolve_gc_factors(
                         bedgz_file, output, sample, "off_target"
                     )
-                if not gc_choice.found:
+                if gc_choice is not None and not gc_choice.found:
                     logger.warning(
                         f"mFSD: no GC factors ({gc_choice.reason}); running uncorrected"
                     )
-                correction_factors_path = gc_choice.path
+                correction_factors_path = (
+                    gc_choice.path if gc_choice is not None else None
+                )
 
                 # Resolve which BAM to use for mFSD. A --mfsd-bam that does not exist fails
                 # the stage (mfsd_stage raises FileNotFoundError): it used to fall back to the

@@ -66,8 +66,18 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output/
 ### Disable GC Correction
 
 ```bash
+krewlyzer run-all -i sample.bam -r hg19.fa -o output/ --no-gc-correct
 krewlyzer fsc -i sample.bed.gz --no-gc-correct -o output/
 ```
+
+`run-all --no-gc-correct` fits no factor table and corrects no stage, mFSD included: mFSD is
+handed no table, even one an earlier run left in the folder. `extract --no-gc-correct` writes
+no factor table and the same BED as with correction on (the blacklist and the assay's targets
+still apply), so a tool run on it has nothing to correct with. The sample's record holds the
+setting (`gc_correct`), and a rerun into the folder with the other one is refused before it
+writes anything: its tables would sit beside the first run's under one record. In Nextflow,
+`--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every tool that
+takes it in tool-level mode.
 
 ### Using Pre-computed Factors
 
@@ -85,6 +95,7 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 
 | Tool | GC Option | Source | Notes |
 |------|-----------|--------|-------|
+| **run-all** | `--gc-correct` | Computes factors | Every stage below follows it, mFSD included |
 | **extract** | `--gc-correct` | Computes factors | Generates `.correction_factors.tsv` |
 | **FSC** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
 | **FSR** | `--gc-correct` | From extract | Via `run_unified_pipeline` |

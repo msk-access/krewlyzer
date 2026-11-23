@@ -1188,11 +1188,12 @@ mean.
 | `pon_digest` | str | sha256 of the PON's baseline rows: answers "the same baselines?". A PON rebuilt from the same donors keeps its name and cohort digest and gets a new `pon_digest`; `stamp-pon` leaves it unchanged. run-all reuses cached motif tables only under the same `pon_digest`, and a single tool refuses a PON with another one. Absent from directories written before this release |
 | `pon_krewlyzer_version` | str | The release the PON was stamped with |
 | `fsc_e1_aggregation` | bool | run-all's E1 setting (`False` with `--disable-e1-aggregation`). Recorded so a rerun with the other setting is refused; absent from directories written before this release |
+| `gc_correct` | bool | The GC setting the sample was run with (`False` with `--no-gc-correct`): the setting, not whether a fit succeeded, which `gc_correction_applied_*` say. Written by `extract` and run-all. Recorded so a rerun with the other setting is refused; absent from directories written before this release |
 | `table_formats` | str | The extensions the folder's tables are written in: `.parquet`, `.tsv`, `.tsv.gz`, `.parquet,.tsv` or `.parquet,.tsv.gz` (from `--output-format` and `--compress`; compression changes no Parquet file). Recorded so a rerun in another format is refused; absent from directories written before this release |
 
 **One folder, one configuration.** A rerun into a sample's folder must use the settings
 recorded there: `genome` (`hg19` and `GRCh37` are one build), `assay`, the target regions (by
-file name) and, where gene FSC is written, `fsc_e1_aggregation`. run-all, `extract` and every
+file name), `gc_correct` and, where gene FSC is written, `fsc_e1_aggregation`. run-all, `extract` and every
 feature tool that takes these settings refuse a run with others before writing anything, naming
 the setting; `uxm` compares the genome, which picks its markers. `extract` rewrites this table
 but keeps the recorded E1 setting, which it does not decide. Without that, a rerun that writes fewer tables (a panel folder rerun without its

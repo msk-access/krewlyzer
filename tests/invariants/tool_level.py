@@ -14,6 +14,7 @@ from typing import Dict, List
 
 from typer.testing import CliRunner
 
+import nextflow_modules as nf
 from krewlyzer.cli import app
 
 from .runall import SAMPLE, write_arms
@@ -38,8 +39,21 @@ def _stage(extracted: Path, folder: Path) -> None:
             (folder / f.name).symlink_to(f)
 
 
+def gc_options(module: str, gc_correct: bool) -> List[str]:
+    """What the module passes under `--gc_correct`: read from the module, so a module that drops
+    the flag is run here without it, as Nextflow would run it."""
+    if gc_correct or "--no-gc-correct" not in nf.script(module):
+        return []
+    return ["--no-gc-correct"]
+
+
 def run_tools(
-    s: SynthSample, root: Path, fmt: List[str], panel: bool, vcf: Path
+    s: SynthSample,
+    root: Path,
+    fmt: List[str],
+    panel: bool,
+    vcf: Path,
+    gc_correct: bool = True,
 ) -> Dict[str, Path]:
     """``{module: the folder its task wrote}``, extract's included."""
     mode = mode_options(s, panel)
@@ -59,6 +73,7 @@ def run_tools(
         s.assets.blacklist,
         *mode,
         *fmt,
+        *gc_options("extract", gc_correct),
     )
 
     bed_tools = {
@@ -84,6 +99,7 @@ def run_tools(
             "--skip-pon",
             *mode,
             *fmt,
+            *gc_options(module, gc_correct),
         )
 
     bam_tools = {

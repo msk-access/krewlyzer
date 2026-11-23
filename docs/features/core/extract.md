@@ -56,7 +56,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for auto-loading bundled targets |
 | `--target-regions` | `-T` | PATH | | Target BED (panel mode: GC from off-target) |
 | `--skip-target-regions` | | FLAG | | Disable panel mode even when --assay is specified |
-| `--gc-correct` | | FLAG | True | Compute GC correction factors |
+| `--gc-correct` | | FLAG | True | Compute GC correction factors. `--no-gc-correct` writes none; the BED is the same either way |
 | `--exclude-regions` | `-x` | PATH | | BED file of regions to exclude |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |

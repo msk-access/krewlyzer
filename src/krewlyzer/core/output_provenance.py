@@ -187,9 +187,17 @@ class ConfigurationMismatch(ValueError):
 #: The settings that decide which tables a run writes, as the record names them. A rerun with
 #: other values writes another set of tables, and whatever the first run wrote that the second
 #: does not is left looking current: a panel folder rerun without its assay rewrites `TFBS` but
-#: not `TFBS.ontarget`, under one `tfbs=ran` (Greptile on #98). `genome`, `assay` and
-#: `target_regions` are written at extraction; `fsc_e1_aggregation` by run-all's own stamp.
-CONFIGURATION_FIELDS = ("genome", "assay", "target_regions", "fsc_e1_aggregation")
+#: not `TFBS.ontarget`, under one `tfbs=ran` (Greptile on #98). `genome`, `assay`,
+#: `target_regions` and `gc_correct` are written at extraction (run-all's stamp writes
+#: `gc_correct` too); `fsc_e1_aggregation` by run-all's own stamp. A rerun with GC correction
+#: switched would leave the first run's factor tables, or its corrected tables, looking current.
+CONFIGURATION_FIELDS = (
+    "genome",
+    "assay",
+    "target_regions",
+    "fsc_e1_aggregation",
+    "gc_correct",
+)
 
 #: The record column naming the extensions the folder's tables are written in (`table_formats`).
 #: Not one of `CONFIGURATION_FIELDS`: every run decides its own format, so the guard takes it from
@@ -267,7 +275,8 @@ def _setting(field: str, value: Any) -> str:
         # By file name: Nextflow stages the BED at a new path in every task, and the record holds
         # whatever path extraction was given.
         return Path(text).name if text else ""
-    # fsc_e1_aggregation. Not `bool(text)`: "False" read back from a TSV record is truthy.
+    # fsc_e1_aggregation, gc_correct. Not `bool(text)`: "False" read back from a TSV record is
+    # truthy.
     return "true" if text.lower() in ("true", "1", "1.0") else "false"
 
 

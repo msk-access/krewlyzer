@@ -103,6 +103,13 @@ ALL_REVERSE = SynthProfile(
     "all_reverse", reverse_r1_fraction=1.0, seed=_ORIENTATION_SEED
 )
 STEREOTYPED_ENDS = SynthProfile("stereotyped_ends", stereotyped_ends=True, seed=6)
+#: Enough fragments, in one 5 bp length bin, for extract to fit GC factors. The fitter wants more
+#: than 50 fragments at each of at least 10 GC percentages within a bin; at BASELINE's 400 it
+#: fits nothing, writes no factor table, and every "GC-corrected" table is uncorrected, so a test
+#: of GC correction on BASELINE passes whether or not anything corrects.
+GC_FIT = SynthProfile(
+    "gc_fit", n_fragments=30_000, length_mixture=((171, 1, 1.0),), seed=11
+)
 
 
 def make_reference(path: Path, contigs: Sequence[Contig], seed: int = 7) -> Path:

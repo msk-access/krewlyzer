@@ -176,15 +176,16 @@ def extract(
         logger.error(f"Reference genome not found: {genome_reference}")
         raise typer.Exit(1)
 
-    # Initialize Asset Manager for GC correction
+    # The genome's assets: the GC reference, and the blacklist and assay targets that decide which
+    # fragments the BED holds. Loaded whatever --gc-correct says: without them `--no-gc-correct`
+    # took no bundled blacklist and no assay targets, and wrote another BED than run-all's.
     assets = None
-    if gc_correct:
-        try:
-            assets = AssetManager(genome)
-            logger.info(f"Genome: {assets.raw_genome} -> {assets.genome_dir}")
-        except ValueError as e:
-            logger.warning(f"AssetManager error: {e}. GC correction disabled.")
-            gc_correct = False
+    try:
+        assets = AssetManager(genome)
+        logger.info(f"Genome: {assets.raw_genome} -> {assets.genome_dir}")
+    except ValueError as e:
+        logger.warning(f"AssetManager error: {e}. GC correction disabled.")
+        gc_correct = False
 
     # Resolve target regions (auto-load from --assay if not explicit)
     resolved_target_path = target_regions
@@ -205,7 +206,7 @@ def extract(
             console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
             raise typer.Exit(1)
 
-    # The blacklist, by the rule run-all and motif use. (Without assets, i.e. --no-gc-correct,
+    # The blacklist, by the rule run-all and motif use. (Without assets, i.e. an unknown genome,
     # only an explicit one applies.)
     if assets:
         try:
@@ -241,6 +242,7 @@ def extract(
                 "genome": genome,
                 "assay": assay,
                 "target_regions": resolved_target_path,
+                "gc_correct": gc_correct,
             },
             output_format=output_format,
             compress=compress,
