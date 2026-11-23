@@ -23,14 +23,42 @@ include { KREWLYZER_UXM } from '../../../modules/local/krewlyzer/uxm/main'
 
 workflow TOOL_LEVEL {
     take:
-    ch_extract    // [meta, bam, bai, pon, targets, wps_anchors]
-    ch_beds       // [meta, bed, pon, targets, wps_anchors] - pre-extracted
-    ch_methyl     // [meta, mbam, mbai]
-    ch_mfsd       // [meta, bam, bai, maf] - already filtered; the mFSD BAM (meta.mfsd_duplex)
+    ch_extract_in // [meta, bam, bai, pon, targets, wps_anchors]
+    ch_beds_in    // [meta, bed, pon, targets, wps_anchors] - pre-extracted
+    ch_methyl_in  // [meta, mbam, mbai]
+    ch_mfsd_in    // [meta, bam, bai, maf] - already filtered; the mFSD BAM (meta.mfsd_duplex)
     fasta
 
     main:
     ch_versions = Channel.empty()
+
+    // =====================================================
+    // 0. REFUSE A SAMPLE RUN-ALL PUBLISHED
+    // =====================================================
+    // `{sample}.metadata.*` is downstream's completion marker, and only run-all publishes it
+    // (extract's is held back). Every module here publishes into the same `{outdir}/{sample}/`:
+    // over a run-all sample, a new BED, new GC factor tables and new feature tables replaced
+    // run-all's while its record still said `ran`, and a factor table the new extract did not fit
+    // was left as it was. The CLI refuses such a rerun, but each task starts in an empty work
+    // folder and never sees the published one, so the check is made here, before any task runs.
+    // Tool-level mode publishes no record, so `-resume` of a tool-level run is not refused.
+    def refuse_a_published_record = { row ->
+        def meta = row[0]
+        def folder = file("${params.outdir}/${meta.id}")
+        def records = ['.parquet', '.tsv', '.tsv.gz']
+            .collect { ext -> folder.resolve("${meta.id}.metadata${ext}") }
+            .findAll { it.exists() }
+        if (records) {
+            error "Sample '${meta.id}': ${folder} holds ${records.collect { it.name }.join(', ')}, the record a " +
+                "run-all published. Tool-level mode would publish a new BED and new tables under " +
+                "it, and leave it describing the earlier run. Use a fresh --outdir."
+        }
+        row
+    }
+    ch_extract = ch_extract_in.map(refuse_a_published_record)
+    ch_beds    = ch_beds_in.map(refuse_a_published_record)
+    ch_methyl  = ch_methyl_in.map(refuse_a_published_record)
+    ch_mfsd    = ch_mfsd_in.map(refuse_a_published_record)
 
     // Every tool is given the sample's PON, targets and WPS anchors, as INPUT_CHECK resolved them
     // for run-all. They came from the pipeline-wide params for five tools, so a sample whose row

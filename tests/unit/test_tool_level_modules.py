@@ -243,6 +243,12 @@ def _channel_size(subworkflow: str, argument: str) -> int:
         re.M | re.S,
     )
     if defined:
+        # The refusal passes each row on unchanged: the size is the input channel's.
+        passed = re.match(
+            r"\s*(\w+)\.map\(refuse_a_published_record\)$", defined.group(1), re.M
+        )
+        if passed:
+            return _channel_size(subworkflow, passed.group(1))
         return _items(_last_list(defined.group(1)))
     take = re.search(rf"^\s*{argument}\s*//\s*\[([^\]]*)\]", subworkflow, re.M)
     assert take, f"cannot tell what {argument} carries"
@@ -335,3 +341,44 @@ def test_a_flag_is_passed_under_run_alls_condition(module):
     assert (
         not differ
     ), f"{module} passes {differ} (tool, run-all) under other conditions"
+
+
+def _main_block(source: str) -> str:
+    return source[source.index("\n    main:") : source.index("\n    emit:")]
+
+
+def test_tool_level_refuses_a_sample_run_all_published():
+    """Every module publishes into `{outdir}/{sample}/`, so over a run-all sample tool-level mode
+    replaced the BED, the factor tables and the feature tables under run-all's record, which
+    still said `ran`. Each task starts in an empty work folder and never sees the published
+    folder, so the CLI's refusal cannot fire: the subworkflow checks that folder for the record,
+    in every format the record is written in, and stops."""
+    from krewlyzer.core.output_utils import TABLE_EXTENSIONS
+
+    main = _main_block(nf.TOOL_LEVEL.read_text())
+    check = main[main.index("def refuse_a_published_record") :]
+    check = check[: check.index("\n    }\n") + 6]
+    # The folder every module publishes into.
+    assert '"${params.outdir}/${meta.id}"' in _RUN_ALL_PUBLISH
+    assert 'file("${params.outdir}/${meta.id}")' in check
+    assert '"${meta.id}.metadata${ext}"' in check
+    extensions = re.search(r"\[([^\]]*)\]\s*\.collect", check).group(1)
+    assert {e.strip().strip("'\"") for e in extensions.split(",")} == set(
+        TABLE_EXTENSIONS
+    )
+    assert re.search(r"if \(records\) \{\s*error ", check), "found, and not refused"
+
+
+@pytest.mark.parametrize("channel", ["ch_extract", "ch_beds", "ch_methyl", "ch_mfsd"])
+def test_every_sample_entering_tool_level_is_checked_first(channel):
+    """A sample on any input channel publishes into its folder, a pre-extracted BED's included.
+    Each channel the subworkflow takes is read once, through the refusal, and the body uses only
+    what the refusal passed on."""
+    source = nf.TOOL_LEVEL.read_text()
+    main = _main_block(source)
+    raw = f"{channel}_in"
+    assert re.search(rf"^\s*{raw}\b", source[: source.index("\n    main:")], re.M)
+    assert re.findall(rf"\b{raw}\b", main) == [raw]
+    assert re.search(
+        rf"^\s*{channel}\s*=\s*{raw}\.map\(refuse_a_published_record\)", main, re.M
+    )

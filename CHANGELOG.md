@@ -502,6 +502,16 @@ All notable changes to this project will be documented in this file.
   `tests/invariants/test_rerun_bed.py`); a samplesheet BED that Nextflow stages as a link, a route
   the pipeline cannot reach today, is read with the GC factor table beside its source, where there
   is one.
+- **Tool-level Nextflow mode refuses a sample run-all published.** Every tool-level module
+  publishes into `{outdir}/{sample}/`, holding back only extract's record. A `--use_runall false`
+  run into an `--outdir` where run-all had published the sample therefore replaced its BED, GC
+  factor tables and feature tables while run-all's `{sample}.metadata.*` -- downstream's
+  completion marker -- still said `ran`, and a factor table the new extraction did not fit was
+  left in place. The CLI refuses such a rerun, but each task starts in an empty work folder and
+  never sees the published one. The `TOOL_LEVEL` subworkflow now checks each sample's published
+  folder for the record, in every format, before any task runs, and stops with an error naming
+  the sample and the file. A tool-level run publishes no record, so its own `-resume` is not
+  refused (`tests/unit/test_tool_level_modules.py`).
 - **Tool-level Nextflow mode (`--use_runall false`) runs, and publishes run-all's tables.**
   Measured on the synthetic sample, it could not produce a sample. Eight outputs in six modules
   required a `*.X.tsv` under the Parquet default (`fsc`, `fsr`, `fsd`, `ocf`, `motif` twice,
