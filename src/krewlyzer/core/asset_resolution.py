@@ -304,9 +304,11 @@ def require_blacklist_file(path: Path) -> None:
 
     Its bytes are the blacklist's digest in the record (`blacklist_digest`), read before the
     filter reads them, so it must read the same twice, and end: a regular file. `/dev/null`
-    reads as an empty file, so it is one, and is the usual "exclude nothing". Not caught, on
-    macOS only: `/dev/stdin` or `/dev/fd/N` open on a regular file pass as that file, but share
-    its read position, so the filter reads nothing after the digest (Linux opens it anew).
+    reads as an empty file, so it is one, and is the usual "exclude nothing". A directory
+    raised IsADirectoryError; a pipe is drained by the digest; a socket raised, a terminal
+    hung and /dev/zero read without end. Not caught, on macOS only: `/dev/stdin` or
+    `/dev/fd/N` open on a regular file pass as that file, but share its read position, so the
+    filter reads nothing after the digest (Linux opens it anew).
 
     Raises:
         ValueError: the path does not exist, is a directory, is not a regular file other than

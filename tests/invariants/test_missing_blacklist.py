@@ -13,6 +13,8 @@ lives in `extract_sample` itself, which every one of them reaches, so there is o
 from __future__ import annotations
 
 import hashlib
+import os
+from pathlib import Path
 
 import pytest
 
@@ -64,6 +66,49 @@ def test_extract_sample_refuses_a_blacklist_that_is_an_lfs_pointer(sample, tmp_p
 
     with pytest.raises(ValueError, match="LFS pointer"):
         _extract(sample, tmp_path / "out", pointer)
+
+
+def test_extract_sample_refuses_a_blacklist_that_is_a_directory(sample, tmp_path):
+    """A directory exists, so an existence check passed it, and reading it for the record's
+    digest raised IsADirectoryError: a crash, not the refusal every other bad path gets.
+    """
+    folder = tmp_path / "blacklists"
+    folder.mkdir()
+    out = tmp_path / "out"
+
+    with pytest.raises(ValueError, match="is a directory, not a BED file"):
+        _extract(sample, out, folder)
+
+    assert not (out / "S.bed.gz").exists(), "a refused run wrote a BED"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+def test_extract_sample_refuses_a_blacklist_that_is_a_pipe(sample, tmp_path):
+    """What process substitution gives: read once for the record's digest, the filter would
+    then get nothing, and the record would name a blacklist that was not applied."""
+    pipe = tmp_path / "blacklist.fifo"
+    os.mkfifo(pipe)
+
+    with pytest.raises(ValueError, match="is not a regular file"):
+        _extract(sample, tmp_path / "out", pipe)
+
+
+@pytest.mark.skipif(not Path("/dev/zero").exists(), reason="no /dev/zero here")
+def test_extract_sample_refuses_a_blacklist_that_is_a_device(sample, tmp_path):
+    """A device other than /dev/null may never end: /dev/zero read without end for the
+    record's digest, so the run hung instead of refusing."""
+    with pytest.raises(ValueError, match="is not a regular file"):
+        _extract(sample, tmp_path / "out", Path("/dev/zero"))
+
+
+@pytest.mark.skipif(not Path("/dev/null").exists(), reason="no /dev/null here")
+def test_dev_null_as_the_blacklist_excludes_nothing(sample, tmp_path):
+    """`-x /dev/null` is the usual way to say "exclude nothing": a device, not a regular file,
+    and not to be refused as one. It keeps every fragment no blacklist keeps."""
+    none = _extract(sample, tmp_path / "none", None)
+    dev_null = _extract(sample, tmp_path / "dev_null", Path("/dev/null"))
+
+    assert dev_null.fragment_count == none.fragment_count
 
 
 def test_process_sample_refuses_a_blacklist_that_does_not_exist(sample, tmp_path):
