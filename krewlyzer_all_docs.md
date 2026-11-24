@@ -5514,13 +5514,19 @@ krewlyzer region-mds sample.bam ref.fa output/ --gene-bed custom.bed
 |--------|-------------|
 | `gene` | Gene symbol |
 | `name` | Exon/region name |
-| `chrom` | Chromosome |
+| `chrom` | Chromosome, without `chr` (`1`..`22`, `X`, `Y`, `M`) whatever the gene BED's naming |
 | `start` | Start position |
 | `end` | End position |
 | `strand` | Strand (+/-) |
 | `n_fragments` | Fragment count |
 | `mds` | Motif Diversity Score |
 | `mds_z` | Z-score against the PON's per-exon baseline (with `--pon-model`) |
+
+!!! note "Label columns are text"
+    `gene`, `name`, `chrom` and `strand` are strings in Parquet, in both tables,
+    even when every value is a number (`chrom` of `1`, a numeric gene identifier).
+    Before this, their type followed their contents, and a table as large as the
+    WGS gene BED's failed to write at all.
 
 !!! note "`mds_z` needs a PON built by 0.9.0 or later"
     The per-exon baseline (`region_mds_exon`) is new in 0.9.0. Against an

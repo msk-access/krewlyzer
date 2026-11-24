@@ -251,6 +251,18 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`krewlyzer region-mds` without an assay no longer fails writing Parquet.** Rust writes
+  `MDS.exon` with `chr` stripped from every chromosome, and Python read it back with pandas'
+  type inference, which works in chunks (65,536 rows at that table's width). On the WGS gene
+  BED's 210k exons the chunks covering chr1..chr20 came back as integers and the one holding
+  chr21 onward as text, and pyarrow refused the mixed column (`Could not convert '21' with type str`). So every
+  `region-mds` run without `--assay` failed, whatever the sample's chromosome naming. run-all
+  runs Region-MDS only with an assay, whose tables (about 1,000 to 1,700 exons) fit in one
+  chunk, so no run-all sample recorded `region_mds_status=failed` from this. Those tables were
+  typed by their contents instead: `chrom` was `int64` when no exon sat on X, and a gene BED
+  with numeric gene identifiers wrote `gene` as `int64`, which no string-keyed PON baseline
+  matches. The reader now declares `gene`, `name`, `chrom` and `strand` as strings, so both
+  tables have one schema whatever they hold.
 - **`krewlyzer extract --no-gc-correct` applies the assay's targets and the bundled blacklist.**
   `extract` built its AssetManager only under `--gc-correct`, and both the assay's bundled
   targets and the genome's blacklist are resolved through it. So `extract --no-gc-correct -A xs1`

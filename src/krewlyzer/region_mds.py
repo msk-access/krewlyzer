@@ -27,6 +27,22 @@ from .core.output_utils import (
 )
 from . import __version__
 
+#: The label columns of both Rust tables, read as text rather than typed by their contents.
+#:
+#: Rust strips ``chr`` from every chromosome (``region_mds.rs``), so ``chrom`` holds ``1``..``22``,
+#: ``X``, ``Y``, ``M`` whatever the gene BED's naming. pandas infers a type per chunk, 65,536 rows
+#: for this eight-column table (fewer for a wider one). On the WGS gene BED's 210k exons the
+#: chunks covering chr1..chr20 came back ``int`` and the one holding chr21 onward ``str``, and
+#: pyarrow refused the mixed column, so every run without an assay failed. A smaller table was typed by what it held (``int64`` with no X row, string with
+#: one), and numeric gene identifiers wrote ``gene`` as ``int64``, which no PON key matches.
+#: A column a table lacks is ignored, so the one mapping serves both.
+_LABEL_DTYPES = {"gene": str, "name": str, "chrom": str, "strand": str}
+
+
+def _read_rust_table(path: Path):
+    """Read a table Rust wrote in this run (exact path), with its labels as text."""
+    return read_exact_table(path, dtype=_LABEL_DTYPES)
+
 
 def _apply_exon_zscores(
     pon,
@@ -53,7 +69,7 @@ def _apply_exon_zscores(
     """
     import pandas as pd
 
-    frame = read_exact_table(output_exon)
+    frame = _read_rust_table(output_exon)
     if frame is None:
         logger.warning(f"Could not read exon output for z-score: {output_exon}")
         return False, 0
@@ -343,7 +359,7 @@ def region_mds_stage(
             else:
                 # Exact, not parquet-first: Rust wrote this file moments ago
                 # and a stale sibling from an earlier run would win (c92ed86).
-                df = read_exact_table(output_gene)
+                df = _read_rust_table(output_gene)
                 if df is None:
                     raise OSError(
                         f"could not read {output_gene.name} to add its z-scores"
@@ -437,7 +453,7 @@ def region_mds_stage(
             f"region_mds: converting {output_exon.name} → format={output_format!r}, compress={compress}"
         )
         # Exact: Rust wrote this TSV in this run.
-        df_exon = read_exact_table(output_exon)
+        df_exon = _read_rust_table(output_exon)
         if df_exon is not None:
             write_table(
                 df_exon,
@@ -464,7 +480,7 @@ def region_mds_stage(
         logger.debug(
             f"region_mds: converting {output_gene.name} → format={output_format!r}, compress={compress}"
         )
-        df_gene = read_exact_table(output_gene)
+        df_gene = _read_rust_table(output_gene)
         if df_gene is not None:
             write_table(
                 df_gene,
