@@ -22,6 +22,7 @@ import shutil
 
 import pandas as pd
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from conftest import requires_data
@@ -418,12 +419,14 @@ def _mfsd(sample, out, vcf, *extra):
         (("--mapq", "30"), "filters_mapq"),
         (("--minlen", "80"), "filters_min_length"),
         (("--maxlen", "600"), "filters_max_length"),
+        (("--no-skip-duplicates",), "filters_skip_duplicates"),
     ],
 )
 def test_mfsd_with_other_filters_is_refused(sample, tmp_path, option, column):
-    """`mfsd` reads the BAM, as `motif` does, and run-all gives it the sample's mapq and length
-    range (`--mfsd-bam` included). It is not compared on the other two: run-all always runs it
-    without the proper-pair filter, and it drops duplicates whatever its flag says."""
+    """`mfsd` reads the BAM, as `motif` does, and run-all gives it the sample's mapq, length range
+    and duplicate filter (`--mfsd-bam` included). Not the proper-pair filter: run-all always runs
+    it without one, so the record's is extraction's alone, and `mfsd` refuses to apply it
+    (`test_mfsd_with_the_proper_pair_filter_is_refused`)."""
     out = tmp_path / "out"
     assert synth_run_all(sample, out) is None
     vcf = write_vcf(tmp_path / "variants.vcf")
@@ -433,6 +436,24 @@ def test_mfsd_with_other_filters_is_refused(sample, tmp_path, option, column):
 
     assert result.exit_code == 1, result.output
     assert column in result.output
+    assert _files(out) == before
+
+
+def test_mfsd_with_the_proper_pair_filter_is_refused(sample, tmp_path):
+    """The record's `filters_require_proper_pair` is extraction's (True by default), and run-all
+    runs mFSD without the filter whatever it says: `mfsd --require-proper-pair` would put tables
+    made from other fragments under the record, so it is refused before anything is written.
+    """
+    out = tmp_path / "out"
+    assert synth_run_all(sample, out) is None
+    vcf = write_vcf(tmp_path / "variants.vcf")
+    before = _files(out)
+
+    result = _mfsd(sample, out, vcf, "--require-proper-pair")
+
+    message = Text.from_ansi(result.output).plain  # Rich may style it under CI
+    assert result.exit_code == 1, message
+    assert "--require-proper-pair is refused" in message
     assert _files(out) == before
 
 

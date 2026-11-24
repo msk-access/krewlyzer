@@ -1101,8 +1101,7 @@ def run_all(
                     mapq=mapq,
                     minlen=minlen,
                     maxlen=maxlen,
-                    skip_duplicates=skip_duplicates,
-                    require_proper_pair=False,  # mFSD works best with lenient filtering for duplex BAMs
+                    skip_duplicates=skip_duplicates,  # what the record holds
                     duplex=duplex_enabled,
                     output_distributions=False,
                     min_baseq=min_baseq,

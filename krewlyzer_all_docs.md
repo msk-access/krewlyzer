@@ -5897,8 +5897,8 @@ ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,/path/to/
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
 | `--maxlen` | | INT | 1000 | Maximum fragment length |
-| `--skip-duplicates` | | FLAG | True | Skip duplicate reads (always enabled in backend) |
-| `--require-proper-pair` | | FLAG | False | Require proper pairs (disable for duplex BAMs) |
+| `--skip-duplicates` | | FLAG | True | Skip reads flagged duplicate (0x400); `--no-skip-duplicates` counts them. Consensus BAMs (duplex ACCESS) are not marked by MarkDuplicates, so there it changes nothing |
+| `--require-proper-pair` | | FLAG | False | Refused: run-all never applies the proper-pair filter to mFSD. `--no-require-proper-pair` (the default) is accepted |
 | `--output-distributions` | `-d` | FLAG | | Output per-variant size distributions |
 | `--verbose` | `-v` | FLAG | | Enable verbose logging |
 | `--threads` | `-t` | INT | 0 | Number of threads (0=all) |
@@ -8484,7 +8484,7 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--min_baseq` | `20` | Minimum base quality for mFSD variant calling |
 | `--duplex` | `true` | Enable duplex weighting for mFSD (graceful fallback) |
 | `--skip_duplicates` | `true` | Skip duplicate reads |
-| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs) |
+| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs). Extraction only: mFSD never applies it |
 | `--exclude_regions` | | BED file of regions to exclude |
 
 ## Feature Toggles
@@ -10909,9 +10909,9 @@ the five read filters, the blacklist (by content) and, where gene FSC is written
 `fsc_e1_aggregation`. run-all, `extract` and every feature tool that takes these settings refuse a
 run with others before writing anything, naming the setting; `motif` and `region-mds` compare the
 filters they take (`motif` the blacklist too), since they read the BAM again rather than the BED,
-`mfsd` its mapq and length range (run-all gives it those, runs it without the proper-pair filter,
-and it drops duplicates whatever its flag says), and `uxm` compares the genome, which picks its
-markers. Without that, a rerun that writes fewer tables (a panel folder rerun without its assay)
+`mfsd` its mapq, length range and duplicate filter (run-all gives it those; it never applies the
+proper-pair filter, so `--require-proper-pair` is refused), and `uxm` compares the genome, which
+picks its markers. Without that, a rerun that writes fewer tables (a panel folder rerun without its assay)
 left the first run's extra tables -- `TFBS.ontarget`, `FSC.regions.e1only` -- reading as the second
 run's, and a run-all after `extract --mapq 30` kept that BED and wrote its motif tables at mapq 20,
 under one record. The filters are compared only when the record holds all six: one without them may

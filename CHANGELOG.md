@@ -251,6 +251,19 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`krewlyzer mfsd --no-skip-duplicates` keeps duplicates; `--require-proper-pair` is refused.**
+  The Rust mFSD reader dropped reads flagged duplicate (0x400) whatever `--skip-duplicates` said,
+  and `mfsd_stage` never passed the flag on, so `--no-skip-duplicates` changed nothing, in `mfsd`
+  and in run-all, whose record then said duplicates were kept. The flag now reaches the reader
+  (`calculate_mfsd(skip_duplicates=)`, default true, so default output is unchanged) and `mfsd`
+  compares it with the record's `filters_skip_duplicates`, as it does mapq and the length range.
+  Consensus BAMs (duplex ACCESS) are not marked by MarkDuplicates, so for them nothing changes;
+  a MarkDuplicates-marked BAM run with `--no-skip-duplicates` now counts its duplicates in mFSD.
+  `--require-proper-pair` was applied but could not be compared: run-all never applies the filter
+  to mFSD, and the record's `filters_require_proper_pair` is extraction's (true by default), so
+  comparing would refuse every default `mfsd` rerun. `mfsd --require-proper-pair` now exits 1
+  before writing anything; `--no-require-proper-pair`, the default and the value the Nextflow
+  module passes, is still accepted, and `mfsd_stage` takes no proper-pair argument.
 - **`krewlyzer extract --no-gc-correct` applies the assay's targets and the bundled blacklist.**
   `extract` built its AssetManager only under `--gc-correct`, and both the assay's bundled
   targets and the genome's blacklist are resolved through it. So `extract --no-gc-correct -A xs1`
@@ -329,8 +342,8 @@ All notable changes to this project will be documented in this file.
   one record. `extract -x` with another blacklist was the same case. The five read filters and the
   blacklist are now settings a rerun is checked against (`output_provenance.FILTER_FIELDS`):
   run-all, `extract`, `motif`, `region-mds` (the three filters it takes; it applies no blacklist)
-  and `mfsd` (mapq and the length range, which run-all gives it; it runs without the proper-pair
-  filter in run-all and drops duplicates whatever its flag says) refuse a run whose filters differ
+  and `mfsd` (mapq, the length range and the duplicate filter, which run-all gives it; it never
+  applies the proper-pair filter, see above) refuse a run whose filters differ
   from the record's, before writing anything. The record gains `filters_skip_duplicates` and
   `filters_require_proper_pair`, which it did not hold, and `filters_blacklist_sha256`: the SHA-256
   of the blacklist file's bytes, so the same file at another path (the bundled one sits at another

@@ -52,7 +52,6 @@ def mfsd_stage(
     minlen: int = 65,
     maxlen: int = 1000,
     skip_duplicates: bool = True,
-    require_proper_pair: bool = False,
     duplex: bool = False,
     output_distributions: bool = False,
     min_baseq: int = 20,
@@ -67,6 +66,10 @@ def mfsd_stage(
     The body of the `mfsd` command, with plain arguments. The command converts every failure to
     `typer.Exit`, so a caller recording what went wrong would only ever see `Exit`; run-all calls
     this instead, and so can record the real class.
+
+    Never with the proper-pair filter: run-all has not applied one to mFSD, and the record's
+    `filters_require_proper_pair` is extraction's, so there is nothing to record it against.
+    ``skip_duplicates`` is the run's, as the record holds it.
     """
     # Set log level based on verbose flag
     if verbose:
@@ -142,9 +145,10 @@ def mfsd_stage(
         output_distributions,
         str(reference) if reference else None,
         str(correction_factors) if correction_factors else None,
-        require_proper_pair,
+        False,  # require_proper_pair: never (see the docstring)
         duplex,
         min_baseq=min_baseq,
+        skip_duplicates=skip_duplicates,
     )
 
     # Rust always writes TSV; it becomes exactly the run's formats here (Parquet, gzip), and the
@@ -198,12 +202,18 @@ def mfsd(
     skip_duplicates: bool = typer.Option(
         True,
         "--skip-duplicates/--no-skip-duplicates",
-        help="Skip duplicate reads (always enabled in Rust backend)",
+        help=(
+            "Skip reads flagged duplicate (0x400). Consensus BAMs (duplex ACCESS) carry no such "
+            "flag, so there it changes nothing"
+        ),
     ),
     require_proper_pair: bool = typer.Option(
         False,
         "--require-proper-pair/--no-require-proper-pair",
-        help="Require proper pairs (disable for duplex BAMs)",
+        help=(
+            "Refused: run-all never applies the proper-pair filter to mFSD. "
+            "--no-require-proper-pair (the default) is accepted"
+        ),
     ),
     duplex: bool = typer.Option(
         False,
@@ -260,13 +270,23 @@ def mfsd(
     - {sample}.mFSD.tsv: Summary statistics (46 columns)
     - {sample}.mFSD.distributions.tsv: Per-size fragment counts (optional, with -d)
     """
+    # The proper-pair filter is refused, not applied: run-all has never applied it to mFSD, and the
+    # record's `filters_require_proper_pair` is extraction's (True by default), so it cannot be
+    # compared, and tables made with it are not the sample's mFSD tables. The false value is
+    # accepted: it is the only one run-all uses, and the Nextflow module passes it.
+    if require_proper_pair:
+        console.print(
+            "[bold red]❌ ERROR:[/bold red] --require-proper-pair is refused: run-all never "
+            "applies the proper-pair filter to mFSD, so tables made with it would not be this "
+            "sample's mFSD tables. Drop it (--no-require-proper-pair is the default)."
+        )
+        raise typer.Exit(1)
+
     # Before any work: mFSD's tables depend on no assay or targets, but a run in another format
     # than the folder's leaves its earlier tables beside the new ones, and downstream reads the
-    # Parquet. The filters too: mFSD reads the BAM, and run-all gives it the sample's mapq and
-    # length range (`--mfsd-bam` included), so other ones would put a second fragment set under
-    # the record. Not the other two: run-all always runs mFSD without the proper-pair filter, and
-    # the Rust reader drops duplicates whatever `--skip-duplicates` says. run-all checks its own
-    # folder; it calls `mfsd_stage`, not this command.
+    # Parquet. The filters too: mFSD reads the BAM, and run-all gives it the sample's mapq, length
+    # range and duplicate filter (`--mfsd-bam` included), so other ones would put a second fragment
+    # set under the record. run-all checks its own folder; it calls `mfsd_stage`, not this command.
     from .core.output_provenance import (
         ConfigurationMismatch,
         filter_settings,
@@ -279,7 +299,12 @@ def mfsd(
         refuse_a_different_configuration(
             output,
             _sample_name(bam_input, sample_name),
-            filter_settings(mapq=mapq, minlen=minlen, maxlen=maxlen),
+            filter_settings(
+                mapq=mapq,
+                minlen=minlen,
+                maxlen=maxlen,
+                skip_duplicates=skip_duplicates,
+            ),
             output_format=output_format,
             compress=compress,
         )
@@ -308,7 +333,6 @@ def mfsd(
             minlen=minlen,
             maxlen=maxlen,
             skip_duplicates=skip_duplicates,
-            require_proper_pair=require_proper_pair,
             duplex=duplex,
             output_distributions=output_distributions,
             min_baseq=min_baseq,

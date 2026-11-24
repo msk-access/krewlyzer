@@ -52,7 +52,7 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--min_baseq` | `20` | Minimum base quality for mFSD variant calling |
 | `--duplex` | `true` | Enable duplex weighting for mFSD (graceful fallback) |
 | `--skip_duplicates` | `true` | Skip duplicate reads |
-| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs) |
+| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs). Extraction only: mFSD never applies it |
 | `--exclude_regions` | | BED file of regions to exclude |
 
 ## Feature Toggles

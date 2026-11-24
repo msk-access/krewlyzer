@@ -127,8 +127,8 @@ ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,/path/to/
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
 | `--maxlen` | | INT | 1000 | Maximum fragment length |
-| `--skip-duplicates` | | FLAG | True | Skip duplicate reads (always enabled in backend) |
-| `--require-proper-pair` | | FLAG | False | Require proper pairs (disable for duplex BAMs) |
+| `--skip-duplicates` | | FLAG | True | Skip reads flagged duplicate (0x400); `--no-skip-duplicates` counts them. Consensus BAMs (duplex ACCESS) are not marked by MarkDuplicates, so there it changes nothing |
+| `--require-proper-pair` | | FLAG | False | Refused: run-all never applies the proper-pair filter to mFSD. `--no-require-proper-pair` (the default) is accepted |
 | `--output-distributions` | `-d` | FLAG | | Output per-variant size distributions |
 | `--verbose` | `-v` | FLAG | | Enable verbose logging |
 | `--threads` | `-t` | INT | 0 | Number of threads (0=all) |

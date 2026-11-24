@@ -1198,9 +1198,9 @@ the five read filters, the blacklist (by content) and, where gene FSC is written
 `fsc_e1_aggregation`. run-all, `extract` and every feature tool that takes these settings refuse a
 run with others before writing anything, naming the setting; `motif` and `region-mds` compare the
 filters they take (`motif` the blacklist too), since they read the BAM again rather than the BED,
-`mfsd` its mapq and length range (run-all gives it those, runs it without the proper-pair filter,
-and it drops duplicates whatever its flag says), and `uxm` compares the genome, which picks its
-markers. Without that, a rerun that writes fewer tables (a panel folder rerun without its assay)
+`mfsd` its mapq, length range and duplicate filter (run-all gives it those; it never applies the
+proper-pair filter, so `--require-proper-pair` is refused), and `uxm` compares the genome, which
+picks its markers. Without that, a rerun that writes fewer tables (a panel folder rerun without its assay)
 left the first run's extra tables -- `TFBS.ontarget`, `FSC.regions.e1only` -- reading as the second
 run's, and a run-all after `extract --mapq 30` kept that BED and wrote its motif tables at mapq 20,
 under one record. The filters are compared only when the record holds all six: one without them may

@@ -1062,6 +1062,49 @@ fn open_variant_file(path: &std::path::Path) -> std::io::Result<Box<dyn BufRead>
     }
 }
 
+/// Why a read is not used, or none when it is. The read filters a caller chooses (mapq,
+/// duplicates, proper pairs) and the ones it does not (unmapped, secondary, supplementary).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadRejection {
+    LowMapq,
+    Duplicate,
+    Unmapped,
+    Secondary,
+    Supplementary,
+    ImproperPair,
+}
+
+/// The read filters of `calculate_mfsd`, applied to R1 and R2 alike. `skip_duplicates` is the
+/// caller's: the reader dropped duplicates whatever it was given, so `--no-skip-duplicates` changed
+/// nothing while run-all recorded it.
+fn read_rejection(
+    record: &bam::Record,
+    map_quality: u8,
+    skip_duplicates: bool,
+    require_proper_pair: bool,
+) -> Option<ReadRejection> {
+    if record.mapq() < map_quality {
+        return Some(ReadRejection::LowMapq);
+    }
+    if skip_duplicates && record.is_duplicate() {
+        return Some(ReadRejection::Duplicate);
+    }
+    if record.is_unmapped() {
+        return Some(ReadRejection::Unmapped);
+    }
+    if record.is_secondary() {
+        return Some(ReadRejection::Secondary);
+    }
+    if record.is_supplementary() {
+        return Some(ReadRejection::Supplementary);
+    }
+    // Optional: duplex BAMs often lack the proper-pair flag.
+    if require_proper_pair && record.is_paired() && !record.is_proper_pair() {
+        return Some(ReadRejection::ImproperPair);
+    }
+    None
+}
+
 /// Calculate Mutant Fragment Size Distribution (mFSD) - Enhanced Version
 /// 
 /// Supports: SNV, MNV, Insertion, Deletion, Complex variants
@@ -1082,8 +1125,10 @@ fn open_variant_file(path: &std::path::Path) -> std::io::Result<Box<dyn BufRead>
 /// * `duplex_mode` - Enable duplex weighting (fgbio cD tag / Marianas)
 /// * `silent` - Suppress progress bar output
 /// * `min_baseq` - Minimum base quality at variant position (P1: quality gating)
+/// * `skip_duplicates` - Drop reads flagged duplicate (0x400). Consensus BAMs carry no such flag,
+///   so there it changes nothing.
 #[pyfunction]
-#[pyo3(signature = (bam_path, input_file, output_file, input_format, map_quality, min_frag_len=65, max_frag_len=400, output_distributions=false, reference_path=None, correction_factors_path=None, require_proper_pair=false, duplex_mode=false, silent=false, min_baseq=20))]
+#[pyo3(signature = (bam_path, input_file, output_file, input_format, map_quality, min_frag_len=65, max_frag_len=400, output_distributions=false, reference_path=None, correction_factors_path=None, require_proper_pair=false, duplex_mode=false, silent=false, min_baseq=20, skip_duplicates=true))]
 pub fn calculate_mfsd(
     py: Python<'_>,
     bam_path: PathBuf,
@@ -1100,6 +1145,7 @@ pub fn calculate_mfsd(
     duplex_mode: bool,
     silent: bool,
     min_baseq: u8,
+    skip_duplicates: bool,
 ) -> PyResult<()> {
     use crate::gc_correction::CorrectionFactors;
     use std::sync::Arc;
@@ -1266,8 +1312,8 @@ pub fn calculate_mfsd(
         snv_count, mnv_count, ins_count, del_count, complex_count);
     
     // Log filter settings
-    info!("Fragment filters: length {}-{}bp, min_baseq={}, proper_pair={}, duplex_mode={}", 
-        min_frag_len, max_frag_len, min_baseq, require_proper_pair, duplex_mode);
+    info!("Fragment filters: length {}-{}bp, min_baseq={}, skip_duplicates={}, proper_pair={}, duplex_mode={}",
+        min_frag_len, max_frag_len, min_baseq, skip_duplicates, require_proper_pair, duplex_mode);
 
     // Progress Bar (hidden when called from wrapper)
     let pb = if silent {
@@ -1403,16 +1449,13 @@ pub fn calculate_mfsd(
                 result.records_processed += 1;
                 
                 // Filters (applied to both R1 and R2)
-                if record.mapq() < map_quality { continue; }
-                if record.is_duplicate() { continue; }
-                if record.is_unmapped() { continue; }
-                if record.is_secondary() { continue; }
-                if record.is_supplementary() { continue; }
-                
-                // Proper pair filter (optional - disabled by default for duplex BAMs)
-                if require_proper_pair && record.is_paired() && !record.is_proper_pair() {
-                    result.skipped_proper_pair += 1;
-                    continue;
+                match read_rejection(&record, map_quality, skip_duplicates, require_proper_pair) {
+                    Some(ReadRejection::ImproperPair) => {
+                        result.skipped_proper_pair += 1;
+                        continue;
+                    }
+                    Some(_) => continue,
+                    None => {}
                 }
                 
                 // Get fragment length first to apply size filter early
@@ -1783,6 +1826,38 @@ pub fn calculate_mfsd(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read_with(flags: u16, mapq: u8) -> bam::Record {
+        let mut record = bam::Record::new();
+        record.set_flags(flags);
+        record.set_mapq(mapq);
+        record
+    }
+
+    #[test]
+    fn test_read_rejection_duplicates_follow_the_flag() {
+        // Paired R1, flagged duplicate as MarkDuplicates does.
+        let dup = read_with(0x41 | 0x400, 60);
+        assert_eq!(read_rejection(&dup, 20, true, false), Some(ReadRejection::Duplicate));
+        assert_eq!(read_rejection(&dup, 20, false, false), None);
+        // Unflagged (a consensus read): the flag decides nothing.
+        let read = read_with(0x41, 60);
+        assert_eq!(read_rejection(&read, 20, true, false), None);
+        assert_eq!(read_rejection(&read, 20, false, false), None);
+    }
+
+    #[test]
+    fn test_read_rejection_proper_pair_and_fixed_filters() {
+        let improper = read_with(0x41, 60);
+        assert_eq!(read_rejection(&improper, 20, true, true), Some(ReadRejection::ImproperPair));
+        assert_eq!(read_rejection(&read_with(0x43, 60), 20, true, true), None);
+        assert_eq!(read_rejection(&read_with(0x41, 10), 20, true, false), Some(ReadRejection::LowMapq));
+        assert_eq!(read_rejection(&read_with(0x45, 60), 20, true, false), Some(ReadRejection::Unmapped));
+        assert_eq!(read_rejection(&read_with(0x141, 60), 20, true, false), Some(ReadRejection::Secondary));
+        assert_eq!(read_rejection(&read_with(0x841, 60), 20, true, false), Some(ReadRejection::Supplementary));
+        // Unmapped, secondary and supplementary go whatever the caller's filters say.
+        assert_eq!(read_rejection(&read_with(0x145, 60), 0, false, false), Some(ReadRejection::Unmapped));
+    }
 
     // ======================================================================
     // Variant file opening
