@@ -1,0 +1,100 @@
+"""A blacklist that was asked for and is not there is an error on every path into extraction.
+
+`extract_sample` used to apply `exclude_regions` only when the file existed: a path that did not
+was treated as no blacklist, so the run kept every blacklisted fragment, recorded
+`filters_blacklist_sha256=""` ("none applied") and exited 0. The CLI tools resolve the blacklist
+first (`resolve_exclude_regions`, which refuses a missing file), but `process_sample` -- the path
+`build-pon` takes -- and any direct caller handed the path straight through. The refusal now
+lives in `extract_sample` itself, which every one of them reaches, so there is one rule.
+
+`None` -- no blacklist asked for -- is still a run with none applied, recorded as such.
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+import pytest
+
+from krewlyzer.core.sample_processor import SampleParams, extract_sample, process_sample
+
+from .synth import BASELINE, make_sample
+
+pytestmark = pytest.mark.invariant
+
+LFS_POINTER = (
+    "version https://git-lfs.github.com/spec/v1\n"
+    "oid sha256:" + "0" * 64 + "\n"
+    "size 12345\n"
+)
+
+
+@pytest.fixture(scope="module")
+def sample(tmp_path_factory):
+    return make_sample(tmp_path_factory.mktemp("missing_blacklist_in"), BASELINE)
+
+
+def _extract(sample, out, exclude_regions):
+    return extract_sample(
+        sample.bam,
+        sample.reference,
+        threads=1,
+        exclude_regions=exclude_regions,
+        write_bed=True,
+        output_dir=out,
+        sample_name="S",
+    )
+
+
+def test_extract_sample_refuses_a_blacklist_that_does_not_exist(sample, tmp_path):
+    missing = tmp_path / "no_such_blacklist.bed"
+    out = tmp_path / "out"
+
+    with pytest.raises(ValueError, match="no_such_blacklist.bed"):
+        _extract(sample, out, missing)
+
+    assert not (out / "S.bed.gz").exists(), "a refused run wrote a BED"
+
+
+def test_extract_sample_refuses_a_blacklist_that_is_an_lfs_pointer(sample, tmp_path):
+    """A pointer exists and reads as a blacklist of nothing: the same failure as a missing file."""
+    pointer = tmp_path / "blacklist.bed"
+    pointer.write_text(LFS_POINTER)
+
+    with pytest.raises(ValueError, match="LFS pointer"):
+        _extract(sample, tmp_path / "out", pointer)
+
+
+def test_process_sample_refuses_a_blacklist_that_does_not_exist(sample, tmp_path):
+    """The build-pon path: `SampleParams.exclude_regions` reaches `extract_sample` unresolved."""
+    params = SampleParams(threads=1, exclude_regions=tmp_path / "no_such_blacklist.bed")
+
+    with pytest.raises(ValueError, match="no_such_blacklist.bed"):
+        process_sample(
+            sample.bam,
+            tmp_path / "out",
+            "S",
+            reference=sample.reference,
+            params=params,
+            pon_mode=True,
+            output_format="tsv",
+            compress=False,
+        )
+
+
+def test_no_blacklist_asked_for_is_recorded_as_none_applied(sample, tmp_path):
+    result = _extract(sample, tmp_path / "out", None)
+
+    assert result.fragment_count > 0
+    assert result.blacklist_sha256 == ""
+
+
+def test_the_blacklist_applied_is_the_one_recorded(sample, tmp_path):
+    """Two different inputs, two different records (invariant #1): an applied blacklist is
+    recorded by its content and drops the fragments it covers."""
+    none = _extract(sample, tmp_path / "none", None)
+    applied = _extract(sample, tmp_path / "applied", sample.assets.blacklist)
+
+    expected = hashlib.sha256(sample.assets.blacklist.read_bytes()).hexdigest()
+    assert applied.blacklist_sha256 == expected
+    assert applied.fragment_count < none.fragment_count

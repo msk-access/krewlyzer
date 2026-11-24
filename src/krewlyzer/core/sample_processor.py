@@ -38,6 +38,7 @@ from krewlyzer import _core
 from .unified_processor import run_features, FeatureOutputs
 from .output_provenance import TABLE_FORMATS, Outcome, blacklist_digest
 from .motif_processor import compute_mds
+from .asset_resolution import require_blacklist_file
 from ..assets import AssetManager
 from .gc_assets import (
     check_reference_contigs,
@@ -291,7 +292,9 @@ def extract_sample(
         ExtractionResult containing all extraction data
 
     Raises:
-        ValueError: If output_dir required but not provided
+        ValueError: If output_dir required but not provided, or if exclude_regions is given
+            and does not exist or is a Git LFS pointer (None is no blacklist; a path is never
+            quietly treated as one)
         FileNotFoundError: If input file doesn't exist
         RuntimeError: If Rust extraction fails
 
@@ -320,6 +323,12 @@ def extract_sample(
 
     if write_bed and output_dir is None:
         raise ValueError("output_dir required when write_bed=True")
+
+    # A blacklist asked for and not there is an error, not "none applied": checked here, not only
+    # in the CLI resolvers, because build-pon reaches this through process_sample without them.
+    if exclude_regions is not None:
+        exclude_regions = Path(exclude_regions)
+        require_blacklist_file(exclude_regions)
 
     # Derive sample name
     if sample_name is None:
@@ -361,11 +370,9 @@ def extract_sample(
         # run writes a new BED, so a run that fits none (or another format) cannot reuse it.
         remove_factor_tables(output_dir, sample_name)
 
-    # The blacklist the engine applies, so the record names that one. A path that does not exist
-    # is none applied (the CLI resolvers refuse one before this).
-    applied_blacklist = (
-        exclude_regions if exclude_regions and exclude_regions.exists() else None
-    )
+    # The blacklist the engine applies, so the record names that one: the file given (refused
+    # above if it is not there), or none.
+    applied_blacklist = exclude_regions
 
     # Call Rust extraction engine
     try:

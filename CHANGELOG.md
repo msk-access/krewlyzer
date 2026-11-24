@@ -251,6 +251,16 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A blacklist that was asked for and is not there is an error on every path, not "none
+  applied".** `extract_sample` applied `exclude_regions` only when the file existed: a path that
+  did not was run as no blacklist -- every blacklisted fragment kept, `filters_blacklist_sha256`
+  recorded empty, exit 0. `extract`, `run-all` and `motif` refuse a missing file before they get
+  there (`resolve_exclude_regions`), but `process_sample`, the path `build-pon` takes, and any
+  direct caller passed the path straight through. The rule now lives in one place,
+  `asset_resolution.require_blacklist_file` (the file must exist and not be a Git LFS pointer),
+  applied by the resolver and again by `extract_sample` before it writes anything; `None` is still
+  a run with no blacklist, recorded as such, so what is recorded is what was applied. Held by
+  `tests/invariants/test_missing_blacklist.py`.
 - **`krewlyzer extract --no-gc-correct` applies the assay's targets and the bundled blacklist.**
   `extract` built its AssetManager only under `--gc-correct`, and both the assay's bundled
   targets and the genome's blacklist are resolved through it. So `extract --no-gc-correct -A xs1`

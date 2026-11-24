@@ -294,6 +294,38 @@ def resolve_pon_model(
 # =============================================================================
 
 
+def require_blacklist_file(path: Path) -> None:
+    """The one rule for a blacklist that was asked for: it must be a file, not a Git LFS pointer.
+
+    Applied by `resolve_exclude_regions` and again by `extract_sample`, which every fragment
+    reader reaches -- `build-pon` too, through `process_sample`, without the resolver. Either
+    failure used to run as "no blacklist": every blacklisted fragment kept, a record saying
+    none applied, exit 0.
+
+    Its bytes are the blacklist's digest in the record (`blacklist_digest`), read before the
+    filter reads them, so it must read the same twice, and end: a regular file. `/dev/null`
+    reads as an empty file, so it is one, and is the usual "exclude nothing". Not caught, on
+    macOS only: `/dev/stdin` or `/dev/fd/N` open on a regular file pass as that file, but share
+    its read position, so the filter reads nothing after the digest (Linux opens it anew).
+
+    Raises:
+        ValueError: the path does not exist, is a directory, is not a regular file other than
+            `/dev/null`, or is a Git LFS pointer.
+    """
+    if not path.exists():
+        raise ValueError(f"Exclude regions file not found: {path}")
+    if path.is_dir():
+        raise ValueError(f"Exclude regions {path} is a directory, not a BED file")
+    if not (path.is_file() or os.path.samefile(path, os.devnull)):
+        raise ValueError(
+            f"Exclude regions {path} is not a regular file (a pipe, as process "
+            "substitution gives, a socket or a device): it is read once for the record's "
+            "digest and again by the filter, which a pipe cannot serve and a device may "
+            "never end. Pass a file, or /dev/null to exclude nothing."
+        )
+    _refuse_an_lfs_pointer(path, "--exclude-regions")
+
+
 def resolve_exclude_regions(
     explicit_path: Optional[Path],
     assets: "AssetManager",
@@ -314,27 +346,7 @@ def resolve_exclude_regions(
     """
     log = log or logger
     if explicit_path is not None:
-        if not Path(explicit_path).exists():
-            raise ValueError(f"Exclude regions file not found: {explicit_path}")
-        # Its bytes are the blacklist's digest in the record (`blacklist_digest`), read before
-        # the filter reads them, so it must read the same twice, and end: a regular file.
-        # `/dev/null` reads as an empty file, so it is one. Not caught, on macOS only:
-        # `/dev/stdin` or `/dev/fd/N` open on a regular file pass as that file, but share its
-        # read position, so the filter reads nothing after the digest (Linux opens it anew).
-        if Path(explicit_path).is_dir():
-            raise ValueError(
-                f"Exclude regions {explicit_path} is a directory, not a BED file"
-            )
-        if not (
-            Path(explicit_path).is_file() or os.path.samefile(explicit_path, os.devnull)
-        ):
-            raise ValueError(
-                f"Exclude regions {explicit_path} is not a regular file (a pipe, as process "
-                "substitution gives, a socket or a device): it is read once for the record's "
-                "digest and again by the filter, which a pipe cannot serve and a device may "
-                "never end. Pass a file, or /dev/null to exclude nothing."
-            )
-        _refuse_an_lfs_pointer(Path(explicit_path), "--exclude-regions")
+        require_blacklist_file(Path(explicit_path))
         log.info(f"Exclude regions: {Path(explicit_path).name} (explicit)")
         return Path(explicit_path), "explicit"
     from krewlyzer.assets import is_lfs_pointer
