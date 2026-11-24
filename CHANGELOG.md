@@ -261,6 +261,14 @@ All notable changes to this project will be documented in this file.
   applied by the resolver and again by `extract_sample` before it writes anything; `None` is still
   a run with no blacklist, recorded as such, so what is recorded is what was applied. Held by
   `tests/invariants/test_missing_blacklist.py`.
+- **`build-pon` extracts its donors with the blacklist `run-all` scores samples with.** It never
+  set one: every PON built from BAMs was fitted on donors with blacklisted fragments kept, while
+  `run-all` drops them from every sample it scores against that PON. `build-pon` now takes
+  `-x/--exclude-regions` and resolves the blacklist by run-all's rule -- the file given, else the
+  genome's bundled one, else an error; an empty file excludes nothing. `--from-outputs` reads
+  tables `run-all` already made and needs none. **Rebuild a PON to get this:** one built before
+  it measures donors with blacklisted regions included. Held by
+  `tests/invariants/test_missing_blacklist.py` and `test_missing_bundled_assets.py`.
 - **`krewlyzer extract --no-gc-correct` applies the assay's targets and the bundled blacklist.**
   `extract` built its AssetManager only under `--gc-correct`, and both the assay's bundled
   targets and the genome's blacklist are resolved through it. So `extract --no-gc-correct -A xs1`

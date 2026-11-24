@@ -18,7 +18,8 @@ import pytest
 
 from krewlyzer.core.sample_processor import SampleParams, extract_sample, process_sample
 
-from .synth import BASELINE, make_sample
+from .buildpon import fragments, kept_bed, synth_build_pon
+from .synth import BASELINE, BLACKLIST_WINDOW, make_sample
 
 pytestmark = pytest.mark.invariant
 
@@ -98,3 +99,46 @@ def test_the_blacklist_applied_is_the_one_recorded(sample, tmp_path):
     expected = hashlib.sha256(sample.assets.blacklist.read_bytes()).hexdigest()
     assert applied.blacklist_sha256 == expected
     assert applied.fragment_count < none.fragment_count
+
+
+# ── build-pon: the donors are extracted with the blacklist samples are scored with ─────────────
+#
+# build-pon never set `SampleParams.exclude_regions`, so every PON was fitted on donors with
+# no blacklist applied, while run-all scores each sample with the genome's blacklist applied.
+# It now resolves one by run-all's rule (`resolve_exclude_regions`: `-x`, else the bundled one,
+# else an error); the bundled-blacklist case is in test_missing_bundled_assets.py.
+
+
+def _in_window(frags, window):
+    chrom, start, end = window
+    return [f for f in frags if f[0] == chrom and f[1] < end and f[2] > start]
+
+
+def test_build_pon_applies_the_blacklist_it_was_given(sample, tmp_path):
+    truth = [(f.chrom, f.start, f.start + f.length) for f in sample.fragments]
+    assert _in_window(
+        truth, BLACKLIST_WINDOW
+    ), "the synthetic window holds no fragments"
+
+    synth_build_pon(sample, tmp_path, "--exclude-regions", sample.assets.blacklist)
+
+    bed = kept_bed(sample, tmp_path)
+    assert bed.exists(), "build-pon extracted no donor"
+    kept = fragments(bed)
+    assert any(
+        f[0] == BLACKLIST_WINDOW[0] for f in kept
+    ), "the whole contig was dropped"
+    assert (
+        _in_window(kept, BLACKLIST_WINDOW) == []
+    ), "a blacklisted fragment reached the PON"
+
+
+def test_build_pon_refuses_a_blacklist_that_does_not_exist(sample, tmp_path):
+    result = synth_build_pon(
+        sample, tmp_path, "--exclude-regions", tmp_path / "no_such_blacklist.bed"
+    )
+
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert "no_such_blacklist.bed" in "".join(result.output.split())
+    assert not kept_bed(sample, tmp_path).exists(), "a refused build extracted a donor"

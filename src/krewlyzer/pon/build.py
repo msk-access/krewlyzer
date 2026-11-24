@@ -104,7 +104,10 @@ from krewlyzer.core.output_utils import read_table
 from krewlyzer.core.sample_processor import process_sample, SampleParams, SampleOutputs
 
 # Import asset resolution functions
-from krewlyzer.core.asset_resolution import resolve_target_regions
+from krewlyzer.core.asset_resolution import (
+    resolve_exclude_regions,
+    resolve_target_regions,
+)
 
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
@@ -318,6 +321,15 @@ def build_pon(
         "--target-regions",
         "-T",
         help="BED file with target regions (panel mode - builds dual on/off-target baselines)",
+    ),
+    exclude_regions: Optional[Path] = typer.Option(
+        None,
+        "--exclude-regions",
+        "-x",
+        help="Blacklist BED applied when extracting donors (default: the genome's bundled "
+        "blacklist, as run-all applies to the samples scored against the PON; if it is "
+        "missing, that is an error). To exclude nothing, pass an empty file. Not read "
+        "with --from-outputs",
     ),
     cohort_label: str = typer.Option(
         "",
@@ -537,6 +549,20 @@ def build_pon(
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
 
+    # The blacklist, by run-all's rule: a PON fitted on donors with blacklisted fragments kept is a
+    # baseline for a population no scored sample belongs to, since run-all drops them. Only
+    # extraction applies it, so --from-outputs (which reads tables already made) needs none.
+    resolved_exclude_path: Optional[Path] = None
+    exclude_source = "not read (--from-outputs)"
+    if from_outputs is None:
+        try:
+            resolved_exclude_path, exclude_source = resolve_exclude_regions(
+                exclude_regions, assets, logger
+            )
+        except ValueError as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+            raise typer.Exit(1)
+
     # Panel mode detection (based on resolved targets)
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
     str(resolved_target_path) if is_panel_mode else None
@@ -571,6 +597,7 @@ def build_pon(
             ResolvedAsset(
                 "Targets", resolved_target_path, target_source, target_count_detail
             ),
+            ResolvedAsset("Blacklist", resolved_exclude_path, exclude_source),
         ],
         logger=logger,
     )
@@ -686,6 +713,7 @@ def build_pon(
         bin_file=bin_file,
         wps_anchors=wps_regions,  # Use resolved WPS anchors (modern) or transcript file (legacy)
         wps_background=wps_bg_file,  # Bundled Alu regions for NRL baseline
+        exclude_regions=resolved_exclude_path,
     )
 
     # Where each sample's features land. Kept when asked for: extraction is
