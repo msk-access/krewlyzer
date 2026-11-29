@@ -46,15 +46,21 @@ workflow TOOL_LEVEL {
     //
     // Any record in the folder, by suffix rather than by `meta.id`: run-all names it by its
     // `task.ext.prefix`. `glob: false`, since `publishDir` takes the path literally and a `[` in
-    // a sample id would otherwise make `file()` a pattern.
+    // a sample id would otherwise make `file()` a pattern. `eachFile`, because 26.04 deprecates
+    // `listFiles()` and its replacement does not exist in the 22.10 the pipeline accepts.
     def refuse_a_published_record = { row ->
         def meta = row[0]
         def folder = file("${params.outdir}/${meta.id}", glob: false)
-        def records = folder.isDirectory()
-            ? folder.listFiles().findAll { it.name ==~ /.*\.metadata\.(parquet|tsv|tsv\.gz)/ }
-            : []
+        def records = []
+        if (folder.isDirectory()) {
+            folder.eachFile { f ->
+                if (f.name ==~ /.*\.metadata\.(parquet|tsv|tsv\.gz)/) {
+                    records.add(f)
+                }
+            }
+        }
         if (records) {
-            error "Sample '${meta.id}': ${folder} holds ${records.collect { it.name }.join(', ')}, " +
+            error "Sample '${meta.id}': ${folder} holds ${records.collect { f -> f.name }.join(', ')}, " +
                 "the record a run-all published. Tool-level mode would publish a new BED and new " +
                 "tables under it, and leave it describing the earlier run. Use a fresh --outdir."
         }

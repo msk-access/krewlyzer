@@ -365,9 +365,12 @@ def test_tool_level_refuses_a_sample_run_all_published():
     assert '"${params.outdir}/${meta.id}"' in _RUN_ALL_PUBLISH
     assert 'file("${params.outdir}/${meta.id}", glob: false)' in check
     # Any record there, whatever prefix run-all named it with, in every format.
-    listed = re.search(r"listFiles\(\)\.findAll \{ it\.name ==~ /(.*)/ \}", check)
+    listed = re.search(
+        r"folder\.eachFile \{ (\w+) ->\s*if \(\1\.name ==~ /(.*)/\) \{\s*records\.add\(\1\)",
+        check,
+    )
     assert listed, "the folder's files are not what is searched"
-    pattern = re.compile(listed.group(1))
+    pattern = re.compile(listed.group(2))
     for ext in TABLE_EXTENSIONS:
         assert pattern.fullmatch(f"P-0000000.metadata{ext}"), ext
     for other in (
@@ -380,6 +383,16 @@ def test_tool_level_refuses_a_sample_run_all_published():
     assert re.search(
         r"return row\s*\}$", check
     ), "a passed row is not passed on unchanged"
+
+
+def test_the_refusal_uses_nothing_a_supported_nextflow_deprecates():
+    """The pipeline accepts Nextflow 22.10.1 and later. 26.04 deprecates `Path.listFiles()`, and
+    its replacement `listDirectory()` does not exist before 26.04, so the folder is walked with
+    `eachFile`, which every supported version has. 26.04's strict parser, now the default, also
+    deprecates the implicit closure parameter `it`."""
+    check = _refusal()
+    assert "listFiles" not in check and "listDirectory" not in check
+    assert not re.search(r"\bit\.\w", check), "a closure uses the implicit `it`"
 
 
 @pytest.mark.parametrize("channel", ["ch_extract", "ch_beds", "ch_methyl", "ch_mfsd"])
