@@ -435,6 +435,25 @@ All notable changes to this project will be documented in this file.
   `test_nextflow_samplesheet_vcf.py`), which also checks every example samplesheet against its
   header, and by `tests/nextflow_stub/`, which runs the pipeline with `-stub` on samplesheets of
   each kind of row when `KREWLYZER_NEXTFLOW` names a Nextflow (local only).
+- **Nextflow: what a samplesheet row reads must exist, and its assay be one the pipeline knows.**
+  A missing BAM, MAF, VCF, BED, PON or targets file, or a BAM with no index, passed the launch and
+  failed the task that read it; under a retry-then-ignore profile the sample was dropped and the
+  run reported complete. A `meth_bam` with no index made UXM write an all-zero table and exit 0.
+  An unknown assay (`xs3`) failed every task, or, given targets, ran with no PON, genome-wide WPS
+  anchors and no gene tables. Assay codes were case-sensitive: a `wgs` row ran region-MDS and
+  recorded `assay=wgs`, which a `WGS` row does not. The launch check now refuses, in its one
+  error, an assay other than `XS1`, `XS2` or `WGS` (in any case; a row for another panel leaves it
+  empty and gives `pon` and `targets`), a path the row's route reads that does not exist, a BAM it
+  reads with no `.bai`, and a `--targets`, `--wps_anchors`, `--wps_background` or `--asset_dir`
+  that does not exist. A path the route does not read may be missing: a `vcf` beside a `maf`, a
+  `bed` beside a `bam`, an `mfsd_bam` with no variants, a `pon` or `targets` on a row no BAM or
+  BED tool reads or under its skip flag. The assay is handed on in upper case, and the index the
+  check found is the one staged; an index is now found beside a BAM in a folder named `x.bam/`
+  too, and a path holding `[`, `*`, `?` or `{` is read as a name, not a glob. The error now opens
+  "The pipeline cannot run the samplesheet". On `-resume`, a row whose assay was written in lower
+  case runs again, with every row sharing its MAF (SPLIT_MAF hashes all their samples), and a
+  `wgs` row no longer writes region-MDS tables. `--help` lists `mfsd_bam` among the columns. Held
+  by `tests/unit/test_nextflow_samplesheet.py` and `tests/nextflow_stub/`.
 - **`extract` no longer replaces a record run-all or a single tool wrote into.** Run into a folder
   `run-all` had finished (`run-all -A xs1`, then `extract -A xs1`), it rewrote
   `{sample}.metadata.parquet`, downstream's completion marker, with extraction's fields alone:

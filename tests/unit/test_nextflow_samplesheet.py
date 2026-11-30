@@ -383,6 +383,10 @@ def test_a_row_the_pipeline_cannot_run_is_refused():
             r"if\s*\(\s*variants\s*&&\s*!\s*row\.bam\s*&&\s*!\s*row\.mfsd_bam\s*\)"
             r"\s*\{\s*problems\s*<<"
         ),
+        "a known assay": (
+            r"if\s*\(\s*row\.assay\s*&&\s*!\s*\(\s*row\.assay\s+in\s+assays\s*\)\s*\)"
+            r"\s*\{\s*problems\s*<<"
+        ),
         "at least one row": r"if\s*\(\s*!\s*rows\s*&&\s*!\s*problems\s*\)\s*problems\s*<<",
     }
     missing = [what for what, pattern in refusals.items() if not re.search(pattern, fn)]
@@ -400,8 +404,9 @@ def test_a_row_the_pipeline_cannot_run_is_refused():
 
     added = re.findall(r"problems\s*<<\s*(\"[^\n]*)", fn)
     assert added, "samplesheetRows records no refusal"
-    # A row's refusal names its line through `at`; the header's, the header's line.
-    named = ('"${at}', '"line ${line_of[at_header]}')
+    # A row's refusal names its line through `at`; the header's, the header's line; a run-level
+    # path's, its parameter.
+    named = ('"${at}', '"line ${line_of[at_header]}', '"--${name}')
     unnamed = [
         a for a in added if not a.startswith(named) and "no sample rows" not in a
     ]
@@ -409,7 +414,9 @@ def test_a_row_the_pipeline_cannot_run_is_refused():
     # `error` as a statement of its own: `log.error` prints the same text and
     # lets the run go on, which is the silent "exit 0, nothing ran" again.
     assert re.search(
-        r"^\s*error\s+\"The samplesheet[^\n]*\n[^\n]*problems\.join", fn, re.M
+        r"^\s*error\s+\"The pipeline cannot run the samplesheet[^\n]*\n[^\n]*problems\.join",
+        fn,
+        re.M,
     ), "the refusals are not raised together, as one error"
 
 
@@ -488,6 +495,13 @@ def test_the_header_names_only_the_documented_columns():
         documented,
         shipped,
     )
+    # `--help` and the schema say the same: `--help` once left out `mfsd_bam`.
+    for where in (_ENTRY, _NEXTFLOW / "nextflow_schema.json"):
+        listed_there = re.search(r"CSV with columns: ([\w, ]+)", where.read_text())
+        assert listed_there, f"{where.name} does not list the columns"
+        assert [
+            c.strip() for c in listed_there.group(1).split(",")
+        ] == columns, where.name
     assert re.search(
         r"def\s+header\s*=[^\n]*records\[\s*at_header\s*\]\*\.trim\(\)", fn
     ), "the header is not read from the first line that is a row, trimmed"
@@ -526,6 +540,183 @@ def test_the_check_hands_on_trimmed_values():
         fn,
     ), "the rows are not built from trimmed fields"
     assert not re.search(r"\.trim\(\)", _parse_map()), "the parse trims again"
+
+
+# --- Inputs: what a row reads exists, and its assay is one the pipeline knows -------------------
+
+
+def _assays() -> List[str]:
+    listed = re.search(r"def\s+assays\s*=\s*\[([^\]]*)\]", _check_function())
+    assert listed, "samplesheetRows lists no assays"
+    return re.findall(r"'(\w+)'", listed.group(1))
+
+
+def test_the_assays_the_check_knows_are_the_documented_and_bundled_ones():
+    """``xs3`` passed the launch: every task failed, or, given targets, the sample ran with no
+    PON, genome-wide WPS anchors and no gene tables, and exited 0. The check refuses an assay it
+    does not know, so its list is the one the docs, ``--help`` and the bundled data give. Pinned
+    here: ``validate/claims.py`` reads Python and Rust constants, not a Nextflow list.
+    """
+    from krewlyzer.assets import AssetManager
+
+    assays = _assays()
+    cell = re.search(
+        r"^\| `assay` \|[^\n]*\|([^|\n]*)\|\s*$",
+        (_ROOT / "docs/nextflow/samplesheet.md").read_text(),
+        re.M,
+    )
+    assert cell, "docs/nextflow/samplesheet.md has no `assay` column row"
+    documented = re.findall(r"`([A-Z0-9]+)`", cell.group(1))
+    codes = re.search(
+        r"Assay Codes[^\n]*\n((?:[ \t]+[A-Z0-9]+[ \t]+\S[^\n]*\n)+)", _ENTRY.read_text()
+    )
+    assert codes, "--help lists no assay codes"
+    helped = re.findall(r"^[ \t]+([A-Z0-9]+)[ \t]", codes.group(1), re.M)
+    bundled = sorted(a.upper() for a in AssetManager("hg19").list_available_assays())
+    assert assays == documented == helped, (assays, documented, helped)
+    assert sorted(assays) == bundled, (assays, bundled)
+    looked_up = set(re.findall(r"^\s*'(\w+)'\s*:\s*'GRCh", _input_check(), re.M))
+    assert looked_up and looked_up <= set(assays), (looked_up, assays)
+
+
+def test_the_assay_is_upper_cased_once_in_the_check():
+    """The modules pass ``--assay`` for anything but ``WGS``, and the PON, targets and anchors
+    are looked up by upper-case codes: a ``wgs`` row ran region-MDS and recorded ``assay=wgs``,
+    which a ``WGS`` row does not. The check hands the code on in upper case, before refusing an
+    unknown one, and nothing after it changes the case."""
+    fn = _check_function()
+    upper = re.search(
+        r"if\s*\(\s*row\.assay\s*\)\s*row\.assay\s*=\s*row\.assay\.toUpperCase\(\)", fn
+    )
+    refusal = re.search(r"row\.assay\s+in\s+assays", fn)
+    assert upper and refusal and upper.start() < refusal.start(), (upper, refusal)
+    assert len(re.findall(r"toUpperCase", fn)) == 1
+    assert "toUpperCase" not in _parse_map()
+
+
+def _reads() -> dict:
+    """The check's ``reads`` map: which columns the row's route reads, as written."""
+    m = re.search(r"def\s+reads\s*=\s*\[(.*?)\]\s*\n", _check_function(), re.S)
+    assert m, "samplesheetRows has no `reads` map"
+    pairs = re.findall(r"(\w+)\s*:\s*([^,]+?)\s*(?:,|$)", m.group(1).strip())
+    return {column: " ".join(read.split()) for column, read in pairs}
+
+
+def test_the_check_requires_what_a_row_reads_to_exist():
+    """A missing BAM, MAF or index passed the launch, and the task reading it failed: under a
+    retry-then-ignore profile the sample was dropped and the run reported success, and a
+    meth_bam with no index made UXM write an all-zero table, exit 0. A path the row's route does
+    not read is not required: a vcf beside a maf, a bed beside a bam, an mfsd_bam with no
+    variants, a pon or targets on a row no BAM or BED tool reads or under its skip flag.
+    """
+    fn = _check_function()
+    assert re.search(r"def\s+tools\s*=\s*row\.bam\s*\|\|\s*row\.bed\b", fn)
+    assert _reads() == {
+        "bam": "true",
+        "mfsd_bam": "variants",
+        "meth_bam": "true",
+        "maf": "true",
+        "vcf": "!row.maf",
+        "bed": "!row.bam",
+        "pon": "tools && !params.skip_pon",
+        "targets": "tools && !params.skip_target_regions",
+    }
+    assert re.search(
+        r"def\s+missing\s*=\s*read\s*&&\s*!\s*path\.exists\(\)\s*\n\s*"
+        r"if\s*\(\s*missing\s*\)\s*problems\s*<<",
+        fn,
+    ), "a path the row reads is not required to exist"
+    assert re.search(
+        r"if\s*\(\s*read\s*&&\s*!\s*missing\s*&&\s*!\s*row\[\s*column\s*\+\s*'_index'\s*\]\s*\)"
+        r"\s*problems\s*<<",
+        fn,
+    ), "a BAM the row reads is not required to have an index"
+
+
+def test_only_a_row_that_passed_the_checks_is_checked_for_its_paths():
+    """A row refused for its shape or content may be misread (a field in the wrong column), so
+    its paths are not checked: a missing file there would be a refusal that follows from the
+    first."""
+    fn = _check_function()
+    before = re.search(r"def\s+before\s*=\s*problems\.size\(\)", fn)
+    chain = re.search(r"if\s*\(\s*!\s*sample\s*\)", fn)
+    guard = re.search(r"if\s*\(\s*problems\.size\(\)\s*==\s*before\s*\)\s*\{", fn)
+    reads = re.search(r"def\s+reads\s*=", fn)
+    assert before and chain and guard and reads, (before, chain, guard, reads)
+    assert before.start() < chain.start() < guard.start() < reads.start()
+
+
+def test_every_input_path_resolves_one_way():
+    """``file()`` reads ``[``, ``*``, ``?`` and ``{`` in a path as a glob and returns a list,
+    on which ``.exists()`` throws rather than refusing; and the check and the staging must
+    resolve one path to one file. So every input path goes through ``inputFile``."""
+    ic = _code(_INPUT_CHECK.read_text())
+    rule = _block(ic, r"\bdef inputFile\s*\(\s*path\s*\)")
+    assert re.fullmatch(
+        r"\s*return\s+file\(\s*path\s*,\s*glob\s*:\s*false\s*\)\s*", rule
+    ), rule
+    bare = [m.start() for m in re.finditer(r"(?<![\w.])file\(", ic)]
+    assert len(bare) == 1, "input_check resolves a path with file(), not inputFile()"
+
+
+def test_the_index_checked_is_the_index_staged():
+    """The check looks up each BAM's index once and hands it on in the row; INPUT_CHECK stages
+    that file and looks up none itself. Two lookups could disagree, and a refusal would name a
+    file the run does not stage. Only a trailing ``.bam`` gives the second name: replacing every
+    ``.bam`` sent a BAM under a folder named ``x.bam/`` to ``x.bai/``, and a name with no ``.bam``
+    to the BAM itself."""
+    ic = _code(_INPUT_CHECK.read_text())
+    assert "get_index" not in ic
+    rule = _block(ic, r"\bdef indexNames\s*\(")
+    assert re.search(r"endsWith\(''\)", rule) and ".replace" not in rule, rule
+    raw_rule = _block(_input_check(), r"\bdef indexNames\s*\(")
+    assert "'.bam'" in raw_rule and "'.bai'" in raw_rule, raw_rule
+    uses = re.findall(r"\bindexNames\(", ic)
+    assert len(uses) == 2 and "indexNames(" in _check_function(), uses
+    # Under `<column>_index`, the key the parse reads back (`row.bam_index`).
+    assert re.search(
+        r"row\[\s*column\s*\+\s*'_index'\s*\]\s*=\s*names\.collect", _check_function()
+    ), "the index is not handed on under the key the parse reads"
+    parse = _parse_map()
+    for slot, column in (
+        ("bai", "bam"),
+        ("mfsd_bai", "mfsd_bam"),
+        ("mbai", "meth_bam"),
+    ):
+        assert re.search(
+            rf"def\s+{slot}\s*=\s*row\.{column}_index\s*\?:\s*\[\]", parse
+        ), f"INPUT_CHECK does not stage the {column} index the check found"
+
+
+def test_the_run_level_paths_are_checked_with_the_rows():
+    """``--targets``, ``--wps_anchors``, ``--wps_background`` and ``--asset_dir`` reached every
+    task unchecked: a missing ``--targets`` failed every sample. They are refused in the rows'
+    error, not by ``checkIfExists``, which throws at once and would hide the rows' refusals
+    until the next launch; ``--targets`` only when ``--skip_target_regions`` does not skip it.
+    """
+    fn = _check_function()
+    paths = re.search(r"def\s+run_paths\s*=\s*\[(.*?)\]\s*\n", fn, re.S)
+    assert paths, "samplesheetRows lists no run-level paths"
+    listed = {
+        name: " ".join(value.split())
+        for name, value in re.findall(
+            r"(\w+)\s*:\s*([^,]+?)\s*(?:,|$)", paths.group(1).strip()
+        )
+    }
+    assert listed == {
+        "targets": "params.skip_target_regions ? null : params.targets",
+        "wps_anchors": "params.wps_anchors",
+        "wps_background": "params.wps_background",
+        "asset_dir": "params.asset_dir",
+    }, listed
+    refusal = re.search(
+        r"run_paths\.each\s*\{\s*name\s*,\s*path\s*->\s*"
+        r"if\s*\(\s*path\s*&&\s*!\s*inputFile\(\s*path\s*\)\.exists\(\)\s*\)\s*problems\s*<<",
+        fn,
+    )
+    no_rows = re.search(r"if\s*\(\s*!\s*rows\s*&&\s*!\s*problems\s*\)", fn)
+    assert refusal and no_rows and no_rows.start() < refusal.start(), (refusal, no_rows)
+    assert "checkIfExists" not in fn
 
 
 def test_a_row_with_both_bam_and_bed_says_which_one_was_used():

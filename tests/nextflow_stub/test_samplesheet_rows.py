@@ -73,11 +73,19 @@ def nextflow() -> str:
 def inputs(tmp_path_factory) -> Path:
     folder = tmp_path_factory.mktemp("inputs")
     (folder / "ref.fa").write_text(">chr1\nACGT\n")
+    (folder / "d.bam").mkdir()  # a folder whose name holds `.bam`
     for name in (
         "s.bam",
         "s.bam.bai",
         "m.bam",
         "m.bam.bai",
+        "n.bam",  # no index
+        "k.bam",
+        "k.bai",  # the index's other name
+        "d.bam/k.bam",
+        "d.bam/k.bai",
+        "g[1].bam",  # a glob character in the name
+        "g[1].bam.bai",
         "f.bed.gz",
         "v.maf",
         "v.vcf",
@@ -125,9 +133,10 @@ def _run(
         tasks[m.group(2) or ""].add(m.group(1))
         submitted[f"{m.group(2) or ''}: {m.group(1)}"] += 1
     refusals = []
-    if "cannot run:" in log:
-        for line in log.split("cannot run:", 1)[1].splitlines()[1:]:
-            m = re.match(r"\s+(line \d+: .*|no sample rows)\s*$", line)
+    head = re.search(r"cannot run the samplesheet [^\n]*:\n", log)
+    if head:
+        for line in log[head.end() :].splitlines():
+            m = re.match(r"\s+(line \d+: .*|--\w+ .*|no sample rows)\s*$", line)
             if not m:
                 break
             refusals.append(m.group(1))
@@ -349,6 +358,133 @@ def test_the_shipped_samplesheet_runs_in_tool_level_mode(nextflow, inputs, tmp_p
     assert not run.repeats, run.repeats
     assert set(run.tasks) >= set(samples), (samples, sorted(run.tasks))
     assert run.tasks["RERUN_001"] == _BED_TOOLS, run.tasks["RERUN_001"]
+
+
+def test_a_row_naming_what_it_cannot_read_is_refused(nextflow, inputs, tmp_path):
+    """Each of these passed the launch, and its task failed (under retry-then-ignore, the sample
+    was dropped and the run reported success), wrote an all-zero UXM table, or ran an unknown
+    assay with no PON or gene tables. All are refused in one error, a run-level path with them;
+    a row refused for its shape (12 fields) or its content (assay XS3) is not also checked for
+    its paths."""
+    run = _run(
+        nextflow,
+        inputs,
+        tmp_path / "run",
+        [
+            _HEADER,  # 1
+            "S_OK,{i}/s.bam,,,,,,,,,",  # 2
+            "S_NOBAM,{i}/missing.bam,,,,,,,,,",  # 3
+            "S_NOINDEX,{i}/n.bam,,,,,,,,,",  # 4
+            "S_NOMFSD,{i}/s.bam,{i}/missing.bam,,,,{i}/v.maf,true,,,",  # 5
+            "S_METH,,,{i}/n.bam,,,,,,,",  # 6
+            "S_NOMAF,{i}/s.bam,,,,,{i}/missing.maf,true,,,",  # 7
+            "S_NOVCF,{i}/s.bam,,,{i}/missing.vcf,,,,,,",  # 8
+            "S_NOBED,,,,,{i}/missing.bed.gz,,,,,",  # 9
+            "S_NOPON,{i}/s.bam,,,,,,,,{i}/missing.parquet,",  # 10
+            "S_XS3,{i}/missing.bam,,,,,,,xs3,,",  # 11
+            "S_WIDE,{i}/missing.bam,,,,,,,,,,",  # 12: 12 fields
+        ],
+        runall=False,
+        params={"targets": str(inputs / "missing.targets.bed")},
+    )
+    assert run.exit != 0 and not run.tasks, (run.exit, run.tasks)
+    assert _lines_named(run) == [f"line {n}" for n in range(3, 13)] + [
+        "--targets does not exist"
+    ], run.refusals
+    r = run.refusals
+    assert "bam does not exist" in r[0] and "missing.bam" in r[0], r[0]
+    assert "no index" in r[1] and "n.bam.bai" in r[1] and "samtools index" in r[1], r[1]
+    assert "mfsd_bam does not exist" in r[2], r[2]
+    assert "meth_bam" in r[3] and "no index" in r[3], r[3]
+    assert "maf does not exist" in r[4], r[4]
+    assert "vcf does not exist" in r[5], r[5]
+    assert "bed does not exist" in r[6], r[6]
+    assert "pon does not exist" in r[7], r[7]
+    assert (
+        "'XS3'" in r[8] and "XS1, XS2, WGS" in r[8] and "does not exist" not in r[8]
+    ), r[8]
+    assert "12 fields" in r[9] and "does not exist" not in r[9], r[9]
+    assert "missing.targets.bed" in r[10], r[10]
+
+
+def _staged(run_folder: Path, name: str) -> Set[Path]:
+    """What every staged input called ``name`` in the run's work folder points at."""
+    found = set()
+    for root, _dirs, files in os.walk(run_folder / "work"):
+        found |= {(Path(root) / f).resolve() for f in files if f == name}
+    return found
+
+
+def test_tool_level_runs_a_row_whose_unread_paths_are_missing(
+    nextflow, inputs, tmp_path
+):
+    """Only what a row's route reads must exist: a vcf beside a maf, a bed beside a bam, an
+    mfsd_bam with no variants, and a pon and targets on a row no BAM or BED tool reads are
+    ignored, so a missing one does not stop the run. An index is found under either name, beside
+    a BAM in a folder named ``x.bam/`` too, and the index found is the one staged. Case is
+    ignored in an assay, and a WGS row runs no region-MDS whichever case it is written in.
+    """
+    folder = tmp_path / "run"
+    run = _run(
+        nextflow,
+        inputs,
+        folder,
+        [
+            _HEADER,
+            "S_VCFMAF,{i}/s.bam,,,{i}/missing.vcf,,{i}/v.maf,true,,,",
+            "S_BAMBED,{i}/s.bam,,,,{i}/missing.bed.gz,,,,,",
+            "S_MFSDNOVAR,{i}/s.bam,{i}/missing.bam,,,,,,,,",
+            "S_METHPON,,,{i}/m.bam,,,,,,{i}/missing.parquet,{i}/missing.bed",
+            "S_KBAI,{i}/k.bam,,,,,,,,,",
+            "S_DIRBAM,{i}/d.bam/k.bam,,,,,,,,,",
+            "S_GLOB,{i}/g[1].bam,,,,,,,,,",
+            "S_LOWER,{i}/s.bam,,,,,,,xs1,,",
+            "S_WGS,{i}/s.bam,,,,,,,wgs,,",
+        ],
+        runall=False,
+    )
+    assert run.exit == 0, run.log[-3000:]
+    assert not run.repeats, run.repeats
+    tasks = run.tasks
+    assert "KREWLYZER_MFSD" in tasks["S_VCFMAF"], tasks
+    for sample in ("S_BAMBED", "S_MFSDNOVAR", "S_KBAI", "S_DIRBAM", "S_GLOB"):
+        assert "KREWLYZER_EXTRACT" in tasks[sample], (sample, tasks)
+    assert "KREWLYZER_MFSD" not in tasks["S_MFSDNOVAR"], tasks
+    assert tasks["S_METHPON"] == {"KREWLYZER_UXM"}, tasks
+    assert "KREWLYZER_REGION_MDS" in tasks["S_LOWER"], tasks
+    assert "KREWLYZER_REGION_MDS" not in tasks["S_WGS"], tasks
+    assert _staged(folder, "k.bai") >= {
+        (inputs / "k.bai").resolve(),
+        (inputs / "d.bam" / "k.bai").resolve(),
+    }, _staged(folder, "k.bai")
+    assert (inputs / "g[1].bam.bai").resolve() in _staged(folder, "g[1].bam.bai")
+
+
+def test_run_all_runs_a_row_whose_unread_paths_are_missing(nextflow, inputs, tmp_path):
+    """Run-all: a pon and targets under their skip flags, a skipped ``--targets``, a vcf beside a
+    maf and an mfsd_bam with no variants are not read, so a missing one does not stop the run.
+    """
+    run = _run(
+        nextflow,
+        inputs,
+        tmp_path / "run",
+        [
+            _HEADER,
+            "S_SKIP,{i}/s.bam,,,,,,,,{i}/missing.parquet,{i}/missing.bed",
+            "S_VCFMAF,{i}/s.bam,,,{i}/missing.vcf,,{i}/v.maf,true,,,",
+            "S_MFSDNOVAR,{i}/s.bam,{i}/missing.bam,,,,,,,,",
+        ],
+        runall=True,
+        params={
+            "skip_pon": True,
+            "skip_target_regions": True,
+            "targets": str(inputs / "missing.targets.bed"),
+        },
+    )
+    assert run.exit == 0, run.log[-3000:]
+    assert not run.repeats, run.repeats
+    for sample in ("S_SKIP", "S_VCFMAF", "S_MFSDNOVAR"):
+        assert "KREWLYZER_RUNALL" in run.tasks.get(sample, set()), (sample, run.tasks)
 
 
 def test_run_all_names_the_shipped_samplesheet_s_bed_row(nextflow, inputs, tmp_path):

@@ -40,7 +40,7 @@ def helpMessage() {
      nextflow run main.nf --samplesheet samples.csv --ref hg19.fa [options]
 
      Required:
-     --samplesheet     CSV with columns: sample, bam, meth_bam, vcf, bed, maf, single_sample_maf, assay, pon, targets
+     --samplesheet     CSV with columns: sample, bam, mfsd_bam, meth_bam, vcf, bed, maf, single_sample_maf, assay, pon, targets
      --ref             Reference genome FASTA
 
      Mode Selection:
@@ -67,7 +67,7 @@ def helpMessage() {
      --disable_e1_aggregation  Skip E1-only FSC aggregation
      --region_mds_e1_only      Run region-MDS on E1 only
 
-     Assay Codes (samplesheet 'assay' column):
+     Assay Codes (samplesheet 'assay' column, in any case; empty for another panel):
      XS1               MSK-ACCESS v1 (128 genes)
      XS2               MSK-ACCESS v2 (146 genes)
      WGS               Whole Genome Sequencing
