@@ -157,7 +157,7 @@ def samplesheetRows(sheet) {
             return
         }
         if (fields.size() != header.size()) {
-            problems << "${at}: ${fields.size()} fields under a header of ${header.size()}, so every value after the missing or extra one would be read into the wrong column"
+            problems << "${at}: ${fields.size()} fields under a header of ${header.size()}; give every row the header's ${header.size()} fields, empty ones included, or a value may be read into the wrong column"
             return
         }
         def row = [:]

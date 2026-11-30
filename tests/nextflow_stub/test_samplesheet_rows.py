@@ -19,7 +19,7 @@ import json
 import os
 import re
 import subprocess
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Set
@@ -54,6 +54,7 @@ _TASK = re.compile(
 class Run:
     exit: int
     tasks: Dict[str, Set[str]]  # sample (the task's tag) -> the processes it ran
+    repeats: List[str]  # `sample: process` submitted more than once
     refusals: List[str]  # the samplesheet refusal's lines, in order
     log: str
 
@@ -119,8 +120,10 @@ def _run(
     )  # fmt: skip
     log = done.stdout + done.stderr
     tasks: Dict[str, Set[str]] = defaultdict(set)
+    submitted: Counter = Counter()
     for m in _TASK.finditer(log):
         tasks[m.group(2) or ""].add(m.group(1))
+        submitted[f"{m.group(2) or ''}: {m.group(1)}"] += 1
     refusals = []
     if "cannot run:" in log:
         for line in log.split("cannot run:", 1)[1].splitlines()[1:]:
@@ -128,7 +131,8 @@ def _run(
             if not m:
                 break
             refusals.append(m.group(1))
-    return Run(done.returncode, dict(tasks), refusals, log)
+    repeats = sorted(task for task, n in submitted.items() if n > 1)
+    return Run(done.returncode, dict(tasks), repeats, refusals, log)
 
 
 def _lines_named(run: Run) -> List[str]:
@@ -151,17 +155,28 @@ def test_run_all_refuses_each_row_it_cannot_run_by_its_line(nextflow, inputs, tm
             "S_BAM,{i}/m.bam,,,,,,,,,",  # 7: S_BAM again
             "S_WIDE,{i}/s.bam,,,,,,{i}/v.maf,false,XS2,,",  # 8: 12 fields
             "S_NONE,,,,,,,,,,",  # 9: nothing to run
+            "S_SHORT,{i}/s.bam",  # 10: 2 fields
         ],
         runall=True,
         params={"pon_model": str(inputs / "pon.parquet")},
     )
     assert run.exit != 0, run.log[-3000:]
     assert not run.tasks, run.tasks
-    assert _lines_named(run) == ["line 5", "line 7", "line 8", "line 9"], run.refusals
+    assert _lines_named(run) == [
+        "line 5",
+        "line 7",
+        "line 8",
+        "line 9",
+        "line 10",
+    ], run.refusals
     assert "has no bam" in run.refusals[0]
     assert "also on line 4" in run.refusals[1]
     assert "12 fields under a header of 11" in run.refusals[2]
     assert "nothing to run" in run.refusals[3]
+    # A short row may leave out only its trailing empty fields, or one in the middle: the
+    # refusal cannot tell, so it gives the remedy rather than a reason.
+    assert "2 fields under a header of 11" in run.refusals[4]
+    assert all("empty ones included" in run.refusals[i] for i in (2, 4)), run.refusals
 
 
 def test_tool_level_runs_each_row_through_the_tools_it_names(
@@ -186,6 +201,9 @@ def test_tool_level_runs_each_row_through_the_tools_it_names(
         runall=False,
     )
     assert run.exit == 0, run.log[-3000:]
+    # A set of processes per sample cannot see a row sent to one tool twice (its BED tools
+    # once on the extracted BED and once on the given one, into one folder): count them.
+    assert not run.repeats, run.repeats
     tasks = run.tasks
     assert "KREWLYZER_EXTRACT" in tasks["S_BAM"], tasks
     assert tasks["S_BAMBED"] == tasks["S_BAM"], tasks
@@ -301,6 +319,7 @@ def test_run_all_runs_a_bam_row_and_says_a_bed_beside_it_is_ignored(
         runall=True,
     )
     assert run.exit == 0, run.log[-3000:]
+    assert not run.repeats, run.repeats
     assert "KREWLYZER_RUNALL" in run.tasks.get("S_BAM", set()), run.tasks
     assert "KREWLYZER_RUNALL" in run.tasks.get("S_BAMBED", set()), run.tasks
     assert "S_BAMBED: both bam and bed are set" in run.log
@@ -327,6 +346,7 @@ def test_the_shipped_samplesheet_runs_in_tool_level_mode(nextflow, inputs, tmp_p
     run = _run(nextflow, inputs, tmp_path / "run", lines, runall=False)
     assert run.exit == 0, run.log[-3000:]
     samples = [ln.split(",")[0] for ln in lines[1:] if ln and not ln.startswith("#")]
+    assert not run.repeats, run.repeats
     assert set(run.tasks) >= set(samples), (samples, sorted(run.tasks))
     assert run.tasks["RERUN_001"] == _BED_TOOLS, run.tasks["RERUN_001"]
 

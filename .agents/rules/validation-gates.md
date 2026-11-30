@@ -165,6 +165,10 @@ of row and reads which tasks each sample reached, so it sees what the text tests
 on `nextflow/` cannot: what Nextflow actually builds from the files. Run it on
 both versions; 26.04 rejects scripts that 25.10 accepts.
 
+It counts each sample's tasks, so a row sent to one tool twice fails it too.
+
 **Blind spot.** A stub task runs no tool, so it shows only routing: which
 tasks a row reaches and which rows are refused, never what a tool computes from
-its inputs.
+its inputs. Nor does it reach mFSD for a tool-level row with a multi-sample
+MAF: FILTER_MAF's stub writes a header-only MAF, which the workflow drops as
+empty before mFSD.

@@ -428,8 +428,10 @@ All notable changes to this project will be documented in this file.
   and a row with both `bam` and `bed` warns that the BED is ignored. Six example rows in `docs/`
   and `nextflow/samplesheet.csv` were misaligned the same way and are fixed, and
   `docs/nextflow/samplesheet.md` says which mode runs each kind of row. `validate-output --expect`
-  skips the same comment and blank lines, so the shipped example's five comments are no longer
-  five samples reported missing. Held by `tests/unit/test_nextflow_samplesheet.py` (renamed from
+  reads a samplesheet as the pipeline does, comments and lines of empty fields skipped before the
+  header too, a byte-order mark and spaces around column names dropped: the shipped example's five
+  comments are no longer five samples reported missing, and a sheet saved as Excel's "CSV UTF-8"
+  is no longer refused. Held by `tests/unit/test_nextflow_samplesheet.py` (renamed from
   `test_nextflow_samplesheet_vcf.py`), which also checks every example samplesheet against its
   header, and by `tests/nextflow_stub/`, which runs the pipeline with `-stub` on samplesheets of
   each kind of row when `KREWLYZER_NEXTFLOW` names a Nextflow (local only).

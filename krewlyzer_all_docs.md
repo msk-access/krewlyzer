@@ -8679,8 +8679,9 @@ run stops the run with one error that names every such row by its line:
 - a header naming a column twice, of which each row would keep only the
   last value;
 - a second header line, as two samplesheets joined end to end would leave;
-- a row with more or fewer fields than the header, which would read every
-  value after the missing or extra one into the wrong column;
+- a row with more or fewer fields than the header. Give every row all of
+  the header's fields, empty ones included: a value could otherwise be read
+  into the wrong column;
 - a row with no `sample`, or a sample on a second row (give each sample one
   row, holding all its inputs);
 - in run-all mode, a row without a `bam`. To run it, set `use_runall: false`
