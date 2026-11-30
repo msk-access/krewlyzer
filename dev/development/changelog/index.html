@@ -3687,6 +3687,31 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   <code>test_nextflow_samplesheet_vcf.py</code>), which also checks every example samplesheet against its
   header, and by <code>tests/nextflow_stub/</code>, which runs the pipeline with <code>-stub</code> on samplesheets of
   each kind of row when <code>KREWLYZER_NEXTFLOW</code> names a Nextflow (local only).
+- <strong>Nextflow: what a samplesheet row reads must exist, and its assay be one the pipeline knows.</strong>
+  A missing <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>, MAF, VCF, <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> or targets file, or a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> with no index, passed the launch and
+  failed the task that read it; under a retry-then-ignore profile the sample was dropped and the
+  run reported complete. A <code>meth_bam</code> with no index made <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> write an all-zero table and exit 0,
+  and in run-all mode, the default, no <code>meth_bam</code> index was staged at all, so every sample with a
+  <code>meth_bam</code> got one: RUNALL now stages it, and run-all <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> tables from earlier runs with a
+  <code>meth_bam</code> are all zeros. An unknown assay (<code>xs3</code>) failed every task, or, given targets, ran
+  with no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>, genome-wide <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> anchors and no gene tables. Assay codes were case-sensitive: a
+  <code>wgs</code> row ran region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> and recorded <code>assay=wgs</code>, which a <code>WGS</code> row does not. The launch check
+  now refuses, in its one error, an assay other than <code>XS1</code>, <code>XS2</code> or <code>WGS</code> (in any case; a row for
+  another panel leaves it empty and gives <code>pon</code> and <code>targets</code>), a path the row's route reads that
+  does not exist, a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> it reads with no <code>.bai</code>, and a <code>--targets</code>, <code>--wps_anchors</code>,
+  <code>--wps_background</code> or <code>--asset_dir</code> that does not exist. A path the route does not read may be
+  missing: a <code>vcf</code> beside a <code>maf</code>, a <code>bed</code> beside a <code>bam</code>, an <code>mfsd_bam</code> with no variants (now not
+  staged either, with a warning, so a run that copies its inputs does not fail on it), a <code>pon</code> or
+  <code>targets</code> on a row no <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> or <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> tool reads or under its skip flag. The assay is handed on in
+  upper case, and each <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> is staged with the index the check found; an index named <code>k.bai</code> beside
+  <code>x.bam/k.bam</code> is now found (the old lookup tried <code>x.bai/k.bai</code>). A path holding <code>[</code>, <code>*</code>, <code>?</code> or
+  <code>{</code>, in the samplesheet or given as <code>--samplesheet</code>, <code>--ref</code>, <code>--wps_background</code> or
+  <code>--pon_model</code>, is read as a name, not a glob. The error now opens "The pipeline cannot run the
+  samplesheet". On <code>-resume</code>, every run-all task runs again (RUNALL takes the <code>meth_bam</code> index as
+  a new input), and SPLIT_MAF for a MAF shared with a row whose assay was written in lower case;
+  in tool-level mode only such a row's tasks run again. A <code>wgs</code> row no longer writes region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>
+  tables. <code>--help</code> lists <code>mfsd_bam</code> among the columns. Held by
+  <code>tests/unit/test_nextflow_samplesheet.py</code> and <code>tests/nextflow_stub/</code>.
 - <strong><code>extract</code> no longer replaces a record run-all or a single tool wrote into.</strong> Run into a folder
   <code>run-all</code> had finished (<code>run-all -A xs1</code>, then <code>extract -A xs1</code>), it rewrote
   <code>{sample}.metadata.parquet</code>, downstream's completion marker, with extraction's fields alone:
