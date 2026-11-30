@@ -122,7 +122,7 @@ workflow TOOL_LEVEL {
     KREWLYZER_WPS(
         ch_all_beds,
         fasta,
-        params.wps_background ? file(params.wps_background) : []
+        params.wps_background ? file(params.wps_background, glob: false) : []
     )
     ch_versions = ch_versions.mix(KREWLYZER_WPS.out.versions)
 

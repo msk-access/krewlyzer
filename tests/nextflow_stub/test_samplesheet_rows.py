@@ -407,11 +407,19 @@ def test_a_row_naming_what_it_cannot_read_is_refused(nextflow, inputs, tmp_path)
     assert "missing.targets.bed" in r[10], r[10]
 
 
-def _staged(run_folder: Path, name: str) -> Set[Path]:
-    """What every staged input called ``name`` in the run's work folder points at."""
+def _staged(run_folder: Path, name: str, process: str = "") -> Set[Path]:
+    """What every staged input called ``name`` in the run's work folder points at, a link to a
+    missing file included; with ``process``, in that process's tasks only."""
     found = set()
-    for root, _dirs, files in os.walk(run_folder / "work"):
-        found |= {(Path(root) / f).resolve() for f in files if f == name}
+    for task in (run_folder / "work").glob("*/*"):
+        script = task / ".command.run"
+        if process and f":{process} (" not in (
+            script.read_text() if script.exists() else ""
+        ):
+            continue
+        staged = task / name
+        if staged.is_symlink() or staged.exists():
+            found.add(staged.resolve())
     return found
 
 
@@ -462,12 +470,14 @@ def test_tool_level_runs_a_row_whose_unread_paths_are_missing(
 
 def test_run_all_runs_a_row_whose_unread_paths_are_missing(nextflow, inputs, tmp_path):
     """Run-all: a pon and targets under their skip flags, a skipped ``--targets``, a vcf beside a
-    maf and an mfsd_bam with no variants are not read, so a missing one does not stop the run.
+    maf and an mfsd_bam with no variants are not read, so a missing one does not stop the run;
+    nor is the mfsd_bam staged, so a run that copies its inputs does not fail on it.
     """
+    folder = tmp_path / "run"
     run = _run(
         nextflow,
         inputs,
-        tmp_path / "run",
+        folder,
         [
             _HEADER,
             "S_SKIP,{i}/s.bam,,,,,,,,{i}/missing.parquet,{i}/missing.bed",
@@ -485,6 +495,26 @@ def test_run_all_runs_a_row_whose_unread_paths_are_missing(nextflow, inputs, tmp
     assert not run.repeats, run.repeats
     for sample in ("S_SKIP", "S_VCFMAF", "S_MFSDNOVAR"):
         assert "KREWLYZER_RUNALL" in run.tasks.get(sample, set()), (sample, run.tasks)
+    assert not _staged(folder, "missing.bam"), _staged(folder, "missing.bam")
+
+
+def test_run_all_stages_the_index_of_every_bam_it_reads(nextflow, inputs, tmp_path):
+    """htslib looks for an index beside the name it is given, and in a task that name is the
+    staged link, so an index not staged is an index not found. Run-all staged none for the
+    ``meth_bam``, and UXM wrote ``0 0 0`` for every marker and exited 0."""
+    folder = tmp_path / "run"
+    run = _run(
+        nextflow,
+        inputs,
+        folder,
+        [_HEADER, "S_ALL,{i}/s.bam,{i}/k.bam,{i}/m.bam,,,{i}/v.maf,true,,,"],
+        runall=True,
+    )
+    assert run.exit == 0, run.log[-3000:]
+    assert "KREWLYZER_RUNALL" in run.tasks.get("S_ALL", set()), run.tasks
+    for name in ("s.bam.bai", "k.bai", "m.bam.bai"):
+        staged = _staged(folder, name, "KREWLYZER_RUNALL")
+        assert staged == {(inputs / name).resolve()}, (name, staged)
 
 
 def test_run_all_names_the_shipped_samplesheet_s_bed_row(nextflow, inputs, tmp_path):

@@ -133,11 +133,12 @@ def notARow(fields) {
 // A row that passed those checks is checked for what its route reads (`reads`): each path must
 // exist, and each BAM have an index. A missing BAM or index failed its task, and under a
 // retry-then-ignore profile the sample was dropped and the run reported complete; a meth_bam with
-// no index made UXM write an all-zero table, exit 0. What the route does not read is not required:
-// a vcf beside a maf and a bed beside a bam are ignored (with a warning), an mfsd_bam is read only
-// for variants, and a pon or targets only by the BAM and BED tools, and not under its skip flag.
-// The index found here is handed on in the row, so the file checked is the file staged. The run's
-// own paths are checked too, in the same error: a missing `--targets` failed every task.
+// no index made UXM write an all-zero table, exit 0. What the route does not read is not looked
+// at: a vcf beside a maf and a bed beside a bam are ignored (with a warning), an mfsd_bam is read
+// only for variants (and staged only then), and a pon or targets only by the BAM and BED tools,
+// and not under its skip flag. The index found here is handed on in the row, so the file checked
+// is the file staged. The run's own paths are checked too, in the same error: a missing
+// `--targets` failed every task.
 //
 // The mode is read exactly as the workflow's `if` reads it, so the two agree. On 26.04 a
 // command-line `--use_runall false` arrives as the String "false", which is true; hence the advice
@@ -208,15 +209,16 @@ def samplesheetRows(sheet) {
                 pon: tools && !params.skip_pon, targets: tools && !params.skip_target_regions
             ]
             reads.each { column, read ->
-                if (!row[column]) return
+                if (!read || !row[column]) return
                 def path = inputFile(row[column])
-                def missing = read && !path.exists()
-                if (missing) problems << "${at}: sample '${sample}': ${column} does not exist: ${path}"
+                if (!path.exists()) {
+                    problems << "${at}: sample '${sample}': ${column} does not exist: ${path}"
+                    return
+                }
                 if (!column.endsWith('bam')) return
-                // Looked up for every BAM given, read or not: INPUT_CHECK stages what is found.
                 def names = indexNames(path)
                 row[column + '_index'] = names.collect { name -> inputFile(name) }.find { index -> index.exists() }
-                if (read && !missing && !row[column + '_index']) problems << "${at}: sample '${sample}': ${column} has no index; looked for ${names.join(' and ')}; make one with samtools index (a .csi is not used)"
+                if (!row[column + '_index']) problems << "${at}: sample '${sample}': ${column} has no index; looked for ${names.join(' and ')}; make one with samtools index (a .csi is not used)"
             }
         }
         if (sample && !first_line_of[sample]) first_line_of[sample] = line_of[k]
@@ -262,8 +264,10 @@ workflow INPUT_CHECK {
             def bam = row.bam ? inputFile(row.bam) : null
             def bai = row.bam_index ?: []
 
-            // mFSD-specific BAM (duplex consensus for mFSD, falls back to main BAM)
-            def mfsd_bam = row.mfsd_bam ? inputFile(row.mfsd_bam) : null
+            // mFSD-specific BAM (duplex consensus for mFSD, falls back to main BAM). Only beside a
+            // maf or vcf, as the check's `reads` has it: mFSD is its only reader, and a missing one
+            // staged anyway failed a run that copies its inputs.
+            def mfsd_bam = row.mfsd_bam && (row.maf || row.vcf) ? inputFile(row.mfsd_bam) : null
             def mfsd_bai = row.mfsd_bam_index ?: []
 
             def mbam = row.meth_bam ? inputFile(row.meth_bam) : null
@@ -282,6 +286,9 @@ workflow INPUT_CHECK {
             // A BAM is extracted, so a BED beside it is never read.
             if (bam && bed) {
                 log.warn "${row.sample}: both bam and bed are set; the BAM is extracted and the BED ignored"
+            }
+            if (row.mfsd_bam && !mfsd_bam) {
+                log.warn "${row.sample}: mfsd_bam is set with no maf or vcf; mFSD does not run and the mfsd_bam is ignored"
             }
 
             // Resolve assets
@@ -336,7 +343,7 @@ workflow INPUT_CHECK {
                     _bisulfite: mbam,
                     _pon: pon, _targets: targets,
                     _wps_anchors: wps_anchors, _wps_bg: wps_bg
-                ] + (vcf ? [_vcf: vcf] : [:])  // only when set: meta is hashed, so a key on every sample would void -resume for all of them
+                ] + (vcf ? [_vcf: vcf] : [:]) + (mbam ? [_bisulfite_bai: mbai] : [:])  // only when set: meta is hashed, so a key on every sample would void -resume for all of them
                 [new_meta, maf ?: []]
         }
         .set { ch_bam_outputs }

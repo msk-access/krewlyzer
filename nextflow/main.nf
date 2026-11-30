@@ -113,8 +113,8 @@ workflow NFCORE_KREWLYZER {
 
     // Read and checked now, while the workflow is built: a row the pipeline cannot run stops the
     // run before any task starts, and the rows reach the tools only through the check.
-    ch_rows = Channel.fromList(samplesheetRows(file(params.samplesheet, checkIfExists: true)))
-    ch_fasta = file(params.ref, checkIfExists: true)
+    ch_rows = Channel.fromList(samplesheetRows(file(params.samplesheet, checkIfExists: true, glob: false)))
+    ch_fasta = file(params.ref, checkIfExists: true, glob: false)
 
     KREWLYZER(
         ch_rows,

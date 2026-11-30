@@ -606,7 +606,7 @@ def test_the_check_requires_what_a_row_reads_to_exist():
     """A missing BAM, MAF or index passed the launch, and the task reading it failed: under a
     retry-then-ignore profile the sample was dropped and the run reported success, and a
     meth_bam with no index made UXM write an all-zero table, exit 0. A path the row's route does
-    not read is not required: a vcf beside a maf, a bed beside a bam, an mfsd_bam with no
+    not read is not looked at: a vcf beside a maf, a bed beside a bam, an mfsd_bam with no
     variants, a pon or targets on a row no BAM or BED tool reads or under its skip flag.
     """
     fn = _check_function()
@@ -621,16 +621,67 @@ def test_the_check_requires_what_a_row_reads_to_exist():
         "pon": "tools && !params.skip_pon",
         "targets": "tools && !params.skip_target_regions",
     }
+    skip = re.search(
+        r"if\s*\(\s*!\s*read\s*\|\|\s*!\s*row\[\s*column\s*\]\s*\)\s*return", fn
+    )
+    lookup = re.search(r"\bindexNames\(", fn)
+    assert (
+        skip and lookup and skip.start() < lookup.start()
+    ), "an unread path is looked at"
     assert re.search(
-        r"def\s+missing\s*=\s*read\s*&&\s*!\s*path\.exists\(\)\s*\n\s*"
-        r"if\s*\(\s*missing\s*\)\s*problems\s*<<",
+        r"if\s*\(\s*!\s*path\.exists\(\)\s*\)\s*\{\s*problems\s*<<[^\n]*\n\s*return\b",
         fn,
     ), "a path the row reads is not required to exist"
     assert re.search(
-        r"if\s*\(\s*read\s*&&\s*!\s*missing\s*&&\s*!\s*row\[\s*column\s*\+\s*'_index'\s*\]\s*\)"
-        r"\s*problems\s*<<",
-        fn,
+        r"if\s*\(\s*!\s*row\[\s*column\s*\+\s*'_index'\s*\]\s*\)\s*problems\s*<<", fn
     ), "a BAM the row reads is not required to have an index"
+
+
+def test_an_mfsd_bam_is_staged_only_beside_variants():
+    """mFSD is an mfsd_bam's only reader, and only with a maf or vcf (the check's ``reads``).
+    Staged without them, a missing one failed a run that copies its inputs; and it is ignored
+    with a warning, as a vcf beside a maf and a bed beside a bam are."""
+    assert _reads()["mfsd_bam"] == "variants"
+    assert re.search(
+        r"def\s+variants\s*=\s*row\.maf\s*\|\|\s*row\.vcf\b", _check_function()
+    )
+    parse = _parse_map()
+    assert re.search(
+        r"def\s+mfsd_bam\s*=\s*row\.mfsd_bam\s*&&\s*\(\s*row\.maf\s*\|\|\s*row\.vcf\s*\)\s*\?",
+        parse,
+    ), "an mfsd_bam is staged on a row with no variants"
+    assert re.search(
+        r"if\s*\(\s*row\.mfsd_bam\s*&&\s*!\s*mfsd_bam\s*\)\s*\{?\s*log\.warn\b", parse
+    ), "an mfsd_bam ignored for want of variants leaves no trace"
+
+
+def test_run_all_stages_every_bam_with_its_index():
+    """htslib looks for an index beside the name it is given, in a task the staged link. Run-all
+    staged the meth_bam alone, so UXM found no index and wrote ``0 0 0`` for every marker, exit
+    0. In the RUNALL tuple each BAM is followed by its index, and both ride the run-all meta.
+    """
+    module = _strip_comments(
+        (_NEXTFLOW / "modules/local/krewlyzer/runall/main.nf").read_text()
+    )
+    inputs = re.search(r"input:\s*\n\s*tuple\s+val\(meta\),([^\n]*)", module)
+    assert inputs, "RUNALL has no input tuple"
+    slots = re.findall(r"path\((\w+)\)", inputs.group(1))
+    for bam, bai in (
+        ("bam", "bai"),
+        ("mfsd_bam", "mfsd_bai"),
+        ("bisulfite_bam", "bisulfite_bai"),
+    ):
+        assert bam in slots and slots[slots.index(bam) + 1] == bai, (bam, slots)
+    # Only on a row with a meth_bam: meta is hashed, and a key on every row re-ran FILTER_MAF
+    # and SPLIT_MAF for every sample on -resume (26.04).
+    assert re.search(
+        r"\+\s*\(\s*mbam\s*\?\s*\[\s*_bisulfite_bai\s*:\s*mbai\s*\]\s*:\s*\[:\]\s*\)",
+        _input_check(),
+    ), "the meth_bam index is not in the run-all meta, or is on every row's"
+    assert re.search(
+        r"meta\._bisulfite\s*\?:\s*\[\]\s*,\s*meta\._bisulfite_bai\s*\?:\s*\[\]",
+        _runall_mode(),
+    ), "ch_runall does not hand RUNALL the meth_bam index"
 
 
 def test_only_a_row_that_passed_the_checks_is_checked_for_its_paths():
@@ -657,6 +708,22 @@ def test_every_input_path_resolves_one_way():
     ), rule
     bare = [m.start() for m in re.finditer(r"(?<![\w.])file\(", ic)]
     assert len(bare) == 1, "input_check resolves a path with file(), not inputFile()"
+
+
+def test_a_run_level_path_is_read_as_a_name_everywhere():
+    """The check tests a run-level path as a name; a ``file()`` or ``Channel.fromPath`` that
+    reads the same parameter as a glob elsewhere stages something else (``bg[1].bed`` passes
+    the check, and the task gets ``bg1.bed`` or nothing)."""
+    calls = []
+    for nf in sorted(_NEXTFLOW.rglob("*.nf")):
+        text = _strip_comments(re.sub(r"/\*.*?\*/", "", nf.read_text(), flags=re.S))
+        for m in re.finditer(
+            r"\b(?:file|fromPath)\(\s*(?:params\.\w+|\"\$\{params\.)[^)\n]*\)", text
+        ):
+            calls.append((nf.relative_to(_ROOT).as_posix(), m.group(0)))
+    assert len(calls) >= 5, calls  # samplesheet, ref, wps_background, pon_model, outdir
+    globbed = [c for c in calls if not re.search(r"\bglob\s*:\s*false\b", c[1])]
+    assert not globbed, globbed
 
 
 def test_the_index_checked_is_the_index_staged():

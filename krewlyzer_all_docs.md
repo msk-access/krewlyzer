@@ -8704,8 +8704,10 @@ A row reads its `bam`, `meth_bam` and `maf`; its `mfsd_bam` when it has a
 `maf` or `vcf`; its `vcf` when it has no `maf`; its `bed` when it has no
 `bam`; and its `pon` and `targets` when it has a `bam` or `bed`, unless
 `--skip_pon` or `--skip_target_regions` skips them. A path it does not read
-may be missing: a `vcf` beside a `maf` is ignored, as is a `bed` beside a
-`bam`. Each path is looked up once, when the run starts.
+may be missing: a `vcf` beside a `maf`, a `bed` beside a `bam` and an
+`mfsd_bam` with no `maf` or `vcf` are ignored, with a warning, and not
+staged. Each path is looked up once, when the run starts, and each BAM's
+index is staged beside it.
 
 A header refused for its columns is reported alone: no row under it can be
 read, so the rows are checked once the header is fixed. A row refused for
