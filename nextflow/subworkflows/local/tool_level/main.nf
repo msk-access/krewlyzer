@@ -62,7 +62,8 @@ workflow TOOL_LEVEL {
         if (records) {
             error "Sample '${meta.id}': ${folder} holds ${records.collect { f -> f.name }.join(', ')}, " +
                 "the record a run-all published. Tool-level mode would publish a new BED and new " +
-                "tables under it, and leave it describing the earlier run. Use a fresh --outdir."
+                "tables beside that record, which would go on describing the earlier run. " +
+                "Use a fresh --outdir."
         }
         return row
     }

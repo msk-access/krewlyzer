@@ -365,7 +365,10 @@ def test_tool_level_refuses_a_sample_run_all_published():
     assert '"${params.outdir}/${meta.id}"' in _RUN_ALL_PUBLISH
     assert 'file("${params.outdir}/${meta.id}", glob: false)' in check
     # Any record there, whatever prefix run-all named it with, in every format.
+    # Only an existing folder is walked: a fresh --outdir has none, and `eachFile` on a missing
+    # one throws. `isFile()` or `!isDirectory()` here would never refuse, or crash every first run.
     listed = re.search(
+        r"if \(folder\.isDirectory\(\)\) \{\s*"
         r"folder\.eachFile \{ (\w+) ->\s*if \(\1\.name ==~ /(.*)/\) \{\s*records\.add\(\1\)",
         check,
     )
@@ -389,10 +392,11 @@ def test_the_refusal_uses_nothing_a_supported_nextflow_deprecates():
     """The pipeline accepts Nextflow 22.10.1 and later. 26.04 deprecates `Path.listFiles()`, and
     its replacement `listDirectory()` does not exist before 26.04, so the folder is walked with
     `eachFile`, which every supported version has. 26.04's strict parser, now the default, also
-    deprecates the implicit closure parameter `it`."""
+    deprecates the implicit closure parameter `it`: every closure names its parameter, and none
+    is called `it`, so none can lean on the implicit one."""
     check = _refusal()
     assert "listFiles" not in check and "listDirectory" not in check
-    assert not re.search(r"\bit\.\w", check), "a closure uses the implicit `it`"
+    assert not re.search(r"\bit\b", check), "the refusal uses `it`"
 
 
 @pytest.mark.parametrize("channel", ["ch_extract", "ch_beds", "ch_methyl", "ch_mfsd"])
