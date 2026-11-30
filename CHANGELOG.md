@@ -408,6 +408,24 @@ All notable changes to this project will be documented in this file.
   checks `params.genome` against that list before any task is submitted (nothing validated
   params against the schema). Held by `tests/unit/test_nextflow_genome.py`, which also checks
   the enum against the builds the CLI accepts.
+- **Nextflow: every samplesheet row reaches the tools it names, or stops the run at launch.** A
+  row with only a `bed` ran nothing and exited 0: the parse routed rows to the BED tools by the
+  slot holding `meth_bam`, so a BED was read only when a `meth_bam` was also set. Run-all mode
+  dropped every row without a `bam`, and a row with both a `bam` and a `bed` ignored the BED
+  without a word. In tool-level mode a row with a `meth_bam`, or a `maf` or `vcf`, and no BAM
+  crashed a task on a null path. A row wider or narrower than the header was misread, since
+  `splitCsv` drops extra fields and fills missing ones (a MAF landed in `single_sample_maf`, so
+  mFSD was skipped); two rows of one sample wrote into one folder; a `#` line holding a comma
+  crashed the parse. `samplesheetRows` now reads the samplesheet while the workflow is built and
+  refuses, in one error naming each line, a row the pipeline cannot run: the wrong number of
+  fields, no sample name, a sample on a second row, no `bam` in run-all mode, nothing to run, or
+  a `maf` or `vcf` with no BAM for mFSD to read. `#` lines and lines of empty fields are skipped.
+  Every closure over the parsed rows names its slots instead of indexing them, and a row with
+  both `bam` and `bed` warns that the BED is ignored. Six example rows in `docs/` and
+  `nextflow/samplesheet.csv` were misaligned the same way and are fixed, and
+  `docs/nextflow/samplesheet.md` says which mode runs each kind of row. Held by
+  `tests/unit/test_nextflow_samplesheet.py` (renamed from `test_nextflow_samplesheet_vcf.py`),
+  which also checks every example samplesheet against its header.
 - **`extract` no longer replaces a record run-all or a single tool wrote into.** Run into a folder
   `run-all` had finished (`run-all -A xs1`, then `extract -A xs1`), it rewrote
   `{sample}.metadata.parquet`, downstream's completion marker, with extraction's fields alone:
