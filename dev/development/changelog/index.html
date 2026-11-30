@@ -3754,6 +3754,18 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   <code>tests/invariants/test_rerun_bed.py</code>); a samplesheet <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> that Nextflow stages as a link, a route
   the pipeline cannot reach today, is read with the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table beside its source, where there
   is one.
+- <strong>Tool-level Nextflow mode refuses a sample run-all published.</strong> Every tool-level module
+  publishes into <code>{outdir}/{sample}/</code>, holding back only extract's record. A <code>--use_runall false</code>
+  run into an <code>--outdir</code> where run-all had published the sample therefore replaced its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
+  factor tables and feature tables while run-all's <code>{sample}.metadata.*</code> -- downstream's
+  completion marker -- still said <code>ran</code>, and a factor table the new extraction did not fit was
+  left in place. The CLI refuses such a rerun, but each task starts in an empty work folder and
+  never sees the published one. The <code>TOOL_LEVEL</code> subworkflow now lists each sample's published
+  folder for a record (<code>*.metadata.parquet</code>, <code>.tsv</code>, <code>.tsv.gz</code>, whatever its prefix) before any of
+  that sample's tool-level tasks runs, and stops with an error naming the sample and the file;
+  samples are checked as they arrive, so others may already have published. A tool-level run
+  publishes no record, so its own <code>-resume</code> is not refused. run-all over a tool-level folder is
+  still not checked (<code>tests/unit/test_tool_level_modules.py</code>).
 - <strong>Tool-level Nextflow mode (<code>--use_runall false</code>) runs, and publishes run-all's tables.</strong>
   Measured on the synthetic sample, it could not produce a sample. Eight outputs in six modules
   required a <code>*.X.tsv</code> under the Parquet default (<code>fsc</code>, <code>fsr</code>, <code>fsd</code>, <code>ocf</code>, <code>motif</code> twice,
