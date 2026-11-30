@@ -91,10 +91,12 @@ def resolveWpsAnchors(row) {
     return []
 }
 
-// Is the column filled in on this row? A function, not a closure: Nextflow 26 cannot call a
-// closure assigned to a name (tests/unit/test_nextflow_toplevel_declarations.py).
-def given(row, column) {
-    return row[column]?.trim() as boolean
+// Not a row: a line whose first field starts with `#` (a comment; the documented example has
+// them, and one holding a comma crashed the parse) or a line of blank fields (spreadsheet exports
+// add them). A function, not a closure: Nextflow 26 cannot call a closure assigned to a name
+// (tests/unit/test_nextflow_toplevel_declarations.py).
+def notARow(fields) {
+    return fields[0]?.trim()?.startsWith('#') || fields.every { f -> !f?.trim() }
 }
 
 // The samplesheet's rows, read and checked while the workflow is built, before any channel
@@ -108,41 +110,69 @@ def given(row, column) {
 // skipped); two rows of one sample wrote into one folder. Each refused row is named by its line,
 // as it may have no sample name, and all of them are reported in one error.
 //
-// Not rows: a line whose first field starts with `#` (the documented example has them, and one
-// holding a comma crashed the parse) and a line of blank fields (spreadsheet exports add them).
-// `splitCsv` skips only empty lines, so the k-th record it returns is the k-th non-empty line.
+// The header is the first line that is a row (see notARow), so comments and blank lines may come
+// before it. It may name only the documented columns, each once: a misspelled one (`methbam`) was
+// read as absent, and UXM never ran, with no message; of a column named twice, only the last
+// value was read. A second header line, as two samplesheets joined end to end would leave, is
+// refused rather than run as a sample named "sample". `splitCsv` skips only empty lines, so the
+// k-th record it returns is the k-th non-empty line.
+//
+// Every value is trimmed here, once, and the rows hand on trimmed values: a space around a path
+// or an assay code (`XS1 `) no longer reaches `file()` or the assay lookups.
 //
 // The mode is read exactly as the workflow's `if` reads it, so the two agree. On 26.04 a
 // command-line `--use_runall false` arrives as the String "false", which is true; hence the advice
 // to set it in a -params-file, which works on every version.
 def samplesheetRows(sheet) {
+    def columns = ['sample', 'bam', 'mfsd_bam', 'meth_bam', 'vcf', 'bed', 'maf', 'single_sample_maf', 'assay', 'pon', 'targets']
     def line_of = []
     sheet.readLines().eachWithIndex { line, i -> if (line != '') line_of << i + 1 }
     def records = sheet.splitCsv(header: false)
-    def header = records ? records[0] : []
     def rows = []
     def problems = []
     def first_line_of = [:]
+    def at_header = records.findIndexOf { fields -> !notARow(fields) }
+    def header = at_header < 0 ? [] : records[at_header]*.trim()
+    // A trailing comma on the header is a column with no name, and its values would be ignored too.
+    def unknown = header.findAll { column -> !(column in columns) }.unique()
+        .collect { column -> column ? "'${column}'" : 'a column with no name' }
+    if (unknown) {
+        problems << "line ${line_of[at_header]}: the header names ${unknown.join(', ')}, which the pipeline does not read and would ignore; the columns are ${columns.join(', ')}"
+    }
+    // A column named twice: each row would keep only the last one's value.
+    def twice = columns.findAll { column -> header.count(column) > 1 }
+        .collect { column -> "'${column}'" }
+    if (twice) {
+        problems << "line ${line_of[at_header]}: the header names ${twice.join(', ')} more than once, and only the last of each would be read; give each column once"
+    }
+    // Under a header refused above no row can be read, and a row's refusals would only follow from
+    // the header's (a BAM under the first of two `bam` columns reads as "nothing to run").
+    def readable = !problems
     records.eachWithIndex { fields, k ->
-        if (k == 0 || fields[0]?.trim()?.startsWith('#') || fields.every { f -> !f?.trim() }) return
+        if (!readable) return
+        if (k <= at_header || notARow(fields)) return
         def at = "line ${line_of[k]}"
+        if (fields*.trim() == header) {
+            problems << "${at}: repeats the header, as two samplesheets joined end to end would; give the header once"
+            return
+        }
         if (fields.size() != header.size()) {
             problems << "${at}: ${fields.size()} fields under a header of ${header.size()}, so every value after the missing or extra one would be read into the wrong column"
             return
         }
         def row = [:]
-        header.eachWithIndex { column, i -> row[column] = fields[i] }
-        def variants = given(row, 'maf') || given(row, 'vcf')
-        def sample = row.sample?.trim()
+        header.eachWithIndex { column, i -> row[column] = fields[i]?.trim() }
+        def variants = row.maf || row.vcf
+        def sample = row.sample
         if (!sample) {
             problems << "${at}: no sample name"
         } else if (first_line_of[sample]) {
             problems << "${at}: sample '${sample}' is also on line ${first_line_of[sample]}; give each sample one row, holding all its inputs"
-        } else if (!given(row, 'bam') && !given(row, 'bed') && !given(row, 'meth_bam') && !(given(row, 'mfsd_bam') && variants)) {
+        } else if (!row.bam && !row.bed && !row.meth_bam && !(row.mfsd_bam && variants)) {
             problems << "${at}: sample '${sample}' has nothing to run; a row needs a bam, a bed, a meth_bam, or an mfsd_bam with a maf or vcf"
-        } else if (params.use_runall && !given(row, 'bam')) {
+        } else if (params.use_runall && !row.bam) {
             problems << "${at}: sample '${sample}' has no bam, and run-all reads every feature from a BAM; to run it in tool-level mode, set use_runall to false in a -params-file"
-        } else if (variants && !given(row, 'bam') && !given(row, 'mfsd_bam')) {
+        } else if (variants && !row.bam && !row.mfsd_bam) {
             problems << "${at}: sample '${sample}' has a maf or vcf, and neither a bam nor an mfsd_bam for mFSD to read"
         }
         if (sample && !first_line_of[sample]) first_line_of[sample] = line_of[k]

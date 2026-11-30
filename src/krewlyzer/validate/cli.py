@@ -26,6 +26,9 @@ def read_expected(path: Path) -> List[str]:
     "first column". Guessing there would silently reconcile against the wrong
     field and report every sample missing, which reads as a catastrophic run
     failure instead of a malformed input.
+
+    Comment lines (``#``) and blank lines are not samples, before the header
+    too, as the pipeline reads a samplesheet: the ids are the samples it ran.
     """
     import csv
 
@@ -33,7 +36,8 @@ def read_expected(path: Path) -> List[str]:
     if not text:
         raise typer.BadParameter(f"{path} is empty")
 
-    header = text[0]
+    text = [line for line in text if line.strip() and not line.lstrip().startswith("#")]
+    header = text[0] if text else ""
     if "," in header:
         reader = csv.DictReader(text)
         if reader.fieldnames and "sample" in reader.fieldnames:
@@ -51,7 +55,7 @@ def read_expected(path: Path) -> List[str]:
             "Pass a plain list of ids instead, one per line."
         )
 
-    ids = [line.strip() for line in text if line.strip() and not line.startswith("#")]
+    ids = [line.strip() for line in text]
     if not ids:
         raise typer.BadParameter(f"{path} contains no sample ids")
     return ids

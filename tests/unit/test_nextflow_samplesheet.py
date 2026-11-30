@@ -357,24 +357,42 @@ def test_a_row_the_pipeline_cannot_run_is_refused():
     """Each kind of row that ran nothing, crashed a task, or was misread stops
     the run instead, named by its line (a refused row may have no sample name),
     all of them in one error. A row with nothing to run is told so in either
-    mode, not sent to the other one."""
+    mode, not sent to the other one.
+
+    Each pattern is a whole condition, opened by ``if (`` and followed by the
+    refusal, so a negated mode or a deleted refusal does not still match: a
+    review found both passing the looser patterns this test once used."""
     fn = _check_function()
     refusals = {
-        "as many fields as the header": r"fields\.size\(\)\s*!=\s*header\.size\(\)",
-        "a sample name": r"if\s*\(\s*!\s*sample\s*\)",
+        "only documented columns": r"if\s*\(\s*unknown\s*\)\s*\{\s*problems\s*<<",
+        "each column once": r"if\s*\(\s*twice\s*\)\s*\{\s*problems\s*<<",
+        "the header once": r"if\s*\(\s*fields\*\.trim\(\)\s*==\s*header\s*\)\s*\{\s*problems\s*<<",
+        "as many fields as the header": (
+            r"if\s*\(\s*fields\.size\(\)\s*!=\s*header\.size\(\)\s*\)\s*\{\s*problems\s*<<"
+        ),
+        "a sample name": r"if\s*\(\s*!\s*sample\s*\)\s*\{\s*problems\s*<<",
         "one row per sample": r"if\s*\(\s*first_line_of\[\s*sample\s*\]\s*\)\s*\{\s*problems\s*<<",
-        "a bam in run-all mode": r"params\.use_runall\s*&&\s*!\s*given\(row,\s*'bam'\)",
         "something to run": (
-            r"!\s*given\(row,\s*'bam'\)\s*&&\s*!\s*given\(row,\s*'bed'\)\s*&&\s*!\s*given\(row,\s*'meth_bam'\)"
-            r"\s*&&\s*!\s*\(\s*given\(row,\s*'mfsd_bam'\)\s*&&\s*variants\s*\)"
+            r"if\s*\(\s*!\s*row\.bam\s*&&\s*!\s*row\.bed\s*&&\s*!\s*row\.meth_bam"
+            r"\s*&&\s*!\s*\(\s*row\.mfsd_bam\s*&&\s*variants\s*\)\s*\)\s*\{\s*problems\s*<<"
+        ),
+        "a bam in run-all mode": (
+            r"if\s*\(\s*params\.use_runall\s*&&\s*!\s*row\.bam\s*\)\s*\{\s*problems\s*<<"
         ),
         "a BAM for its variants": (
-            r"variants\s*&&\s*!\s*given\(row,\s*'bam'\)\s*&&\s*!\s*given\(row,\s*'mfsd_bam'\)"
+            r"if\s*\(\s*variants\s*&&\s*!\s*row\.bam\s*&&\s*!\s*row\.mfsd_bam\s*\)"
+            r"\s*\{\s*problems\s*<<"
         ),
-        "at least one row": r"if\s*\(\s*!\s*rows\s*&&\s*!\s*problems\s*\)",
+        "at least one row": r"if\s*\(\s*!\s*rows\s*&&\s*!\s*problems\s*\)\s*problems\s*<<",
     }
     missing = [what for what, pattern in refusals.items() if not re.search(pattern, fn)]
     assert not missing, f"samplesheetRows does not require: {missing}"
+    # A duplicate is found only if each sample's first line is recorded.
+    assert re.search(
+        r"if\s*\(\s*sample\s*&&\s*!\s*first_line_of\[\s*sample\s*\]\s*\)"
+        r"\s*first_line_of\[\s*sample\s*\]\s*=\s*line_of\[\s*k\s*\]",
+        fn,
+    ), "each sample's first line is not recorded, so a duplicate passes"
     at = {what: re.search(pattern, fn).start() for what, pattern in refusals.items()}
     assert (
         at["something to run"] < at["a bam in run-all mode"]
@@ -382,13 +400,36 @@ def test_a_row_the_pipeline_cannot_run_is_refused():
 
     added = re.findall(r"problems\s*<<\s*(\"[^\n]*)", fn)
     assert added, "samplesheetRows records no refusal"
+    # A row's refusal names its line through `at`; the header's, the header's line.
+    named = ('"${at}', '"line ${line_of[at_header]}')
     unnamed = [
-        a for a in added if not a.startswith('"${at}') and "no sample rows" not in a
+        a for a in added if not a.startswith(named) and "no sample rows" not in a
     ]
     assert not unnamed, f"refusals not named by their line: {unnamed}"
+    # `error` as a statement of its own: `log.error` prints the same text and
+    # lets the run go on, which is the silent "exit 0, nothing ran" again.
     assert re.search(
-        r"\berror\b[^\n]*\n?[^\n]*problems\.join", fn
+        r"^\s*error\s+\"The samplesheet[^\n]*\n[^\n]*problems\.join", fn, re.M
     ), "the refusals are not raised together, as one error"
+
+
+def test_a_refusal_names_the_line_a_person_sees():
+    """``splitCsv`` skips empty lines, so its k-th record is the k-th non-empty
+    line of the file, and that line's number is what a refusal names. Counting
+    records instead names the wrong line after any blank one."""
+    fn = _check_function()
+    assert re.search(
+        r"readLines\(\)\.eachWithIndex\s*\{\s*line\s*,\s*i\s*->\s*"
+        r"if\s*\(\s*line\s*!=\s*''\s*\)\s*line_of\s*<<\s*i\s*\+\s*1\s*\}",
+        fn,
+    ), "line numbers are not taken from the file's non-empty lines"
+    assert re.search(
+        r"def\s+at\s*=\s*\"line \$\{line_of\[k\]\}\"", fn
+    ), "a row is not named by its line"
+    header_refusals = re.findall(r"problems\s*<<\s*\"line \$\{([^}]*)\}", fn)
+    assert header_refusals and all(
+        h == "line_of[at_header]" for h in header_refusals
+    ), header_refusals
 
 
 def test_the_check_reads_the_mode_as_the_workflow_does():
@@ -398,21 +439,93 @@ def test_the_check_reads_the_mode_as_the_workflow_does():
     while the workflow ran run-all would pass the row, and it would vanish."""
     mode = re.search(r"if\s*\(\s*(params\.use_runall\b[^)]*?)\s*\)\s*\{", _workflow())
     assert mode, "the workflow no longer picks its mode with if (params.use_runall)"
-    uses = re.findall(r"params\.use_runall\b[\w.()]*", _check_function())
+    # With any negation in front: `!params.use_runall` reads the mode inverted.
+    uses = re.findall(r"!?\s*params\.use_runall\b[\w.()]*", _check_function())
     assert uses and all(u == mode.group(1) for u in uses), (uses, mode.group(1))
 
 
 def test_comment_and_blank_lines_are_not_rows():
     """``#`` lines are comments (the documented example has them, and one
     holding a comma crashed the parse); a line of blank fields is not a sample
-    (spreadsheet exports add them). Both are set aside before the width check,
-    which a comment holding a comma would otherwise fail."""
+    (spreadsheet exports add them). Either may come before the header, which is
+    the first line that is neither, and neither reaches the width check, which
+    a comment holding a comma would otherwise fail."""
+    ic = _input_check()
+    rule = _block(ic, r"\bdef notARow\s*\(\s*fields\s*\)")
+    assert re.search(r"fields\[0\]\?\.trim\(\)\?\.startsWith\('#'\)", rule), rule
+    assert re.search(
+        r"fields\.every\s*\{\s*(\w+)\s*->\s*!\s*\1\?\.trim\(\)\s*\}", rule
+    ), rule
     fn = _check_function()
-    comment = re.search(r"fields\[0\]\?\.trim\(\)\?\.startsWith\('#'\)", fn)
-    blank = re.search(r"fields\.every\s*\{\s*(\w+)\s*->\s*!\s*\1\?\.trim\(\)\s*\}", fn)
+    header = re.search(
+        r"findIndexOf\s*\{\s*(\w+)\s*->\s*!\s*notARow\(\s*\1\s*\)\s*\}", fn
+    )
+    skip = re.search(
+        r"if\s*\(\s*k\s*<=\s*at_header\s*\|\|\s*notARow\(\s*fields\s*\)\s*\)\s*return",
+        fn,
+    )
     width = re.search(r"fields\.size\(\)\s*!=\s*header\.size\(\)", fn)
-    assert comment and blank and width, (comment, blank, width)
-    assert comment.start() < width.start() and blank.start() < width.start()
+    assert header and skip and width, (header, skip, width)
+    assert skip.start() < width.start()
+
+
+def test_the_header_names_only_the_documented_columns():
+    """A column the pipeline does not read is refused: a misspelled one
+    (``methbam``) was read as absent, so UXM never ran for any sample, with no
+    message. So is a column named twice, of which only the last value was
+    read. The columns the check knows are the documented ones, in order."""
+    fn = _check_function()
+    listed = re.search(r"def\s+columns\s*=\s*\[([^\]]*)\]", fn)
+    assert listed, "samplesheetRows lists no columns"
+    columns = re.findall(r"'(\w+)'", listed.group(1))
+    documented = re.search(
+        r"## Columns\s*```csv\n([^\n]*)\n",
+        (_ROOT / "docs/nextflow/samplesheet.md").read_text(),
+    ).group(1)
+    shipped = _EXAMPLE_SAMPLESHEET.read_text().splitlines()[0]
+    assert columns == documented.split(",") == shipped.split(","), (
+        columns,
+        documented,
+        shipped,
+    )
+    assert re.search(
+        r"def\s+header\s*=[^\n]*records\[\s*at_header\s*\]\*\.trim\(\)", fn
+    ), "the header is not read from the first line that is a row, trimmed"
+    assert re.search(
+        r"def\s+twice\s*=\s*columns\.findAll\s*\{\s*(\w+)\s*->\s*header\.count\(\s*\1\s*\)\s*>\s*1\s*\}",
+        fn,
+    ), "a column named twice in the header is not found"
+
+
+def test_a_header_it_cannot_read_is_reported_alone():
+    """Under a header naming a column the pipeline does not read, or one column
+    twice, no row can be read: a BAM under the first of two ``bam`` columns
+    read as "nothing to run". The header's refusal is the whole error, not the
+    first of a list of refusals that follow from it."""
+    fn = _check_function()
+    readable = re.search(
+        r"def\s+readable\s*=\s*!\s*problems\s*\n\s*records\.eachWithIndex\s*\{\s*fields\s*,\s*k\s*->"
+        r"\s*if\s*\(\s*!\s*readable\s*\)\s*return",
+        fn,
+    )
+    assert readable, "rows are read under a header the check refused"
+    header_refusals = [
+        re.search(r"if\s*\(\s*unknown\s*\)\s*\{", fn),
+        re.search(r"if\s*\(\s*twice\s*\)\s*\{", fn),
+    ]
+    assert all(m and m.start() < readable.start() for m in header_refusals)
+
+
+def test_the_check_hands_on_trimmed_values():
+    """A value with a space around it passed the check and then failed the run
+    with no line named (``file(' /x.bam')``); a lone space counted as given.
+    The check trims every value once, and every reader gets the trimmed row."""
+    fn = _check_function()
+    assert re.search(
+        r"header\.eachWithIndex\s*\{\s*column\s*,\s*i\s*->\s*row\[\s*column\s*\]\s*=\s*fields\[\s*i\s*\]\?\.trim\(\)\s*\}",
+        fn,
+    ), "the rows are not built from trimmed fields"
+    assert not re.search(r"\.trim\(\)", _parse_map()), "the parse trims again"
 
 
 def test_a_row_with_both_bam_and_bed_says_which_one_was_used():

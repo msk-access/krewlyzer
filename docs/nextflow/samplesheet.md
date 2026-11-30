@@ -54,6 +54,11 @@ runs without GC correction. `--gc_correct false` turns the correction off in
 The samplesheet is checked before any task starts. A row the pipeline cannot
 run stops the run with one error that names every such row by its line:
 
+- a header naming a column not listed above: a misspelled column (`methbam`)
+  would be read as absent, and its tool would never run;
+- a header naming a column twice, of which each row would keep only the
+  last value;
+- a second header line, as two samplesheets joined end to end would leave;
 - a row with more or fewer fields than the header, which would read every
   value after the missing or extra one into the wrong column;
 - a row with no `sample`, or a sample on a second row (give each sample one
@@ -66,8 +71,13 @@ run stops the run with one error that names every such row by its line:
   to read;
 - a samplesheet with no rows.
 
+A header refused for its columns is reported alone: no row under it can be
+read, so the rows are checked once the header is fixed.
+
 A line whose first field starts with `#` is a comment, and a line of empty
-fields is skipped; neither is a row.
+fields is skipped; neither is a row, and either may come before the header,
+which is the first line that is a row. Spaces around a value are removed, so
+`XS1 ` is read as `XS1`.
 
 ### Variants for mFSD
 
