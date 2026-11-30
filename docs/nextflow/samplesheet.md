@@ -10,12 +10,12 @@ sample,bam,mfsd_bam,meth_bam,vcf,bed,maf,single_sample_maf,assay,pon,targets
 
 | Column | Type | Required | Description |
 |--------|------|----------|-------------|
-| `sample` | TEXT | ✓ | Sample identifier |
-| `bam` | PATH | ✓ | WGS/Panel BAM file (all_unique for panels) |
+| `sample` | TEXT | ✓ | Sample identifier, one row per sample |
+| `bam` | PATH | run-all | WGS/Panel BAM file (all_unique for panels) |
 | `mfsd_bam` | PATH | | Duplex BAM for mFSD (falls back to `bam` if empty) |
 | `meth_bam` | PATH | | Bisulfite BAM for UXM |
 | `vcf` | PATH | | VCF for mFSD, used when `maf` is empty |
-| `bed` | PATH | | Pre-extracted .bed.gz |
+| `bed` | PATH | | Pre-extracted `.bed.gz`, read in tool-level mode when `bam` is empty |
 | `maf` | PATH | | MAF for mFSD (takes precedence over `vcf`) |
 | `single_sample_maf` | BOOL | | Skip MAF filtering if `true` |
 | `assay` | TEXT | | Assay code: `XS1`, `XS2`, `WGS` |
@@ -24,13 +24,61 @@ sample,bam,mfsd_bam,meth_bam,vcf,bed,maf,single_sample_maf,assay,pon,targets
 
 ## Input Logic
 
-| Input Combination | Workflow |
-|-------------------|----------|
-| `bam` only | Full run-all (extract → features) |
-| `bam` + `vcf`/`maf` | run-all + mFSD |
-| `bam` + `mfsd_bam` + `maf` | run-all with dual BAM support |
-| `meth_bam` only | UXM methylation |
-| `bed` only | FSC, FSR, FSD, WPS, OCF (no extract) |
+A row runs the tools its columns name. Run-all mode (`use_runall`, the
+default) reads every feature from a BAM, so a row without a `bam` runs only in
+tool-level mode.
+
+| Row has | Run-all mode | Tool-level mode |
+|---------|--------------|-----------------|
+| `bam` | Extract, then every feature | Extract, then each tool |
+| `bam` + `vcf`/`maf` | + mFSD | + mFSD |
+| `bam` + `mfsd_bam` + `vcf`/`maf` | + mFSD on the duplex BAM | + mFSD on the duplex BAM |
+| `bam` + `meth_bam` | + UXM | + UXM |
+| `bed` | Refused | FSC, FSR, FSD, WPS, OCF, region entropy |
+| `bed` + `meth_bam` | Refused | The six above + UXM |
+| `meth_bam` | Refused | UXM |
+| `mfsd_bam` + `vcf`/`maf` | Refused | mFSD |
+
+A row with both `bam` and `bed` extracts the BAM and ignores the BED, with a
+warning in the log naming the sample.
+
+A `bed` row is not extracted, so its tools correct for GC with the factor
+tables `krewlyzer extract` wrote beside that BED; a linked BED is read with the
+tables beside the file it links to. Without them each tool logs a warning and
+runs without GC correction. `--gc_correct false` turns the correction off in
+`fsc`, `fsr`, `ocf` and `wps`, as it does for a BAM row
+([Outputs](outputs.md#tool-level-mode-use_runall-false)).
+
+### Rows the pipeline refuses
+
+The samplesheet is checked before any task starts. A row the pipeline cannot
+run stops the run with one error that names every such row by its line:
+
+- a header naming a column not listed above: a misspelled column (`methbam`)
+  would be read as absent, and its tool would never run;
+- a header naming a column twice, of which each row would keep only the
+  last value;
+- a second header line, as two samplesheets joined end to end would leave;
+- a row with more or fewer fields than the header. Give every row all of
+  the header's fields, empty ones included: a value could otherwise be read
+  into the wrong column;
+- a row with no `sample`, or a sample on a second row (give each sample one
+  row, holding all its inputs);
+- in run-all mode, a row without a `bam`. To run it, set `use_runall: false`
+  in a `-params-file`;
+- a row with nothing to run: no `bam`, `bed` or `meth_bam`, and no `mfsd_bam`
+  with a `vcf` or `maf`;
+- a row with a `vcf` or `maf` and neither a `bam` nor an `mfsd_bam` for mFSD
+  to read;
+- a samplesheet with no rows.
+
+A header refused for its columns is reported alone: no row under it can be
+read, so the rows are checked once the header is fixed.
+
+A line whose first field starts with `#` is a comment, and a line of empty
+fields is skipped; neither is a row, and either may come before the header,
+which is the first line that is a row. Spaces around a value are removed, so
+`XS1 ` is read as `XS1`.
 
 ### Variants for mFSD
 
@@ -67,15 +115,15 @@ When `assay` is set and `--asset_dir` is provided:
 sample,bam,mfsd_bam,meth_bam,vcf,bed,maf,single_sample_maf,assay,pon,targets
 # MSK-ACCESS V1 samples (auto-resolve PON/targets)
 ACCESS_001,/data/sample1.bam,,,,,,,XS1,,
-ACCESS_002,/data/sample2.bam,,,,,,/data/cohort.maf,false,XS2,,
+ACCESS_002,/data/sample2.bam,,,,,/data/cohort.maf,false,XS2,,
 
 # MSK-ACCESS V2 with duplex BAM for mFSD
-ACCESS_V2,/data/sample.all_unique.bam,/data/sample.duplex.bam,,,,,maf.tsv,true,XS2,,
+ACCESS_V2,/data/sample.all_unique.bam,/data/sample.duplex.bam,,,,maf.tsv,true,XS2,,
 
 # WGS (no targets)
 WGS_001,/data/wgs.bam,,,/data/wgs.vcf,,,,WGS,,
 
 # Custom PON/targets
-CUSTOM,/data/custom.bam,,,,,,,,,/data/custom.pon.parquet,/data/custom.bed
+CUSTOM,/data/custom.bam,,,,,,,,/data/custom.pon.parquet,/data/custom.bed
 ```
 

@@ -23,6 +23,7 @@ nextflow.enable.dsl = 2
 */
 
 include { KREWLYZER } from './workflows/krewlyzer/main'
+include { samplesheetRows } from './subworkflows/local/input_check/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -110,11 +111,13 @@ workflow NFCORE_KREWLYZER {
         System.exit(1)
     }
 
-    ch_samplesheet = Channel.value(file(params.samplesheet, checkIfExists: true))
+    // Read and checked now, while the workflow is built: a row the pipeline cannot run stops the
+    // run before any task starts, and the rows reach the tools only through the check.
+    ch_rows = Channel.fromList(samplesheetRows(file(params.samplesheet, checkIfExists: true)))
     ch_fasta = file(params.ref, checkIfExists: true)
 
     KREWLYZER(
-        ch_samplesheet,
+        ch_rows,
         ch_fasta
     )
 }

@@ -20,7 +20,7 @@ include { KREWLYZER_VALIDATE_COHORT } from '../../modules/local/krewlyzer/valida
 
 workflow KREWLYZER {
     take:
-    samplesheet
+    rows   // the samplesheet's rows, read and checked by samplesheetRows before any channel ran
     fasta
 
     main:
@@ -40,7 +40,7 @@ workflow KREWLYZER {
     // =====================================================
     // 1. PARSE AND VALIDATE SAMPLESHEET
     // =====================================================
-    INPUT_CHECK(samplesheet)
+    INPUT_CHECK(rows)
 
     // =====================================================
     // 2. MODE SELECTION

@@ -12,5 +12,5 @@ WGS_001,/path/to/wgs.bam,,,,,,,WGS,,
 # Custom assay with explicit PON/targets
 CUSTOM_001,/path/to/custom.bam,,,,,,,,/path/to/custom.pon.parquet,/path/to/custom_targets.bed
 
-# Pre-extracted BED (re-run features only)
-RERUN_001,,,,,,/path/to/pre_extracted.bed.gz,,XS1,,
+# Pre-extracted BED (re-run features only): tool-level mode only (use_runall false in a -params-file)
+RERUN_001,,,,,/path/to/pre_extracted.bed.gz,,,XS1,,

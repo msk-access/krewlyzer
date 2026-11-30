@@ -26,16 +26,29 @@ def read_expected(path: Path) -> List[str]:
     "first column". Guessing there would silently reconcile against the wrong
     field and report every sample missing, which reads as a catastrophic run
     failure instead of a malformed input.
+
+    A samplesheet is read as the pipeline reads it, so the ids are the samples
+    it ran: a comment (first field starting with ``#``) and a line of empty
+    fields are not rows, before the header too, and a UTF-8 byte-order mark and
+    spaces around a column name are dropped (``samplesheetRows`` and
+    ``notARow`` in ``nextflow/subworkflows/local/input_check/main.nf``).
     """
     import csv
 
-    text = path.read_text().splitlines()
+    text = path.read_text(encoding="utf-8-sig").splitlines()
     if not text:
         raise typer.BadParameter(f"{path} is empty")
 
-    header = text[0]
+    def a_row(line: str) -> bool:
+        fields = line.split(",")
+        return not fields[0].strip().startswith("#") and any(f.strip() for f in fields)
+
+    text = [line for line in text if a_row(line)]
+    header = text[0] if text else ""
     if "," in header:
         reader = csv.DictReader(text)
+        if reader.fieldnames:
+            reader.fieldnames = [name.strip() for name in reader.fieldnames]
         if reader.fieldnames and "sample" in reader.fieldnames:
             ids = [
                 row["sample"].strip()
@@ -51,7 +64,7 @@ def read_expected(path: Path) -> List[str]:
             "Pass a plain list of ids instead, one per line."
         )
 
-    ids = [line.strip() for line in text if line.strip() and not line.startswith("#")]
+    ids = [line.strip() for line in text]
     if not ids:
         raise typer.BadParameter(f"{path} contains no sample ids")
     return ids

@@ -408,6 +408,33 @@ All notable changes to this project will be documented in this file.
   checks `params.genome` against that list before any task is submitted (nothing validated
   params against the schema). Held by `tests/unit/test_nextflow_genome.py`, which also checks
   the enum against the builds the CLI accepts.
+- **Nextflow: every samplesheet row reaches the tools it names, or stops the run at launch.** A
+  row with only a `bed` ran nothing and exited 0: the parse routed rows to the BED tools by the
+  slot holding `meth_bam`, so a BED was read only when a `meth_bam` was also set. Run-all mode
+  dropped every row without a `bam`, and a row with both a `bam` and a `bed` ignored the BED
+  without a word. In tool-level mode a row with a `meth_bam`, or a `maf` or `vcf`, and no BAM
+  crashed a task on a null path. A row wider or narrower than the header was misread, since
+  `splitCsv` drops extra fields and fills missing ones (a MAF landed in `single_sample_maf`, so
+  mFSD was skipped); two rows of one sample wrote into one folder; a `#` line holding a comma
+  crashed the parse. A misspelled column (`methbam`) was read as absent, so its tool never ran; a
+  column named twice kept only its last value; a `#` line before the header was taken as the
+  header; a second header line ran as a sample named `sample`. `samplesheetRows` now reads the
+  samplesheet while the workflow is built and refuses, in one error naming each line, what the
+  pipeline cannot run: a column it does not read, a column named twice, a repeated header, the
+  wrong number of fields, no sample name, a sample on a second row, no `bam` in run-all mode,
+  nothing to run, or a `maf` or `vcf` with no BAM for mFSD to read. `#` lines and lines of empty
+  fields are skipped, before the header too, and every value is trimmed once, so `XS1 ` resolves
+  its assay's PON. Every closure over the parsed rows names its slots instead of indexing them,
+  and a row with both `bam` and `bed` warns that the BED is ignored. Six example rows in `docs/`
+  and `nextflow/samplesheet.csv` were misaligned the same way and are fixed, and
+  `docs/nextflow/samplesheet.md` says which mode runs each kind of row. `validate-output --expect`
+  reads a samplesheet as the pipeline does, comments and lines of empty fields skipped before the
+  header too, a byte-order mark and spaces around column names dropped: the shipped example's five
+  comments are no longer five samples reported missing, and a sheet saved as Excel's "CSV UTF-8"
+  is no longer refused. Held by `tests/unit/test_nextflow_samplesheet.py` (renamed from
+  `test_nextflow_samplesheet_vcf.py`), which also checks every example samplesheet against its
+  header, and by `tests/nextflow_stub/`, which runs the pipeline with `-stub` on samplesheets of
+  each kind of row when `KREWLYZER_NEXTFLOW` names a Nextflow (local only).
 - **`extract` no longer replaces a record run-all or a single tool wrote into.** Run into a folder
   `run-all` had finished (`run-all -A xs1`, then `extract -A xs1`), it rewrote
   `{sample}.metadata.parquet`, downstream's completion marker, with extraction's fields alone:

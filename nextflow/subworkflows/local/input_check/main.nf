@@ -5,7 +5,8 @@
     Samplesheet validation and asset resolution for krewlyzer pipeline.
     
     Features:
-    - Parse samplesheet CSV
+    - Read and check the samplesheet while the workflow is built (samplesheetRows)
+    - Parse each row; route it by the columns it names
     - Auto-detect BAM indexes
     - Resolve PON, targets, WPS anchors from assay codes
     - Handle single_sample_maf bypass
@@ -90,10 +91,105 @@ def resolveWpsAnchors(row) {
     return []
 }
 
+// Not a row: a line whose first field starts with `#` (a comment; the documented example has
+// them, and one holding a comma crashed the parse) or a line of blank fields (spreadsheet exports
+// add them). A function, not a closure: Nextflow 26 cannot call a closure assigned to a name
+// (tests/unit/test_nextflow_toplevel_declarations.py).
+def notARow(fields) {
+    return fields[0]?.trim()?.startsWith('#') || fields.every { f -> !f?.trim() }
+}
+
+// The samplesheet's rows, read and checked while the workflow is built, before any channel
+// exists: a row the pipeline cannot run stops the run before any task starts, and the rows reach
+// the tools only through this check (the entry builds INPUT_CHECK's channel from its return).
+//
+// Nothing checked them. A BED-only row, a row with no inputs, and in run-all mode every row
+// without a BAM ran nothing and exited 0; a row with a meth_bam, or variants, and no BAM crashed a
+// task on a null path; a row wider or narrower than the header was misread, since `splitCsv`
+// drops extra fields and fills missing ones (a MAF landed in `single_sample_maf`, so mFSD was
+// skipped); two rows of one sample wrote into one folder. Each refused row is named by its line,
+// as it may have no sample name, and all of them are reported in one error.
+//
+// The header is the first line that is a row (see notARow), so comments and blank lines may come
+// before it. It may name only the documented columns, each once: a misspelled one (`methbam`) was
+// read as absent, and UXM never ran, with no message; of a column named twice, only the last
+// value was read. A second header line, as two samplesheets joined end to end would leave, is
+// refused rather than run as a sample named "sample". `splitCsv` skips only empty lines, so the
+// k-th record it returns is the k-th non-empty line.
+//
+// Every value is trimmed here, once, and the rows hand on trimmed values: a space around a path
+// or an assay code (`XS1 `) no longer reaches `file()` or the assay lookups.
+//
+// The mode is read exactly as the workflow's `if` reads it, so the two agree. On 26.04 a
+// command-line `--use_runall false` arrives as the String "false", which is true; hence the advice
+// to set it in a -params-file, which works on every version.
+def samplesheetRows(sheet) {
+    def columns = ['sample', 'bam', 'mfsd_bam', 'meth_bam', 'vcf', 'bed', 'maf', 'single_sample_maf', 'assay', 'pon', 'targets']
+    def line_of = []
+    sheet.readLines().eachWithIndex { line, i -> if (line != '') line_of << i + 1 }
+    def records = sheet.splitCsv(header: false)
+    def rows = []
+    def problems = []
+    def first_line_of = [:]
+    def at_header = records.findIndexOf { fields -> !notARow(fields) }
+    def header = at_header < 0 ? [] : records[at_header]*.trim()
+    // A trailing comma on the header is a column with no name, and its values would be ignored too.
+    def unknown = header.findAll { column -> !(column in columns) }.unique()
+        .collect { column -> column ? "'${column}'" : 'a column with no name' }
+    if (unknown) {
+        problems << "line ${line_of[at_header]}: the header names ${unknown.join(', ')}, which the pipeline does not read and would ignore; the columns are ${columns.join(', ')}"
+    }
+    // A column named twice: each row would keep only the last one's value.
+    def twice = columns.findAll { column -> header.count(column) > 1 }
+        .collect { column -> "'${column}'" }
+    if (twice) {
+        problems << "line ${line_of[at_header]}: the header names ${twice.join(', ')} more than once, and only the last of each would be read; give each column once"
+    }
+    // Under a header refused above no row can be read, and a row's refusals would only follow from
+    // the header's (a BAM under the first of two `bam` columns reads as "nothing to run").
+    def readable = !problems
+    records.eachWithIndex { fields, k ->
+        if (!readable) return
+        if (k <= at_header || notARow(fields)) return
+        def at = "line ${line_of[k]}"
+        if (fields*.trim() == header) {
+            problems << "${at}: repeats the header, as two samplesheets joined end to end would; give the header once"
+            return
+        }
+        if (fields.size() != header.size()) {
+            problems << "${at}: ${fields.size()} fields under a header of ${header.size()}; give every row the header's ${header.size()} fields, empty ones included, or a value may be read into the wrong column"
+            return
+        }
+        def row = [:]
+        header.eachWithIndex { column, i -> row[column] = fields[i]?.trim() }
+        def variants = row.maf || row.vcf
+        def sample = row.sample
+        if (!sample) {
+            problems << "${at}: no sample name"
+        } else if (first_line_of[sample]) {
+            problems << "${at}: sample '${sample}' is also on line ${first_line_of[sample]}; give each sample one row, holding all its inputs"
+        } else if (!row.bam && !row.bed && !row.meth_bam && !(row.mfsd_bam && variants)) {
+            problems << "${at}: sample '${sample}' has nothing to run; a row needs a bam, a bed, a meth_bam, or an mfsd_bam with a maf or vcf"
+        } else if (params.use_runall && !row.bam) {
+            problems << "${at}: sample '${sample}' has no bam, and run-all reads every feature from a BAM; to run it in tool-level mode, set use_runall to false in a -params-file"
+        } else if (variants && !row.bam && !row.mfsd_bam) {
+            problems << "${at}: sample '${sample}' has a maf or vcf, and neither a bam nor an mfsd_bam for mFSD to read"
+        }
+        if (sample && !first_line_of[sample]) first_line_of[sample] = line_of[k]
+        rows << row
+    }
+    if (!rows && !problems) problems << "no sample rows"
+    if (problems) {
+        error "The samplesheet ${sheet.name} has rows the pipeline cannot run:\n  " +
+            problems.join('\n  ')
+    }
+    return rows
+}
+
 
 workflow INPUT_CHECK {
     take:
-    samplesheet
+    rows  // the samplesheet's rows, as samplesheetRows read and checked them
 
     main:
     // =====================================================
@@ -102,8 +198,7 @@ workflow INPUT_CHECK {
     // =====================================================
     // PARSE SAMPLESHEET
     // =====================================================
-    samplesheet
-        .splitCsv(header: true)
+    rows
         .map { row ->
             def meta = [id: row.sample, assay: row.assay ?: 'UNKNOWN']
             
@@ -126,33 +221,43 @@ workflow INPUT_CHECK {
             def bed = row.bed ? file(row.bed) : null
             def vcf = row.vcf ? file(row.vcf) : []
             def maf = row.maf ? file(row.maf) : null
-            def single_sample = row.single_sample_maf?.toLowerCase() in ['true', 'yes', '1']
+            def single = row.single_sample_maf?.toLowerCase() in ['true', 'yes', '1']
 
             // mFSD reads one variant file. A MAF wins over a VCF, and since the
             // VCF is then ignored, say so once rather than leave no trace.
             if (maf && vcf) {
                 log.warn "${row.sample}: both maf and vcf are set; mFSD uses the MAF and ignores the VCF"
             }
-            
+            // A BAM is extracted, so a BED beside it is never read.
+            if (bam && bed) {
+                log.warn "${row.sample}: both bam and bed are set; the BAM is extracted and the BED ignored"
+            }
+
             // Resolve assets
             def pon = resolvePon(row)
             def targets = resolveTargets(row)
             def wps_anchors = resolveWpsAnchors(row)
-            def wps_background = params.wps_background ? file(params.wps_background) : []
+            def wps_bg = params.wps_background ? file(params.wps_background) : []
 
-            [meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single_sample, pon, targets, wps_anchors, wps_background]
+            [meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg]
         }
         .set { ch_parsed }
 
     // =====================================================
     // BRANCH INTO CHANNELS
     // =====================================================
+    // Every closure over the parsed rows names the 15 slots, in the order above. A row was picked
+    // by slot number, and when `mfsd_bam` was added the branch kept reading slot 5, now `meth_bam`,
+    // as the BED: a BED-only row was dropped and a `meth_bam`-only row sent a null BED to the BED
+    // tools. A row with neither a BAM nor a BED (`meth_bam` only, or `mfsd_bam` with variants)
+    // matches no label and reaches UXM and mFSD through their own filters below.
     ch_parsed
         .branch {
-            // Samples with BAM for run-all or tool_level
-            bam_samples: it[1] != null
-            // Samples with pre-extracted BED only (tool_level only)
-            bed_samples: it[5] != null
+            meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
+            // A BAM is extracted, for run-all or tool-level mode
+            bam_samples: bam != null
+            // A pre-extracted BED and no BAM (tool-level mode only)
+            bed_samples: bed != null
         }
         .set { ch_branched }
 
@@ -193,15 +298,21 @@ workflow INPUT_CHECK {
 
     // Methylation samples (from ch_parsed, not affected by multiMap)
     ch_methyl = ch_parsed
-        .filter { it[5] != null }  // mbam exists (index shifted by 2 for mfsd_bam)
-        .map { 
+        .filter {
+            meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
+            mbam != null
+        }
+        .map {
             meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
             [meta, mbam, mbai]
         }
 
     // MAF samples for filtering (multi-sample, not single_sample_maf) — tool-level mode
     ch_maf_multi = ch_parsed
-        .filter { it[9] != null && !it[10] }  // maf exists AND not single_sample
+        .filter {
+            meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
+            maf != null && !single
+        }
         .map {
             meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
             // run-all's mFSD BAM: the samplesheet's duplex `mfsd_bam` when given, with duplex
@@ -211,7 +322,10 @@ workflow INPUT_CHECK {
 
     // MAF samples bypass (single_sample_maf = true) — tool-level mode
     ch_maf_single = ch_parsed
-        .filter { it[9] != null && it[10] }  // maf exists AND single_sample
+        .filter {
+            meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
+            maf != null && single
+        }
         .map {
             meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
             // run-all's mFSD BAM: the samplesheet's duplex `mfsd_bam` when given, with duplex
@@ -221,10 +335,13 @@ workflow INPUT_CHECK {
 
     // VCF samples (no MAF) — tool-level mode. A VCF is not filtered by
     // sample: mFSD reads every record, as run-all does. A MAF wins when
-    // both are set, hence `it[9] == null`. The BAM is picked as the MAF
+    // both are set, hence `maf == null`. The BAM is picked as the MAF
     // channels pick theirs, so mFSD's input does not depend on the format.
     ch_vcf_only = ch_parsed
-        .filter { it[8] && it[9] == null }  // vcf exists AND no maf
+        .filter {
+            meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
+            vcf && maf == null
+        }
         .map {
             meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
             [meta + [mfsd_duplex: mfsd_bam != null], mfsd_bam ?: bam, mfsd_bam ? mfsd_bai : bai, vcf]
