@@ -137,7 +137,7 @@ workflow KREWLYZER {
             .map { meta, variants ->
                 [meta, meta._bam, meta._bai,
                  meta._mfsd_bam ?: [], meta._mfsd_bai ?: [],
-                 meta._bisulfite ?: [],
+                 meta._bisulfite ?: [], meta._bisulfite_bai ?: [],
                  variants,
                  meta._pon ?: [], meta._targets ?: [],
                  meta._wps_anchors ?: [], meta._wps_bg ?: []]
@@ -217,7 +217,7 @@ workflow KREWLYZER {
     // invalid one must not stop it (`checkIfExists` would).
     ch_pon_report = Channel.empty()
     if (params.pon_model && !params.skip_pon) {
-        KREWLYZER_VALIDATE_PON(Channel.fromPath(params.pon_model, checkIfExists: true))
+        KREWLYZER_VALIDATE_PON(Channel.fromPath(params.pon_model, checkIfExists: true, glob: false))
         ch_versions   = ch_versions.mix(KREWLYZER_VALIDATE_PON.out.versions)
         ch_pon_report = KREWLYZER_VALIDATE_PON.out.report
     }

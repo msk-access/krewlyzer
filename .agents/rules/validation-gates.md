@@ -171,4 +171,10 @@ It counts each sample's tasks, so a row sent to one tool twice fails it too.
 tasks a row reaches and which rows are refused, never what a tool computes from
 its inputs. Nor does it reach mFSD for a tool-level row with a multi-sample
 MAF: FILTER_MAF's stub writes a header-only MAF, which the workflow drops as
-empty before mFSD.
+empty before mFSD. And it stages by symlink, as every profile here does: a
+missing file a task does not read would be staged without complaint, which
+copy staging would not do, so the stub tests assert an unread one is not
+staged at all. Nor does a stub tool open a BAM: htslib looks for an index
+beside the staged link, and run-all once staged no `meth_bam` index, so UXM
+wrote zeros for every sample in the default mode while every stub run passed.
+The stub tests now assert each index is staged in the task that reads it.

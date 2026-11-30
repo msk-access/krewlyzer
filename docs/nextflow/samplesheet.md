@@ -18,7 +18,7 @@ sample,bam,mfsd_bam,meth_bam,vcf,bed,maf,single_sample_maf,assay,pon,targets
 | `bed` | PATH | | Pre-extracted `.bed.gz`, read in tool-level mode when `bam` is empty |
 | `maf` | PATH | | MAF for mFSD (takes precedence over `vcf`) |
 | `single_sample_maf` | BOOL | | Skip MAF filtering if `true` |
-| `assay` | TEXT | | Assay code: `XS1`, `XS2`, `WGS` |
+| `assay` | TEXT | | Assay code: `XS1`, `XS2`, `WGS`, in any case; empty for another panel, with `pon` and `targets` |
 | `pon` | PATH | | Sample-specific PON (overrides assay) |
 | `targets` | PATH | | Sample-specific targets (overrides assay) |
 
@@ -70,10 +70,28 @@ run stops the run with one error that names every such row by its line:
   with a `vcf` or `maf`;
 - a row with a `vcf` or `maf` and neither a `bam` nor an `mfsd_bam` for mFSD
   to read;
+- an `assay` other than `XS1`, `XS2` or `WGS`. Case is ignored (`xs1` is
+  `XS1`); a row for another panel leaves `assay` empty and gives its `pon`
+  and `targets`;
+- a path the row reads that does not exist, or a BAM it reads with no index
+  beside it (`x.bam.bai` or `x.bai`; make one with `samtools index`; a `.csi`
+  is not used);
+- a `--targets`, `--wps_anchors`, `--wps_background` or `--asset_dir` that
+  does not exist;
 - a samplesheet with no rows.
 
+A row reads its `bam`, `meth_bam` and `maf`; its `mfsd_bam` when it has a
+`maf` or `vcf`; its `vcf` when it has no `maf`; its `bed` when it has no
+`bam`; and its `pon` and `targets` when it has a `bam` or `bed`, unless
+`--skip_pon` or `--skip_target_regions` skips them. A path it does not read
+may be missing: a `vcf` beside a `maf`, a `bed` beside a `bam` and an
+`mfsd_bam` with no `maf` or `vcf` are ignored, with a warning, and not
+staged. Each path is looked up once, when the run starts, and each BAM's
+index is staged beside it.
+
 A header refused for its columns is reported alone: no row under it can be
-read, so the rows are checked once the header is fixed.
+read, so the rows are checked once the header is fixed. A row refused for
+its shape or content is not checked for its paths, which may be misread.
 
 A line whose first field starts with `#` is a comment, and a line of empty
 fields is skipped; neither is a row, and either may come before the header,
