@@ -551,14 +551,12 @@ def _assays() -> List[str]:
     return re.findall(r"'(\w+)'", listed.group(1))
 
 
-def test_the_assays_the_check_knows_are_the_documented_and_bundled_ones():
+def test_the_assays_the_check_knows_are_the_documented_ones():
     """``xs3`` passed the launch: every task failed, or, given targets, the sample ran with no
     PON, genome-wide WPS anchors and no gene tables, and exited 0. The check refuses an assay it
-    does not know, so its list is the one the docs, ``--help`` and the bundled data give. Pinned
-    here: ``validate/claims.py`` reads Python and Rust constants, not a Nextflow list.
+    does not know, so its list is the one the docs and ``--help`` give. Pinned here:
+    ``validate/claims.py`` reads Python and Rust constants, not a Nextflow list.
     """
-    from krewlyzer.assets import AssetManager
-
     assays = _assays()
     cell = re.search(
         r"^\| `assay` \|[^\n]*\|([^|\n]*)\|\s*$",
@@ -572,11 +570,23 @@ def test_the_assays_the_check_knows_are_the_documented_and_bundled_ones():
     )
     assert codes, "--help lists no assay codes"
     helped = re.findall(r"^[ \t]+([A-Z0-9]+)[ \t]", codes.group(1), re.M)
-    bundled = sorted(a.upper() for a in AssetManager("hg19").list_available_assays())
     assert assays == documented == helped, (assays, documented, helped)
-    assert sorted(assays) == bundled, (assays, bundled)
     looked_up = set(re.findall(r"^\s*'(\w+)'\s*:\s*'GRCh", _input_check(), re.M))
     assert looked_up and looked_up <= set(assays), (looked_up, assays)
+
+
+def test_the_assays_the_check_knows_are_the_bundled_ones():
+    """The assays the Python CLI knows are those with a bundled gene table. This reads the
+    package, which the text-only CI job (``quick-checks.yml``) does not install; the ``test``
+    job, which does, runs it."""
+    assets = pytest.importorskip(
+        "krewlyzer.assets",
+        reason="the krewlyzer package is not installed (text-only job)",
+    )
+    bundled = sorted(
+        a.upper() for a in assets.AssetManager("hg19").list_available_assays()
+    )
+    assert sorted(_assays()) == bundled, (_assays(), bundled)
 
 
 def test_the_assay_is_upper_cased_once_in_the_check():
