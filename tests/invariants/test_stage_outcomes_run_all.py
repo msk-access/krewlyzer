@@ -51,7 +51,7 @@ def _everything(sample, out, **overrides):
     """Every optional stage asked for: an assay, a bisulfite BAM, variants, TFBS and ATAC."""
     options = dict(
         assay="xs1",
-        bisulfite_bam=sample.bam,
+        bisulfite_bam=sample.bisulfite_bam,
         variants=write_vcf(out.parent / f"{out.name}.vcf"),
         no_tfbs=False,
         no_atac=False,
@@ -71,8 +71,8 @@ def failed(sample, tmp_path_factory):
     root = tmp_path_factory.mktemp("failed")
     out = root / "out"
     pointer = lfs_pointer(root / "asset.bed.gz")
-    # UXM reads a .bam only. (A file of junk named .bam does not fail it: the Rust reader
-    # writes a table regardless, which is its own defect and not this one.)
+    # UXM reads a .bam only; a file of junk named .bam fails in the reader
+    # (`test_uxm_on_a_bisulfite_bam_it_cannot_read_records_failed`).
     corrupt = root / "bisulfite.cram"
     corrupt.write_bytes(b"not a BAM file")
     patches = (
@@ -232,7 +232,30 @@ def test_a_rerun_after_a_failure_records_ran(sample, tmp_path):
     corrupt = tmp_path / "bisulfite.cram"
     corrupt.write_bytes(b"not a BAM file")
     assert _run(sample, out, bisulfite_bam=corrupt)["uxm"][0] == "failed"
-    assert _run(sample, out, bisulfite_bam=sample.bam)["uxm"] == ("ran", "")
+    assert _run(sample, out, bisulfite_bam=sample.bisulfite_bam)["uxm"] == ("ran", "")
+
+
+def test_uxm_on_a_bisulfite_bam_it_cannot_read_records_failed(sample, tmp_path):
+    """UXM wrote a table that counted nothing and recorded `ran`: for a BAM with no index (every
+    row carried the error as a fifth field) and for a file of junk named `.bam`."""
+    unindexed = tmp_path / "unindexed.bam"
+    unindexed.write_bytes(sample.bisulfite_bam.read_bytes())
+    junk = tmp_path / "junk.bam"
+    junk.write_bytes(b"not a BAM file")
+    for bam in (unindexed, junk):
+        out = tmp_path / bam.stem
+        assert _run(sample, out, bisulfite_bam=bam)["uxm"] == ("failed", "OSError"), bam
+        assert not list(out.glob("S.UXM.*")), bam
+
+
+def test_uxm_on_the_sample_s_own_bam_records_failed(sample, tmp_path):
+    """No read of the sample's own BAM is over a marker: UXM classified nothing, wrote `0 0 0`."""
+    out = tmp_path / "out"
+    assert _run(sample, out, bisulfite_bam=sample.bam)["uxm"] == (
+        "failed",
+        "ValueError",
+    )
+    assert not list(out.glob("S.UXM.*"))
 
 
 def test_a_single_tool_never_writes_not_requested_over_run_all(sample, tmp_path):

@@ -48,9 +48,6 @@ krewlyzer uxm -i bisulfite.bam -o output_dir/ --genome hg19
 # With custom marker file
 krewlyzer uxm -i bisulfite.bam -o output/ \
     --mark-input custom_markers.bed.gz
-
-# Paired-end mode
-krewlyzer uxm -i bisulfite.bam -o output/ --type PE
 ```
 
 ## CLI Options
@@ -61,27 +58,44 @@ krewlyzer uxm -i bisulfite.bam -o output/ --type PE
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
 | `--mark-input` | `-m` | PATH | Auto | Path to genomic marker file |
-| `--type` | | TEXT | SE | Sequencing type: SE or PE |
 | `--genome` | `-G` | TEXT | hg19 | Genome build (hg19/hg38) |
 | `--verbose` | `-v` | FLAG | | Enable verbose logging |
 | `--threads` | `-t` | INT | 0 | Number of threads (0=all) |
+| `--output-format` | `-F` | TEXT | tsv | `tsv`, `parquet` or `both` |
+| `--compress` | | FLAG | | Gzip the TSV |
 
 ---
 
 ## Output Format
 
-Output: `{sample}.UXM.tsv`
+Output: `{sample}.UXM.tsv` (or `.parquet`, `.tsv.gz`: the run's `--output-format`), one row per
+marker, in the marker file's order.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `region` | str | Marker region ID |
-| `U_count` | int | Unmethylated fragments |
-| `X_count` | int | Mixed fragments |
-| `M_count` | int | Methylated fragments |
-| `total` | int | Total fragments |
-| `U_frac` | float | U / total |
-| `X_frac` | float | X / total |
-| `M_frac` | float | M / total |
+| `region` | str | `chrom:start-end`, the marker file's spelling of the contig |
+| `total` | int | Reads classified: they passed the filters and carry at least one CpG call |
+| `U` | float | Share of `total` that is U; `NaN` when `total` is 0 |
+| `X` | float | Share of `total` that is X; `NaN` when `total` is 0 |
+| `M` | float | Share of `total` that is M; `NaN` when `total` is 0 |
+
+A marker whose contig the BAM lacks under either spelling (`chr1` or `1`) has `total` 0.
+
+### What UXM refuses
+
+UXM exits non-zero and writes no table when:
+
+- the marker file or the BAM with its index cannot be opened (`OSError`);
+- the marker file holds no marker, or a line is not `chrom start end` with start before end
+  (`ValueError`, naming the line);
+- no marker's contig is in the BAM (`ValueError`);
+- a fetch or a read fails part-way (`OSError`);
+- no marker has a classified read: the message says whether no read passed the filters, the reads
+  carry no Bismark methylation string (`XM:Z`; bwa's and bowtie2's `XM:i` is a mismatch count, not
+  one), or none had enough CpG calls (`ValueError`).
+
+Under `run-all` the failure is recorded as `uxm_status=failed`, with the error's class in
+`uxm_error`; the message is in the log. The rest of the sample's features are still written.
 
 ---
 

@@ -1,4 +1,8 @@
+import logging
+
+import pandas as pd
 import pysam
+import pytest
 from krewlyzer.cli import app
 from typer.testing import CliRunner
 
@@ -142,3 +146,127 @@ def test_uxm_mixed_fragments_are_classified_x(tmp_path):
     assert u > 0.0 and m > 0.0, f"expected all three classes populated: {record}"
     # Output is rounded to 6 dp, so allow a little slack on the sum.
     assert abs(u + x + m - 1.0) < 1e-5, f"fractions must sum to 1: {record}"
+
+
+# ---------------------------------------------------------------------------
+# UXM fails instead of writing a table that counts nothing.
+#
+# It used to open the BAM once per marker and, when that failed (no index), write the marker's
+# row as `0 0 0` plus the error as a fifth field, then exit 0. A contig spelt differently from the
+# markers', a failed fetch and a BAM with no `XM` tag all gave `0 0 0` with no message, and a
+# marker with no read was written `0 0 0`: a value where there is no measurement.
+# ---------------------------------------------------------------------------
+
+
+def _bam(path, xms, contig="chr1", index=True):
+    """A sorted BAM with one 5-bp read at `contig`:1000 per entry of `xms` (None: no XM tag)."""
+    header = {"HD": {"VN": "1.0"}, "SQ": [{"LN": 5000, "SN": contig}]}
+    with pysam.AlignmentFile(str(path), "wb", header=header) as out:
+        for i, xm in enumerate(xms):
+            a = pysam.AlignedSegment()
+            a.query_name = f"read{i}"
+            a.query_sequence = "CGATA"
+            a.flag = 0
+            a.reference_id = 0
+            a.reference_start = 1000
+            a.mapping_quality = 60
+            a.cigar = ((0, 5),)
+            if xm is not None:
+                a.set_tag("XM", xm)
+            out.write(a)
+    pysam.sort("-o", str(path), str(path))
+    if index:
+        pysam.index(str(path))
+    return path
+
+
+def _uxm(bam, markers, out, *extra):
+    """Run `krewlyzer uxm` on `bam` over the marker lines `markers`."""
+    mark = out.parent / f"{out.name}.markers.bed"
+    mark.write_text(markers)
+    return CliRunner().invoke(
+        app,
+        ["uxm", "-i", str(bam), "-o", str(out), "-s", "sample", "-m", str(mark)]
+        + list(extra),
+    )
+
+
+def _table(out):
+    return pd.read_csv(out / "sample.UXM.tsv", sep="\t")
+
+
+ONE_MARKER = "chr1\t1000\t1005\n"
+
+
+@pytest.mark.parametrize("fmt", ["tsv", "parquet", "both"])
+def test_a_bam_with_no_index_fails_and_writes_no_table(tmp_path, caplog, fmt):
+    bam = _bam(tmp_path / "s.bam", ["ZZZ", "zzz"], index=False)
+    out = tmp_path / "out"
+    with caplog.at_level(logging.ERROR, logger="uxm"):
+        result = _uxm(bam, ONE_MARKER, out, "-F", fmt)
+    assert result.exit_code == 1, result.output
+    assert not list(out.glob("sample.UXM.*")), "no table may be left behind"
+    # Not just "index": the test's own folder name holds that word.
+    assert "as an indexed bam" in caplog.text.lower(), caplog.text
+
+
+@pytest.mark.parametrize(
+    "xms", [[None, None], [0, 3]], ids=["no-xm-tag", "integer-xm-tag-from-bwa"]
+)
+def test_a_bam_with_no_methylation_calls_fails(tmp_path, caplog, xms):
+    """bwa and bowtie2 write `XM:i`, a mismatch count; Bismark's calls are an `XM:Z` string."""
+    bam = _bam(tmp_path / "s.bam", xms)
+    out = tmp_path / "out"
+    with caplog.at_level(logging.ERROR, logger="uxm"):
+        result = _uxm(bam, ONE_MARKER, out)
+    assert result.exit_code == 1, result.output
+    assert not list(out.glob("sample.UXM.*"))
+    assert (
+        "2 reads over the markers and none carries a Bismark methylation call string "
+        "(an XM:Z tag)" in caplog.text
+    ), caplog.text
+
+
+def test_a_bam_named_without_chr_reads_chr_markers(tmp_path):
+    """`chr1` markers over a `1`-named BAM: the repo's one contig rule (`contigs::norm_chrom`)."""
+    chr_named = _bam(tmp_path / "chr.bam", ["ZZZ", "zzz"], contig="chr1")
+    bare = _bam(tmp_path / "bare.bam", ["ZZZ", "zzz"], contig="1")
+    assert _uxm(chr_named, ONE_MARKER, tmp_path / "a").exit_code == 0
+    assert _uxm(bare, ONE_MARKER, tmp_path / "b").exit_code == 0
+    pd.testing.assert_frame_equal(_table(tmp_path / "a"), _table(tmp_path / "b"))
+    assert _table(tmp_path / "b")["total"].tolist() == [2]
+
+
+def test_a_marker_with_no_read_is_empty_not_zero(tmp_path):
+    bam = _bam(tmp_path / "s.bam", ["ZZZ", "zzz"])
+    out = tmp_path / "out"
+    result = _uxm(bam, ONE_MARKER + "chr1\t3000\t3005\n", out)
+    assert result.exit_code == 0, result.output
+    table = _table(out)
+    assert list(table.columns) == ["region", "total", "U", "X", "M"]
+    covered, uncovered = table.iloc[0], table.iloc[1]
+    assert (covered["total"], covered["U"], covered["X"], covered["M"]) == (
+        2,
+        0.5,
+        0.0,
+        0.5,
+    )
+    assert uncovered["region"] == "chr1:3000-3005"
+    assert uncovered["total"] == 0
+    assert uncovered[["U", "X", "M"]].isna().all(), dict(uncovered)
+
+
+def test_two_bams_give_two_tables(tmp_path):
+    """Invariant 1: a different BAM gives a different table.
+
+    A guard, not a regression test: classification over an indexed BAM with `XM` tags already
+    varied before UXM learned to fail. Here so a fix that fails too eagerly, or a constant table,
+    cannot pass.
+    """
+    mixed = _bam(tmp_path / "mixed.bam", ["ZZZ", "zzz"])
+    methylated = _bam(tmp_path / "methylated.bam", ["ZZZ", "ZZZ", "ZZZ"])
+    assert _uxm(mixed, ONE_MARKER, tmp_path / "a").exit_code == 0
+    assert _uxm(methylated, ONE_MARKER, tmp_path / "b").exit_code == 0
+    a, b = _table(tmp_path / "a").iloc[0], _table(tmp_path / "b").iloc[0]
+    assert (a["total"], a["U"], a["M"]) == (2, 0.5, 0.5)
+    assert (b["total"], b["U"], b["M"]) == (3, 0.0, 1.0)

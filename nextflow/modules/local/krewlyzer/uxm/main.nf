@@ -57,7 +57,7 @@ process KREWLYZER_UXM {
     stub:
     def prefix = task.ext.prefix ?: "${meta.id}"
     """
-    echo -e "region\\thypermeth\\tunmeth\\tratio" > ${prefix}.UXM.tsv
+    echo -e "region\\ttotal\\tU\\tX\\tM" > ${prefix}.UXM.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

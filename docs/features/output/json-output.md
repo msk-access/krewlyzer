@@ -560,10 +560,13 @@ CpG methylation features. Only present when methylation BAM input is provided.
 "uxm": {
   "enabled": true,
   "data": [
-    { "region": "chr1:0-500000", "U_fraction": 0.82, "X_fraction": 0.05, "M_fraction": 0.13 }
+    { "region": "chr1:0-500000", "total": 100, "U": 0.82, "X": 0.05, "M": 0.13 }
   ]
 }
 ```
+
+A marker with no classified read has `"total": 0` and `NaN` for `U`, `X` and `M`, written as the
+bare token `NaN`, as Python's `json` writes it.
 
 When no methylation input: `"uxm": { "enabled": false }`
 

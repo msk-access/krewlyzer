@@ -149,7 +149,15 @@ def test_uxm_is_not_refused_for_the_assay_or_targets(sample, tmp_path):
     out = tmp_path / "out"
     assert synth_run_all(sample, out, assay="xs1") is None
     result = _cli(
-        "uxm", "-i", sample.bam, "-o", out, "--sample-name", "S", "-F", "parquet"
+        "uxm",
+        "-i",
+        sample.bisulfite_bam,
+        "-o",
+        out,
+        "--sample-name",
+        "S",
+        "-F",
+        "parquet",
     )
     assert result.exit_code == 0, result.output
 
@@ -214,7 +222,7 @@ def test_uxm_with_another_genome_is_refused(sample, tmp_path):
     assert synth_run_all(sample, out) is None
     before = _files(out)
     result = _cli(
-        "uxm", "-i", sample.bam, "-o", out, "--sample-name", "S", "-G", "hg38"
+        "uxm", "-i", sample.bisulfite_bam, "-o", out, "--sample-name", "S", "-G", "hg38"
     )
     assert result.exit_code == 1, result.output
     assert "genome" in result.output and "Traceback" not in result.output
@@ -298,7 +306,7 @@ def test_single_tools_after_run_all_in_its_format_are_allowed_and_not_mixed(
     vcf = write_vcf(tmp_path / "v.vcf")
     output_format, compress = fmt[0], "--compress" in fmt
     flags = ["--output-format", *fmt]
-    runs = dict(variants=vcf, bisulfite_bam=sample.bam)
+    runs = dict(variants=vcf, bisulfite_bam=sample.bisulfite_bam)
     assert (
         synth_run_all(
             sample, out, output_format=output_format, compress=compress, **runs
@@ -318,7 +326,7 @@ def test_single_tools_after_run_all_in_its_format_are_allowed_and_not_mixed(
             "--sample-name",
             "S",
         ],
-        ["uxm", "-i", sample.bam, "--sample-name", "S"],
+        ["uxm", "-i", sample.bisulfite_bam, "--sample-name", "S"],
         ["fsd", "-i", bed, "-s", "S", "--skip-target-regions", "--skip-pon"],
         [
             "mfsd",

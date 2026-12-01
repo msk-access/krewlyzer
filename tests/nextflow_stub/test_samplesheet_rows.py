@@ -362,7 +362,7 @@ def test_the_shipped_samplesheet_runs_in_tool_level_mode(nextflow, inputs, tmp_p
 
 def test_a_row_naming_what_it_cannot_read_is_refused(nextflow, inputs, tmp_path):
     """Each of these passed the launch, and its task failed (under retry-then-ignore, the sample
-    was dropped and the run reported success), wrote an all-zero UXM table, or ran an unknown
+    was dropped and the run reported success), made UXM count nothing, or ran an unknown
     assay with no PON or gene tables. All are refused in one error, a run-level path with them;
     a row refused for its shape (12 fields) or its content (assay XS3) is not also checked for
     its paths."""
@@ -501,7 +501,7 @@ def test_run_all_runs_a_row_whose_unread_paths_are_missing(nextflow, inputs, tmp
 def test_run_all_stages_the_index_of_every_bam_it_reads(nextflow, inputs, tmp_path):
     """htslib looks for an index beside the name it is given, and in a task that name is the
     staged link, so an index not staged is an index not found. Run-all staged none for the
-    ``meth_bam``, and UXM wrote ``0 0 0`` for every marker and exited 0."""
+    ``meth_bam``, and UXM counted nothing and exited 0."""
     folder = tmp_path / "run"
     run = _run(
         nextflow,

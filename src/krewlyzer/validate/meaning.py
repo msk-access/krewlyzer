@@ -456,10 +456,10 @@ MEANINGS: Dict[str, Meaning] = {
             "Methylation is the sharpest tissue-of-origin signal in cfDNA, and calling it per fragment rather than per CpG keeps the read as the unit of evidence -- a fragment is either from that tissue or it is not."
         ),
         how=(
-            "Each read's CpGs are read from its bisulfite tag and the read is classified U, X or M by the fraction methylated; the three counts are then summed per marker region."
+            "Each read's CpGs are read from its bisulfite tag and the read is classified U, X or M by the fraction methylated; `total` is the reads classified at the marker region, and U, X and M are the share of them in each class."
         ),
         what=(
-            "`U + X + M` sums to 1 by construction, so only two of the three are independent. Compare the U fraction at markers for a candidate tissue against the same markers in a normal."
+            "Where `total` is above 0, `U + X + M` sums to 1, so only two of the three are independent; where it is 0 they are `NaN`, no measurement. Compare the U fraction at markers for a candidate tissue against the same markers in a normal."
         ),
     ),
     ".OCF.parquet": Meaning(

@@ -316,6 +316,21 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **UXM fails instead of writing a table that counts nothing.** It opened the BAM once per
+  marker, and when that failed (no index, or not a BAM) it wrote every row as `0 0 0` with the
+  error as a fifth field and exited 0. A marker contig spelt differently from the BAM's (`chr1`
+  against `1`), a failed fetch, and a BAM with no Bismark methylation string (`XM:Z`) also gave
+  `0 0 0`, with no message; a read that failed was skipped; and a marker line it could not parse
+  was skipped or read as position 0. It now opens the BAM and its index before reading any
+  marker, then again for each parallel batch of markers; finds each marker's contig under either
+  spelling; stops on a fetch or read error, or on a malformed marker line, naming it; and refuses
+  a run in which no marker has a classified read, saying whether no read passed the filters, the
+  reads carry no `XM:Z` string (bwa's and bowtie2's `XM:i` is a mismatch count, not one), or none
+  had enough CpG calls. It raises `OSError` or `ValueError` and
+  writes no table: the command exits 1, and run-all records `uxm_status=failed`. The table gains
+  a `total` column, the reads classified; a marker with none has `U`, `X` and `M` empty (`NaN`)
+  rather than 0. The unused `pe_type` argument, and the documented `--type` option that did not
+  exist, are gone.
 - **A table read back after a write refuses a row wider than its header.** pandas takes such a
   row's first field as the index and shifts the rest left, every column keeping its name: UXM's
   error rows came back with `region` as the index and `M` empty, and were written to Parquet that
@@ -443,12 +458,12 @@ All notable changes to this project will be documented in this file.
 - **Nextflow: what a samplesheet row reads must exist, and its assay be one the pipeline knows.**
   A missing BAM, MAF, VCF, BED, PON or targets file, or a BAM with no index, passed the launch and
   failed the task that read it; under a retry-then-ignore profile the sample was dropped and the
-  run reported complete. A `meth_bam` with no index made UXM write an all-zero table and exit 0,
-  and in run-all mode, the default, no `meth_bam` index was staged at all, so every sample with a
-  `meth_bam` got one: RUNALL now stages it, and run-all UXM tables from earlier runs with a
-  `meth_bam` are all zeros. An unknown assay (`xs3`) failed every task, or, given targets, ran
-  with no PON, genome-wide WPS anchors and no gene tables. Assay codes were case-sensitive: a
-  `wgs` row ran region-MDS and recorded `assay=wgs`, which a `WGS` row does not. The launch check
+  run reported complete. A `meth_bam` with no index made UXM count nothing and exit 0, and in
+  run-all mode, the default, no `meth_bam` index was staged at all, so it did that for every
+  sample with a `meth_bam`: RUNALL now stages it. An unknown assay (`xs3`) failed every task, or,
+  given targets, ran with no PON, genome-wide WPS anchors and no gene tables. Assay codes were
+  case-sensitive: a `wgs` row ran region-MDS and recorded `assay=wgs`, which a `WGS` row does
+  not. The launch check
   now refuses, in its one error, an assay other than `XS1`, `XS2` or `WGS` (in any case; a row for
   another panel leaves it empty and gives `pon` and `targets`), a path the row's route reads that
   does not exist, a BAM it reads with no `.bai`, and a `--targets`, `--wps_anchors`,

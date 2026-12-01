@@ -15,6 +15,7 @@ use std::fs::File;
 use std::io::{BufRead, Write};
 use std::collections::HashMap;
 use crate::bed;
+use crate::output_utils::fmt6;
 use log::{debug, info, warn};
 
 
@@ -545,19 +546,6 @@ impl FsdBaseline {
     }
 }
 
-
-/// Six decimals, or the literal `NaN`.
-///
-/// `format!("{:.6}", f64::NAN)` already yields "NaN", but relying on that is
-/// relying on a formatting detail to carry the release's central distinction
-/// between a measurement and its absence. Written out so it cannot drift.
-fn fmt6(value: f64) -> String {
-    if value.is_finite() {
-        format!("{:.6}", value)
-    } else {
-        "NaN".to_string()
-    }
-}
 
 /// Apply PON log-ratio normalization to FSD TSV file.
 /// 
@@ -1115,8 +1103,6 @@ mod baseline_tests {
 
 #[cfg(test)]
 mod logratio_tests {
-    use super::*;
-
     /// A size bin is exactly `{int}-{int}`; a derived column is not a bin.
     ///
     /// The old matcher accepted anything whose text before the first '-'
@@ -1151,14 +1137,5 @@ mod logratio_tests {
         // the cause; a fixed run never produces them, so they are deliberately
         // not matched here.
         assert!(!is_derived("65-69_logR.1"));
-    }
-
-    /// An absent measurement formats as NaN, never as a number.
-    #[test]
-    fn non_finite_values_are_written_as_nan() {
-        assert_eq!(fmt6(f64::NAN), "NaN");
-        assert_eq!(fmt6(f64::INFINITY), "NaN");
-        assert_eq!(fmt6(-1.5), "-1.500000");
-        assert_eq!(fmt6(0.0), "0.000000", "a real zero still prints as one");
     }
 }

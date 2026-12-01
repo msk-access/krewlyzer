@@ -7,7 +7,8 @@ UXM (Unmethylated-to-methylated Xition) scores measure epigenetic tissue signatu
 Uses Rust backend for accelerated computation.
 
 Input: Bisulfite-converted BAM file (from WGBS or capture panel)
-Output: {sample}.UXM.tsv - Fragment-level methylation scores at marker regions
+Output: {sample}.UXM.{tsv,parquet} - per marker region: `region`, `total` (reads classified)
+and the share of them that are U, X and M (`NaN` where `total` is 0)
 
 Markers: Genomic regions where methylation status differs between tissues.
 """
@@ -77,6 +78,11 @@ def uxm_stage(
 ) -> Path:
     """Compute UXM for one sample and return the table written. Raises on failure.
 
+    Rust raises `OSError` when the markers, the BAM or its index cannot be read and `ValueError`
+    when the markers are malformed or no marker has a classified read (no read passed the filters,
+    no `XM:Z` methylation string, or too few CpG calls), and then writes nothing. It used to
+    write a table that counted nothing and succeed.
+
     The body of the `uxm` command, with plain arguments. run-all used to call the typer command
     as a function and pass no `threads`, so `OptionInfo > 0` raised `TypeError` on every run and
     run-all's catch-all hid it. The command converts a failure to `typer.Exit`; this raises the
@@ -145,7 +151,6 @@ def uxm_stage(
         1,  # min_cpg
         METHY_THRESHOLD,  # methy_threshold (ratio >= this -> M)
         UNMETHY_THRESHOLD,  # unmethy_threshold (ratio <= this -> U)
-        "SE",  # pe_type (single-end default)
     )
 
     # Rust always writes TSV; it becomes exactly the run's formats here (Parquet, gzip), and the
@@ -199,8 +204,9 @@ def uxm(
     """
     Calculate Fragment-level Methylation (UXM) features for a single sample.
 
-    Input: Bisulfite BAM file
-    Output: {sample}.UXM.tsv file with fragment-level methylation scores
+    Input: Bisulfite BAM file, indexed
+    Output: {sample}.UXM.tsv, .tsv.gz or .parquet (--output-format, --compress): per marker, the
+    reads classified and the share that is U, X and M
     """
     # Before any work: UXM chooses its marker file by genome, so a folder written for another one
     # would get UXM over the wrong markers, recorded as `ran`. run-all owns the record and checks

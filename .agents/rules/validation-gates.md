@@ -176,5 +176,5 @@ missing file a task does not read would be staged without complaint, which
 copy staging would not do, so the stub tests assert an unread one is not
 staged at all. Nor does a stub tool open a BAM: htslib looks for an index
 beside the staged link, and run-all once staged no `meth_bam` index, so UXM
-wrote zeros for every sample in the default mode while every stub run passed.
+counted nothing for every sample in the default mode while every stub run passed.
 The stub tests now assert each index is staged in the task that reads it.

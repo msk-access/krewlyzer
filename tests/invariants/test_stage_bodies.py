@@ -25,7 +25,7 @@ def test_run_all_runs_uxm(tmp_path):
     """Pins the TypeError: before the split no run-all since 0.5.0 produced a UXM table."""
     sample = make_sample(tmp_path / "in", BASELINE)
     out = tmp_path / "out"
-    assert synth_run_all(sample, out, bisulfite_bam=sample.bam) is None
+    assert synth_run_all(sample, out, bisulfite_bam=sample.bisulfite_bam) is None
     assert (out / "S.UXM.parquet").exists(), "run-all's UXM step did not run"
 
 
