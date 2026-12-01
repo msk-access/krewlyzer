@@ -3446,14 +3446,14 @@ this release has none, and no later tool adds them: re-extract it before
 <li>
 <p><strong><code>validate-output</code> reads what each optional stage did.</strong> A stage recorded <code>failed</code> is one
   <code>STAGE.FAILED</code> finding naming the stage and the exception's class, instead of an unexplained
-  "absent" for each of its tables; ERROR when anything downstream reads one of those tables
-  (Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>, gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>, <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr>, the <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> z-scores), WARN when nothing does (<abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr>,
-  <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>), which is the severity the absent tables had. A stage not requested gives no finding when
-  nothing reads its tables -- no <code>--variants</code> was a WARN on every such run -- while a consumed
+  "absent" for each of its tables; ERROR when kreview reads one of those tables (Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>,
+  gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>, <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr>, the <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> z-scores), WARN when it does not (<abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> and <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>, which
+  <code>features.json</code> reads), which is the severity the absent tables had. A stage not requested gives
+  no finding when kreview reads none of its tables -- no <code>--variants</code> was a WARN on every such run -- while a consumed
   table such as <code>MDS.gene</code> is still reported absent; making those conditional on <code>--assay</code> is its
   own change. A table present beside a stage that did not run in this run (<code>not_requested</code>,
-  <code>no_variants</code>, <code>unavailable</code>) is <code>STAGE.UNEXPECTED_TABLE</code>: ERROR when downstream reads it,
-  which it does as this run's, else WARN.
+  <code>no_variants</code>, <code>unavailable</code>) is <code>STAGE.UNEXPECTED_TABLE</code>: ERROR when kreview reads it,
+  which it does as this run's, else WARN (<code>features.json</code> carries it either way).
   <code>mds_z</code> in <code>MDS</code> and <code>MDS.ontarget</code>, never declared, is now required where the record says it
   was computed (<code>ColumnRule.requires_stage</code>), and where a single tool rewrote the table without
   the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> (<code>not_requested</code>) in a sample still recorded as <code>pon_applied=True</code> -- downstream reads
@@ -3567,6 +3567,57 @@ this release has none, and no later tool adds them: re-extract it before
   the base since, and the result is a tree nobody has tested.</p>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong><code>features.json</code> writes a value that was not measured as <code>null</code>.</strong> Python's <code>json</code> wrote a
+  NaN or infinite value as the bare token <code>NaN</code> or <code>Infinity</code>, which is not JSON: a strict parser
+  (JavaScript's, Go's, jq) rejects the whole file. <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> writes NaN for every marker no read covers,
+  so a run with a bisulfite <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> put thousands of them in the file. Every value is now converted
+  before the text is built, and a value JSON cannot hold stops the write before the file is opened
+  (<code>tests/invariants/test_features_json.py</code>).</li>
+<li><strong><abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> fails instead of writing a table that counts nothing.</strong> It opened the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> once per
+  marker, and when that failed (no index, or not a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>) it wrote every row as <code>0 0 0</code> with the
+  error as a fifth field and exited 0. A marker contig spelt differently from the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>'s (<code>chr1</code>
+  against <code>1</code>), a failed fetch, and a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> with no Bismark methylation string (<code>XM:Z</code>) also gave
+  <code>0 0 0</code>, with no message; a read that failed was skipped; and a marker line it could not parse
+  was skipped or read as position 0. It now opens the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> and its index before reading any
+  marker, then again for each parallel batch of markers; finds each marker's contig under either
+  spelling; stops on a fetch or read error, or on a malformed marker line, naming it; and refuses
+  a run in which no marker has a classified read, saying whether no read passed the filters, the
+  reads carry no <code>XM:Z</code> string (bwa's and bowtie2's <code>XM:i</code> is a mismatch count, not one), or none
+  had enough CpG calls. It raises <code>OSError</code> or <code>ValueError</code> and
+  writes no table: the command exits 1, and run-all records <code>uxm_status=failed</code>. The table gains
+  a <code>total</code> column, the reads classified; a marker with none has <code>U</code>, <code>X</code> and <code>M</code> empty (<code>NaN</code>)
+  rather than 0. The unused <code>pe_type</code> argument, and the documented <code>--type</code> option that did not
+  exist, are gone.</li>
+<li><strong><code>validate-output</code> checks <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr>'s values, not only that the file exists.</strong> Only the tables kreview
+  reads had column rules, so the all-zero <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> tables passed. A wrong value is no less wrong for
+  kreview not reading it, and <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> ships in Parquet and <code>features.json</code>: it now has column rules,
+  checked at ERROR like any table's: <code>total</code>, <code>U</code>, <code>X</code> and <code>M</code> must differ between samples, and each
+  table must keep what <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> promises (<code>UXM.UXM_SHARES_FOLLOW_TOTAL</code>): some marker has a classified
+  read, and <code>U</code>, <code>X</code> and <code>M</code> are <code>NaN</code> where <code>total</code> is 0 and sum to 1 elsewhere. They need not
+  differ between markers: on a few custom markers, every one covered, markers share a count or a
+  share by biology. Whether kreview reads a table sets only the severity of its absence and of the
+  stage findings about it (WARN for <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr>), and each table declares it once, on its rule
+  (<code>TableRule.consumed</code>). The genome-wide <code>.OCF.parquet</code> was declared both ways, so an absent one
+  was an ERROR and a WARN; it is now one ERROR: kreview does not read it, but every run with <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>
+  writes it and its <code>.sync</code>, so an absent one is a table the run dropped. The on- and off-target
+  <code>.sync</code> tables are graded as the on- and off-target summaries they are written with. Under
+  <code>--strict-validation</code>, run-all now fails on a malformed <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> table (a table from before <code>total</code>
+  existed is <code>UXM.MISSING_COLUMN.total</code>) and on one that breaks that promise, such as a table that
+  counted nothing. <code>describe-output</code> and <code>report</code> label a table like <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> <em>checked</em>: checked when
+  present, and not a fault when absent.</li>
+<li><strong>The degeneracy check fingerprints every row it reads, not the first 2000.</strong> Two tables equal
+  over their first 2000 rows had one signature, so the <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> tables of a capture panel, whose first
+  2000 markers can be uncovered in every sample, would have been reported as one degenerate
+  table. The cap's reason, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>'s 200-float vectors, is already bounded where the table is read
+  (256 rows); every other table is read whole. Fingerprints are now version 2, and
+  <code>validate-cohort</code> refuses the version-1 fingerprints earlier runs wrote, run-all's
+  <code>{sample}.fingerprint.json</code> included (<code>FINGERPRINT.UNREADABLE</code>): regenerate them with
+  <code>krewlyzer validate-output --fingerprint-out</code>.</li>
+<li><strong>A table read back after a write refuses a row wider than its header.</strong> pandas takes such a
+  row's first field as the index and shifts the rest left, every column keeping its name: <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr>'s
+  error rows came back with <code>region</code> as the index and <code>M</code> empty, and were written to Parquet that
+  way. <code>read_exact_table</code>, which reads back the <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> a Rust step wrote, now raises <code>ValueError</code>
+  naming the file.</li>
 <li><strong><code>region-entropy</code> finds, checks and reports its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables as run-all does.</strong> It
   looked the tables up itself and missed part of what run-all's feature pass does with them. It
   warned of a missing off-target table without saying whether re-extracting helps (for a panel
@@ -3690,12 +3741,12 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
 - <strong>Nextflow: what a samplesheet row reads must exist, and its assay be one the pipeline knows.</strong>
   A missing <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>, MAF, VCF, <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> or targets file, or a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> with no index, passed the launch and
   failed the task that read it; under a retry-then-ignore profile the sample was dropped and the
-  run reported complete. A <code>meth_bam</code> with no index made <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> write an all-zero table and exit 0,
-  and in run-all mode, the default, no <code>meth_bam</code> index was staged at all, so every sample with a
-  <code>meth_bam</code> got one: RUNALL now stages it, and run-all <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> tables from earlier runs with a
-  <code>meth_bam</code> are all zeros. An unknown assay (<code>xs3</code>) failed every task, or, given targets, ran
-  with no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>, genome-wide <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> anchors and no gene tables. Assay codes were case-sensitive: a
-  <code>wgs</code> row ran region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> and recorded <code>assay=wgs</code>, which a <code>WGS</code> row does not. The launch check
+  run reported complete. A <code>meth_bam</code> with no index made <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> count nothing and exit 0, and in
+  run-all mode, the default, no <code>meth_bam</code> index was staged at all, so it did that for every
+  sample with a <code>meth_bam</code>: RUNALL now stages it. An unknown assay (<code>xs3</code>) failed every task, or,
+  given targets, ran with no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>, genome-wide <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> anchors and no gene tables. Assay codes were
+  case-sensitive: a <code>wgs</code> row ran region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> and recorded <code>assay=wgs</code>, which a <code>WGS</code> row does
+  not. The launch check
   now refuses, in its one error, an assay other than <code>XS1</code>, <code>XS2</code> or <code>WGS</code> (in any case; a row for
   another panel leaves it empty and gives <code>pon</code> and <code>targets</code>), a path the row's route reads that
   does not exist, a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> it reads with no <code>.bai</code>, and a <code>--targets</code>, <code>--wps_anchors</code>,
