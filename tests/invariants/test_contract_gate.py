@@ -379,15 +379,18 @@ def _uxm_table(**columns) -> pd.DataFrame:
 
 
 def test_a_uxm_table_that_counted_nothing_is_degenerate(tmp_path):
-    """Every marker 0, in every sample: what UXM wrote for a BAM it could not read.
+    """No marker with a classified read, in every sample: `total` 0 and the shares `NaN`, as UXM
+    writes a marker with none.
 
-    UXM now refuses such a BAM, but the gate must still catch the table. It passed, because only
+    UXM now refuses such a run, but the gate must still catch the table. It passed, because only
     the tables kreview reads had their values checked. kreview does not read UXM;
-    `features.json` does, and UXM ships in Parquet.
+    `features.json` does, and UXM ships in Parquet. (A table from before `total` existed, which
+    wrote 0 0 0, is `test_a_uxm_table_without_total_is_an_error`.)
     """
+    nan = float("nan")
     names = write_cohort(tmp_path, n_samples=3)
     for name in names:
-        _uxm_table(total=0, U=0.0, X=0.0, M=0.0).to_parquet(
+        _uxm_table(total=0, U=nan, X=nan, M=nan).to_parquet(
             tmp_path / name / f"{name}.UXM.parquet", index=False
         )
 
