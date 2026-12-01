@@ -198,14 +198,14 @@ All notable changes to this project will be documented in this file.
 
 - **`validate-output` reads what each optional stage did.** A stage recorded `failed` is one
   `STAGE.FAILED` finding naming the stage and the exception's class, instead of an unexplained
-  "absent" for each of its tables; ERROR when anything downstream reads one of those tables
-  (Region-MDS, gene FSC, panel WPS, TFBS, ATAC, the MDS z-scores), WARN when nothing does (UXM,
-  mFSD), which is the severity the absent tables had. A stage not requested gives no finding when
-  nothing reads its tables -- no `--variants` was a WARN on every such run -- while a consumed
+  "absent" for each of its tables; ERROR when kreview reads one of those tables (Region-MDS,
+  gene FSC, panel WPS, TFBS, ATAC, the MDS z-scores), WARN when it does not (UXM and mFSD, which
+  `features.json` reads), which is the severity the absent tables had. A stage not requested gives
+  no finding when kreview reads none of its tables -- no `--variants` was a WARN on every such run -- while a consumed
   table such as `MDS.gene` is still reported absent; making those conditional on `--assay` is its
   own change. A table present beside a stage that did not run in this run (`not_requested`,
-  `no_variants`, `unavailable`) is `STAGE.UNEXPECTED_TABLE`: ERROR when downstream reads it,
-  which it does as this run's, else WARN.
+  `no_variants`, `unavailable`) is `STAGE.UNEXPECTED_TABLE`: ERROR when kreview reads it,
+  which it does as this run's, else WARN (`features.json` carries it either way).
   `mds_z` in `MDS` and `MDS.ontarget`, never declared, is now required where the record says it
   was computed (`ColumnRule.requires_stage`), and where a single tool rewrote the table without
   the PON (`not_requested`) in a sample still recorded as `pon_applied=True` -- downstream reads
@@ -316,6 +316,57 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`features.json` writes a value that was not measured as `null`.** Python's `json` wrote a
+  NaN or infinite value as the bare token `NaN` or `Infinity`, which is not JSON: a strict parser
+  (JavaScript's, Go's, jq) rejects the whole file. UXM writes NaN for every marker no read covers,
+  so a run with a bisulfite BAM put thousands of them in the file. Every value is now converted
+  before the text is built, and a value JSON cannot hold stops the write before the file is opened
+  (`tests/invariants/test_features_json.py`).
+- **UXM fails instead of writing a table that counts nothing.** It opened the BAM once per
+  marker, and when that failed (no index, or not a BAM) it wrote every row as `0 0 0` with the
+  error as a fifth field and exited 0. A marker contig spelt differently from the BAM's (`chr1`
+  against `1`), a failed fetch, and a BAM with no Bismark methylation string (`XM:Z`) also gave
+  `0 0 0`, with no message; a read that failed was skipped; and a marker line it could not parse
+  was skipped or read as position 0. It now opens the BAM and its index before reading any
+  marker, then again for each parallel batch of markers; finds each marker's contig under either
+  spelling; stops on a fetch or read error, or on a malformed marker line, naming it; and refuses
+  a run in which no marker has a classified read, saying whether no read passed the filters, the
+  reads carry no `XM:Z` string (bwa's and bowtie2's `XM:i` is a mismatch count, not one), or none
+  had enough CpG calls. It raises `OSError` or `ValueError` and
+  writes no table: the command exits 1, and run-all records `uxm_status=failed`. The table gains
+  a `total` column, the reads classified; a marker with none has `U`, `X` and `M` empty (`NaN`)
+  rather than 0. The unused `pe_type` argument, and the documented `--type` option that did not
+  exist, are gone.
+- **`validate-output` checks UXM's values, not only that the file exists.** Only the tables kreview
+  reads had column rules, so the all-zero UXM tables passed. A wrong value is no less wrong for
+  kreview not reading it, and UXM ships in Parquet and `features.json`: it now has column rules,
+  checked at ERROR like any table's: `total`, `U`, `X` and `M` must differ between samples, and each
+  table must keep what UXM promises (`UXM.UXM_SHARES_FOLLOW_TOTAL`): some marker has a classified
+  read, and `U`, `X` and `M` are `NaN` where `total` is 0 and sum to 1 elsewhere. They need not
+  differ between markers: on a few custom markers, every one covered, markers share a count or a
+  share by biology. Whether kreview reads a table sets only the severity of its absence and of the
+  stage findings about it (WARN for UXM), and each table declares it once, on its rule
+  (`TableRule.consumed`). The genome-wide `.OCF.parquet` was declared both ways, so an absent one
+  was an ERROR and a WARN; it is now one ERROR: kreview does not read it, but every run with OCF
+  writes it and its `.sync`, so an absent one is a table the run dropped. The on- and off-target
+  `.sync` tables are graded as the on- and off-target summaries they are written with. Under
+  `--strict-validation`, run-all now fails on a malformed UXM table (a table from before `total`
+  existed is `UXM.MISSING_COLUMN.total`) and on one that breaks that promise, such as a table that
+  counted nothing. `describe-output` and `report` label a table like UXM *checked*: checked when
+  present, and not a fault when absent.
+- **The degeneracy check fingerprints every row it reads, not the first 2000.** Two tables equal
+  over their first 2000 rows had one signature, so the UXM tables of a capture panel, whose first
+  2000 markers can be uncovered in every sample, would have been reported as one degenerate
+  table. The cap's reason, WPS's 200-float vectors, is already bounded where the table is read
+  (256 rows); every other table is read whole. Fingerprints are now version 2, and
+  `validate-cohort` refuses the version-1 fingerprints earlier runs wrote, run-all's
+  `{sample}.fingerprint.json` included (`FINGERPRINT.UNREADABLE`): regenerate them with
+  `krewlyzer validate-output --fingerprint-out`.
+- **A table read back after a write refuses a row wider than its header.** pandas takes such a
+  row's first field as the index and shifts the rest left, every column keeping its name: UXM's
+  error rows came back with `region` as the index and `M` empty, and were written to Parquet that
+  way. `read_exact_table`, which reads back the TSV a Rust step wrote, now raises `ValueError`
+  naming the file.
 - **`region-entropy` finds, checks and reports its GC factor tables as run-all does.** It
   looked the tables up itself and missed part of what run-all's feature pass does with them. It
   warned of a missing off-target table without saying whether re-extracting helps (for a panel
@@ -438,12 +489,12 @@ All notable changes to this project will be documented in this file.
 - **Nextflow: what a samplesheet row reads must exist, and its assay be one the pipeline knows.**
   A missing BAM, MAF, VCF, BED, PON or targets file, or a BAM with no index, passed the launch and
   failed the task that read it; under a retry-then-ignore profile the sample was dropped and the
-  run reported complete. A `meth_bam` with no index made UXM write an all-zero table and exit 0,
-  and in run-all mode, the default, no `meth_bam` index was staged at all, so every sample with a
-  `meth_bam` got one: RUNALL now stages it, and run-all UXM tables from earlier runs with a
-  `meth_bam` are all zeros. An unknown assay (`xs3`) failed every task, or, given targets, ran
-  with no PON, genome-wide WPS anchors and no gene tables. Assay codes were case-sensitive: a
-  `wgs` row ran region-MDS and recorded `assay=wgs`, which a `WGS` row does not. The launch check
+  run reported complete. A `meth_bam` with no index made UXM count nothing and exit 0, and in
+  run-all mode, the default, no `meth_bam` index was staged at all, so it did that for every
+  sample with a `meth_bam`: RUNALL now stages it. An unknown assay (`xs3`) failed every task, or,
+  given targets, ran with no PON, genome-wide WPS anchors and no gene tables. Assay codes were
+  case-sensitive: a `wgs` row ran region-MDS and recorded `assay=wgs`, which a `WGS` row does
+  not. The launch check
   now refuses, in its one error, an assay other than `XS1`, `XS2` or `WGS` (in any case; a row for
   another panel leaves it empty and gives `pon` and `targets`), a path the row's route reads that
   does not exist, a BAM it reads with no `.bai`, and a `--targets`, `--wps_anchors`,

@@ -36,7 +36,7 @@ difference. Rebuild before believing either result.
 | `black` / `ruff` / `mypy` | Only `src/krewlyzer/` and `tests/` are checked in CI. `scripts/` is **not** linted |
 | `check_output_format.py` | Whether a CLI *exposes* an option — it only verifies internal call sites forward it |
 | `test_claims_registry.py` | A number that appears in a doc but has no registry entry. The registry only checks what it knows about |
-| `validate-output` | A single sample. Degeneracy is cross-sample by nature; use `validate-cohort`. Of a rerun into a used folder it sees only another format (`FORMAT.MIXED`), and only where the record holds `table_formats`; another assay, targets or genome leaves nothing it can read. The pipeline runs no `validate-output` on the published folder, so run it on `--outdir` yourself |
+| `validate-output` | A single sample. Degeneracy is cross-sample by nature; use `validate-cohort`. Of a rerun into a used folder it sees another format (`FORMAT.MIXED`, where the record holds `table_formats`) and a stage's table the rerun did not write (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`; WARN for UXM, mFSD and FSC e1only), but another assay, targets or genome leaves nothing it can read. The pipeline runs no `validate-output` on the published folder, so run it on `--outdir` yourself. The values of the four tables with no column rules yet (`NOT_CONSUMED`: mFSD and three more), and the five tables run-all writes that are declared nowhere (the TFBS and ATAC `.sync` tables and three more). And `FLAT` counts `NaN` as a value, so a column constant wherever it was measured passes if any row was not. UXM's columns must differ between samples, not between markers, so one sample's UXM table whose every marker reads the same passes; what UXM promises per marker is checked instead (`UXM.UXM_SHARES_FOLLOW_TOTAL`) |
 | `check_phi_guard.sh` | Identifiers inside `.gitleaks.toml` itself — gitleaks skips its own config |
 
 ## What a review has to ask
@@ -176,5 +176,5 @@ missing file a task does not read would be staged without complaint, which
 copy staging would not do, so the stub tests assert an unread one is not
 staged at all. Nor does a stub tool open a BAM: htslib looks for an index
 beside the staged link, and run-all once staged no `meth_bam` index, so UXM
-wrote zeros for every sample in the default mode while every stub run passed.
+counted nothing for every sample in the default mode while every stub run passed.
 The stub tests now assert each index is staged in the task that reads it.

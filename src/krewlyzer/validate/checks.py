@@ -10,7 +10,10 @@ float arithmetic but the **decimal precision the value was written at** --
 krewlyzer's writers emit ``%.2f`` / ``%.4f`` / ``%.6f`` depending on the table.
 A value written at *d* decimals carries up to ``0.5e-d`` of rounding, and
 summing *n* of them accumulates *n* times that in the worst case. So each check
-infers *d* from the data and scales by the number of terms.
+infers *d* from the data and scales by the number of terms -- except UXM's, which
+takes *d* from its one writer (``UXM_SHARE_DECIMALS``): inferred from the values
+it judges, *d* came out 0 for round shares, letting an all-zero table pass, and
+8 for a share under 1e-4 (``4e-05``), failing a correct one.
 
 Deriving it this way matters: assuming exact integer conservation for the FSC
 channels is wrong, because GC correction makes them weighted floats, and a
@@ -419,6 +422,48 @@ def unique_group_id(df: pd.DataFrame) -> List[str]:
     return []
 
 
+#: UXM's share columns, in the order it writes them.
+_UXM_SHARES = ("U", "X", "M")
+#: The decimals UXM writes U, X and M at: Rust's `fmt6` (`output_utils.rs`). Every route, the
+#: Parquet included, carries pandas' reading of that text. Pinned to the writer in `claims.py`.
+UXM_SHARE_DECIMALS = 6
+
+
+def uxm_shares_follow_total(df: pd.DataFrame) -> List[str]:
+    """What UXM promises: some marker has a classified read; a marker with none (`total` 0) has
+    `NaN` shares; elsewhere U, X and M are shares of `total`, so they sum to 1 within the
+    rounding of UXM's six-decimal writer.
+
+    A missing, mistyped or empty column is reported by the table's column and row rules, so this
+    reads with coercion and says nothing about a table it cannot judge.
+    """
+    if df.empty or not {"total", *_UXM_SHARES} <= set(df.columns):
+        return []
+    total = pd.to_numeric(df["total"], errors="coerce")
+    shares = df[list(_UXM_SHARES)].apply(pd.to_numeric, errors="coerce")
+    problems = []
+    if not (total > 0).any():
+        problems.append(
+            "no marker has a classified read (every `total` is 0); UXM refuses to write "
+            "such a table"
+        )
+    with_share = int(shares[total == 0].notna().any(axis=1).sum())
+    if with_share:
+        problems.append(
+            f"{with_share} marker(s) have a share where `total` is 0, which should be `NaN`: "
+            "nothing was classified there"
+        )
+    sums = shares[total > 0].sum(axis=1, min_count=len(_UXM_SHARES))
+    tol = quantization_tolerance(len(_UXM_SHARES), UXM_SHARE_DECIMALS)
+    off = int((sums.isna() | ((sums - 1.0).abs() > tol)).sum())
+    if off:
+        problems.append(
+            f"U + X + M do not sum to 1 at {off} marker(s) with classified reads; they are "
+            "shares of `total`"
+        )
+    return problems
+
+
 REGISTRY: Dict[str, Callable[[pd.DataFrame], List[str]]] = {
     "acgt_4mers": acgt_4mers,
     "acgt_bases": acgt_bases,
@@ -433,5 +478,6 @@ REGISTRY: Dict[str, Callable[[pd.DataFrame], List[str]]] = {
     "no_collided_columns": no_collided_columns,
     "plausible_z_scores": plausible_z_scores,
     "unique_group_id": unique_group_id,
+    "uxm_shares_follow_total": uxm_shares_follow_total,
     "wps_arrays_nonempty": wps_arrays_nonempty,
 }

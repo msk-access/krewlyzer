@@ -133,7 +133,7 @@ def notARow(fields) {
 // A row that passed those checks is checked for what its route reads (`reads`): each path must
 // exist, and each BAM have an index. A missing BAM or index failed its task, and under a
 // retry-then-ignore profile the sample was dropped and the run reported complete; a meth_bam with
-// no index made UXM write an all-zero table, exit 0. What the route does not read is not looked
+// no index made UXM count nothing, exit 0. What the route does not read is not looked
 // at: a vcf beside a maf and a bed beside a bam are ignored (with a warning), an mfsd_bam is read
 // only for variants (and staged only then), and a pon or targets only by the BAM and BED tools,
 // and not under its skip flag. The index found here is handed on in the row, so the file checked

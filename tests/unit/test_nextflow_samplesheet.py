@@ -615,7 +615,7 @@ def _reads() -> dict:
 def test_the_check_requires_what_a_row_reads_to_exist():
     """A missing BAM, MAF or index passed the launch, and the task reading it failed: under a
     retry-then-ignore profile the sample was dropped and the run reported success, and a
-    meth_bam with no index made UXM write an all-zero table, exit 0. A path the row's route does
+    meth_bam with no index made UXM count nothing, exit 0. A path the row's route does
     not read is not looked at: a vcf beside a maf, a bed beside a bam, an mfsd_bam with no
     variants, a pon or targets on a row no BAM or BED tool reads or under its skip flag.
     """
@@ -667,8 +667,8 @@ def test_an_mfsd_bam_is_staged_only_beside_variants():
 
 def test_run_all_stages_every_bam_with_its_index():
     """htslib looks for an index beside the name it is given, in a task the staged link. Run-all
-    staged the meth_bam alone, so UXM found no index and wrote ``0 0 0`` for every marker, exit
-    0. In the RUNALL tuple each BAM is followed by its index, and both ride the run-all meta.
+    staged the meth_bam alone, so UXM found no index and counted nothing, exit 0. In the RUNALL
+    tuple each BAM is followed by its index, and both ride the run-all meta.
     """
     module = _strip_comments(
         (_NEXTFLOW / "modules/local/krewlyzer/runall/main.nf").read_text()

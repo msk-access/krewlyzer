@@ -50,6 +50,9 @@ This generates `{sample}.features.json` alongside the standard TSV/Parquet outpu
 }
 ```
 
+A value that was not measured (`NaN` or infinite in the table it comes from) is written `null`,
+so the file parses with any strict JSON parser.
+
 ---
 
 ## Feature Schemas
@@ -560,10 +563,12 @@ CpG methylation features. Only present when methylation BAM input is provided.
 "uxm": {
   "enabled": true,
   "data": [
-    { "region": "chr1:0-500000", "U_fraction": 0.82, "X_fraction": 0.05, "M_fraction": 0.13 }
+    { "region": "chr1:0-500000", "total": 100, "U": 0.82, "X": 0.05, "M": 0.13 }
   ]
 }
 ```
+
+A marker with no classified read has `"total": 0` and `null` for `U`, `X` and `M`.
 
 When no methylation input: `"uxm": { "enabled": false }`
 

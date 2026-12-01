@@ -106,7 +106,9 @@ krewlyzer describe-output RESULTS/{sample_id}/ -o out.md  # or to a file
 krewlyzer describe-output RESULTS/{sample_id}/ -o out.html
 ```
 
-Per table: rows, columns, size, and whether it is gated by the contract. Per
+Per table: rows, columns, size, and what the contract does with it: *gated*
+(checked, and an absent one fails the run), *checked* (checked when present) or
+*inventory* (no column rules yet). Per
 column: dtype, numeric range or example value, distinct count, null count.
 
 Everything is measured from the file or read from the output contract, so a
@@ -175,23 +177,34 @@ krewlyzer validate-output RESULTS/ --json-report out.json
 krewlyzer validate-output RESULTS/{sample}/ --fingerprint-out fp.json
 ```
 
-Three layers: every consumed table present and shaped correctly; domain
-invariants; and **anti-degeneracy** — a metric identical across every sample is
-an error, not a pass.
+Three layers: every table shaped correctly, and every table downstream reads
+present; domain invariants; and **anti-degeneracy** — a metric identical across
+every sample is an error, not a pass. A table kreview does not read, such as
+UXM, has its values checked like any other; its absence, and the stage findings
+about it below, are a WARN rather than an ERROR. The genome-wide OCF table and
+the OCF `.sync` tables are the exception: kreview does not read them, but every
+run with OCF writes the genome-wide table and its `.sync`, and the on- and
+off-target `.sync` come with the on- and off-target summaries kreview reads, so
+an absent one is an ERROR. A run without targets writes no on- or off-target
+table, and is reported missing them all the same. Four tables have no
+column rules yet and are only listed: `mFSD`, `FSC.regions.e1only`, `fsc_counts`
+and `correction_factors`. Five more that run-all writes are declared nowhere, so
+`validate-output` does not look at them: the TFBS and ATAC `.sync` tables, their
+on-target copies, and `fsc_counts.ontarget`.
 
 It also reads what each optional stage did, from the `{stage}_status` columns
 of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 
 | Finding | Severity | When |
 |---------|----------|------|
-| `STAGE.FAILED` | ERROR if anything downstream reads one of the stage's tables, else WARN | The stage was run and failed. Replaces the "absent" finding for its tables, with the exception's class as the reason, at the severity the absence had. A failed MDS z-score is new: nothing reported it before |
-| `STAGE.STALE_TABLE` | ERROR if that table is read downstream, else WARN | One of the stage's tables is present although it failed in this run: a previous run's, or partial |
-| `STAGE.UNEXPECTED_TABLE` | ERROR if that table is read downstream, else WARN | A table is present although its stage was not requested (or had no input) in this run: left from another configuration, and read downstream as this run's |
+| `STAGE.FAILED` | ERROR if kreview reads one of the stage's tables, else WARN | The stage was run and failed. Replaces the "absent" finding for its tables, with the exception's class as the reason, at the severity the absence had. A failed MDS z-score is new: nothing reported it before |
+| `STAGE.STALE_TABLE` | ERROR if kreview reads that table, else WARN | One of the stage's tables is present although it failed in this run: a previous run's, or partial. `features.json` carries it as this run's either way |
+| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested (or had no input) in this run: left from another configuration, and read as this run's (by `features.json`, and by kreview if it reads that table) |
 | `STAGE.UNAVAILABLE` | WARN | UXM or mFSD was asked for but its input was missing; replaces the inventory "absent" WARN |
 | `FORMAT.MIXED` | ERROR | A table or record is present in an extension outside the record's `table_formats`: a later run wrote into the folder with another `--output-format` (under Nextflow, published over an earlier `--outdir`), so the Parquet downstream reads may be the earlier run's. Only tables the contract names count, not BED, JSON or logs |
 | `FORMAT.UNJUDGED` | SKIP | A record from before `table_formats` was recorded, with tables in more than one extension: a `both` run and two runs in different formats look the same, so the folder could not be checked |
 
-A stage that was not requested gives no finding when nothing downstream reads its
+A stage that was not requested gives no finding when kreview reads none of its
 tables (UXM, mFSD); a consumed table such as `MDS.gene` is still reported absent.
 The z-score columns other stages add — `mds_z` in `MDS` and `MDS.ontarget`,
 `mds_z` / `mds_e1_z` in `MDS.gene` — are required where the record says that
@@ -199,9 +212,13 @@ z-scoring ran, and not otherwise. A directory written before these columns
 existed behaves as it did, except that `MDS.gene`'s z columns are no longer
 required there.
 
-Under `--strict-validation` a run with absent tables fails as before. Three cases
-fail that did not: a failed MDS z-score, and a consumed table present beside a
-stage that failed (`STAGE.STALE_TABLE`) or that did not run (`STAGE.UNEXPECTED_TABLE`).
+Under `--strict-validation` run-all fails on a table kreview reads, or an OCF
+table, that is absent or whose stage failed; a failed MDS z-score; a table kreview reads present beside a stage that failed
+(`STAGE.STALE_TABLE`) or that did not run (`STAGE.UNEXPECTED_TABLE`); and a
+malformed table with column rules, whoever reads it (a UXM table with no `total`,
+for one, or whose shares break what UXM promises: none of its markers has a
+classified read, a share where `total` is 0, or shares that do not sum to 1). run-all checks each sample alone, so a column that never varies is
+found by `validate-output` or `validate-cohort` over the cohort.
 
 | Exit | Meaning |
 |------|---------|
@@ -224,7 +241,10 @@ krewlyzer validate-cohort FINGERPRINTS/ --min-samples 3
 
 Reads the ~20 KB fingerprints written by `validate-output --fingerprint-out`,
 never the outputs themselves, so a large cohort reduces from megabytes rather
-than terabytes. Below `--min-samples` the check reports SKIP, never PASS.
+than terabytes. Below `--min-samples` the check reports SKIP, never PASS. A
+fingerprint written by another version of the check is refused
+(`FINGERPRINT.UNREADABLE`), not compared: regenerate it with
+`validate-output --fingerprint-out`.
 
 ## See Also
 
@@ -3678,9 +3698,6 @@ krewlyzer uxm -i bisulfite.bam -o output_dir/ --genome hg19
 # With custom marker file
 krewlyzer uxm -i bisulfite.bam -o output/ \
     --mark-input custom_markers.bed.gz
-
-# Paired-end mode
-krewlyzer uxm -i bisulfite.bam -o output/ --type PE
 ```
 
 ## CLI Options
@@ -3691,27 +3708,44 @@ krewlyzer uxm -i bisulfite.bam -o output/ --type PE
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
 | `--mark-input` | `-m` | PATH | Auto | Path to genomic marker file |
-| `--type` | | TEXT | SE | Sequencing type: SE or PE |
 | `--genome` | `-G` | TEXT | hg19 | Genome build (hg19/hg38) |
 | `--verbose` | `-v` | FLAG | | Enable verbose logging |
 | `--threads` | `-t` | INT | 0 | Number of threads (0=all) |
+| `--output-format` | `-F` | TEXT | tsv | `tsv`, `parquet` or `both` |
+| `--compress` | | FLAG | | Gzip the TSV |
 
 ---
 
 ## Output Format
 
-Output: `{sample}.UXM.tsv`
+Output: `{sample}.UXM.tsv` (or `.parquet`, `.tsv.gz`: the run's `--output-format`), one row per
+marker, in the marker file's order.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `region` | str | Marker region ID |
-| `U_count` | int | Unmethylated fragments |
-| `X_count` | int | Mixed fragments |
-| `M_count` | int | Methylated fragments |
-| `total` | int | Total fragments |
-| `U_frac` | float | U / total |
-| `X_frac` | float | X / total |
-| `M_frac` | float | M / total |
+| `region` | str | `chrom:start-end`, the marker file's spelling of the contig |
+| `total` | int | Reads classified: they passed the filters and carry at least one CpG call |
+| `U` | float | Share of `total` that is U; `NaN` when `total` is 0 |
+| `X` | float | Share of `total` that is X; `NaN` when `total` is 0 |
+| `M` | float | Share of `total` that is M; `NaN` when `total` is 0 |
+
+A marker whose contig the BAM lacks under either spelling (`chr1` or `1`) has `total` 0.
+
+### What UXM refuses
+
+UXM exits non-zero and writes no table when:
+
+- the marker file or the BAM with its index cannot be opened (`OSError`);
+- the marker file holds no marker, or a line is not `chrom start end` with start before end
+  (`ValueError`, naming the line);
+- no marker's contig is in the BAM (`ValueError`);
+- a fetch or a read fails part-way (`OSError`);
+- no marker has a classified read: the message says whether no read passed the filters, the reads
+  carry no Bismark methylation string (`XM:Z`; bwa's and bowtie2's `XM:i` is a mismatch count, not
+  one), or none had enough CpG calls (`ValueError`).
+
+Under `run-all` the failure is recorded as `uxm_status=failed`, with the error's class in
+`uxm_error`; the message is in the log. The rest of the sample's features are still written.
 
 ---
 
@@ -3825,6 +3859,9 @@ This generates `{sample}.features.json` alongside the standard TSV/Parquet outpu
   "qc": { ... }
 }
 ```
+
+A value that was not measured (`NaN` or infinite in the table it comes from) is written `null`,
+so the file parses with any strict JSON parser.
 
 ---
 
@@ -4336,10 +4373,12 @@ CpG methylation features. Only present when methylation BAM input is provided.
 "uxm": {
   "enabled": true,
   "data": [
-    { "region": "chr1:0-500000", "U_fraction": 0.82, "X_fraction": 0.05, "M_fraction": 0.13 }
+    { "region": "chr1:0-500000", "total": 100, "U": 0.82, "X": 0.05, "M": 0.13 }
   ]
 }
 ```
+
+A marker with no classified read has `"total": 0` and `null` for `U`, `X` and `M`.
 
 When no methylation input: `"uxm": { "enabled": false }`
 
@@ -10912,9 +10951,10 @@ CpG methylation classification per genomic region. Each fragment is classified a
 | Column | Description |
 |--------|-------------|
 | `region` | Genomic region identifier |
-| `U` | Fraction of unmethylated fragments |
-| `X` | Fraction of partially methylated fragments |
-| `M` | Fraction of fully methylated fragments |
+| `total` | Reads classified at the marker |
+| `U` | Share of `total` that is U (unmethylated); `NaN` when `total` is 0 |
+| `X` | Share of `total` that is X (partially methylated); `NaN` when `total` is 0 |
+| `M` | Share of `total` that is M (fully methylated); `NaN` when `total` is 0 |
 
 #### Purpose & Use Cases
 
@@ -10926,6 +10966,7 @@ CpG methylation classification per genomic region. Each fragment is classified a
 
 ```python
 df = pd.read_csv("sample.UXM.tsv", sep="\t").set_index("region")
+df = df[df["total"] > 0]  # a marker with no classified read has no U, X or M
 
 # 3-class methylation state per region
 X = df[["U", "X", "M"]].values  # shape: (n_regions, 3); rows sum to 1.0

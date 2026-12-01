@@ -199,6 +199,23 @@ def build_frame(
         if pon_applied:
             frame["ocf_z"] = rng.standard_normal(n) + offset
         return pd.DataFrame(frame)
+    if suffix.startswith(".UXM"):
+        # What UXM writes: reads classified per marker, and U, X and M as shares
+        # of them -- `NaN` where none was classified, summing to 1 elsewhere.
+        # The `uxm_shares_follow_total` check holds every UXM table to that.
+        total = rng.integers(1, 50, n)  # int64, as UXM writes it
+        total[0] = 0  # an uncovered marker, as most of the bundled set's are
+        shares = np.array([_normalised(3, sample_idx * 11 + i) for i in range(n)])
+        shares[total == 0] = np.nan
+        return pd.DataFrame(
+            {
+                "region": [f"marker_{i}" for i in range(n)],
+                "total": total,
+                "U": shares[:, 0],
+                "X": shares[:, 1],
+                "M": shares[:, 2],
+            }
+        )
     if suffix.startswith(".metadata"):
         row = {
             "sample_id": f"S{sample_idx}",

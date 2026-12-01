@@ -1078,9 +1078,10 @@ CpG methylation classification per genomic region. Each fragment is classified a
 | Column | Description |
 |--------|-------------|
 | `region` | Genomic region identifier |
-| `U` | Fraction of unmethylated fragments |
-| `X` | Fraction of partially methylated fragments |
-| `M` | Fraction of fully methylated fragments |
+| `total` | Reads classified at the marker |
+| `U` | Share of `total` that is U (unmethylated); `NaN` when `total` is 0 |
+| `X` | Share of `total` that is X (partially methylated); `NaN` when `total` is 0 |
+| `M` | Share of `total` that is M (fully methylated); `NaN` when `total` is 0 |
 
 #### Purpose & Use Cases
 
@@ -1092,6 +1093,7 @@ CpG methylation classification per genomic region. Each fragment is classified a
 
 ```python
 df = pd.read_csv("sample.UXM.tsv", sep="\t").set_index("region")
+df = df[df["total"] > 0]  # a marker with no classified read has no U, X or M
 
 # 3-class methylation state per region
 X = df[["U", "X", "M"]].values  # shape: (n_regions, 3); rows sum to 1.0

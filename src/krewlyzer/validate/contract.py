@@ -15,6 +15,10 @@ Two properties of that consumer shape this file:
 Both mean a defect travels all the way to a model fit without anyone seeing it.
 The contract therefore has to be asserted here, upstream, or not at all.
 
+A wrong value is a defect whoever reads it, so a table kreview does not read
+gets column rules too (UXM, which ``features.json`` reads). What kreview reads
+decides only how an absent table is reported (``TableRule.consumed``).
+
 A column that never varies is a failure, not a pass. Four of the five
 ``WPS_background`` metrics were structurally constant across an entire
 production cohort while passing every schema check that existed, which is the
@@ -112,6 +116,14 @@ class TableRule:
     bounded slice rather than the lot. At cohort scale (>14k samples) the
     difference is hours of I/O.
     """
+    consumed: bool = True
+    """Whether a missing table is a fault. It sets the severity of `ABSENT`, `STAGE.FAILED` and a
+    table left from another run (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`): ERROR if so, else
+    WARN. It also decides whether `STAGE.UNAVAILABLE` is reported and whether a stage not run
+    explains an absence. True for every table kreview reads, and for the four OCF tables it does
+    not: the genome-wide table and its `.sync`, which every run with OCF writes, and the on- and
+    off-target `.sync`, written with the on- and off-target summaries kreview reads. Its values
+    are checked either way."""
 
     @property
     def family(self) -> str:
@@ -444,6 +456,13 @@ CONTRACT: Tuple[TableRule, ...] = (
     # `.sync` carries the per-position orientation profiles the summaries are
     # reduced from -- the large half of OCF, and the reason Parquet matters for
     # it at all (483 KB TSV against 56 KB Parquet).
+    #
+    # kreview reads only the on- and off-target summaries, not the genome-wide one or any
+    # `.sync`. Those four are `consumed` all the same (`TableRule.consumed`: a missing one is a
+    # fault). Every run with OCF writes the genome-wide table and its `.sync`, so an absent one
+    # is a table the run dropped. The on- and off-target `.sync` are written with their
+    # summaries, only when a fragment end of that kind falls in an OCF region (`ocf.rs`), so a
+    # run without targets is reported missing all four on- and off-target tables (#110).
     TableRule(".OCF.parquet", _OCF_COLS),
     TableRule(".OCF.sync.parquet", _OCF_SYNC_COLS),
     TableRule(".OCF.ontarget.sync.parquet", _OCF_SYNC_COLS),
@@ -494,6 +513,26 @@ CONTRACT: Tuple[TableRule, ...] = (
             ),
         ),
         checks=("unique_group_id",),
+    ),
+    # -- methylation --------------------------------------------------------
+    # Not read by kreview; `features.json` reads it. A marker no read covers has `total` 0 and
+    # `NaN` shares. Its columns must differ between samples, not between markers: with a few
+    # custom markers, every one covered, markers share a count or a share by biology. A broken
+    # table breaks what UXM promises instead, which `uxm_shares_follow_total` checks per sample.
+    TableRule(
+        ".UXM.parquet",
+        (
+            label(
+                "region",
+                "the bundled marker set, identical in every sample by construction",
+            ),
+            metric("total"),
+            metric("U"),
+            metric("X"),
+            metric("M"),
+        ),
+        checks=("uxm_shares_follow_total",),
+        consumed=False,
     ),
     # -- completion marker --------------------------------------------------
     TableRule(
@@ -654,15 +693,14 @@ OCF_PREFERENCE = (
 )
 
 
-# Produced by krewlyzer but not read by kreview. Inventoried so that a missing
-# one is visible, never gated.
+# Written by krewlyzer, not read by kreview, and with no column rules yet. Inventoried so that a
+# missing one is visible; their values are not checked. A table with rules says on its rule
+# whether kreview reads it (`TableRule.consumed`), so no suffix is in both.
 NOT_CONSUMED: Tuple[str, ...] = (
-    ".UXM.parquet",
     ".mFSD.parquet",
     ".FSC.regions.e1only.parquet",
     ".fsc_counts.parquet",
     ".correction_factors.parquet",
-    ".OCF.parquet",
 )
 
 #: What extraction itself writes beside the BED: the sample's record and its GC factor table.

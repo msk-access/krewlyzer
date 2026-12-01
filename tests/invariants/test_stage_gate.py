@@ -98,19 +98,31 @@ def test_a_table_beside_a_failed_stage_is_an_error(tmp_path):
     assert all(f.severity is Severity.ERROR for f in stale)
 
 
-def test_a_stale_table_nothing_reads_is_a_warning(tmp_path):
+def test_a_stale_table_kreview_does_not_read_is_a_warning(tmp_path):
     directory = _sample(tmp_path, mfsd="failed:OSError")
     _add(directory, ".mFSD.parquet")
     stale = [f for f in _findings(directory) if f.id == "STAGE.STALE_TABLE"]
     assert [f.severity for f in stale] == [Severity.WARN]
 
 
-def test_a_stage_nobody_asked_for_and_nothing_reads_gives_no_finding(tmp_path):
+def test_a_stale_uxm_table_is_a_warning(tmp_path):
+    """UXM's values are checked, but kreview does not read it: a stale one stays a WARN, though
+    `features.json` would carry it as this run's."""
+    directory = _sample(
+        tmp_path, uxm="failed:ValueError"
+    )  # the fixture's table left in place
+    stale = [f for f in _findings(directory) if f.id == "STAGE.STALE_TABLE"]
+    assert [(f.table, f.severity) for f in stale] == [(".UXM.parquet", Severity.WARN)]
+
+
+def test_a_stage_nobody_asked_for_and_kreview_does_not_read_gives_no_finding(tmp_path):
     """No `--variants` means no mFSD, correctly; it was a WARN on every such run."""
     directory = _sample(tmp_path, uxm="not_requested", mfsd="no_variants")
+    _drop(directory, ".UXM.parquet")  # the fixture writes every table with column rules
     tables = {".UXM.parquet", ".mFSD.parquet"}
     assert not [f for f in _findings(directory) if f.table in tables]
     old = write_sample(tmp_path / "old", "S0", 0)
+    _drop(old, ".UXM.parquet")
     assert {"UXM.ABSENT", "mFSD.ABSENT"} <= _ids(_findings(old), Severity.WARN)
 
 
@@ -124,9 +136,8 @@ def test_a_consumed_stage_not_requested_is_still_absent(tmp_path):
 
 
 def test_a_table_beside_a_stage_not_requested_is_a_warning(tmp_path):
-    """Left from an earlier configuration of the same directory."""
+    """Left from an earlier configuration of the same directory: the fixture's UXM table."""
     directory = _sample(tmp_path, uxm="not_requested")
-    _add(directory, ".UXM.parquet")
     found = [f for f in _findings(directory) if f.table == ".UXM.parquet"]
     assert [(f.id, f.severity) for f in found] == [
         ("STAGE.UNEXPECTED_TABLE", Severity.WARN)
@@ -135,6 +146,7 @@ def test_a_table_beside_a_stage_not_requested_is_a_warning(tmp_path):
 
 def test_a_stage_whose_input_was_missing_says_so(tmp_path):
     directory = _sample(tmp_path, uxm="unavailable")
+    _drop(directory, ".UXM.parquet")
     found = [f for f in _findings(directory) if f.table == ".UXM.parquet"]
     assert [(f.id, f.severity) for f in found] == [("STAGE.UNAVAILABLE", Severity.WARN)]
 
@@ -143,6 +155,7 @@ def test_a_directory_with_no_statuses_behaves_as_before(tmp_path):
     """Every directory written before this release. The one change is `MDS.gene`'s z columns,
     which are no longer required without a record that its z-scoring ran."""
     directory = write_sample(tmp_path, "S0", 0)
+    _drop(directory, ".UXM.parquet")
     reported = _findings(directory)
     assert not _ids(reported, Severity.ERROR)
     assert not {i for i in _ids(reported) if i.startswith("STAGE.")}

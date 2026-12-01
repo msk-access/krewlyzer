@@ -26,7 +26,7 @@ process KREWLYZER_RUNALL {
 
     input:
     // Each BAM with its index: htslib looks for the index beside the staged link, so an index
-    // not staged is not found. UXM's absent index gave `0 0 0` rows for every marker, exit 0.
+    // not staged is not found. Without the meth_bam's, UXM counted nothing and exited 0.
     tuple val(meta), path(bam), path(bai), path(mfsd_bam), path(mfsd_bai), path(bisulfite_bam), path(bisulfite_bai), path(variants), path(pon), path(targets), path(wps_anchors), path(wps_background)
     path fasta
 
