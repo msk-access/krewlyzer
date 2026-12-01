@@ -371,7 +371,7 @@ def _stage_outcomes(sample_dir: Path, sample: str) -> Dict[str, Tuple[str, str]]
 _STAGE_OF = {
     suffix: stage for stage, suffixes in STAGE_TABLES.items() for suffix in suffixes
 }
-_CONSUMED = {rule.suffix for rule in CONTRACT}
+_CONSUMED = {rule.suffix for rule in CONTRACT if rule.consumed}
 
 
 def _stage_findings(
@@ -575,6 +575,24 @@ def _absence_explained(suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> boo
     )
 
 
+def _absent(sample: str, suffix: str) -> Finding:
+    """An absent table: ERROR for a `consumed` one (`TableRule.consumed`), else an inventory WARN."""
+    name = suffix.lstrip(".")
+    if suffix in _CONSUMED:
+        severity, message = Severity.ERROR, f"{name} is absent"
+    else:
+        severity = Severity.WARN
+        message = f"{name} is absent (not read by kreview; reported for inventory only)"
+    return Finding(
+        id=f"{name.replace('.parquet', '')}.ABSENT",
+        severity=severity,
+        category=Category.MISSING,
+        message=message,
+        table=suffix,
+        samples=[sample],
+    )
+
+
 def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerprint]:
     """Everything decidable from one sample, plus its fingerprint.
 
@@ -621,18 +639,8 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
     for rule in CONTRACT:
         path = sample_dir / f"{sample}{rule.suffix}"
         if not path.exists():
-            if _absence_explained(rule.suffix, outcomes):
-                continue
-            findings.append(
-                Finding(
-                    id=f"{rule.family}.ABSENT".replace(".parquet", ""),
-                    severity=Severity.ERROR,
-                    category=Category.MISSING,
-                    message=f"{rule.suffix.lstrip('.')} is absent",
-                    table=rule.suffix,
-                    samples=[sample],
-                )
-            )
+            if not _absence_explained(rule.suffix, outcomes):
+                findings.append(_absent(sample, rule.suffix))
             continue
         try:
             df, n_rows = _read_table(path, rule)
@@ -669,23 +677,10 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
         )
         del df  # the fingerprint is all the cohort stage needs
 
-    for suffix in NOT_CONSUMED:
+    for suffix in NOT_CONSUMED:  # no column rules yet: inventoried only
         if not (sample_dir / f"{sample}{suffix}").exists():
-            if _absence_explained(suffix, outcomes):
-                continue
-            findings.append(
-                Finding(
-                    id=f"{suffix.lstrip('.').replace('.parquet', '')}.ABSENT",
-                    severity=Severity.WARN,
-                    category=Category.MISSING,
-                    message=(
-                        f"{suffix.lstrip('.')} is absent (not read by "
-                        "kreview; reported for inventory only)"
-                    ),
-                    table=suffix,
-                    samples=[sample],
-                )
-            )
+            if not _absence_explained(suffix, outcomes):
+                findings.append(_absent(sample, suffix))
 
     return findings, fingerprint
 

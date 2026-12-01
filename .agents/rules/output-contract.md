@@ -25,16 +25,23 @@ declares it, and `krewlyzer validate-output` checks it.
 
 ## Changing the contract
 
-- **Adding a table or renaming a suffix** needs an entry in `contract.py` *and*
-  a matching declaration downstream. A suffix nothing declares is a suffix
-  nothing reads.
-- **Adding a numeric column to a `CONTRACT` table** requires choosing its
-  `vary` (`ColumnRule.vary`; the default is `Vary.CROSS`). If it is
-  legitimately constant, `Vary.NEVER` demands a written `constant_reason` —
-  silencing a degeneracy finding should cost a sentence the next person can
-  judge. A `NOT_CONSUMED` table (UXM, mFSD and the rest) has no column rules:
-  kreview reads none of it, and the gate only reports it when absent. Invariant
-  #1 still holds for its columns, asserted in tests, not by the gate.
+- **Adding a table or renaming a suffix** needs an entry in `contract.py` *and*,
+  for a table kreview reads, a matching declaration there. A suffix nothing
+  declares is a suffix nothing reads.
+- **Every table krewlyzer writes gets column rules**, whether or not kreview
+  reads it: a wrong value is a defect whoever reads it, and UXM ships in
+  Parquet and `features.json`. Whether kreview reads a table
+  (`TableRule.consumed`, set from kreview's own `source_file` declarations)
+  sets only the severity of its absence and of the stage findings about it.
+  Four tables have no rules yet (`NOT_CONSUMED`: mFSD, FSC e1only,
+  `fsc_counts`, `correction_factors`) and are only listed. The genome-wide OCF
+  table and the three OCF `.sync` tables are declared read although kreview
+  does not read them: every run with OCF writes them, so their ERROR on absence
+  is what catches a table the run dropped, a reason `consumed` cannot express.
+- **Adding a numeric column** requires choosing its `vary` (`ColumnRule.vary`;
+  the default is `Vary.CROSS`). If it is legitimately constant, `Vary.NEVER`
+  demands a written `constant_reason` — silencing a degeneracy finding should
+  cost a sentence the next person can judge.
 - **Changing a value's semantics** (a boundary, a denominator, a units change)
   is a release-note event. Precedent: the region-MDS E1 entry, which carries an
   explicit "values are not comparable" warning.

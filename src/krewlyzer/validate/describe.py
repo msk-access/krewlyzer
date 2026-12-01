@@ -91,7 +91,8 @@ class TableFacts:
 
     suffix: str
     path: Optional[Path]
-    consumed: bool
+    consumed: bool  # an absent one fails the run (`TableRule.consumed`)
+    checked: bool  # it has column rules, so its values are checked when present
     is_completion_marker: bool
     n_rows: Optional[int] = None
     n_cols: Optional[int] = None
@@ -205,14 +206,13 @@ def _column_facts(
     return facts
 
 
-def describe_table(
-    directory: Path, sample_id: str, rule: TableRule, consumed: bool
-) -> TableFacts:
+def describe_table(directory: Path, sample_id: str, rule: TableRule) -> TableFacts:
     base = directory / f"{sample_id}{rule.suffix}"
     facts = TableFacts(
         suffix=rule.suffix,
         path=None,
-        consumed=consumed,
+        consumed=rule.consumed,
+        checked=bool(rule.columns),
         is_completion_marker=rule.suffix == COMPLETION_MARKER,
         meaning=MEANINGS.get(rule.suffix),
     )
@@ -244,31 +244,22 @@ def describe_sample(directory: Path, sample_id: Optional[str] = None) -> SampleR
     ``sample_id`` defaults to the directory name, which is the layout the
     downstream consumer assumes: ``{results_dir}/{sample_id}/{sample_id}{suffix}``.
 
-    Covers ``CONTRACT`` *and* ``NOT_CONSUMED``. The latter is optional output —
-    mFSD needs a variant list, UXM a methylation-aware BAM — and gating on it
-    would be wrong, but a report that answers "what is in this folder" has to
-    describe a file that is sitting in the folder. Omitting them made the
-    report say mFSD was absent while the file was right there.
+    Covers ``CONTRACT`` *and* ``NOT_CONSUMED``, the tables with no column rules
+    yet. A report that answers "what is in this folder" has to describe a file
+    that is sitting in the folder: omitting them made the report say mFSD was
+    absent while the file was right there.
     """
     directory = Path(directory)
     sample_id = sample_id or directory.name
-    not_consumed = set(NOT_CONSUMED)
 
-    tables = [
-        describe_table(directory, sample_id, rule, rule.suffix not in not_consumed)
-        for rule in CONTRACT
-    ]
+    tables = [describe_table(directory, sample_id, rule) for rule in CONTRACT]
 
-    # Optional outputs have no TableRule -- nothing declares their columns,
-    # because nothing downstream requires them. An empty rule is honest here:
-    # every column is still measured, none is checked against a declaration.
-    described = {t.suffix for t in tables}
+    # No columns declared yet, so an empty rule is honest here: every column is
+    # still measured, none is checked against a declaration.
     for suffix in NOT_CONSUMED:
-        if suffix in described:
-            continue
         tables.append(
             describe_table(
-                directory, sample_id, TableRule(suffix, columns=()), consumed=False
+                directory, sample_id, TableRule(suffix, columns=(), consumed=False)
             )
         )
 
@@ -280,6 +271,15 @@ def describe_sample(directory: Path, sample_id: Optional[str] = None) -> SampleR
 # ---------------------------------------------------------------------------
 
 _DOCS = "https://msk-access.github.io/krewlyzer/reference/output-files/"
+
+
+def contract_label(t: TableFacts) -> str:
+    """What `validate-output` does with the table: *gated* (checked, and an absent one fails the
+    run), *checked* (checked when present; an absent one is not a fault) or *inventory* (no
+    column rules yet: described, never checked)."""
+    if t.consumed:
+        return "gated"
+    return "checked" if t.checked else "inventory"
 
 
 def _vary_note(col: ColumnFacts) -> str:
@@ -339,12 +339,13 @@ def render_markdown(report: SampleReport) -> str:
 
     add("## Contents\n")
     add(
-        "*Gated* tables are checked by `krewlyzer validate-output`; a failure "
-        "there fails the run. *Inventory* tables are described and never gate — "
-        "they need an input the pipeline cannot assume, so an absent one is not "
-        "a fault. Neither says whether a downstream tool reads the table: that "
-        "is a fact about another repository, and a label nothing keeps in sync "
-        "is worse than no label.\n"
+        "*Gated* tables are checked by `krewlyzer validate-output`, and a "
+        "failure there, an absent table included, fails the run. *Checked* "
+        "tables are checked the same way when present, but an absent one is not "
+        "a fault. *Inventory* tables have no column rules yet: described, never "
+        "checked. None of this says whether a downstream tool reads the table: "
+        "that is a fact about another repository, and a label nothing keeps in "
+        "sync is worse than no label.\n"
     )
     add("| Table | Rows | Cols | Size | Contract |")
     add("|---|---:|---:|---:|:---:|")
@@ -352,15 +353,14 @@ def render_markdown(report: SampleReport) -> str:
         rows = f"{t.n_rows:,}" if t.n_rows is not None else "—"
         add(
             f"| [`{t.family}`](#{t.family.lower().replace('.', '')}) | {rows} | "
-            f"{t.n_cols} | {human_bytes(t.size_bytes)} | "
-            f"{'gated' if t.consumed else 'inventory'} |"
+            f"{t.n_cols} | {human_bytes(t.size_bytes)} | {contract_label(t)} |"
         )
     add("")
 
     if missing:
         add("### Absent\n")
         for t in missing:
-            why = "" if t.consumed else " *(inventory — never gates a run)*"
+            why = "" if t.consumed else " *(not a fault)*"
             add(f"- `{t.family}`{why}")
         add("")
 
@@ -370,7 +370,7 @@ def render_markdown(report: SampleReport) -> str:
         meta = [
             f"{t.n_rows:,} rows × {t.n_cols} columns",
             human_bytes(t.size_bytes),
-            "gated" if t.consumed else "inventory",
+            contract_label(t),
         ]
         add(" · ".join(meta) + "\n")
         if t.meaning:

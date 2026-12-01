@@ -12,8 +12,15 @@ import pandas as pd
 import pytest
 
 from krewlyzer.validate import EXIT_PASS, EXIT_STRUCTURAL, EXIT_VIOLATION, run
-from krewlyzer.validate.contract import CONTRACT, ColumnRule, Kind, Vary
+from krewlyzer.validate.contract import (
+    CONTRACT,
+    NOT_CONSUMED,
+    ColumnRule,
+    Kind,
+    Vary,
+)
 from krewlyzer.validate.findings import Category, Severity
+from krewlyzer.validate.gate import check_sample
 
 from .synth_outputs import write_cohort
 
@@ -333,3 +340,73 @@ def test_contract_covers_the_consumer_surface():
     ):
         assert required in suffixes, f"{required} dropped out of the contract"
     assert len(suffixes) == len(CONTRACT), "duplicate suffix in CONTRACT"
+
+
+def test_a_table_is_declared_once():
+    """A table with column rules says on its rule whether kreview reads it (`consumed`).
+
+    `NOT_CONSUMED` is the tables with no rules yet. `.OCF.parquet` was in both, so an absent one
+    was an ERROR and a WARN at once, and `describe-output` contradicted the gate.
+    """
+    assert not {r.suffix for r in CONTRACT} & set(NOT_CONSUMED)
+
+
+# -- Tables kreview does not read: values checked, absence not a fault ------------------------
+
+_UXM_REGIONS = [f"chr1:{start}-{start + 600}" for start in range(0, 600_000, 200)]
+
+
+def _uxm_table(**columns) -> pd.DataFrame:
+    return pd.DataFrame({"region": _UXM_REGIONS, **columns})
+
+
+def test_a_uxm_table_that_counted_nothing_is_degenerate(tmp_path):
+    """Every marker 0, in every sample: what UXM wrote for a BAM it could not read.
+
+    UXM now refuses such a BAM, but the gate must still catch the table. It passed, because only
+    the tables kreview reads had their values checked. kreview does not read UXM;
+    `features.json` does, and UXM ships in Parquet.
+    """
+    names = write_cohort(tmp_path, n_samples=3)
+    for name in names:
+        _uxm_table(total=0, U=0.0, X=0.0, M=0.0).to_parquet(
+            tmp_path / name / f"{name}.UXM.parquet", index=False
+        )
+
+    result = run(tmp_path)
+
+    assert result.exit_code == EXIT_VIOLATION
+    errors = {f.id for f in result.findings if f.severity is Severity.ERROR}
+    wanted = {f"UXM.DEGENERACY.{column}" for column in ("total", "U", "X", "M")}
+    assert wanted <= errors, sorted(errors)
+
+
+def test_a_uxm_table_without_total_is_an_error(tmp_path):
+    """A table written before `total` existed. `features.json` reads whatever UXM table is there."""
+    (name,) = write_cohort(tmp_path, n_samples=1)
+    n = len(_UXM_REGIONS)
+    _uxm_table(U=[0.5] * n, X=[0.25] * n, M=[0.25] * n).to_parquet(
+        tmp_path / name / f"{name}.UXM.parquet", index=False
+    )
+
+    findings, _ = check_sample(name, tmp_path / name)
+
+    assert ("UXM.MISSING_COLUMN.total", Severity.ERROR) in {
+        (f.id, f.severity) for f in findings
+    }
+
+
+def test_an_absent_genome_wide_ocf_table_is_one_error(tmp_path):
+    """It was declared both read and unread, so its absence was an ERROR and a WARN at once.
+
+    kreview does not read it, but every run with OCF writes it, as with the `.sync` tables: an
+    absent one is a table the run dropped.
+    """
+    (name,) = write_cohort(tmp_path, n_samples=1)
+    (tmp_path / name / f"{name}.OCF.parquet").unlink()
+
+    findings, _ = check_sample(name, tmp_path / name)
+
+    assert [(f.id, f.severity) for f in findings if f.table == ".OCF.parquet"] == [
+        ("OCF.ABSENT", Severity.ERROR)
+    ]

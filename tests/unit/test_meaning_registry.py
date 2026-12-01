@@ -15,11 +15,11 @@ from krewlyzer.validate.meaning import MEANINGS
 
 #: Every table `describe-output` and `report` can render a section for.
 #:
-#: Deliberately wider than `CONTRACT`. The optional outputs are ungated --
-#: mFSD needs a variant list, UXM a methylation-aware BAM -- but they still
-#: get a section, and a section with a measured shape and no interpretation
-#: is the thing this registry exists to prevent. Keying the test on CONTRACT
-#: alone let all six ship that way.
+#: Deliberately wider than `CONTRACT`. The tables with no column rules yet
+#: (`NOT_CONSUMED`) -- mFSD needs a variant list -- still get a section, and a
+#: section with a measured shape and no interpretation is the thing this
+#: registry exists to prevent. Keying the test on CONTRACT alone let six
+#: optional tables ship that way.
 _SUFFIXES = {rule.suffix for rule in CONTRACT} | set(NOT_CONSUMED)
 
 

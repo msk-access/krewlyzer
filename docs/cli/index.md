@@ -91,7 +91,9 @@ krewlyzer describe-output RESULTS/{sample_id}/ -o out.md  # or to a file
 krewlyzer describe-output RESULTS/{sample_id}/ -o out.html
 ```
 
-Per table: rows, columns, size, and whether it is gated by the contract. Per
+Per table: rows, columns, size, and what the contract does with it: *gated*
+(checked, and an absent one fails the run), *checked* (checked when present) or
+*inventory* (no column rules yet). Per
 column: dtype, numeric range or example value, distinct count, null count.
 
 Everything is measured from the file or read from the output contract, so a
@@ -160,9 +162,12 @@ krewlyzer validate-output RESULTS/ --json-report out.json
 krewlyzer validate-output RESULTS/{sample}/ --fingerprint-out fp.json
 ```
 
-Three layers: every consumed table present and shaped correctly; domain
-invariants; and **anti-degeneracy** — a metric identical across every sample is
-an error, not a pass.
+Three layers: every table shaped correctly, and every table downstream reads
+present; domain invariants; and **anti-degeneracy** — a metric identical across
+every sample is an error, not a pass. A table nothing downstream reads, such as
+UXM, has its values checked like any other; only its absence is a WARN rather
+than an ERROR. Four tables have no column rules yet and are only listed: `mFSD`,
+`FSC.regions.e1only`, `fsc_counts` and `correction_factors`.
 
 It also reads what each optional stage did, from the `{stage}_status` columns
 of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
@@ -184,9 +189,12 @@ z-scoring ran, and not otherwise. A directory written before these columns
 existed behaves as it did, except that `MDS.gene`'s z columns are no longer
 required there.
 
-Under `--strict-validation` a run with absent tables fails as before. Three cases
-fail that did not: a failed MDS z-score, and a consumed table present beside a
-stage that failed (`STAGE.STALE_TABLE`) or that did not run (`STAGE.UNEXPECTED_TABLE`).
+Under `--strict-validation` run-all fails on a table downstream reads that is
+absent or whose stage failed; a failed MDS z-score; a consumed table present beside a stage that failed
+(`STAGE.STALE_TABLE`) or that did not run (`STAGE.UNEXPECTED_TABLE`); and a
+malformed table with column rules, whoever reads it (a UXM table with no `total`,
+for one). run-all checks each sample alone, so a column that never varies is
+found by `validate-output` or `validate-cohort` over the cohort.
 
 | Exit | Meaning |
 |------|---------|

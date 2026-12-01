@@ -337,6 +337,18 @@ All notable changes to this project will be documented in this file.
   a `total` column, the reads classified; a marker with none has `U`, `X` and `M` empty (`NaN`)
   rather than 0. The unused `pe_type` argument, and the documented `--type` option that did not
   exist, are gone.
+- **`validate-output` checks UXM's values, not only that the file exists.** Only the tables
+  kreview reads had column rules, so the all-zero UXM tables passed. A wrong value is no less
+  wrong for kreview not reading it, and UXM ships in Parquet and `features.json`: it now has
+  column rules (`total`, `U`, `X` and `M` must vary), checked at ERROR like any table's. Whether
+  kreview reads a table sets only the severity of its absence and of the stage findings about it
+  (WARN for UXM), and each table declares it once, on its rule (`TableRule.consumed`). The
+  genome-wide `.OCF.parquet` was declared both ways, so an absent one was an ERROR and a WARN; it
+  is now one ERROR, as for the OCF `.sync` tables: kreview reads none of them, but every run with
+  OCF writes them, so an absent one is a table the run dropped. Under `--strict-validation`,
+  run-all now fails on a malformed UXM table (a table from before `total` existed is
+  `UXM.MISSING_COLUMN.total`). `describe-output` and `report` label a table like UXM *checked*:
+  checked when present, and not a fault when absent.
 - **A table read back after a write refuses a row wider than its header.** pandas takes such a
   row's first field as the index and shifts the rest left, every column keeping its name: UXM's
   error rows came back with `region` as the index and `M` empty, and were written to Parquet that

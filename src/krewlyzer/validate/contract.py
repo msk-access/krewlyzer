@@ -15,6 +15,10 @@ Two properties of that consumer shape this file:
 Both mean a defect travels all the way to a model fit without anyone seeing it.
 The contract therefore has to be asserted here, upstream, or not at all.
 
+A wrong value is a defect whoever reads it, so a table kreview does not read
+gets column rules too (UXM, which ``features.json`` reads). What kreview reads
+decides only how an absent table is reported (``TableRule.consumed``).
+
 A column that never varies is a failure, not a pass. Four of the five
 ``WPS_background`` metrics were structurally constant across an entire
 production cohort while passing every schema check that existed, which is the
@@ -112,6 +116,9 @@ class TableRule:
     bounded slice rather than the lot. At cohort scale (>14k samples) the
     difference is hours of I/O.
     """
+    consumed: bool = True
+    """Whether kreview reads the table. It sets only the severity of its absence and of a stage's
+    findings about it: ERROR if read, else WARN. Its values are checked either way."""
 
     @property
     def family(self) -> str:
@@ -444,6 +451,11 @@ CONTRACT: Tuple[TableRule, ...] = (
     # `.sync` carries the per-position orientation profiles the summaries are
     # reduced from -- the large half of OCF, and the reason Parquet matters for
     # it at all (483 KB TSV against 56 KB Parquet).
+    #
+    # kreview reads only the on- and off-target summaries, not the genome-wide one or any
+    # `.sync`. Those four are declared `consumed` all the same: every run with OCF writes them,
+    # so an ERROR on absence is what catches a table the run dropped -- a reason `consumed`
+    # cannot express.
     TableRule(".OCF.parquet", _OCF_COLS),
     TableRule(".OCF.sync.parquet", _OCF_SYNC_COLS),
     TableRule(".OCF.ontarget.sync.parquet", _OCF_SYNC_COLS),
@@ -494,6 +506,23 @@ CONTRACT: Tuple[TableRule, ...] = (
             ),
         ),
         checks=("unique_group_id",),
+    ),
+    # -- methylation --------------------------------------------------------
+    # Not read by kreview; `features.json` reads it. A marker no read covers has `total` 0 and
+    # `NaN` shares.
+    TableRule(
+        ".UXM.parquet",
+        (
+            label(
+                "region",
+                "the bundled marker set, identical in every sample by construction",
+            ),
+            metric("total", Vary.BOTH),
+            metric("U", Vary.BOTH),
+            metric("X", Vary.BOTH),
+            metric("M", Vary.BOTH),
+        ),
+        consumed=False,
     ),
     # -- completion marker --------------------------------------------------
     TableRule(
@@ -654,15 +683,14 @@ OCF_PREFERENCE = (
 )
 
 
-# Produced by krewlyzer but not read by kreview. Inventoried so that a missing
-# one is visible, never gated.
+# Written by krewlyzer, not read by kreview, and with no column rules yet. Inventoried so that a
+# missing one is visible; their values are not checked. A table with rules says on its rule
+# whether kreview reads it (`TableRule.consumed`), so no suffix is in both.
 NOT_CONSUMED: Tuple[str, ...] = (
-    ".UXM.parquet",
     ".mFSD.parquet",
     ".FSC.regions.e1only.parquet",
     ".fsc_counts.parquet",
     ".correction_factors.parquet",
-    ".OCF.parquet",
 )
 
 #: What extraction itself writes beside the BED: the sample's record and its GC factor table.

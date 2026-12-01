@@ -421,12 +421,13 @@ MEANINGS: Dict[str, Meaning] = {
     ),
     # -- optional outputs -----------------------------------------------------
     #
-    # Not in ``CONTRACT``: each needs an input the pipeline cannot assume, so
-    # gating on them would fail every run that legitimately lacks one. They are
-    # still described, because a file sitting in the directory needs an entry
-    # here whether or not anything downstream reads it -- a section with a shape
-    # and no interpretation was the exact complaint that put `describe-output`
-    # on `NOT_CONSUMED` in the first place.
+    # Not read by kreview, so an absent one is not a fault (`TableRule.consumed`,
+    # or `NOT_CONSUMED` for those with no column rules yet): most need an input
+    # the pipeline cannot assume. They are still described, because a file
+    # sitting in the directory needs an entry here whether or not anything
+    # downstream reads it -- a section with a shape and no interpretation was the
+    # exact complaint that put `describe-output` on `NOT_CONSUMED` in the first
+    # place.
     ".mFSD.parquet": Meaning(
         "Fragment sizes carrying the mutant allele versus the reference allele, "
         "per variant. The only output that separates tumour from background "
