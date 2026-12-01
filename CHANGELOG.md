@@ -337,18 +337,22 @@ All notable changes to this project will be documented in this file.
   a `total` column, the reads classified; a marker with none has `U`, `X` and `M` empty (`NaN`)
   rather than 0. The unused `pe_type` argument, and the documented `--type` option that did not
   exist, are gone.
-- **`validate-output` checks UXM's values, not only that the file exists.** Only the tables
-  kreview reads had column rules, so the all-zero UXM tables passed. A wrong value is no less
-  wrong for kreview not reading it, and UXM ships in Parquet and `features.json`: it now has
-  column rules (`total`, `U`, `X` and `M` must vary), checked at ERROR like any table's. Whether
-  kreview reads a table sets only the severity of its absence and of the stage findings about it
-  (WARN for UXM), and each table declares it once, on its rule (`TableRule.consumed`). The
-  genome-wide `.OCF.parquet` was declared both ways, so an absent one was an ERROR and a WARN; it
-  is now one ERROR, as for the OCF `.sync` tables: kreview reads none of them, but every run with
-  OCF writes them, so an absent one is a table the run dropped. Under `--strict-validation`,
-  run-all now fails on a malformed UXM table (a table from before `total` existed is
-  `UXM.MISSING_COLUMN.total`). `describe-output` and `report` label a table like UXM *checked*:
-  checked when present, and not a fault when absent.
+- **`validate-output` checks UXM's values, not only that the file exists.** Only the tables kreview
+  reads had column rules, so the all-zero UXM tables passed. A wrong value is no less wrong for
+  kreview not reading it, and UXM ships in Parquet and `features.json`: it now has column rules,
+  checked at ERROR like any table's: `total`, `U`, `X` and `M` must differ between samples, and each
+  table must keep what UXM promises (`UXM.UXM_SHARES_FOLLOW_TOTAL`): some marker has a classified
+  read, and `U`, `X` and `M` are `NaN` where `total` is 0 and sum to 1 elsewhere. They need not
+  differ between markers: on a few custom markers, every one covered, markers share a count or a
+  share by biology. Whether kreview reads a table sets only the severity of its absence and of the
+  stage findings about it (WARN for UXM), and each table declares it once, on its rule
+  (`TableRule.consumed`). The genome-wide `.OCF.parquet` was declared both ways, so an absent one
+  was an ERROR and a WARN; it is now one ERROR, as for the OCF `.sync` tables: kreview reads none of
+  them, but every run with OCF writes them, so an absent one is a table the run dropped. Under
+  `--strict-validation`, run-all now fails on a malformed UXM table (a table from before `total`
+  existed is `UXM.MISSING_COLUMN.total`) and on one that breaks that promise, such as a table that
+  counted nothing. `describe-output` and `report` label a table like UXM *checked*: checked when
+  present, and not a fault when absent.
 - **The degeneracy check fingerprints every row it reads, not the first 2000.** Two tables equal
   over their first 2000 rows had one signature, so the UXM tables of a capture panel, whose first
   2000 markers can be uncovered in every sample, would have been reported as one degenerate

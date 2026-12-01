@@ -118,7 +118,7 @@ def test_consumption_status_comes_from_the_contract(sample_dir):
     assert next(t for t in report.present if t.family == "FSD").consumed is True
 
 
-def test_a_table_with_rules_that_nothing_downstream_reads_is_checked(sample_dir):
+def test_a_table_with_rules_that_kreview_does_not_read_is_checked(sample_dir):
     """UXM: its values are checked like any table's; only its absence is not a fault.
 
     It used to be "inventory — never gates a run", which stopped being true once it had rules.
@@ -139,10 +139,10 @@ def test_a_table_with_rules_that_nothing_downstream_reads_is_checked(sample_dir)
     assert (uxm.consumed, uxm.checked) == (False, True)
     assert {c.name: c.declared_vary for c in uxm.columns} == {
         "region": "never",
-        "total": "both",
-        "U": "both",
-        "X": "both",
-        "M": "both",
+        "total": "cross",
+        "U": "cross",
+        "X": "cross",
+        "M": "cross",
     }
     fsd = next(t for t in report.present if t.family == "FSD")
     assert (fsd.consumed, fsd.checked) == (True, True)

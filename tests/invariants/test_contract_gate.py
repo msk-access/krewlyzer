@@ -461,6 +461,177 @@ def test_uxm_tables_alike_only_where_nothing_was_measured_are_not_degenerate(tmp
     ]
 
 
+_NAN = float("nan")
+_UXM_ERRORS = "UXM.UXM_SHARES_FOLLOW_TOTAL"
+
+
+def _one_uxm_sample(tmp_path, **columns) -> str:
+    """One sample whose UXM table holds only the markers given."""
+    (name,) = write_cohort(tmp_path, n_samples=1)
+    rows = len(columns["total"])
+    pd.DataFrame({"region": _UXM_REGIONS[:rows], **columns}).to_parquet(
+        tmp_path / name / f"{name}.UXM.parquet", index=False
+    )
+    return name
+
+
+def _uxm_errors(result) -> list:
+    return [
+        f.id
+        for f in result.findings
+        if f.table == ".UXM.parquet" and f.severity is Severity.ERROR
+    ]
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        pytest.param(
+            dict(total=[2, 2], U=[1.0, 0.0], X=[0.0, 0.5], M=[0.0, 0.5]),
+            id="equal-counts",
+        ),
+        pytest.param(
+            dict(total=[2, 3], U=[1.0, 1.0], X=[0.0, 0.0], M=[0.0, 0.0]),
+            id="equal-shares",
+        ),
+    ],
+)
+def test_uxm_markers_that_agree_are_not_flat(tmp_path, columns):
+    """A custom marker file of a few markers, every one covered: markers can share a count or a
+    share. That is biology, not a defect, and it was a `FLAT` ERROR."""
+    _one_uxm_sample(tmp_path, **columns)
+
+    assert not _uxm_errors(run(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "columns, problem",
+    [
+        pytest.param(
+            dict(total=[0], U=[_NAN], X=[_NAN], M=[_NAN]),
+            "no marker has a classified read",
+            id="counted-nothing",
+        ),
+        pytest.param(
+            dict(total=[0, 2], U=[0.0, 0.5], X=[0.0, 0.5], M=[0.0, 0.0]),
+            "where `total` is 0",
+            id="zero-for-nan",
+        ),
+        pytest.param(
+            dict(total=[2], U=[2.0], X=[0.0], M=[0.0]),
+            "do not sum to 1",
+            id="counts-as-shares",
+        ),
+        pytest.param(
+            dict(total=[3, 4], U=[0.0, 0.0], X=[0.0, 0.0], M=[0.0, 0.0]),
+            "do not sum to 1",
+            id="round-zeros",
+        ),
+        pytest.param(
+            dict(total=[3], U=[0.333334], X=[0.333334], M=[0.333334]),
+            "do not sum to 1",
+            id="near-miss",
+        ),
+        pytest.param(
+            dict(total=[2], U=[1.0], X=[_NAN], M=[_NAN]),
+            "do not sum to 1",
+            id="nan-where-counted",
+        ),
+    ],
+)
+def test_a_uxm_table_that_breaks_its_promise_is_an_error(tmp_path, columns, problem):
+    """`total` counts the classified reads; U, X and M are their shares, `NaN` where `total` is 0.
+
+    A one-marker table that counted nothing passed: `FLAT` does not judge a one-row table. The
+    check runs per sample, so run-all reports it too.
+    """
+    name = _one_uxm_sample(tmp_path, **columns)
+
+    findings, _ = check_sample(name, tmp_path / name)
+
+    found = [f for f in findings if f.id == _UXM_ERRORS]
+    assert [f.severity for f in found] == [Severity.ERROR], [f.message for f in found]
+    assert problem in found[0].message
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        pytest.param(
+            dict(
+                total=[25000, 3],
+                U=[0.99996, 0.333333],
+                X=[0.00004, 0.333333],
+                M=[0.0, 0.333333],
+            ),
+            id="deep-marker",
+        ),
+        pytest.param(
+            dict(total=[3], U=[0.333333], X=[0.333333], M=[0.333333]),
+            id="thirds",
+        ),
+    ],
+)
+def test_a_uxm_table_as_uxm_writes_it_keeps_its_promise(tmp_path, columns):
+    """Shares as UXM writes them, at six decimals: thirds sum to 0.999999. A share under 1e-4
+    reads back as `4e-05`, which once made the check assume full precision, and fail the thirds.
+    """
+    name = _one_uxm_sample(tmp_path, **columns)
+
+    findings, _ = check_sample(name, tmp_path / name)
+
+    assert _UXM_ERRORS not in {f.id for f in findings}
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        pytest.param(
+            dict(total=["2", "3"], U=[0.5, 1.0], X=[0.5, 0.0], M=[0.0, 0.0]),
+            id="total-as-text",
+        ),
+        pytest.param(
+            {
+                c: pd.Series([], dtype="int64" if c == "total" else "float64")
+                for c in ("total", "U", "X", "M")
+            },
+            id="no-rows",
+        ),
+    ],
+)
+def test_a_malformed_uxm_table_is_reported_by_its_rules_not_the_share_check(
+    tmp_path, columns
+):
+    """Text in `total` is `WRONG_KIND`, and no rows is `ROWS`. The share check must not raise
+    over either, or the whole sample is lost to a traceback."""
+    name = _one_uxm_sample(tmp_path, **columns)
+
+    findings, _ = check_sample(name, tmp_path / name)
+
+    assert findings and _UXM_ERRORS not in {f.id for f in findings}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="degeneracy is judged on too little data (#110): a few markers whose shares "
+    "saturate at 0 or 1 look alike in every sample",
+)
+def test_a_cohort_of_a_few_saturated_uxm_markers_is_not_degenerate(tmp_path):
+    names = write_cohort(tmp_path, n_samples=3)
+    for i, name in enumerate(names):
+        pd.DataFrame(
+            {
+                "region": _UXM_REGIONS[:2],
+                "total": [2 + i, 3 + i],
+                "U": [1.0, 1.0],
+                "X": [0.0, 0.0],
+                "M": [0.0, 0.0],
+            }
+        ).to_parquet(tmp_path / name / f"{name}.UXM.parquet", index=False)
+
+    assert not _uxm_errors(run(tmp_path))
+
+
 def test_the_nextflow_stub_writes_the_current_fingerprint_version():
     """A `-stub` run writes a placeholder fingerprint, which `validate-cohort` refuses if its
     version is not the gate's."""

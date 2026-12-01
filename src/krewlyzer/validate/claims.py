@@ -278,6 +278,25 @@ CLAIMS: Tuple[Claim, ...] = (
         PyConst("krewlyzer.uxm", "MIN_CPG"),
         "a read is classified once it carries this many CpG calls; uxm.md says at least one",
     ),
+    # The gate lets U + X + M miss 1 by the rounding of this many decimals, so it must be the
+    # number UXM's writer rounds to. One entry per side, so the two cannot drift apart.
+    Claim(
+        "uxm.share_decimals.gate",
+        "6",
+        PyConst("krewlyzer.validate.checks", "UXM_SHARE_DECIMALS"),
+        "the decimals `uxm_shares_follow_total` assumes U, X and M were written at",
+    ),
+    Claim(
+        "uxm.share_decimals.writer",
+        "6",
+        RustPattern(
+            "output_utils.rs",
+            r"pub fn fmt6\(value: f64\) -> String \{\s*if value\.is_finite\(\) \{\s*"
+            r'format!\("\{:\.(\d+)\}"',
+            "the decimals fmt6 writes UXM's shares at",
+        ),
+        "the decimals UXM writes U, X and M at; the gate's tolerance assumes them",
+    ),
     # -- FSC channels -------------------------------------------------------
     # Non-overlapping by design: overlapping channels would make the ML
     # features collinear.

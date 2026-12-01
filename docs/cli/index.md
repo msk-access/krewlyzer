@@ -198,7 +198,8 @@ Under `--strict-validation` run-all fails on a table kreview reads, or an OCF
 table, that is absent or whose stage failed; a failed MDS z-score; a table kreview reads present beside a stage that failed
 (`STAGE.STALE_TABLE`) or that did not run (`STAGE.UNEXPECTED_TABLE`); and a
 malformed table with column rules, whoever reads it (a UXM table with no `total`,
-for one). run-all checks each sample alone, so a column that never varies is
+for one, or whose shares break what UXM promises: none of its markers has a
+classified read, a share where `total` is 0, or shares that do not sum to 1). run-all checks each sample alone, so a column that never varies is
 found by `validate-output` or `validate-cohort` over the cohort.
 
 | Exit | Meaning |

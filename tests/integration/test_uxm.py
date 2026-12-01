@@ -1,4 +1,5 @@
 import logging
+import re
 
 import pandas as pd
 import pysam
@@ -254,6 +255,25 @@ def test_a_marker_with_no_read_is_empty_not_zero(tmp_path):
     assert uncovered["region"] == "chr1:3000-3005"
     assert uncovered["total"] == 0
     assert uncovered[["U", "X", "M"]].isna().all(), dict(uncovered)
+
+
+def test_uxm_writes_its_shares_at_the_decimals_the_gate_assumes(tmp_path):
+    """`validate-output` lets U + X + M miss 1 by the rounding of `UXM_SHARE_DECIMALS` decimals,
+    so that must be what UXM writes. The raw `-F tsv` text: pandas rewrites `both` and
+    `--compress`, dropping trailing zeros and writing `NaN` as an empty cell."""
+    from krewlyzer.validate.checks import UXM_SHARE_DECIMALS
+
+    bam = _bam(tmp_path / "s.bam", ["ZZZ", "zzz", "Zzz"])  # one M, one U, one X
+    out = tmp_path / "out"
+    result = _uxm(bam, ONE_MARKER + "chr1\t3000\t3005\n", out)
+    assert result.exit_code == 0, result.output
+    rows = [r.split("\t") for r in (out / "sample.UXM.tsv").read_text().splitlines()]
+    assert rows[0] == ["region", "total", "U", "X", "M"]
+    assert rows[1][1] == "3", rows[1]
+    covered, uncovered = rows[1][2:], rows[2][2:]
+    share = re.compile(rf"\d\.\d{{{UXM_SHARE_DECIMALS}}}")
+    assert all(share.fullmatch(cell) for cell in covered), covered
+    assert uncovered == ["NaN"] * 3, uncovered
 
 
 def test_two_bams_give_two_tables(tmp_path):

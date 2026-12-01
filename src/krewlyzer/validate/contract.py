@@ -511,7 +511,9 @@ CONTRACT: Tuple[TableRule, ...] = (
     ),
     # -- methylation --------------------------------------------------------
     # Not read by kreview; `features.json` reads it. A marker no read covers has `total` 0 and
-    # `NaN` shares.
+    # `NaN` shares. Its columns must differ between samples, not between markers: with a few
+    # custom markers, every one covered, markers share a count or a share by biology. A broken
+    # table breaks what UXM promises instead, which `uxm_shares_follow_total` checks per sample.
     TableRule(
         ".UXM.parquet",
         (
@@ -519,11 +521,12 @@ CONTRACT: Tuple[TableRule, ...] = (
                 "region",
                 "the bundled marker set, identical in every sample by construction",
             ),
-            metric("total", Vary.BOTH),
-            metric("U", Vary.BOTH),
-            metric("X", Vary.BOTH),
-            metric("M", Vary.BOTH),
+            metric("total"),
+            metric("U"),
+            metric("X"),
+            metric("M"),
         ),
+        checks=("uxm_shares_follow_total",),
         consumed=False,
     ),
     # -- completion marker --------------------------------------------------
