@@ -98,15 +98,16 @@ def test_a_table_beside_a_failed_stage_is_an_error(tmp_path):
     assert all(f.severity is Severity.ERROR for f in stale)
 
 
-def test_a_stale_table_nothing_reads_is_a_warning(tmp_path):
+def test_a_stale_table_kreview_does_not_read_is_a_warning(tmp_path):
     directory = _sample(tmp_path, mfsd="failed:OSError")
     _add(directory, ".mFSD.parquet")
     stale = [f for f in _findings(directory) if f.id == "STAGE.STALE_TABLE"]
     assert [f.severity for f in stale] == [Severity.WARN]
 
 
-def test_a_stale_table_with_column_rules_that_nothing_reads_is_a_warning(tmp_path):
-    """UXM's values are checked, but kreview does not read it: a stale one stays a WARN."""
+def test_a_stale_uxm_table_is_a_warning(tmp_path):
+    """UXM's values are checked, but kreview does not read it: a stale one stays a WARN, though
+    `features.json` would carry it as this run's."""
     directory = _sample(
         tmp_path, uxm="failed:ValueError"
     )  # the fixture's table left in place
@@ -114,7 +115,7 @@ def test_a_stale_table_with_column_rules_that_nothing_reads_is_a_warning(tmp_pat
     assert [(f.table, f.severity) for f in stale] == [(".UXM.parquet", Severity.WARN)]
 
 
-def test_a_stage_nobody_asked_for_and_nothing_reads_gives_no_finding(tmp_path):
+def test_a_stage_nobody_asked_for_and_kreview_does_not_read_gives_no_finding(tmp_path):
     """No `--variants` means no mFSD, correctly; it was a WARN on every such run."""
     directory = _sample(tmp_path, uxm="not_requested", mfsd="no_variants")
     _drop(directory, ".UXM.parquet")  # the fixture writes every table with column rules

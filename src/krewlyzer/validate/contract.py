@@ -117,8 +117,11 @@ class TableRule:
     difference is hours of I/O.
     """
     consumed: bool = True
-    """Whether kreview reads the table. It sets only the severity of its absence and of a stage's
-    findings about it: ERROR if read, else WARN. Its values are checked either way."""
+    """Whether a missing table is a fault. It sets the severity of `ABSENT`, `STAGE.FAILED` and a
+    table left from another run (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`): ERROR if so, else
+    WARN. It also decides whether `STAGE.UNAVAILABLE` is reported and whether a stage not run
+    explains an absence. True for every table kreview reads, and for the OCF tables every run with
+    OCF writes, which kreview does not read. Its values are checked either way."""
 
     @property
     def family(self) -> str:
@@ -453,9 +456,8 @@ CONTRACT: Tuple[TableRule, ...] = (
     # it at all (483 KB TSV against 56 KB Parquet).
     #
     # kreview reads only the on- and off-target summaries, not the genome-wide one or any
-    # `.sync`. Those four are declared `consumed` all the same: every run with OCF writes them,
-    # so an ERROR on absence is what catches a table the run dropped -- a reason `consumed`
-    # cannot express.
+    # `.sync`. Those four are `consumed` all the same (`TableRule.consumed`: a missing one is a
+    # fault): every run with OCF writes them, so an absent one is a table the run dropped.
     TableRule(".OCF.parquet", _OCF_COLS),
     TableRule(".OCF.sync.parquet", _OCF_SYNC_COLS),
     TableRule(".OCF.ontarget.sync.parquet", _OCF_SYNC_COLS),

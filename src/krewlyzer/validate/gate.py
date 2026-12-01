@@ -384,14 +384,15 @@ def _stage_findings(
 ) -> List[Finding]:
     """What the recorded outcomes say, before any table is read.
 
-    A failed stage is one finding with its reason, at ERROR when anything downstream reads one
-    of its tables and WARN otherwise -- the severity its absent tables had, so for absent tables
+    A failed stage is one finding with its reason, at ERROR when kreview reads one of its tables
+    and WARN otherwise -- the severity its absent tables had, so for absent tables
     `--strict-validation` fails the runs it failed before. It fails more runs than before in
     three cases, each deliberate: a failed stage whose tables are only columns (the MDS
     z-scores, which nothing reported), and a consumed table **present** beside a stage that
     failed (`STAGE.STALE_TABLE`: a previous run's table, or a partial one) or that did not run
-    in this run (`STAGE.UNEXPECTED_TABLE`: left from another configuration). Downstream reads a
-    consumed table as this run's either way. For a table nothing reads, both are WARN.
+    in this run (`STAGE.UNEXPECTED_TABLE`: left from another configuration). kreview reads a
+    consumed table as this run's either way. For a table kreview does not read (UXM, mFSD, FSC
+    e1only) both are WARN, though `features.json` carries it as this run's.
     """
     findings: List[Finding] = []
     for stage, (status, error) in outcomes.items():
@@ -562,8 +563,8 @@ def _absence_explained(suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> boo
     """Whether a recorded outcome already accounts for this table being absent.
 
     A failed stage's tables are reported once, as `STAGE.FAILED`. A stage that was not asked for
-    (or had no variants, or no input) explains an absent table nothing downstream reads; a
-    consumed table keeps its ABSENT ERROR, since downstream reads it either way.
+    (or had no variants, or no input) explains an absent table kreview does not read; a
+    consumed table keeps its ABSENT ERROR, since kreview reads it either way.
     """
     stage = _STAGE_OF.get(suffix)
     if stage is None or stage not in outcomes:

@@ -179,24 +179,29 @@ krewlyzer validate-output RESULTS/{sample}/ --fingerprint-out fp.json
 
 Three layers: every table shaped correctly, and every table downstream reads
 present; domain invariants; and **anti-degeneracy** — a metric identical across
-every sample is an error, not a pass. A table nothing downstream reads, such as
-UXM, has its values checked like any other; only its absence is a WARN rather
-than an ERROR. Four tables have no column rules yet and are only listed: `mFSD`,
-`FSC.regions.e1only`, `fsc_counts` and `correction_factors`.
+every sample is an error, not a pass. A table kreview does not read, such as
+UXM, has its values checked like any other; its absence, and the stage findings
+about it below, are a WARN rather than an ERROR. The genome-wide OCF table and
+the OCF `.sync` tables are the exception: kreview does not read them, but every
+run with OCF writes them, so an absent one is an ERROR. Four tables have no
+column rules yet and are only listed: `mFSD`, `FSC.regions.e1only`, `fsc_counts`
+and `correction_factors`. Five more that run-all writes are declared nowhere, so
+`validate-output` does not look at them: the TFBS and ATAC `.sync` tables, their
+on-target copies, and `fsc_counts.ontarget`.
 
 It also reads what each optional stage did, from the `{stage}_status` columns
 of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 
 | Finding | Severity | When |
 |---------|----------|------|
-| `STAGE.FAILED` | ERROR if anything downstream reads one of the stage's tables, else WARN | The stage was run and failed. Replaces the "absent" finding for its tables, with the exception's class as the reason, at the severity the absence had. A failed MDS z-score is new: nothing reported it before |
-| `STAGE.STALE_TABLE` | ERROR if that table is read downstream, else WARN | One of the stage's tables is present although it failed in this run: a previous run's, or partial |
-| `STAGE.UNEXPECTED_TABLE` | ERROR if that table is read downstream, else WARN | A table is present although its stage was not requested (or had no input) in this run: left from another configuration, and read downstream as this run's |
+| `STAGE.FAILED` | ERROR if kreview reads one of the stage's tables, else WARN | The stage was run and failed. Replaces the "absent" finding for its tables, with the exception's class as the reason, at the severity the absence had. A failed MDS z-score is new: nothing reported it before |
+| `STAGE.STALE_TABLE` | ERROR if kreview reads that table, else WARN | One of the stage's tables is present although it failed in this run: a previous run's, or partial. `features.json` carries it as this run's either way |
+| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested (or had no input) in this run: left from another configuration, and read as this run's (by `features.json`, and by kreview if it reads that table) |
 | `STAGE.UNAVAILABLE` | WARN | UXM or mFSD was asked for but its input was missing; replaces the inventory "absent" WARN |
 | `FORMAT.MIXED` | ERROR | A table or record is present in an extension outside the record's `table_formats`: a later run wrote into the folder with another `--output-format` (under Nextflow, published over an earlier `--outdir`), so the Parquet downstream reads may be the earlier run's. Only tables the contract names count, not BED, JSON or logs |
 | `FORMAT.UNJUDGED` | SKIP | A record from before `table_formats` was recorded, with tables in more than one extension: a `both` run and two runs in different formats look the same, so the folder could not be checked |
 
-A stage that was not requested gives no finding when nothing downstream reads its
+A stage that was not requested gives no finding when kreview reads none of its
 tables (UXM, mFSD); a consumed table such as `MDS.gene` is still reported absent.
 The z-score columns other stages add — `mds_z` in `MDS` and `MDS.ontarget`,
 `mds_z` / `mds_e1_z` in `MDS.gene` — are required where the record says that
@@ -204,8 +209,8 @@ z-scoring ran, and not otherwise. A directory written before these columns
 existed behaves as it did, except that `MDS.gene`'s z columns are no longer
 required there.
 
-Under `--strict-validation` run-all fails on a table downstream reads that is
-absent or whose stage failed; a failed MDS z-score; a consumed table present beside a stage that failed
+Under `--strict-validation` run-all fails on a table kreview reads, or an OCF
+table, that is absent or whose stage failed; a failed MDS z-score; a table kreview reads present beside a stage that failed
 (`STAGE.STALE_TABLE`) or that did not run (`STAGE.UNEXPECTED_TABLE`); and a
 malformed table with column rules, whoever reads it (a UXM table with no `total`,
 for one). run-all checks each sample alone, so a column that never varies is
@@ -10943,9 +10948,9 @@ CpG methylation classification per genomic region. Each fragment is classified a
 |--------|-------------|
 | `region` | Genomic region identifier |
 | `total` | Reads classified at the marker |
-| `U` | Fraction of unmethylated fragments; `NaN` when `total` is 0 |
-| `X` | Fraction of partially methylated fragments; `NaN` when `total` is 0 |
-| `M` | Fraction of fully methylated fragments; `NaN` when `total` is 0 |
+| `U` | Share of `total` that is U (unmethylated); `NaN` when `total` is 0 |
+| `X` | Share of `total` that is X (partially methylated); `NaN` when `total` is 0 |
+| `M` | Share of `total` that is M (fully methylated); `NaN` when `total` is 0 |
 
 #### Purpose & Use Cases
 

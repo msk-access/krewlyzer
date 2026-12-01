@@ -1079,9 +1079,9 @@ CpG methylation classification per genomic region. Each fragment is classified a
 |--------|-------------|
 | `region` | Genomic region identifier |
 | `total` | Reads classified at the marker |
-| `U` | Fraction of unmethylated fragments; `NaN` when `total` is 0 |
-| `X` | Fraction of partially methylated fragments; `NaN` when `total` is 0 |
-| `M` | Fraction of fully methylated fragments; `NaN` when `total` is 0 |
+| `U` | Share of `total` that is U (unmethylated); `NaN` when `total` is 0 |
+| `X` | Share of `total` that is X (partially methylated); `NaN` when `total` is 0 |
+| `M` | Share of `total` that is M (fully methylated); `NaN` when `total` is 0 |
 
 #### Purpose & Use Cases
 

@@ -30,14 +30,16 @@ declares it, and `krewlyzer validate-output` checks it.
   declares is a suffix nothing reads.
 - **Every table krewlyzer writes gets column rules**, whether or not kreview
   reads it: a wrong value is a defect whoever reads it, and UXM ships in
-  Parquet and `features.json`. Whether kreview reads a table
-  (`TableRule.consumed`, set from kreview's own `source_file` declarations)
-  sets only the severity of its absence and of the stage findings about it.
-  Four tables have no rules yet (`NOT_CONSUMED`: mFSD, FSC e1only,
-  `fsc_counts`, `correction_factors`) and are only listed. The genome-wide OCF
-  table and the three OCF `.sync` tables are declared read although kreview
-  does not read them: every run with OCF writes them, so their ERROR on absence
-  is what catches a table the run dropped, a reason `consumed` cannot express.
+  Parquet and `features.json`. Whether a missing table is a fault
+  (`TableRule.consumed`) sets only the severity of its absence and of the stage
+  findings about it. It is true for every table kreview reads (kreview's own
+  `source_file` declarations), and for the genome-wide OCF table and the three
+  OCF `.sync` tables, which kreview does not read: every run with OCF writes
+  them, so an absent one is a table the run dropped. Four tables have no rules
+  yet (`NOT_CONSUMED`: mFSD, FSC e1only, `fsc_counts`, `correction_factors`)
+  and are only listed. Five that run-all writes are declared nowhere, so
+  nothing checks them: the TFBS and ATAC `.sync` tables, their on-target
+  copies, and `fsc_counts.ontarget`.
 - **Adding a numeric column** requires choosing its `vary` (`ColumnRule.vary`;
   the default is `Vary.CROSS`). If it is legitimately constant, `Vary.NEVER`
   demands a written `constant_reason` — silencing a degeneracy finding should

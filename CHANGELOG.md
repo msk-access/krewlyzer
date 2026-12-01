@@ -198,14 +198,14 @@ All notable changes to this project will be documented in this file.
 
 - **`validate-output` reads what each optional stage did.** A stage recorded `failed` is one
   `STAGE.FAILED` finding naming the stage and the exception's class, instead of an unexplained
-  "absent" for each of its tables; ERROR when anything downstream reads one of those tables
-  (Region-MDS, gene FSC, panel WPS, TFBS, ATAC, the MDS z-scores), WARN when nothing does (UXM,
-  mFSD), which is the severity the absent tables had. A stage not requested gives no finding when
-  nothing reads its tables -- no `--variants` was a WARN on every such run -- while a consumed
+  "absent" for each of its tables; ERROR when kreview reads one of those tables (Region-MDS,
+  gene FSC, panel WPS, TFBS, ATAC, the MDS z-scores), WARN when it does not (UXM and mFSD, which
+  `features.json` reads), which is the severity the absent tables had. A stage not requested gives
+  no finding when kreview reads none of its tables -- no `--variants` was a WARN on every such run -- while a consumed
   table such as `MDS.gene` is still reported absent; making those conditional on `--assay` is its
   own change. A table present beside a stage that did not run in this run (`not_requested`,
-  `no_variants`, `unavailable`) is `STAGE.UNEXPECTED_TABLE`: ERROR when downstream reads it,
-  which it does as this run's, else WARN.
+  `no_variants`, `unavailable`) is `STAGE.UNEXPECTED_TABLE`: ERROR when kreview reads it,
+  which it does as this run's, else WARN (`features.json` carries it either way).
   `mds_z` in `MDS` and `MDS.ontarget`, never declared, is now required where the record says it
   was computed (`ColumnRule.requires_stage`), and where a single tool rewrote the table without
   the PON (`not_requested`) in a sample still recorded as `pon_applied=True` -- downstream reads
