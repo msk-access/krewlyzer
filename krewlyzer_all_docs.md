@@ -232,7 +232,10 @@ krewlyzer validate-cohort FINGERPRINTS/ --min-samples 3
 
 Reads the ~20 KB fingerprints written by `validate-output --fingerprint-out`,
 never the outputs themselves, so a large cohort reduces from megabytes rather
-than terabytes. Below `--min-samples` the check reports SKIP, never PASS.
+than terabytes. Below `--min-samples` the check reports SKIP, never PASS. A
+fingerprint written by another version of the check is refused
+(`FINGERPRINT.UNREADABLE`), not compared: regenerate it with
+`validate-output --fingerprint-out`.
 
 ## See Also
 

@@ -49,7 +49,9 @@ EXIT_PASS = 0
 EXIT_VIOLATION = 1
 EXIT_STRUCTURAL = 2
 
-FINGERPRINT_VERSION = "1"
+#: "2": a signature hashes every row the gate read, not the first 2000, so a version-1 signature of
+#: the same table can differ. Compared, the two would hide a degenerate column.
+FINGERPRINT_VERSION = "2"
 
 
 @dataclass
@@ -73,7 +75,8 @@ class Fingerprint:
         if version != FINGERPRINT_VERSION:
             raise ValueError(
                 f"fingerprint version {version!r} != {FINGERPRINT_VERSION!r}; "
-                "regenerate the per-sample fingerprints"
+                "regenerate the per-sample fingerprints with "
+                "`krewlyzer validate-output --fingerprint-out`"
             )
         return cls(
             sample=raw["sample"],

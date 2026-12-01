@@ -349,6 +349,14 @@ All notable changes to this project will be documented in this file.
   run-all now fails on a malformed UXM table (a table from before `total` existed is
   `UXM.MISSING_COLUMN.total`). `describe-output` and `report` label a table like UXM *checked*:
   checked when present, and not a fault when absent.
+- **The degeneracy check fingerprints every row it reads, not the first 2000.** Two tables equal
+  over their first 2000 rows had one signature, so the UXM tables of a capture panel, whose first
+  2000 markers can be uncovered in every sample, would have been reported as one degenerate
+  table. The cap's reason, WPS's 200-float vectors, is already bounded where the table is read
+  (256 rows); every other table is read whole. Fingerprints are now version 2, and
+  `validate-cohort` refuses the version-1 fingerprints earlier runs wrote, run-all's
+  `{sample}.fingerprint.json` included (`FINGERPRINT.UNREADABLE`): regenerate them with
+  `krewlyzer validate-output --fingerprint-out`.
 - **A table read back after a write refuses a row wider than its header.** pandas takes such a
   row's first field as the index and shifts the rest left, every column keeping its name: UXM's
   error rows came back with `region` as the index and `M` empty, and were written to Parquet that

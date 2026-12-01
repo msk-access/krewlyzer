@@ -308,14 +308,32 @@ def test_run_all_validation_artifacts(tmp_path):
 
 
 def test_fingerprint_version_mismatch_is_rejected(tmp_path):
-    """A stale fingerprint must not be silently compared against a fresh one."""
+    """A stale fingerprint must not be silently compared against a fresh one.
+
+    Version 1 hashed only a column's first 2000 rows, so its signatures differ from version 2's
+    for the same table; compared, they would hide a degenerate column. The refusal says how to
+    regenerate one.
+    """
     from krewlyzer.validate.gate import Fingerprint
 
     path = tmp_path / "old.json"
-    path.write_text('{"fingerprint_version": "0", "sample": "S0", "observations": {}}')
+    path.write_text('{"fingerprint_version": "1", "sample": "S0", "observations": {}}')
 
-    with pytest.raises(ValueError, match="fingerprint version"):
+    with pytest.raises(ValueError, match="fingerprint version.*--fingerprint-out"):
         Fingerprint.load(path)
+
+
+def test_a_signature_covers_every_row():
+    """Two columns equal over their first 2000 rows had one signature: only the head was hashed."""
+    from krewlyzer.validate.degeneracy import column_signature
+
+    first = pd.Series([1.0] * 2500)
+    second = first.copy()
+    second.iloc[2400] = 2.0
+
+    assert column_signature(first, Kind.NUMERIC) != column_signature(
+        second, Kind.NUMERIC
+    )
 
 
 def test_declaring_a_column_constant_requires_a_reason():
@@ -410,3 +428,72 @@ def test_an_absent_genome_wide_ocf_table_is_one_error(tmp_path):
     assert [(f.id, f.severity) for f in findings if f.table == ".OCF.parquet"] == [
         ("OCF.ABSENT", Severity.ERROR)
     ]
+
+
+def test_uxm_tables_alike_only_where_nothing_was_measured_are_not_degenerate(tmp_path):
+    """A capture panel covers few markers, so the first 2000 can be uncovered in every sample.
+
+    Those rows are `total` 0 and `NaN` everywhere; the samples differ only further down. Hashing
+    the first 2000 rows reported them as one table.
+    """
+    names = write_cohort(tmp_path, n_samples=3)
+    n = len(_UXM_REGIONS)
+    assert n > 2000
+    for i, name in enumerate(names):
+        covered = range(2100 + 10 * i, 2150 + 10 * i)
+        frame = _uxm_table(
+            total=[2 + i if row in covered else 0 for row in range(n)],
+            U=[0.5 if row in covered else float("nan") for row in range(n)],
+            X=[0.25 if row in covered else float("nan") for row in range(n)],
+            M=[0.25 if row in covered else float("nan") for row in range(n)],
+        )
+        frame.to_parquet(tmp_path / name / f"{name}.UXM.parquet", index=False)
+
+    result = run(tmp_path)
+
+    assert not [
+        f.id
+        for f in result.findings
+        if f.table == ".UXM.parquet" and f.severity is Severity.ERROR
+    ]
+
+
+def test_the_nextflow_stub_writes_the_current_fingerprint_version():
+    """A `-stub` run writes a placeholder fingerprint, which `validate-cohort` refuses if its
+    version is not the gate's."""
+    from pathlib import Path
+
+    from krewlyzer.validate.gate import FINGERPRINT_VERSION
+
+    module = (
+        Path(__file__).parents[2] / "nextflow/modules/local/krewlyzer/validate_sample"
+    )
+    stub = (module / "main.nf").read_text()
+    assert f'"fingerprint_version": "{FINGERPRINT_VERSION}"' in stub
+
+
+def test_validate_cohort_refuses_a_version_1_fingerprint_and_says_how_to_regenerate(
+    tmp_path,
+):
+    """run-all has written a version-1 `{sample}.fingerprint.json` beside every Parquet sample."""
+    import json
+
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    folder = tmp_path / "fingerprints"
+    folder.mkdir()
+    (folder / "S0.fingerprint.json").write_text(
+        '{"fingerprint_version": "1", "sample": "S0", "observations": {}}'
+    )
+    report = tmp_path / "cohort.json"
+
+    outcome = CliRunner().invoke(
+        app, ["validate-cohort", str(folder), "--json-report", str(report)]
+    )
+
+    assert outcome.exit_code == EXIT_STRUCTURAL, outcome.output
+    findings = json.loads(report.read_text())["findings"]
+    (unreadable,) = [f for f in findings if f["id"] == "FINGERPRINT.UNREADABLE"]
+    assert "--fingerprint-out" in unreadable["message"]
