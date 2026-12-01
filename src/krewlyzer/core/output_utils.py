@@ -317,6 +317,7 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
     directory, which is what a Nextflow retry or ``-resume`` produces.
 
     Returns ``None`` when the path does not exist, matching ``read_table``.
+    Raises ``ValueError`` when a row of a TSV has more fields than its header.
     """
     import pandas as pd  # local import, as elsewhere in this module
 
@@ -327,7 +328,19 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
         return pd.read_parquet(path)
     csv_kwargs.setdefault("sep", "\t")
     csv_kwargs.setdefault("comment", "#")
-    return pd.read_csv(path, **csv_kwargs)
+    try:
+        frame = pd.read_csv(path, **csv_kwargs)
+    except pd.errors.ParserError as e:
+        # pandas names the line, not the file: a too-wide row after the first one lands here.
+        raise ValueError(f"{path.name}: {e}".rstrip()) from e
+    # A row with more fields than the header makes pandas take its first field(s) as the index and
+    # shift the rest left, every column keeping its name: UXM's error rows came back with `region`
+    # as the index and `M` empty, and were written to Parquet that way. No caller asks for an index.
+    if "index_col" not in csv_kwargs and not isinstance(frame.index, pd.RangeIndex):
+        raise ValueError(
+            f"{path.name}: a row has more fields than the header's {len(frame.columns)}"
+        )
+    return frame
 
 
 def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":

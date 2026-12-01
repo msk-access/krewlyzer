@@ -72,6 +72,26 @@ def test_the_exact_reader_skips_comment_footers(tmp_path):
     assert len(frame) == 1 and frame["a"].iloc[0] == 1
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "region\tU\tX\tM\nchr1:1-2\t0\t0\t0\t# Error: no index\n",
+        "a\tb\n1\t2\t3\n",
+        "a\tb\n1\t2\n1\t2\t3\n",
+    ],
+    ids=["comment-after-a-tab", "extra-field", "extra-field-on-a-later-row"],
+)
+def test_the_exact_reader_refuses_a_row_wider_than_its_header(tmp_path, body):
+    """pandas makes a too-wide row's first field the index and shifts the rest left.
+
+    UXM's error rows came back with `region` as the index and `M` empty, every column keeping
+    its name, and were written to Parquet that way.
+    """
+    (tmp_path / "t.tsv").write_text(body)
+    with pytest.raises(ValueError, match=r"t\.tsv"):
+        read_exact_table(tmp_path / "t.tsv")
+
+
 # ---------------------------------------------------------------------------
 # the structural rule
 # ---------------------------------------------------------------------------

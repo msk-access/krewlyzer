@@ -316,6 +316,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A table read back after a write refuses a row wider than its header.** pandas takes such a
+  row's first field as the index and shifts the rest left, every column keeping its name: UXM's
+  error rows came back with `region` as the index and `M` empty, and were written to Parquet that
+  way. `read_exact_table`, which reads back the TSV a Rust step wrote, now raises `ValueError`
+  naming the file.
 - **`region-entropy` finds, checks and reports its GC factor tables as run-all does.** It
   looked the tables up itself and missed part of what run-all's feature pass does with them. It
   warned of a missing off-target table without saying whether re-extracting helps (for a panel
