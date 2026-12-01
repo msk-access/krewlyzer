@@ -351,7 +351,9 @@ All notable changes to this project will be documented in this file.
   `--require-proper-pair`, `--exclude-regions`) reaches UXM; their help texts and the Nextflow
   parameter page now say so. UXM's own mapping-quality floor, 20, is now the named constant
   `MAP_QUALITY`, pinned in `claims.py` as `MIN_CPG` is. The overview's `run-all` and `uxm`
-  examples gain the `-i` they need. No output changes.
+  examples gain the `-i` they need. No output changes. Each claim of the page is pinned by a
+  test, which fails until the page and the code agree again
+  (`test_uxm_counts_what_its_page_says`; `test_run_all_read_filters_do_not_reach_uxm`).
 - **`validate-output` checks UXM's values, not only that the file exists.** Only the tables kreview
   reads had column rules, so the all-zero UXM tables passed. A wrong value is no less wrong for
   kreview not reading it, and UXM ships in Parquet and `features.json`: it now has column rules,
