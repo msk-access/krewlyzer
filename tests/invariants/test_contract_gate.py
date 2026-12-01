@@ -420,8 +420,8 @@ def test_a_uxm_table_without_total_is_an_error(tmp_path):
 def test_an_absent_genome_wide_ocf_table_is_one_error(tmp_path):
     """It was declared both read and unread, so its absence was an ERROR and a WARN at once.
 
-    kreview does not read it, but every run with OCF writes it, as with the `.sync` tables: an
-    absent one is a table the run dropped.
+    kreview does not read it, but every run with OCF writes it, as it does the genome-wide `.sync`
+    table: an absent one is a table the run dropped.
     """
     (name,) = write_cohort(tmp_path, n_samples=1)
     (tmp_path / name / f"{name}.OCF.parquet").unlink()

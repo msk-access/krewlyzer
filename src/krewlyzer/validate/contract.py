@@ -120,8 +120,10 @@ class TableRule:
     """Whether a missing table is a fault. It sets the severity of `ABSENT`, `STAGE.FAILED` and a
     table left from another run (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`): ERROR if so, else
     WARN. It also decides whether `STAGE.UNAVAILABLE` is reported and whether a stage not run
-    explains an absence. True for every table kreview reads, and for the OCF tables every run with
-    OCF writes, which kreview does not read. Its values are checked either way."""
+    explains an absence. True for every table kreview reads, and for the four OCF tables it does
+    not: the genome-wide table and its `.sync`, which every run with OCF writes, and the on- and
+    off-target `.sync`, written with the on- and off-target summaries kreview reads. Its values
+    are checked either way."""
 
     @property
     def family(self) -> str:
@@ -457,7 +459,10 @@ CONTRACT: Tuple[TableRule, ...] = (
     #
     # kreview reads only the on- and off-target summaries, not the genome-wide one or any
     # `.sync`. Those four are `consumed` all the same (`TableRule.consumed`: a missing one is a
-    # fault): every run with OCF writes them, so an absent one is a table the run dropped.
+    # fault). Every run with OCF writes the genome-wide table and its `.sync`, so an absent one
+    # is a table the run dropped. The on- and off-target `.sync` are written with their
+    # summaries, only when a fragment end of that kind falls in an OCF region (`ocf.rs`), so a
+    # run without targets is reported missing all four on- and off-target tables (#110).
     TableRule(".OCF.parquet", _OCF_COLS),
     TableRule(".OCF.sync.parquet", _OCF_SYNC_COLS),
     TableRule(".OCF.ontarget.sync.parquet", _OCF_SYNC_COLS),

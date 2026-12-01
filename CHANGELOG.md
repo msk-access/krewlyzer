@@ -347,8 +347,9 @@ All notable changes to this project will be documented in this file.
   share by biology. Whether kreview reads a table sets only the severity of its absence and of the
   stage findings about it (WARN for UXM), and each table declares it once, on its rule
   (`TableRule.consumed`). The genome-wide `.OCF.parquet` was declared both ways, so an absent one
-  was an ERROR and a WARN; it is now one ERROR, as for the OCF `.sync` tables: kreview reads none of
-  them, but every run with OCF writes them, so an absent one is a table the run dropped. Under
+  was an ERROR and a WARN; it is now one ERROR: kreview does not read it, but every run with OCF
+  writes it and its `.sync`, so an absent one is a table the run dropped. The on- and off-target
+  `.sync` tables are graded as the on- and off-target summaries they are written with. Under
   `--strict-validation`, run-all now fails on a malformed UXM table (a table from before `total`
   existed is `UXM.MISSING_COLUMN.total`) and on one that breaks that promise, such as a table that
   counted nothing. `describe-output` and `report` label a table like UXM *checked*: checked when

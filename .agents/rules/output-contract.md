@@ -34,8 +34,11 @@ declares it, and `krewlyzer validate-output` checks it.
   (`TableRule.consumed`) sets only the severity of its absence and of the stage
   findings about it. It is true for every table kreview reads (kreview's own
   `source_file` declarations), and for the genome-wide OCF table and the three
-  OCF `.sync` tables, which kreview does not read: every run with OCF writes
-  them, so an absent one is a table the run dropped. Four tables have no rules
+  OCF `.sync` tables, which kreview does not read. Every run with OCF writes the
+  genome-wide table and its `.sync`, so an absent one is a table the run
+  dropped; the on- and off-target `.sync` are written with the summaries kreview
+  reads, only when a fragment end of that kind falls in an OCF region, so a run
+  without targets is reported missing them as it is the summaries (#110). Four tables have no rules
   yet (`NOT_CONSUMED`: mFSD, FSC e1only, `fsc_counts`, `correction_factors`)
   and are only listed. Five that run-all writes are declared nowhere, so
   nothing checks them: the TFBS and ATAC `.sync` tables, their on-target

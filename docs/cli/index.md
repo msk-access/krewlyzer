@@ -168,7 +168,10 @@ every sample is an error, not a pass. A table kreview does not read, such as
 UXM, has its values checked like any other; its absence, and the stage findings
 about it below, are a WARN rather than an ERROR. The genome-wide OCF table and
 the OCF `.sync` tables are the exception: kreview does not read them, but every
-run with OCF writes them, so an absent one is an ERROR. Four tables have no
+run with OCF writes the genome-wide table and its `.sync`, and the on- and
+off-target `.sync` come with the on- and off-target summaries kreview reads, so
+an absent one is an ERROR. A run without targets writes no on- or off-target
+table, and is reported missing them all the same. Four tables have no
 column rules yet and are only listed: `mFSD`, `FSC.regions.e1only`, `fsc_counts`
 and `correction_factors`. Five more that run-all writes are declared nowhere, so
 `validate-output` does not look at them: the TFBS and ATAC `.sync` tables, their
