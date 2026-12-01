@@ -1086,7 +1086,8 @@ CpG methylation classification per marker region. Each read over the marker is c
 #### Purpose & Use Cases
 
 - **Tumor DNA methylation**: Cancer shows global hypomethylation (↑U) and focal hypermethylation (↑M at TSGs)
-- **Tissue-of-origin**: Tissue-specific methylation patterns enable ctDNA source attribution
+- **Tissue-of-origin**: the method's use, cell-type deconvolution; krewlyzer's shares are per read
+  and cannot be used for it yet ([#119](https://github.com/msk-access/krewlyzer/issues/119))
 - **Multi-modal fusion**: Combine with FSR and MDS for maximum sensitivity in early detection
 
 #### ML Use Case

@@ -69,8 +69,9 @@ Tissue-specific open chromatin regions for OCF analysis.
 Methylation marker BED files from the Loyfer et al. atlas.
 - `Markers.U250.hg19.bed.gz` / `Markers.U250.hg38.bed.gz` - the markers UXM reads by default
   (`assets.methylation_markers`)
-- `Atlas.U25.l4.*` and `Atlas.U250.l4.*` (and their `.full` versions) - the atlas's own marker
-  tables, 25 and 250 regions; no code reads them
+- `Atlas.U25.l4.*` and `Atlas.U250.l4.*` - the atlas's own marker tables, up to 25 and 250
+  markers per cell type, with a `.full` version of each (for hg38, only the `.full` U250 table);
+  no code reads them
 
 ### gc
 GC content reference files for LOESS bias correction.

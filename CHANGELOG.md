@@ -348,12 +348,13 @@ All notable changes to this project will be documented in this file.
   methylated": it is at least 75% of a read's calls), the features overview, the Nextflow
   module and the data README say the same; the data README now names the marker file UXM reads.
   None of run-all's read filters (`--mapq`, `--minlen`, `--maxlen`, `--skip-duplicates`,
-  `--require-proper-pair`, `--exclude-regions`) reaches UXM; their help texts and the Nextflow
-  parameter page now say so. UXM's own mapping-quality floor, 20, is now the named constant
-  `MAP_QUALITY`, pinned in `claims.py` as `MIN_CPG` is. The overview's `run-all` and `uxm`
-  examples gain the `-i` they need. No output changes. Each claim of the page is pinned by a
-  test, which fails until the page and the code agree again
-  (`test_uxm_counts_what_its_page_says`; `test_run_all_read_filters_do_not_reach_uxm`).
+  `--require-proper-pair`, `--exclude-regions`) reaches UXM; their help texts, the Nextflow
+  parameter page and the pipeline's `--help` now say so. UXM's own mapping-quality floor, 20, is
+  now the named constant `MAP_QUALITY`, pinned in `claims.py` as `MIN_CPG` is. The overview's
+  `run-all` and `uxm` examples gain the `-i` they need. No output changes.
+  `test_uxm_counts_what_its_page_says` pins which reads the page says count and how they are
+  classified, and `test_run_all_read_filters_do_not_reach_uxm` that run-all's `--mapq` and
+  `--require-proper-pair` do not reach UXM; each fails until the page and the code agree again.
 - **`validate-output` checks UXM's values, not only that the file exists.** Only the tables kreview
   reads had column rules, so the all-zero UXM tables passed. A wrong value is no less wrong for
   kreview not reading it, and UXM ships in Parquet and `features.json`: it now has column rules,

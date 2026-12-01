@@ -360,11 +360,13 @@ _PAGE_CASES = {
         ],
         (1, 1.0, 0.0, 0.0),
     ),
-    "duplicate, secondary and supplementary reads are skipped": (
+    "duplicate, unmapped, secondary and supplementary reads are skipped": (
         7000,
         [
             _read("kept", 7000, _calls(*"zzzz")),
             _read("dup", 7000, _calls(*"ZZZZ"), flag=0x400),
+            # Placed, at mapq 60: only its unmapped flag can drop it.
+            _read("unmapped", 7000, _calls(*"ZZZZ"), flag=0x4),
             _read("secondary", 7000, _calls(*"ZZZZ"), flag=0x100),
             _read("supplementary", 7000, _calls(*"ZZZZ"), flag=0x800),
         ],
