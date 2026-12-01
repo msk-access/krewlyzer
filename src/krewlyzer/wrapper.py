@@ -101,23 +101,34 @@ def run_all(
         ..., "--output", "-o", help="Output directory for all results"
     ),
     # Configurable filters (exposed from filters.rs)
-    mapq: int = typer.Option(20, "--mapq", "-q", help="Minimum mapping quality"),
-    minlen: int = typer.Option(65, "--minlen", help="Minimum fragment length"),
+    # None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed
+    # filters (`uxm.MAP_QUALITY`; docs/features/methylation/uxm.md).
+    mapq: int = typer.Option(
+        20, "--mapq", "-q", help="Minimum mapping quality (not applied to UXM)"
+    ),
+    minlen: int = typer.Option(
+        65, "--minlen", help="Minimum fragment length (not applied to UXM)"
+    ),
     maxlen: int = typer.Option(
         1000,
         "--maxlen",
-        help="Maximum fragment length (default: 1000 for extended FSD range)",
+        help="Maximum fragment length (default: 1000 for extended FSD range; not applied to UXM)",
     ),
     skip_duplicates: bool = typer.Option(
-        True, "--skip-duplicates/--no-skip-duplicates", help="Skip duplicate reads"
+        True,
+        "--skip-duplicates/--no-skip-duplicates",
+        help="Skip duplicate reads (UXM always skips them)",
     ),
     require_proper_pair: bool = typer.Option(
         True,
         "--require-proper-pair/--no-require-proper-pair",
-        help="Require proper pairs",
+        help="Require proper pairs (not applied to UXM)",
     ),
     exclude_regions: Optional[Path] = typer.Option(
-        None, "--exclude-regions", "-x", help="Exclude regions BED file"
+        None,
+        "--exclude-regions",
+        "-x",
+        help="Exclude regions BED file (not applied to UXM)",
     ),
     target_regions: Optional[Path] = typer.Option(
         None,

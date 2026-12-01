@@ -454,7 +454,7 @@ MEANINGS: Dict[str, Meaning] = {
         "Needs a methylation-aware BAM (`--bisulfite-bam`). Absent from an "
         "ordinary run, which is not a failure.",
         why=(
-            "Methylation is the sharpest tissue-of-origin signal in cfDNA, and calling it per fragment rather than per CpG keeps the read as the unit of evidence -- a fragment is either from that tissue or it is not."
+            "Methylation is the sharpest tissue-of-origin signal in cfDNA. The method classifies per fragment rather than per CpG, so a molecule's CpGs stay together as one piece of evidence -- a fragment is either from that tissue or it is not. krewlyzer does not do that yet: it classifies each read, each mate of a pair on its own, by all its CpG calls, including those outside the marker (msk-access/krewlyzer#119)."
         ),
         how=(
             "Each read's CpGs are read from its bisulfite tag and the read is classified U, X or M by the fraction methylated; `total` is the reads classified at the marker region, and U, X and M are the share of them in each class."

@@ -341,11 +341,17 @@ All notable changes to this project will be documented in this file.
   classified by its CpG methylation within the marker, as in Loyfer et al. UXM classifies each
   read on its own by every CpG call in its `XM` string: both mates of a pair count, calls outside
   the marker count, one call is enough, and QC-fail reads and improper pairs are kept. Its shares
-  are therefore not yet comparable with the atlas the bundled markers come from. `uxm.md` now
-  says so and how they differ, and #119 holds the design for counting fragments as `wgbstools`
-  does. UXM's mapping-quality floor, 20, which run-all's `--mapq` does not change, is now the
-  named constant `MAP_QUALITY`, pinned in `claims.py` with the page that quotes it. No output
-  changes.
+  are therefore not yet comparable with the atlas the bundled markers come from, nor usable for
+  the cell-type deconvolution the docs offered them for. `uxm.md` now says so and how they
+  differ, and #119 holds the design for counting fragments as `wgbstools` does. The HTML
+  report's UXM caption and explanation, `output-files.md` (which also called M "fully
+  methylated": it is at least 75% of a read's calls), the features overview, the Nextflow
+  module and the data README say the same; the data README now names the marker file UXM reads.
+  None of run-all's read filters (`--mapq`, `--minlen`, `--maxlen`, `--skip-duplicates`,
+  `--require-proper-pair`, `--exclude-regions`) reaches UXM; their help texts and the Nextflow
+  parameter page now say so. UXM's own mapping-quality floor, 20, is now the named constant
+  `MAP_QUALITY`, pinned in `claims.py` as `MIN_CPG` is. The overview's `run-all` and `uxm`
+  examples gain the `-i` they need. No output changes.
 - **`validate-output` checks UXM's values, not only that the file exists.** Only the tables kreview
   reads had column rules, so the all-zero UXM tables passed. A wrong value is no less wrong for
   kreview not reading it, and UXM ships in Parquet and `features.json`: it now has column rules,

@@ -2,10 +2,13 @@
 
 **Command**: `krewlyzer uxm`
 
-> **Plain English**: UXM analyzes methylation patterns to determine which cell types contributed cfDNA.
-> Different tissues have unique methylation signatures—like a "fingerprint" for each cell type.
+> **Plain English**: UXM measures, at each methylation marker, the shares of reads that are
+> unmethylated, mixed or methylated. Different tissues have unique methylation signatures—like a
+> "fingerprint" for each cell type.
 >
-> **Use case**: Cell-type deconvolution - determine if cfDNA comes from liver, immune cells, tumor, etc.
+> **Use case**: the method's use is cell-type deconvolution - whether cfDNA comes from liver, immune
+> cells, tumor, etc. krewlyzer's values cannot be used for it yet: see
+> [What krewlyzer counts](#what-krewlyzer-counts).
 
 ---
 
@@ -106,15 +109,20 @@ krewlyzer classifies **reads**, not fragments:
 - Each read is classified on its own, so both mates of a pair over a marker are counted.
 - Every CpG call in the read's `XM` string counts, inside the marker or not.
 - One call is enough (`MIN_CPG = 1`).
-- A read needs a mapping quality of at least 20 (`MAP_QUALITY`, fixed: run-all's `--mapq` does
-  not reach UXM). Duplicate, unmapped, secondary and supplementary reads are skipped; QC-fail
-  reads, and pairs that are not proper pairs, are kept.
+- A read needs a mapping quality of at least 20 (`MAP_QUALITY`). Duplicate, unmapped, secondary
+  and supplementary reads are skipped; QC-fail reads, and pairs that are not proper pairs, are
+  kept.
+- These filters are fixed. None of run-all's read filters reaches UXM: `--mapq`, `--minlen`,
+  `--maxlen`, `--skip-duplicates`, `--require-proper-pair` and `--exclude-regions` apply to the
+  sample's own BAM, not to the bisulfite BAM.
 
-> [!WARNING]
-> So `total`, U, X and M are not yet comparable with the Loyfer et al. atlas or with `wgbstools`
-> output. Those count each fragment once, use only its CpGs inside the marker, need at least 4 of
-> them, and drop QC-fail reads and improper pairs. Making UXM count the same way is
-> [#119](https://github.com/msk-access/krewlyzer/issues/119).
+!!! warning "Not yet comparable with the atlas"
+    So `total`, U, X and M are not yet comparable with the Loyfer et al. atlas, or with
+    `wgbstools` run as it built the atlas (`homog -l 4`, which clips each fragment to the marker).
+    Those count each fragment once, use only its CpGs inside the marker and need at least 4 of
+    them; and their reads are filtered differently: mapq at least 10, proper pairs only, QC-fail
+    reads dropped, supplementary ones kept. Making UXM count the same way is
+    [#119](https://github.com/msk-access/krewlyzer/issues/119).
 
 ---
 

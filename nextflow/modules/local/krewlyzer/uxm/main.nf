@@ -3,7 +3,7 @@
     KREWLYZER_UXM
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     Fragment-level Methylation (UXM) from bisulfite sequencing BAMs.
-    Quantifies hypermethylated and unmethylated fragment fractions.
+    Writes the U, X and M shares of the reads over each marker (krewlyzer#119: not yet fragments).
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 

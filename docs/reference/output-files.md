@@ -1071,7 +1071,7 @@ Per-variant raw size histograms for manual inspection.
 **Format:** the run's `--output-format`: `.tsv`, `.tsv.gz` (`--compress`), `.parquet`, or both. Rust writes a `.tsv` first; it is removed once converted unless it is one of the run's formats.  
 **Requires:** Methylation-enabled BAM input
 
-CpG methylation classification per marker region. Each read over the marker is classified as Unmethylated (U), Partially-methylated (X), or fully Methylated (M); both mates of a pair count, and so do CpG calls outside the marker ([what UXM counts](../features/methylation/uxm.md#what-krewlyzer-counts)).
+CpG methylation classification per marker region. Each read over the marker is classified as Unmethylated (U, at most 25% of its CpG calls methylated), Mixed (X, between), or Methylated (M, at least 75%); both mates of a pair count, and so do CpG calls outside the marker ([what UXM counts](../features/methylation/uxm.md#what-krewlyzer-counts)).
 
 #### Columns
 
@@ -1079,9 +1079,9 @@ CpG methylation classification per marker region. Each read over the marker is c
 |--------|-------------|
 | `region` | Genomic region identifier |
 | `total` | Reads classified at the marker |
-| `U` | Share of `total` that is U (unmethylated); `NaN` when `total` is 0 |
-| `X` | Share of `total` that is X (partially methylated); `NaN` when `total` is 0 |
-| `M` | Share of `total` that is M (fully methylated); `NaN` when `total` is 0 |
+| `U` | Share of `total` that is U (at most 25% methylated); `NaN` when `total` is 0 |
+| `X` | Share of `total` that is X (mixed); `NaN` when `total` is 0 |
+| `M` | Share of `total` that is M (at least 75% methylated); `NaN` when `total` is 0 |
 
 #### Purpose & Use Cases
 

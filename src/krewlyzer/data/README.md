@@ -66,9 +66,11 @@ Tissue-specific open chromatin regions for OCF analysis.
 > **Note**: OCF regions currently hg19 only. Use `--ocr-input` for custom hg38 regions.
 
 ### MethMark
-Methylation marker BED files for UXM cell-type deconvolution.
-- `Atlas.U25.l4.hg19.bed` / `..hg38.bed` - 25 marker regions
-- `Atlas.U250.l4.hg19.bed` / `..hg38.bed` - 250 marker regions
+Methylation marker BED files from the Loyfer et al. atlas.
+- `Markers.U250.hg19.bed.gz` / `Markers.U250.hg38.bed.gz` - the markers UXM reads by default
+  (`assets.methylation_markers`)
+- `Atlas.U25.l4.*` and `Atlas.U250.l4.*` (and their `.full` versions) - the atlas's own marker
+  tables, 25 and 250 regions; no code reads them
 
 ### gc
 GC content reference files for LOESS bias correction.

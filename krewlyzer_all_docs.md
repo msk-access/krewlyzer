@@ -3521,7 +3521,7 @@ Krewlyzer provides 11 standalone feature extraction commands plus a unified `run
 | [`wps`](core/wps.md) | BED.gz | `.WPS.parquet` | Nucleosome positioning |
 | [`ocf`](regulatory/ocf.md) | BED.gz | `.OCF.tsv` | Tissue of origin |
 | [`region-entropy`](regulatory/region-entropy.md) | BED.gz | `.TFBS.tsv`, `.ATAC.tsv` | Regulatory region analysis |
-| [`uxm`](methylation/uxm.md) | Bisulfite BAM | `.UXM.tsv` | Methylation deconvolution |
+| [`uxm`](methylation/uxm.md) | Bisulfite BAM | `.UXM.tsv` | Methylation shares per marker |
 | [`mfsd`](variant/mfsd.md) | BAM + VCF/MAF | `.mFSD.tsv` | Mutant vs wild-type sizes |
 | `run-all` | BAM | All outputs | Complete analysis |
 
@@ -3589,7 +3589,7 @@ flowchart LR
 | Feature | Biological Signal | Clinical Application |
 |---------|-------------------|---------------------|
 | **mFSD** | Mutant vs wild-type sizes | MRD monitoring, ctDNA quantification |
-| **UXM** | Fragment methylation (U/X/M) | Cell-type deconvolution |
+| **UXM** | U/X/M shares of reads per marker | Cell-type deconvolution, once [#119](https://github.com/msk-access/krewlyzer/issues/119) lands |
 
 ---
 
@@ -3597,7 +3597,7 @@ flowchart LR
 
 ### For Cancer Detection
 ```bash
-krewlyzer run-all sample.bam -r hg19.fa -o output/
+krewlyzer run-all -i sample.bam -r hg19.fa -o output/
 # Focus on: FSR (tumor fraction), FSC (CNV), Motif (MDS)
 ```
 
@@ -3614,10 +3614,10 @@ krewlyzer ocf -i sample.bed.gz -o output/
 krewlyzer mfsd -i sample.bam -V variants.vcf -o output/
 ```
 
-### For Methylation Deconvolution
+### For Methylation Markers
 ```bash
 # Requires bisulfite sequencing BAM
-krewlyzer uxm bisulfite.bam -o output/
+krewlyzer uxm -i bisulfite.bam -o output/
 ```
 
 ---
@@ -3652,10 +3652,13 @@ See individual feature pages for command-specific options, or [JSON Output](outp
 
 **Command**: `krewlyzer uxm`
 
-> **Plain English**: UXM analyzes methylation patterns to determine which cell types contributed cfDNA.
-> Different tissues have unique methylation signatures—like a "fingerprint" for each cell type.
+> **Plain English**: UXM measures, at each methylation marker, the shares of reads that are
+> unmethylated, mixed or methylated. Different tissues have unique methylation signatures—like a
+> "fingerprint" for each cell type.
 >
-> **Use case**: Cell-type deconvolution - determine if cfDNA comes from liver, immune cells, tumor, etc.
+> **Use case**: the method's use is cell-type deconvolution - whether cfDNA comes from liver, immune
+> cells, tumor, etc. krewlyzer's values cannot be used for it yet: see
+> [What krewlyzer counts](#what-krewlyzer-counts).
 
 ---
 
@@ -3756,15 +3759,20 @@ krewlyzer classifies **reads**, not fragments:
 - Each read is classified on its own, so both mates of a pair over a marker are counted.
 - Every CpG call in the read's `XM` string counts, inside the marker or not.
 - One call is enough (`MIN_CPG = 1`).
-- A read needs a mapping quality of at least 20 (`MAP_QUALITY`, fixed: run-all's `--mapq` does
-  not reach UXM). Duplicate, unmapped, secondary and supplementary reads are skipped; QC-fail
-  reads, and pairs that are not proper pairs, are kept.
+- A read needs a mapping quality of at least 20 (`MAP_QUALITY`). Duplicate, unmapped, secondary
+  and supplementary reads are skipped; QC-fail reads, and pairs that are not proper pairs, are
+  kept.
+- These filters are fixed. None of run-all's read filters reaches UXM: `--mapq`, `--minlen`,
+  `--maxlen`, `--skip-duplicates`, `--require-proper-pair` and `--exclude-regions` apply to the
+  sample's own BAM, not to the bisulfite BAM.
 
-> [!WARNING]
-> So `total`, U, X and M are not yet comparable with the Loyfer et al. atlas or with `wgbstools`
-> output. Those count each fragment once, use only its CpGs inside the marker, need at least 4 of
-> them, and drop QC-fail reads and improper pairs. Making UXM count the same way is
-> [#119](https://github.com/msk-access/krewlyzer/issues/119).
+!!! warning "Not yet comparable with the atlas"
+    So `total`, U, X and M are not yet comparable with the Loyfer et al. atlas, or with
+    `wgbstools` run as it built the atlas (`homog -l 4`, which clips each fragment to the marker).
+    Those count each fragment once, use only its CpGs inside the marker and need at least 4 of
+    them; and their reads are filtered differently: mapq at least 10, proper pairs only, QC-fail
+    reads dropped, supplementary ones kept. Making UXM count the same way is
+    [#119](https://github.com/msk-access/krewlyzer/issues/119).
 
 ---
 
@@ -8607,6 +8615,9 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs) |
 | `--exclude_regions` | | BED file of regions to exclude |
 
+None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed filters
+(see [UXM](../features/methylation/uxm.md#what-krewlyzer-counts)).
+
 ## Feature Toggles
 
 | Parameter | Default | Description |
@@ -10966,7 +10977,7 @@ Per-variant raw size histograms for manual inspection.
 **Format:** the run's `--output-format`: `.tsv`, `.tsv.gz` (`--compress`), `.parquet`, or both. Rust writes a `.tsv` first; it is removed once converted unless it is one of the run's formats.  
 **Requires:** Methylation-enabled BAM input
 
-CpG methylation classification per marker region. Each read over the marker is classified as Unmethylated (U), Partially-methylated (X), or fully Methylated (M); both mates of a pair count, and so do CpG calls outside the marker ([what UXM counts](../features/methylation/uxm.md#what-krewlyzer-counts)).
+CpG methylation classification per marker region. Each read over the marker is classified as Unmethylated (U, at most 25% of its CpG calls methylated), Mixed (X, between), or Methylated (M, at least 75%); both mates of a pair count, and so do CpG calls outside the marker ([what UXM counts](../features/methylation/uxm.md#what-krewlyzer-counts)).
 
 #### Columns
 
@@ -10974,9 +10985,9 @@ CpG methylation classification per marker region. Each read over the marker is c
 |--------|-------------|
 | `region` | Genomic region identifier |
 | `total` | Reads classified at the marker |
-| `U` | Share of `total` that is U (unmethylated); `NaN` when `total` is 0 |
-| `X` | Share of `total` that is X (partially methylated); `NaN` when `total` is 0 |
-| `M` | Share of `total` that is M (fully methylated); `NaN` when `total` is 0 |
+| `U` | Share of `total` that is U (at most 25% methylated); `NaN` when `total` is 0 |
+| `X` | Share of `total` that is X (mixed); `NaN` when `total` is 0 |
+| `M` | Share of `total` that is M (at least 75% methylated); `NaN` when `total` is 0 |
 
 #### Purpose & Use Cases
 
