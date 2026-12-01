@@ -3840,6 +3840,9 @@ This generates `{sample}.features.json` alongside the standard TSV/Parquet outpu
 }
 ```
 
+A value that was not measured (`NaN` or infinite in the table it comes from) is written `null`,
+so the file parses with any strict JSON parser.
+
 ---
 
 ## Feature Schemas
@@ -4355,8 +4358,7 @@ CpG methylation features. Only present when methylation BAM input is provided.
 }
 ```
 
-A marker with no classified read has `"total": 0` and `NaN` for `U`, `X` and `M`, written as the
-bare token `NaN`, as Python's `json` writes it.
+A marker with no classified read has `"total": 0` and `null` for `U`, `X` and `M`.
 
 When no methylation input: `"uxm": { "enabled": false }`
 

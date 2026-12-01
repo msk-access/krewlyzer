@@ -316,6 +316,12 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`features.json` writes a value that was not measured as `null`.** Python's `json` wrote a
+  NaN or infinite value as the bare token `NaN` or `Infinity`, which is not JSON: a strict parser
+  (JavaScript's, Go's, jq) rejects the whole file. UXM writes NaN for every marker no read covers,
+  so a run with a bisulfite BAM put thousands of them in the file. Every value is now converted
+  before the text is built, and a value JSON cannot hold stops the write before the file is opened
+  (`tests/invariants/test_features_json.py`).
 - **UXM fails instead of writing a table that counts nothing.** It opened the BAM once per
   marker, and when that failed (no index, or not a BAM) it wrote every row as `0 0 0` with the
   error as a fifth field and exited 0. A marker contig spelt differently from the BAM's (`chr1`
