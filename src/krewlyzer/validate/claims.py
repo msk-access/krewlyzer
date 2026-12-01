@@ -272,6 +272,12 @@ CLAIMS: Tuple[Claim, ...] = (
         PyConst("krewlyzer.uxm", "UNMETHY_THRESHOLD"),
         "below this a fragment is U; the gap between the two is the X class",
     ),
+    Claim(
+        "uxm.min_cpg",
+        "1",
+        PyConst("krewlyzer.uxm", "MIN_CPG"),
+        "a read is classified once it carries this many CpG calls; uxm.md says at least one",
+    ),
     # -- FSC channels -------------------------------------------------------
     # Non-overlapping by design: overlapping channels would make the ML
     # features collinear.

@@ -55,6 +55,8 @@ from krewlyzer import _core
 # ---------------------------------------------------------------------------
 METHY_THRESHOLD = 0.75
 UNMETHY_THRESHOLD = 0.25
+#: A read with fewer CpG calls than this is not classified and not counted in `total`.
+MIN_CPG = 1
 
 
 def _sample_name(bam_input: Path, sample_name: Optional[str]) -> str:
@@ -148,7 +150,7 @@ def uxm_stage(
         str(mark_input),
         str(output_file),
         20,  # map_quality
-        1,  # min_cpg
+        MIN_CPG,
         METHY_THRESHOLD,  # methy_threshold (ratio >= this -> M)
         UNMETHY_THRESHOLD,  # unmethy_threshold (ratio <= this -> U)
     )
