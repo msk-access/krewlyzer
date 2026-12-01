@@ -28,10 +28,13 @@ declares it, and `krewlyzer validate-output` checks it.
 - **Adding a table or renaming a suffix** needs an entry in `contract.py` *and*
   a matching declaration downstream. A suffix nothing declares is a suffix
   nothing reads.
-- **Adding a numeric column** requires a `must_vary` setting. If it is
+- **Adding a numeric column to a `CONTRACT` table** requires choosing its
+  `vary` (`ColumnRule.vary`; the default is `Vary.CROSS`). If it is
   legitimately constant, `Vary.NEVER` demands a written `constant_reason` —
   silencing a degeneracy finding should cost a sentence the next person can
-  judge.
+  judge. A `NOT_CONSUMED` table (UXM, mFSD and the rest) has no column rules:
+  kreview reads none of it, and the gate only reports it when absent. Invariant
+  #1 still holds for its columns, asserted in tests, not by the gate.
 - **Changing a value's semantics** (a boundary, a denominator, a units change)
   is a release-note event. Precedent: the region-MDS E1 entry, which carries an
   explicit "values are not comparable" warning.
