@@ -264,19 +264,25 @@ CLAIMS: Tuple[Claim, ...] = (
         "uxm.methylated_threshold",
         "0.75",
         PyConst("krewlyzer.uxm", "METHY_THRESHOLD"),
-        "above this a fragment is M; equal thresholds make X unreachable",
+        "at or above this a read is M; equal thresholds make X unreachable",
     ),
     Claim(
         "uxm.unmethylated_threshold",
         "0.25",
         PyConst("krewlyzer.uxm", "UNMETHY_THRESHOLD"),
-        "below this a fragment is U; the gap between the two is the X class",
+        "at or below this a read is U; the gap between the two is the X class",
     ),
     Claim(
         "uxm.min_cpg",
         "1",
         PyConst("krewlyzer.uxm", "MIN_CPG"),
-        "a read is classified once it carries this many CpG calls; uxm.md says at least one",
+        "a read is classified once it carries this many CpG calls; uxm.md says one is enough",
+    ),
+    Claim(
+        "uxm.map_quality",
+        "20",
+        PyConst("krewlyzer.uxm", "MAP_QUALITY"),
+        "reads below this mapping quality are skipped; uxm.md says 20, fixed",
     ),
     # The gate lets U + X + M miss 1 by the rounding of this many decimals, so it must be the
     # number UXM's writer rounds to. One entry per side, so the two cannot drift apart.

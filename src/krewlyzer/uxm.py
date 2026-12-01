@@ -1,8 +1,10 @@
 """
 Fragment-level Methylation analysis (UXM) calculation.
 
-Analyzes CpG methylation patterns in cell-free DNA fragments using bisulfite BAM.
-UXM (Unmethylated-to-methylated Xition) scores measure epigenetic tissue signatures.
+Classifies the reads over each methylation marker of a bisulfite BAM as U (unmethylated), X
+(mixed) or M (methylated) by the share of their CpG calls that are methylated. Each read is
+classified on its own, by every call in its `XM` string, so both mates of a pair count and so do
+calls outside the marker: not yet the per-fragment, in-marker count of Loyfer et al. (#119).
 
 Uses Rust backend for accelerated computation.
 
@@ -41,22 +43,24 @@ logger = logging.getLogger("uxm")
 from krewlyzer import _core
 
 # ---------------------------------------------------------------------------
-# Fragment methylation classification thresholds (Loyfer et al., Nature 2022)
+# Read classification thresholds (Loyfer et al., Nature 2022)
 #
-# A fragment is classified by the fraction of its CpGs that are methylated:
+# A read is classified by the fraction of its CpG calls that are methylated:
 #     ratio >= METHY_THRESHOLD    -> M (methylated)
 #     ratio <= UNMETHY_THRESHOLD  -> U (unmethylated)
 #     otherwise                   -> X (mixed / intermediate)
 #
 # These MUST straddle a gap. Passing an equal value for both (the historical
 # 0.5 / 0.5) makes the X branch unreachable because the Rust backend tests
-# `>= methy` first, so every fragment collapses into M or U and the published
+# `>= methy` first, so every read collapses into M or U and the published
 # X column is identically zero.
 # ---------------------------------------------------------------------------
 METHY_THRESHOLD = 0.75
 UNMETHY_THRESHOLD = 0.25
 #: A read with fewer CpG calls than this is not classified and not counted in `total`.
 MIN_CPG = 1
+#: Reads below this mapping quality are skipped. Fixed: run-all's `--mapq` does not reach UXM.
+MAP_QUALITY = 20
 
 
 def _sample_name(bam_input: Path, sample_name: Optional[str]) -> str:
@@ -149,7 +153,7 @@ def uxm_stage(
         str(bam_input),
         str(mark_input),
         str(output_file),
-        20,  # map_quality
+        MAP_QUALITY,
         MIN_CPG,
         METHY_THRESHOLD,  # methy_threshold (ratio >= this -> M)
         UNMETHY_THRESHOLD,  # unmethy_threshold (ratio <= this -> U)

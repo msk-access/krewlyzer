@@ -10,7 +10,7 @@
 ---
 
 ## Purpose
-Computes the proportions of Unmethylated (U), Mixed (X), and Methylated (M) fragments per genomic region for cell-type deconvolution.
+Computes the proportions of Unmethylated (U), Mixed (X), and Methylated (M) reads over each methylation marker. The method is built for cell-type deconvolution; krewlyzer does not deconvolve, and its shares are not yet comparable with the atlas (see [What krewlyzer counts](#what-krewlyzer-counts)).
 
 ---
 
@@ -23,7 +23,7 @@ flowchart LR
     
     RUST --> UXM["UXM.tsv"]
     
-    subgraph "Per Fragment"
+    subgraph "Per Read"
         RUST --> CLASS{"CpG Methylation"}
         CLASS -->|"≤25%"| U["Unmethylated (U)"]
         CLASS -->|"25-75%"| X["Mixed (X)"]
@@ -35,7 +35,7 @@ flowchart LR
 
 ## Biological Context
 
-Fragment-level methylation (UXM, [Loyfer et al., 2022](../../resources/citation.md#uxm)) reveals cell-of-origin and cancer-specific methylation patterns in cfDNA. Each fragment is classified by its CpG methylation level within marker regions.
+Fragment-level methylation (UXM, [Loyfer et al., 2022](../../resources/citation.md#uxm)) reveals cell-of-origin and cancer-specific methylation patterns in cfDNA. In the method, each cfDNA fragment over a marker is classified by the share of its CpGs inside the marker that are methylated. krewlyzer does not count fragments yet: see [What krewlyzer counts](#what-krewlyzer-counts).
 
 ---
 
@@ -99,7 +99,26 @@ Under `run-all` the failure is recorded as `uxm_status=failed`, with the error's
 
 ---
 
-## Fragment Classification
+## What krewlyzer counts
+
+krewlyzer classifies **reads**, not fragments:
+
+- Each read is classified on its own, so both mates of a pair over a marker are counted.
+- Every CpG call in the read's `XM` string counts, inside the marker or not.
+- One call is enough (`MIN_CPG = 1`).
+- A read needs a mapping quality of at least 20 (`MAP_QUALITY`, fixed: run-all's `--mapq` does
+  not reach UXM). Duplicate, unmapped, secondary and supplementary reads are skipped; QC-fail
+  reads, and pairs that are not proper pairs, are kept.
+
+> [!WARNING]
+> So `total`, U, X and M are not yet comparable with the Loyfer et al. atlas or with `wgbstools`
+> output. Those count each fragment once, use only its CpGs inside the marker, need at least 4 of
+> them, and drop QC-fail reads and improper pairs. Making UXM count the same way is
+> [#119](https://github.com/msk-access/krewlyzer/issues/119).
+
+---
+
+## Classification
 
 ```
                    CpG Methylation Level
@@ -125,6 +144,9 @@ Under `run-all` the failure is recorded as `uxm_status=failed`, with the error's
 ---
 
 ## Clinical Interpretation
+
+The figures below are the atlas's, computed from fragments. Read
+[What krewlyzer counts](#what-krewlyzer-counts) before setting krewlyzer's values beside them.
 
 ### Healthy cfDNA Composition
 

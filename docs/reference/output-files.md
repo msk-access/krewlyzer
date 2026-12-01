@@ -1071,7 +1071,7 @@ Per-variant raw size histograms for manual inspection.
 **Format:** the run's `--output-format`: `.tsv`, `.tsv.gz` (`--compress`), `.parquet`, or both. Rust writes a `.tsv` first; it is removed once converted unless it is one of the run's formats.  
 **Requires:** Methylation-enabled BAM input
 
-CpG methylation classification per genomic region. Each fragment is classified as Unmethylated (U), Partially-methylated (X), or fully Methylated (M).
+CpG methylation classification per marker region. Each read over the marker is classified as Unmethylated (U), Partially-methylated (X), or fully Methylated (M); both mates of a pair count, and so do CpG calls outside the marker ([what UXM counts](../features/methylation/uxm.md#what-krewlyzer-counts)).
 
 #### Columns
 

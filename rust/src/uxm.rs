@@ -6,6 +6,10 @@
 //! - X: Mixed (between the thresholds)
 //! - M: Methylated (ratio >= methy_threshold)
 //!
+//! Each read is classified on its own, by every call in its `XM` string, inside the marker or
+//! not, so both mates of a pair count: not yet the per-fragment, in-marker count of Loyfer et
+//! al. and `wgbstools` (#119).
+//!
 //! Writes `region total U X M`: the reads classified and the share in each class. A marker with
 //! no classified read is written `0 NaN NaN NaN`: no measurement, not three zeros.
 //!

@@ -337,6 +337,15 @@ All notable changes to this project will be documented in this file.
   a `total` column, the reads classified; a marker with none has `U`, `X` and `M` empty (`NaN`)
   rather than 0. The unused `pe_type` argument, and the documented `--type` option that did not
   exist, are gone.
+- **The UXM docs say what it counts: reads, not fragments.** They said each fragment is
+  classified by its CpG methylation within the marker, as in Loyfer et al. UXM classifies each
+  read on its own by every CpG call in its `XM` string: both mates of a pair count, calls outside
+  the marker count, one call is enough, and QC-fail reads and improper pairs are kept. Its shares
+  are therefore not yet comparable with the atlas the bundled markers come from. `uxm.md` now
+  says so and how they differ, and #119 holds the design for counting fragments as `wgbstools`
+  does. UXM's mapping-quality floor, 20, which run-all's `--mapq` does not change, is now the
+  named constant `MAP_QUALITY`, pinned in `claims.py` with the page that quotes it. No output
+  changes.
 - **`validate-output` checks UXM's values, not only that the file exists.** Only the tables kreview
   reads had column rules, so the all-zero UXM tables passed. A wrong value is no less wrong for
   kreview not reading it, and UXM ships in Parquet and `features.json`: it now has column rules,
