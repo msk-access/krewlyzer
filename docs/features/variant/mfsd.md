@@ -101,12 +101,14 @@ krewlyzer run-all -i sample.all_unique.bam --mfsd-bam sample.duplex.bam \
 !!! note
     When `--mfsd-bam` is provided, duplex weighting is **auto-enabled**.
     If no duplex tags (cD/Marianas) are found, a warning is logged but processing continues with weight=1.0.
+    A `--mfsd-bam` that does not exist fails mFSD (`mfsd_status=failed` in the metadata) rather
+    than falling back to the main BAM with duplex weighting off, as it once did silently.
 
 ### Via Nextflow Samplesheet
 
 ```csv
 sample,bam,mfsd_bam,meth_bam,vcf,bed,maf,single_sample_maf,assay,pon,targets
-ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,/path/to/variants.maf,true,XS2,,
+ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,,/path/to/variants.maf,true,XS2,,
 ```
 
 ---
@@ -116,7 +118,7 @@ ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,/path/to/
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
 | `--input` | `-i` | PATH | *required* | Input BAM file |
-| `--variants` | `-V` | PATH | *required* | VCF or MAF file with variants |
+| `--variants` | `-V` | PATH | *required* | VCF or MAF file with variants, plain or gzipped (`.vcf.gz` / bgzip) |
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
 | `--reference` | `-r` | PATH | | Reference FASTA for GC correction |

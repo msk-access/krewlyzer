@@ -35,7 +35,9 @@ logging.basicConfig(
 logger = logging.getLogger("fsc")
 
 # Import asset resolution functions
+from .core.fsc_processor import default_continue_n
 from .core.asset_resolution import resolve_target_regions, resolve_pon_model
+from .core.output_provenance import ConfigurationMismatch
 
 # Import startup banner logging
 from .core.logging import log_startup_banner, ResolvedAsset
@@ -84,11 +86,20 @@ def fsc(
     windows: int = typer.Option(
         100000, "--windows", "-w", help="Window size (default: 100000)"
     ),
-    continue_n: int = typer.Option(
-        50, "--continue-n", "-c", help="Consecutive window number"
+    continue_n: Optional[int] = typer.Option(
+        None,
+        "--continue-n",
+        "-c",
+        help="100 kb bins per output row (default: 1 with target regions, 50 without, "
+        "as run-all)",
     ),
     genome: str = typer.Option(
         "hg19", "--genome", "-G", help="Genome build (hg19/GRCh37/hg38/GRCh38)"
+    ),
+    disable_e1_aggregation: bool = typer.Option(
+        False,
+        "--disable-e1-aggregation",
+        help="Skip E1-only FSC region filtering (first exon per gene), as run-all's option",
     ),
     gc_correct: bool = typer.Option(
         True, "--gc-correct/--no-gc-correct", help="Apply GC bias correction"
@@ -178,6 +189,11 @@ def fsc(
         raise typer.Exit(1)
 
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
+    if continue_n is None:
+        continue_n = default_continue_n(is_panel_mode)
+    logger.info(
+        f"Window: {continue_n} bin(s) per row ({'panel' if is_panel_mode else 'WGS'})"
+    )
 
     # ═══════════════════════════════════════════════════════════════════
     # STARTUP BANNER
@@ -216,6 +232,7 @@ def fsc(
             fsc_bins=bin_input,
             fsc_windows=windows,
             fsc_continue_n=continue_n,
+            disable_e1_aggregation=disable_e1_aggregation,
             gc_correct=gc_correct,
             threads=threads,
             verbose=verbose,
@@ -231,6 +248,11 @@ def fsc(
         if outputs.fsc_gene and outputs.fsc_gene.exists():
             logger.info(f"✅ FSC gene: {outputs.fsc_gene}")
 
+    except (
+        ConfigurationMismatch
+    ) as e:  # before any work: other settings than the folder's
+        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        raise typer.Exit(1)
     except FileNotFoundError as e:
         logger.error(str(e))
         raise typer.Exit(1)

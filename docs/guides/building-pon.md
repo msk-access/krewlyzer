@@ -32,7 +32,7 @@ This model is used for bias correction and z-score normalization during sample p
 
 | Option | Description |
 |--------|-------------|
-| `-a, --assay` | Assay name (e.g., `msk-access-v2`) |
+| `-a, --assay` | Assay name (e.g., `msk-access-v2`). `xs1` and `xs2` load their bundled targets; any other name except `wgs` needs `--target-regions`, or `--skip-target-regions` for a WGS PON, and is an error without one |
 | `-r, --reference` | Reference FASTA file (indexed) |
 | `-o, --output` | Output PON model file (`.pon.parquet`) |
 
@@ -114,6 +114,7 @@ flowchart TB
 ```bash
 krewlyzer build-pon healthy_samples.txt \
     --assay wgs-hg19 \
+    --skip-target-regions \
     --reference hg19.fa \
     --output wgs.pon.parquet
 ```
@@ -159,6 +160,12 @@ Both BAM/CRAM and BED.gz inputs are supported:
 
 !!! note
     **MDS baseline requires BAM/CRAM input** because it needs fragment end sequences for k-mer extraction. BED.gz files only contain coordinates.
+
+!!! warning "A BED.gz donor needs its GC factor tables"
+    Give each BED.gz beside the GC factor table `krewlyzer extract` wrote with it
+    (`{sample}.correction_factors.*`, and `.ontarget.*` too for a panel). No step but extraction
+    fits one, and a donor without them is refused: the build stops, or with `--allow-failures`
+    leaves that donor out.
 
 ## Output
 
@@ -385,7 +392,15 @@ fabricated baseline shipped for months.
 Per-sample features used to be extracted to a temp directory and deleted on
 success, so every rebuild re-ran extraction over every BAM — hours — and
 leave-one-out calibration would have cost *n* of those. The script keeps them,
-and they survive a failed build so a rerun skips what finished.
+and they survive a failed build. A rerun re-extracts every donor; a successful
+build ends by printing the `--from-outputs` command that rebuilds from the kept
+folders instead, with how many donors it can rebuild from and each it would
+refuse. A donor given as a BED is not extracted, so its folder cannot be rebuilt
+from.
+
+The directory must be new or empty: `build-pon` refuses one an earlier run used,
+because the rebuild reads every folder and file in it as this build's. Give each
+build its own `KEEP_DIR`.
 
 ### After the build
 

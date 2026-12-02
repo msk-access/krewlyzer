@@ -14,9 +14,9 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--outdir` | `./results` | Output directory |
-| `--asset_dir` | | Base directory for PON/targets (enables assay resolution) |
-| `--targets` | | Global target BED (fallback if not in samplesheet) |
-| `--genome` | `hg19` | Genome build (`hg19` or `hg38`) |
+| `--asset_dir` | | Base directory for PON/targets (enables assay resolution). One that does not exist stops the run at launch |
+| `--targets` | | Global target BED (fallback if not in samplesheet). One that does not exist stops the run at launch, unless `--skip_target_regions` |
+| `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
 | `--verbose` | `false` | Enable verbose logging |
 
@@ -24,7 +24,7 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--use_runall` | `true` | `true` = unified `run-all` (default), `false` = tool-level subworkflow |
+| `--use_runall` | `true` | `true` = unified `run-all` (default), `false` = tool-level subworkflow: one task per tool, no completion marker yet ([Outputs](outputs.md#tool-level-mode-use_runall-false)) |
 
 ## PON Parameters
 
@@ -32,15 +32,15 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 |-----------|---------|-------------|
 | `--pon_model` | | Global PON model path (fallback) |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
-| `--skip_pon` | `false` | Skip PON z-score normalization |
+| `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and `--pon_model` is not validated. |
 
 ## Panel & WPS Parameters
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--bait_padding` | `50` | Bait edge padding for WPS (bp) |
-| `--wps_anchors` | | Custom WPS anchors BED (auto-loaded from assay if not set) |
-| `--wps_background` | | Custom WPS background Alu BED (auto-loaded if not set) |
+| `--wps_anchors` | | Custom WPS anchors BED (auto-loaded from assay if not set). One that does not exist stops the run at launch |
+| `--wps_background` | | Custom WPS background Alu BED (auto-loaded if not set). One that does not exist stops the run at launch |
 
 ## Filter & Algorithm Parameters
 
@@ -55,13 +55,16 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs) |
 | `--exclude_regions` | | BED file of regions to exclude |
 
+None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed filters
+(see [UXM](../features/methylation/uxm.md#what-krewlyzer-counts)).
+
 ## Feature Toggles
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--no_tfbs` | `false` | Disable TFBS region entropy |
 | `--no_atac` | `false` | Disable ATAC region entropy |
-| `--skip_target_regions` | `false` | Force WGS mode (ignore bundled targets) |
+| `--skip_target_regions` | `false` | Force WGS mode. Overrides every targets source: the samplesheet's `targets` column, the assay's bundled targets and `--targets` are all ignored. |
 | `--disable_e1_aggregation` | `false` | Skip E1-only FSC aggregation |
 | `--region_mds_e1_only` | `false` | Run region-MDS on E1 (first exon) only |
 
@@ -74,7 +77,7 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--compress_tsv` | `false` | Gzip-compress all TSV outputs (`.tsv.gz`). Applies only when `output_format` is `tsv` or `both`. Maps to the `--compress` flag in the Python CLI. |
 | `--strict_validation` | `false` | Fail a sample when its output violates the contract. The report and fingerprint are written either way; this only controls whether a violation stops the run. |
 | `--validate_min_samples` | `3` | Minimum samples before cross-sample degeneracy checks are meaningful. Below this the cohort step reports SKIP, never PASS. |
-| `--gc_correct` | `true` | Apply GC bias correction during extraction. |
+| `--gc_correct` | `true` | Apply GC bias correction. Read only in tool-level mode (`--use_runall false`), and there only by `fsc`, `fsr`, `ocf` and `wps`: `false` leaves their tables uncorrected, while `fsd`, `region-entropy` and run-all mode still correct (`extract` writes its factor tables regardless). |
 | `--queue_size` | `100` | Maximum concurrent executor jobs; also derives `FILTER_MAF` maxForks. |
 | `--long_partition` | `null` | Partition for **retried** `run-all` tasks whose grown time request no longer fits the shortest partition in `--partition`. See below. |
 

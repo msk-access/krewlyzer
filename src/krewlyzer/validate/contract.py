@@ -15,6 +15,10 @@ Two properties of that consumer shape this file:
 Both mean a defect travels all the way to a model fit without anyone seeing it.
 The contract therefore has to be asserted here, upstream, or not at all.
 
+A wrong value is a defect whoever reads it, so a table kreview does not read
+gets column rules too (UXM, which ``features.json`` reads). What kreview reads
+decides only how an absent table is reported (``TableRule.consumed``).
+
 A column that never varies is a failure, not a pass. Four of the five
 ``WPS_background`` metrics were structurally constant across an entire
 production cohort while passing every schema check that existed, which is the
@@ -26,7 +30,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 
 class Vary(str, Enum):
@@ -70,6 +74,13 @@ class ColumnRule:
     #: judge the column only on samples that have values, and report a SKIP
     #: quoting this reason, never a pass, when none do.
     sparse_reason: Optional[str] = None
+    #: Required only when `{sample}.metadata` records this stage (`COLUMN_STAGES`) as `ran`.
+    #:
+    #: For a column another stage adds to the table: `mds_z` is written only when the PON has
+    #: an MDS baseline, which a BED-built PON does not, so `requires_pon` would be a false
+    #: ERROR -- and leaving it undeclared let a failed z-score pass. A directory without the
+    #: record (an older build) does not require it.
+    requires_stage: Optional[str] = None
 
     def __post_init__(self) -> None:
         # The whole point of the gate. Silencing a degeneracy finding must cost
@@ -112,6 +123,14 @@ class TableRule:
     bounded slice rather than the lot. At cohort scale (>14k samples) the
     difference is hours of I/O.
     """
+    consumed: bool = True
+    """Whether a missing table is a fault. It sets the severity of `ABSENT`, `STAGE.FAILED` and a
+    table left from another run (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`): ERROR if so, else
+    WARN. It also decides whether `STAGE.UNAVAILABLE` is reported and whether a stage not run
+    explains an absence. True for every table kreview reads, and for the four OCF tables it does
+    not: the genome-wide table and its `.sync`, which every run with OCF writes, and the on- and
+    off-target `.sync`, written with the on- and off-target summaries kreview reads. Its values
+    are checked either way."""
 
     @property
     def family(self) -> str:
@@ -270,6 +289,66 @@ _WPS_PON_COLS: Tuple[ColumnRule, ...] = (
 )
 
 
+#: The tables run-all's motif step and `motif` write, on- and off-target. A rerun of `motif`
+#: replaces them, so they are its own (`output_provenance.refuse_tables_of_unrecorded_filters`),
+#: and run-all reuses them only when all of this run's exist.
+MOTIF_TABLES: Tuple[str, ...] = (
+    ".EndMotif.parquet",
+    ".EndMotif1mer.parquet",
+    ".BreakPointMotif.parquet",
+    ".MDS.parquet",
+    ".EndMotif.ontarget.parquet",
+    ".BreakPointMotif.ontarget.parquet",
+    ".MDS.ontarget.parquet",
+)
+
+
+#: The optional stages run-all carries on past, and the tables each one writes.
+#:
+#: run-all keeps going when one of these fails, by design, so that one stage cannot cost a
+#: sample its other features. What happened is recorded per sample as `{stage}_status` and
+#: `{stage}_error` in `{sample}.metadata` (`output_provenance.record_stage_outcomes`), and the
+#: gate reads it: a failed stage is reported with its reason instead of as absent tables, at
+#: ERROR when any of these tables is consumed, else WARN. Every suffix here is in `CONTRACT` or
+#: `NOT_CONSUMED` (asserted), so a failure can never look harmless for want of a declaration.
+STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
+    "uxm": (".UXM.parquet",),
+    "mfsd": (".mFSD.parquet",),
+    "region_mds": (".MDS.gene.parquet", ".MDS.exon.parquet"),
+    "gene_fsc": (
+        ".FSC.gene.parquet",
+        ".FSC.regions.parquet",
+        ".FSC.regions.e1only.parquet",
+    ),
+    "panel_wps": (".WPS.panel.parquet",),
+    "tfbs": (".TFBS.parquet", ".TFBS.ontarget.parquet"),
+    "atac": (".ATAC.parquet", ".ATAC.ontarget.parquet"),
+}
+
+#: Stages that add columns to a table another stage writes, rather than a table of their own:
+#: the whole-sample MDS z-scores, and Region-MDS's PON z-scoring. Which columns, on which
+#: table, is declared once, on the column (`ColumnRule.requires_stage`).
+COLUMN_STAGES: Tuple[str, ...] = ("mds_z", "mds_z_ontarget", "region_mds_z")
+
+STAGES: Tuple[str, ...] = (*STAGE_TABLES, *COLUMN_STAGES)
+
+#: ``ran``; ``not_requested`` (no input for it, e.g. no `--variants`); ``no_variants`` (a
+#: variants file with none in it); ``unavailable`` (asked for, but an input or asset it needs is
+#: missing); ``failed`` (it raised, recorded with the exception's class name only).
+STAGE_STATUSES: Tuple[str, ...] = (
+    "ran",
+    "not_requested",
+    "no_variants",
+    "unavailable",
+    "failed",
+)
+
+_STAGE_STATUS_REASON = (
+    "one pipeline configuration gives every sample the same outcome; a sample that differs "
+    "is the finding, and the gate reports a failed stage itself"
+)
+
+
 CONTRACT: Tuple[TableRule, ...] = (
     # -- fragment size ------------------------------------------------------
     TableRule(
@@ -359,8 +438,16 @@ CONTRACT: Tuple[TableRule, ...] = (
         rows=Rows(exactly=4),
         checks=("acgt_bases", "fraction_sums_to_one"),
     ),
-    TableRule(".MDS.parquet", (metric("MDS"),), rows=Rows(exactly=1)),
-    TableRule(".MDS.ontarget.parquet", (metric("MDS"),), rows=Rows(exactly=1)),
+    TableRule(
+        ".MDS.parquet",
+        (metric("MDS"), ColumnRule("mds_z", requires_stage="mds_z")),
+        rows=Rows(exactly=1),
+    ),
+    TableRule(
+        ".MDS.ontarget.parquet",
+        (metric("MDS"), ColumnRule("mds_z", requires_stage="mds_z_ontarget")),
+        rows=Rows(exactly=1),
+    ),
     TableRule(
         ".MDS.gene.parquet",
         (
@@ -368,8 +455,10 @@ CONTRACT: Tuple[TableRule, ...] = (
             metric("mds_mean", Vary.BOTH),
             metric("mds_e1", Vary.BOTH),
             metric("mds_std", Vary.BOTH),
-            metric("mds_z", Vary.BOTH),
-            metric("mds_e1_z", Vary.BOTH),
+            # Written only by a PON with a `region_mds` baseline. Required unconditionally
+            # until `region_mds_z` was recorded, which made every run without one an ERROR.
+            ColumnRule("mds_z", vary=Vary.BOTH, requires_stage="region_mds_z"),
+            ColumnRule("mds_e1_z", vary=Vary.BOTH, requires_stage="region_mds_z"),
         ),
     ),
     TableRule(".MDS.exon.parquet", (label("gene", _ID), metric("mds", Vary.BOTH))),
@@ -383,6 +472,13 @@ CONTRACT: Tuple[TableRule, ...] = (
     # `.sync` carries the per-position orientation profiles the summaries are
     # reduced from -- the large half of OCF, and the reason Parquet matters for
     # it at all (483 KB TSV against 56 KB Parquet).
+    #
+    # kreview reads only the on- and off-target summaries, not the genome-wide one or any
+    # `.sync`. Those four are `consumed` all the same (`TableRule.consumed`: a missing one is a
+    # fault). Every run with OCF writes the genome-wide table and its `.sync`, so an absent one
+    # is a table the run dropped. The on- and off-target `.sync` are written with their
+    # summaries, only when a fragment end of that kind falls in an OCF region (`ocf.rs`), so a
+    # run without targets is reported missing all four on- and off-target tables (#110).
     TableRule(".OCF.parquet", _OCF_COLS),
     TableRule(".OCF.sync.parquet", _OCF_SYNC_COLS),
     TableRule(".OCF.ontarget.sync.parquet", _OCF_SYNC_COLS),
@@ -434,6 +530,26 @@ CONTRACT: Tuple[TableRule, ...] = (
         ),
         checks=("unique_group_id",),
     ),
+    # -- methylation --------------------------------------------------------
+    # Not read by kreview; `features.json` reads it. A marker no read covers has `total` 0 and
+    # `NaN` shares. Its columns must differ between samples, not between markers: with a few
+    # custom markers, every one covered, markers share a count or a share by biology. A broken
+    # table breaks what UXM promises instead, which `uxm_shares_follow_total` checks per sample.
+    TableRule(
+        ".UXM.parquet",
+        (
+            label(
+                "region",
+                "the bundled marker set, identical in every sample by construction",
+            ),
+            metric("total"),
+            metric("U"),
+            metric("X"),
+            metric("M"),
+        ),
+        checks=("uxm_shares_follow_total",),
+        consumed=False,
+    ),
     # -- completion marker --------------------------------------------------
     TableRule(
         ".metadata.parquet",
@@ -478,6 +594,35 @@ CONTRACT: Tuple[TableRule, ...] = (
                 constant_reason="one PON per cohort, by cohort digest",
             ),
             ColumnRule(
+                "pon_digest",
+                Kind.STRING,
+                Vary.NEVER,
+                required=False,
+                constant_reason="one PON per cohort, by the content of its baselines",
+            ),
+            ColumnRule(
+                "fsc_e1_aggregation",
+                Kind.NUMERIC,
+                Vary.NEVER,
+                required=False,
+                constant_reason=(
+                    "a run setting (run-all's --disable-e1-aggregation), recorded so a rerun "
+                    "with another one is refused; one pipeline configuration gives every "
+                    "sample the same value"
+                ),
+            ),
+            ColumnRule(
+                "table_formats",
+                Kind.STRING,
+                Vary.NEVER,
+                required=False,
+                constant_reason=(
+                    "the extensions the folder's tables are written in (--output-format, "
+                    "--compress), recorded so a rerun in another format is refused; one "
+                    "pipeline configuration gives every sample the same value"
+                ),
+            ),
+            ColumnRule(
                 "pon_krewlyzer_version",
                 Kind.STRING,
                 Vary.NEVER,
@@ -485,7 +630,7 @@ CONTRACT: Tuple[TableRule, ...] = (
                 constant_reason="one PON per cohort, by the release it ships with",
             ),
             # Which GC factor table each population was corrected with, by kind
-            # (parquet / tsv.gz / tsv / recomputed / none:<reason>), never a filename.
+            # (parquet / tsv.gz / tsv / none:<reason>), never a filename.
             # Not required: directories from builds before the GC-lookup fix lack them,
             # and `build-pon --from-outputs` refuses those separately.
             *(
@@ -528,6 +673,20 @@ CONTRACT: Tuple[TableRule, ...] = (
                 )
                 for name in ("fragments_on_missing_contig", "gc_fetch_failed")
             ),
+            # What each optional stage did (`STAGE_TABLES`, `COLUMN_STAGES`). Not required:
+            # directories from builds before this release lack them, and a single tool run into
+            # an empty directory records nothing.
+            *(
+                ColumnRule(
+                    f"{stage}_{field}",
+                    Kind.STRING,
+                    Vary.NEVER,
+                    required=False,
+                    constant_reason=_STAGE_STATUS_REASON,
+                )
+                for stage in STAGES
+                for field in ("status", "error")
+            ),
         ),
         rows=Rows(exactly=1),
     ),
@@ -550,13 +709,29 @@ OCF_PREFERENCE = (
 )
 
 
-# Produced by krewlyzer but not read by kreview. Inventoried so that a missing
-# one is visible, never gated.
+# Written by krewlyzer, not read by kreview, and with no column rules yet. Inventoried so that a
+# missing one is visible; their values are not checked. A table with rules says on its rule
+# whether kreview reads it (`TableRule.consumed`), so no suffix is in both.
 NOT_CONSUMED: Tuple[str, ...] = (
-    ".UXM.parquet",
     ".mFSD.parquet",
     ".FSC.regions.e1only.parquet",
     ".fsc_counts.parquet",
     ".correction_factors.parquet",
-    ".OCF.parquet",
 )
+
+#: What extraction itself writes beside the BED: the sample's record and its GC factor table.
+EXTRACTION_TABLES: Tuple[str, ...] = (COMPLETION_MARKER, ".correction_factors.parquet")
+
+
+def feature_table_suffixes() -> Tuple[str, ...]:
+    """Every table this contract declares that is made from the sample's fragments, by suffix.
+
+    That is every declared table but extraction's own (`EXTRACTION_TABLES`) and UXM's: one of
+    these beside a BED means something read that BED, or the BAM under the folder's filters
+    (`extract` refuses to replace it). UXM reads the BAM at a fixed mapq of 20 whatever the record
+    names, and never the BED, so a new BED leaves it no staler than it was.
+    """
+    declared = {t.suffix for t in CONTRACT}
+    declared.update(NOT_CONSUMED, OCF_PREFERENCE)
+    declared.update(s for tables in STAGE_TABLES.values() for s in tables)
+    return tuple(sorted(declared - set(EXTRACTION_TABLES) - set(STAGE_TABLES["uxm"])))

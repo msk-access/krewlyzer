@@ -29,7 +29,17 @@ import pyarrow.parquet as pq
 
 from . import checks as check_registry
 from . import degeneracy
-from .contract import CONTRACT, COMPLETION_MARKER, Kind, NOT_CONSUMED, TableRule
+from .contract import (
+    CONTRACT,
+    COMPLETION_MARKER,
+    Kind,
+    NOT_CONSUMED,
+    STAGE_TABLES,
+    STAGES,
+    TableRule,
+)
+from ..core.output_provenance import TABLE_FORMATS
+from ..core.output_utils import TABLE_EXTENSIONS
 from .degeneracy import Observation
 from .findings import Category, Finding, Severity
 
@@ -39,7 +49,9 @@ EXIT_PASS = 0
 EXIT_VIOLATION = 1
 EXIT_STRUCTURAL = 2
 
-FINGERPRINT_VERSION = "1"
+#: "2": a signature hashes every row the gate read, not the first 2000, so a version-1 signature of
+#: the same table can differ. Compared, the two would hide a degenerate column.
+FINGERPRINT_VERSION = "2"
 
 
 @dataclass
@@ -63,7 +75,8 @@ class Fingerprint:
         if version != FINGERPRINT_VERSION:
             raise ValueError(
                 f"fingerprint version {version!r} != {FINGERPRINT_VERSION!r}; "
-                "regenerate the per-sample fingerprints"
+                "regenerate the per-sample fingerprints with "
+                "`krewlyzer validate-output --fingerprint-out`"
             )
         return cls(
             sample=raw["sample"],
@@ -184,6 +197,7 @@ def _check_table(
     df: pd.DataFrame,
     n_rows: int,
     pon_applied: Optional[bool] = None,
+    stage_status: Optional[Dict[str, str]] = None,
 ) -> Tuple[List[Finding], Dict[str, Observation]]:
     family = rule.family.replace(".parquet", "")
     findings: List[Finding] = []
@@ -208,14 +222,36 @@ def _check_table(
             # A PON-derived column is required only when the sample says it was
             # scored. Absent provenance (a pre-0.9.0 directory) is `None`, and
             # is not evidence either way, so it stays quiet.
-            expected = col.required and (not col.requires_pon or pon_applied is True)
-            if expected:
-                why = (
-                    " -- this sample records pon_applied=True, so PON scoring "
-                    "ran and its output should be here"
-                    if col.requires_pon
-                    else ""
+            status = (stage_status or {}).get(col.requires_stage or "")
+            # A z-score stage's column is required where the stage ran, and also where a single
+            # tool rewrote its table unscored (`not_requested`) in a sample recorded as scored:
+            # downstream reads that sample as PON-scored. (`unavailable`, a PON with no baseline
+            # for it, and `failed`, reported as STAGE.FAILED, need no column.)
+            rewritten_unscored = status == "not_requested" and pon_applied is True
+            expected = (
+                col.required
+                and (not col.requires_pon or pon_applied is True)
+                and (
+                    col.requires_stage is None or status == "ran" or rewritten_unscored
                 )
+            )
+            if expected:
+                if col.requires_pon:
+                    why = (
+                        " -- this sample records pon_applied=True, so PON scoring "
+                        "ran and its output should be here"
+                    )
+                elif rewritten_unscored:
+                    why = (
+                        f" -- this sample records pon_applied=True but "
+                        f"{col.requires_stage}_status=not_requested: the table was rewritten "
+                        "without the PON (a single tool with --skip-pon?). Rerun it with the "
+                        "sample's PON, or rerun run-all"
+                    )
+                elif col.requires_stage:
+                    why = f" -- this sample records {col.requires_stage}_status=ran"
+                else:
+                    why = ""
                 findings.append(
                     Finding(
                         id=f"{family}.MISSING_COLUMN.{col.name}",
@@ -301,6 +337,266 @@ def _pon_applied(sample_dir: Path, sample: str) -> Optional[bool]:
     return bool(frame["pon_applied"].iloc[0])
 
 
+def _stage_outcomes(sample_dir: Path, sample: str) -> Dict[str, Tuple[str, str]]:
+    """``{stage: (status, error_class)}`` from `{sample}.metadata.parquet`, for the stages it
+    records. Empty for a directory written before outcomes were recorded, which then behaves
+    exactly as it did."""
+    marker = sample_dir / f"{sample}{COMPLETION_MARKER}"
+    if not marker.exists():
+        return {}
+    try:
+        present = set(pq.read_schema(marker).names)
+        columns = [
+            f"{stage}_{part}"
+            for stage in STAGES
+            for part in ("status", "error")
+            if f"{stage}_{part}" in present
+        ]
+        frame = pd.read_parquet(marker, columns=columns) if columns else None
+    except Exception:
+        return {}  # an unreadable marker is reported where the contract reads it
+    if frame is None or frame.empty:
+        return {}
+
+    def text(column: str) -> str:
+        value = frame[column].iloc[0] if column in frame.columns else None
+        return value if isinstance(value, str) else ""
+
+    found = {}
+    for stage in STAGES:
+        status = text(f"{stage}_status")
+        if status:
+            found[stage] = (status, text(f"{stage}_error"))
+    return found
+
+
+#: Which stage writes each table (`contract.STAGE_TABLES`, inverted).
+_STAGE_OF = {
+    suffix: stage for stage, suffixes in STAGE_TABLES.items() for suffix in suffixes
+}
+_CONSUMED = {rule.suffix for rule in CONTRACT if rule.consumed}
+
+
+def _stage_findings(
+    sample: str,
+    sample_dir: Path,
+    outcomes: Dict[str, Tuple[str, str]],
+) -> List[Finding]:
+    """What the recorded outcomes say, before any table is read.
+
+    A failed stage is one finding with its reason, at ERROR when kreview reads one of its tables
+    and WARN otherwise -- the severity its absent tables had, so for absent tables
+    `--strict-validation` fails the runs it failed before. It fails more runs than before in
+    three cases, each deliberate: a failed stage whose tables are only columns (the MDS
+    z-scores, which nothing reported), and a consumed table **present** beside a stage that
+    failed (`STAGE.STALE_TABLE`: a previous run's table, or a partial one) or that did not run
+    in this run (`STAGE.UNEXPECTED_TABLE`: left from another configuration). kreview reads a
+    consumed table as this run's either way. For a table kreview does not read (UXM, mFSD, FSC
+    e1only) both are WARN, though `features.json` carries it as this run's.
+    """
+    findings: List[Finding] = []
+    for stage, (status, error) in outcomes.items():
+        tables = STAGE_TABLES.get(stage, ()) or tuple(
+            rule.suffix
+            for rule in CONTRACT
+            if any(col.requires_stage == stage for col in rule.columns)
+        )
+        consumed = any(t in _CONSUMED for t in tables)
+        severity = Severity.ERROR if consumed else Severity.WARN
+        names = ", ".join(t.lstrip(".").replace(".parquet", "") for t in tables)
+        if status == "failed":
+            findings.append(
+                Finding(
+                    id="STAGE.FAILED",
+                    severity=severity,
+                    category=Category.COMPLETION,
+                    message=(
+                        f"{stage} was run and failed ({error or 'unrecorded'}); run-all "
+                        f"carried on without it, so {names} is missing or incomplete. The "
+                        "run's log has the full error"
+                    ),
+                    table=tables[0] if len(tables) == 1 else None,
+                    samples=[sample],
+                    evidence={"stage": stage, "error": error, "tables": list(tables)},
+                )
+            )
+        elif status == "unavailable" and not consumed:
+            # Its absent tables were an inventory WARN with no reason; this is the reason.
+            findings.append(
+                Finding(
+                    id="STAGE.UNAVAILABLE",
+                    severity=Severity.WARN,
+                    category=Category.MISSING,
+                    message=(
+                        f"{stage} was asked for, but an input it needs was missing; "
+                        f"{names} was not produced"
+                    ),
+                    table=tables[0] if len(tables) == 1 else None,
+                    samples=[sample],
+                    evidence={"stage": stage},
+                )
+            )
+        if stage not in STAGE_TABLES:
+            continue  # a column stage: its table belongs to another stage
+        for suffix in tables:
+            if not (sample_dir / f"{sample}{suffix}").exists():
+                continue
+            name = suffix.lstrip(".").replace(".parquet", "")
+            if status == "failed":
+                findings.append(
+                    Finding(
+                        id="STAGE.STALE_TABLE",
+                        severity=(
+                            Severity.ERROR if suffix in _CONSUMED else Severity.WARN
+                        ),
+                        category=Category.COMPLETION,
+                        message=(
+                            f"{name} is present although {stage} failed in this run: it is "
+                            "left from an earlier run, or partial, and would be read as this "
+                            "run's"
+                        ),
+                        table=suffix,
+                        samples=[sample],
+                        evidence={"stage": stage, "error": error},
+                    )
+                )
+            elif status in ("not_requested", "no_variants", "unavailable"):
+                findings.append(
+                    Finding(
+                        id="STAGE.UNEXPECTED_TABLE",
+                        severity=(
+                            Severity.ERROR if suffix in _CONSUMED else Severity.WARN
+                        ),
+                        category=Category.COMPLETION,
+                        message=(
+                            f"{name} is present although {stage} was {status.replace('_', ' ')} "
+                            "in this run: left from an earlier configuration of this directory, "
+                            "and would be read as this run's"
+                        ),
+                        table=suffix,
+                        samples=[sample],
+                        evidence={"stage": stage, "status": status},
+                    )
+                )
+    return findings
+
+
+#: Every table the contract or a stage names, and the record, without its extension: the files
+#: `FORMAT.MIXED` looks at. BED, JSON, logs and intermediates are not tables anything reads.
+_TABLE_BASES = tuple(
+    sorted(
+        {rule.suffix[: -len(".parquet")] for rule in CONTRACT}
+        | {s[: -len(".parquet")] for tables in STAGE_TABLES.values() for s in tables}
+        | {COMPLETION_MARKER[: -len(".parquet")]}
+    )
+)
+
+
+def _format_findings(sample: str, sample_dir: Path) -> List[Finding]:
+    """Tables in an extension outside the record's `table_formats` (`FORMAT.MIXED`).
+
+    The configuration guard refuses a rerun in another format before it writes, except under
+    Nextflow: each task starts in an empty folder, and `publishDir` copies a rerun's files over an
+    `--outdir` that may hold an earlier format. A table in another extension means a later run
+    wrote here in another format, so the Parquet downstream reads may be the earlier run's. A
+    record written before `table_formats` existed cannot tell a `both` folder from a mixed one;
+    when it holds tables in more than one extension that is said (`FORMAT.UNJUDGED`), not passed.
+    """
+    marker = sample_dir / f"{sample}{COMPLETION_MARKER}"
+    if not marker.exists():
+        return []  # COMPLETION.MARKER_ABSENT says so
+    try:
+        if TABLE_FORMATS in pq.read_schema(marker).names:
+            value = pq.read_table(marker, columns=[TABLE_FORMATS]).column(0)[0].as_py()
+        else:
+            value = None
+    except Exception as exc:  # the contract loop reports an unreadable marker
+        logger.debug("%s: table_formats unreadable (%s)", marker.name, exc)
+        return []
+    present: Dict[str, List[str]] = defaultdict(list)
+    for base in _TABLE_BASES:
+        for ext in TABLE_EXTENSIONS:
+            name = f"{sample}{base}{ext}"
+            if (sample_dir / name).exists():
+                present[ext].append(name)
+    if value:
+        recorded = value.split(",")
+        stray = sorted(
+            n for ext, names in present.items() if ext not in recorded for n in names
+        )
+        if not stray:
+            return []
+        return [
+            Finding(
+                id="FORMAT.MIXED",
+                severity=Severity.ERROR,
+                category=Category.COMPLETION,
+                message=(
+                    f"{len(stray)} table(s) in another format than this sample's record "
+                    f"({value}): a later run wrote here with another --output-format, so the "
+                    "Parquet tables downstream reads may be an earlier run's. Rerun the sample "
+                    "into a fresh output folder"
+                ),
+                samples=[sample],
+                evidence={"table_formats": value, "files": stray},
+            )
+        ]
+    if len(present) > 1:
+        return [
+            Finding(
+                id="FORMAT.UNJUDGED",
+                severity=Severity.SKIP,
+                category=Category.COMPLETION,
+                message=(
+                    f"tables in {', '.join(sorted(present))}, and a record from before "
+                    "table_formats was recorded: a --output-format both run and two runs in "
+                    "different formats look the same, so this folder could not be checked"
+                ),
+                samples=[sample],
+                evidence={"extensions": sorted(present)},
+            )
+        ]
+    return []
+
+
+def _absence_explained(suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> bool:
+    """Whether a recorded outcome already accounts for this table being absent.
+
+    A failed stage's tables are reported once, as `STAGE.FAILED`. A stage that was not asked for
+    (or had no variants, or no input) explains an absent table kreview does not read; a
+    consumed table keeps its ABSENT ERROR, since kreview reads it either way.
+    """
+    stage = _STAGE_OF.get(suffix)
+    if stage is None or stage not in outcomes:
+        return False
+    status = outcomes[stage][0]
+    if status == "failed":
+        return True
+    return suffix not in _CONSUMED and status in (
+        "not_requested",
+        "no_variants",
+        "unavailable",
+    )
+
+
+def _absent(sample: str, suffix: str) -> Finding:
+    """An absent table: ERROR for a `consumed` one (`TableRule.consumed`), else an inventory WARN."""
+    name = suffix.lstrip(".")
+    if suffix in _CONSUMED:
+        severity, message = Severity.ERROR, f"{name} is absent"
+    else:
+        severity = Severity.WARN
+        message = f"{name} is absent (not read by kreview; reported for inventory only)"
+    return Finding(
+        id=f"{name.replace('.parquet', '')}.ABSENT",
+        severity=severity,
+        category=Category.MISSING,
+        message=message,
+        table=suffix,
+        samples=[sample],
+    )
+
+
 def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerprint]:
     """Everything decidable from one sample, plus its fingerprint.
 
@@ -338,19 +634,17 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
             sample,
         )
 
+    # Also once: what each optional stage did. Empty for an older build's directory.
+    outcomes = _stage_outcomes(sample_dir, sample)
+    findings.extend(_stage_findings(sample, sample_dir, outcomes))
+    findings.extend(_format_findings(sample, sample_dir))
+    stage_status = {stage: status for stage, (status, _) in outcomes.items()}
+
     for rule in CONTRACT:
         path = sample_dir / f"{sample}{rule.suffix}"
         if not path.exists():
-            findings.append(
-                Finding(
-                    id=f"{rule.family}.ABSENT".replace(".parquet", ""),
-                    severity=Severity.ERROR,
-                    category=Category.MISSING,
-                    message=f"{rule.suffix.lstrip('.')} is absent",
-                    table=rule.suffix,
-                    samples=[sample],
-                )
-            )
+            if not _absence_explained(rule.suffix, outcomes):
+                findings.append(_absent(sample, rule.suffix))
             continue
         try:
             df, n_rows = _read_table(path, rule)
@@ -368,7 +662,12 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
             continue
 
         table_findings, observations = _check_table(
-            sample, rule, df, n_rows, pon_applied=pon_applied
+            sample,
+            rule,
+            df,
+            n_rows,
+            pon_applied=pon_applied,
+            stage_status=stage_status,
         )
         findings.extend(table_findings)
         for name, observation in observations.items():
@@ -382,21 +681,10 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
         )
         del df  # the fingerprint is all the cohort stage needs
 
-    for suffix in NOT_CONSUMED:
+    for suffix in NOT_CONSUMED:  # no column rules yet: inventoried only
         if not (sample_dir / f"{sample}{suffix}").exists():
-            findings.append(
-                Finding(
-                    id=f"{suffix.lstrip('.').replace('.parquet', '')}.ABSENT",
-                    severity=Severity.WARN,
-                    category=Category.MISSING,
-                    message=(
-                        f"{suffix.lstrip('.')} is absent (not read by "
-                        "kreview; reported for inventory only)"
-                    ),
-                    table=suffix,
-                    samples=[sample],
-                )
-            )
+            if not _absence_explained(suffix, outcomes):
+                findings.append(_absent(sample, suffix))
 
     return findings, fingerprint
 

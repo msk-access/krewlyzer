@@ -141,15 +141,23 @@ class TestParquetRoundtrip:
 class TestFsdOutputFormat:
     """Test that process_fsd() correctly produces requested output formats."""
 
+    # The normaliser writes its TSV under a private name; process_fsd removes it afterwards
+    # (tests/unit/test_fsd_pon_format_parity.py checks the files a run leaves).
+
     @pytest.mark.unit
     def test_fsd_both_format(self, tmp_path, fsd_df):
         """process_fsd with output_format='both' produces both .tsv and .parquet."""
         from krewlyzer.core.fsd_processor import _write_fsd_output
 
-        tsv = tmp_path / "sample.FSD.tsv"
-        fsd_df.to_csv(tsv, sep="\t", index=False)
+        normalised = tmp_path / "sample.FSD.pon_output.tsv"
+        fsd_df.to_csv(normalised, sep="\t", index=False)
 
-        _write_fsd_output(tsv, output_format="both", compress=False)
+        _write_fsd_output(
+            normalised,
+            tmp_path / "sample.FSD.tsv",
+            output_format="both",
+            compress=False,
+        )
 
         assert (tmp_path / "sample.FSD.tsv").exists()
         assert (tmp_path / "sample.FSD.parquet").exists()
@@ -159,38 +167,48 @@ class TestFsdOutputFormat:
         """process_fsd with compress=True produces .tsv.gz."""
         from krewlyzer.core.fsd_processor import _write_fsd_output
 
-        tsv = tmp_path / "sample.FSD.tsv"
-        fsd_df.to_csv(tsv, sep="\t", index=False)
+        normalised = tmp_path / "sample.FSD.pon_output.tsv"
+        fsd_df.to_csv(normalised, sep="\t", index=False)
 
-        _write_fsd_output(tsv, output_format="tsv", compress=True)
+        _write_fsd_output(
+            normalised, tmp_path / "sample.FSD.tsv", output_format="tsv", compress=True
+        )
 
         assert (tmp_path / "sample.FSD.tsv.gz").exists()
+        assert not (tmp_path / "sample.FSD.tsv").exists()
 
     @pytest.mark.unit
     def test_fsd_both_compress(self, tmp_path, fsd_df):
         """process_fsd with both+compress produces .tsv.gz AND .parquet."""
         from krewlyzer.core.fsd_processor import _write_fsd_output
 
-        tsv = tmp_path / "sample.FSD.tsv"
-        fsd_df.to_csv(tsv, sep="\t", index=False)
+        normalised = tmp_path / "sample.FSD.pon_output.tsv"
+        fsd_df.to_csv(normalised, sep="\t", index=False)
 
-        _write_fsd_output(tsv, output_format="both", compress=True)
+        _write_fsd_output(
+            normalised, tmp_path / "sample.FSD.tsv", output_format="both", compress=True
+        )
 
         assert (tmp_path / "sample.FSD.tsv.gz").exists()
         assert (tmp_path / "sample.FSD.parquet").exists()
 
     @pytest.mark.unit
-    def test_fsd_parquet_only_cleans_tsv(self, tmp_path, fsd_df):
-        """process_fsd with parquet only removes intermediate TSV."""
+    def test_fsd_parquet_only_writes_no_tsv(self, tmp_path, fsd_df):
+        """process_fsd with parquet only writes no TSV of the run's table."""
         from krewlyzer.core.fsd_processor import _write_fsd_output
 
-        tsv = tmp_path / "sample.FSD.tsv"
-        fsd_df.to_csv(tsv, sep="\t", index=False)
+        normalised = tmp_path / "sample.FSD.pon_output.tsv"
+        fsd_df.to_csv(normalised, sep="\t", index=False)
 
-        _write_fsd_output(tsv, output_format="parquet", compress=False)
+        _write_fsd_output(
+            normalised,
+            tmp_path / "sample.FSD.tsv",
+            output_format="parquet",
+            compress=False,
+        )
 
         assert (tmp_path / "sample.FSD.parquet").exists()
-        assert not tsv.exists(), "Intermediate TSV should be removed for parquet-only"
+        assert not (tmp_path / "sample.FSD.tsv").exists()
 
 
 # ── OCF processor output format tests ────────────────────────────────────────
@@ -456,3 +474,52 @@ class TestFscCountsCompressCleanup:
         assert not out.exists(), "Intermediate TSV should be removed with compress=True"
         assert (tmp_path / "sample.fsc_counts.tsv.gz").exists()
         assert (tmp_path / "sample.fsc_counts.parquet").exists()
+
+
+class TestConvertRustTsv:
+    """`convert_rust_tsv`: a Rust TSV becomes exactly the run's formats, and nothing else.
+
+    mFSD and UXM converted Rust's raw `.tsv` and never removed it, so every Parquet run left a
+    TSV beside the Parquet (and `both --compress` a plain `.tsv` beside the `.tsv.gz`): a second
+    format in the folder, which `validate-output` reads as a later run's (review of the branch).
+    """
+
+    @pytest.mark.parametrize(
+        "output_format,compress",
+        [
+            ("tsv", False),
+            ("tsv", True),
+            ("parquet", False),
+            ("parquet", True),
+            ("both", False),
+            ("both", True),
+        ],
+    )
+    def test_leaves_exactly_the_run_formats(
+        self, tmp_path, sample_df, output_format, compress
+    ):
+        from krewlyzer.core.output_utils import convert_rust_tsv, table_extensions
+
+        raw = tmp_path / "S.mFSD.tsv"
+        sample_df.to_csv(raw, sep="\t", index=False)
+        convert_rust_tsv(raw, output_format=output_format, compress=compress)
+        present = sorted(
+            e
+            for e in (".parquet", ".tsv", ".tsv.gz")
+            if (tmp_path / f"S.mFSD{e}").exists()
+        )
+        assert present == sorted(
+            table_extensions(output_format=output_format, compress=compress)
+        )
+        for ext in present:
+            back = read_table(tmp_path / f"S.mFSD{ext}")
+            assert back["score"].tolist() == [1.0, 2.0, 3.0]
+
+    def test_a_missing_rust_table_raises(self, tmp_path):
+        """It returned quietly, and the stage was recorded `ran` with no table."""
+        from krewlyzer.core.output_utils import convert_rust_tsv
+
+        with pytest.raises(FileNotFoundError, match="S.UXM.tsv"):
+            convert_rust_tsv(
+                tmp_path / "S.UXM.tsv", output_format="parquet", compress=False
+            )

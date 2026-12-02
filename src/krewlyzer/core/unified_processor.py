@@ -28,22 +28,19 @@ Usage:
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 import logging
 import time
 
 from ..assets import AssetManager
-from .gc_assets import (
-    remove_factor_tables,
-    resolve_feature_gc_tables,
-    resolve_gc_assets,
-)
-from .fsc_processor import process_fsc
+from .gc_assets import report_gc_tables, resolve_feature_gc_tables
+from .fsc_processor import process_fsc, read_fsc_counts
 from .fsr_processor import process_fsr
 from .fsd_processor import process_fsd
 from .wps_processor import post_process_wps
-from .pon_integration import load_pon_model
+from .pon_integration import load_requested_pon
 from .gene_bed import load_gene_bed
+from .output_provenance import Outcome
 
 # Rust backend
 from krewlyzer import _core
@@ -54,9 +51,9 @@ from .utils import resolve_path as _resolve_path
 from .utils import resolve_bool as _resolve_bool
 from .utils import resolve_str as _resolve_str
 from .output_utils import (
-    read_table,
-    resolve_table_path,
+    read_exact_table,
     write_table,
+    written_table,
     cleanup_intermediate_tsv,
 )
 
@@ -86,7 +83,6 @@ class FeatureOutputs:
     ocf_ontarget_sync: Optional[Path] = None  # On-target OCF sync data
     ocf_offtarget: Optional[Path] = None  # Off-target OCF (panel mode)
     ocf_sync_offtarget: Optional[Path] = None  # Off-target OCF sync data
-    gc_factors: Optional[Path] = None  # GC correction factors
     # Which factor table each population used, or why none (recorded in metadata)
     gc_factors_choice: Optional[dict] = None
     panel_mode: bool = (
@@ -144,8 +140,9 @@ def run_features(
     threads: int = 0,
     verbose: bool = False,
     # Output format control
-    output_format: str = "tsv",  # "tsv" | "parquet" | "both"
-    compress: bool = False,  # Gzip TSV outputs when True
+    output_format: str,
+    compress: bool,
+    owns_sample_record: bool = False,  # run-all and the PON build: rewrite the sample's record
 ) -> FeatureOutputs:
     """
     Run unified feature extraction pipeline.
@@ -237,6 +234,46 @@ def run_features(
     # Resolve optional Path parameters (handles typer.OptionInfo when called directly)
     resolved_target_regions = _resolve_path(target_regions)
     resolved_pon_model = _resolve_path(pon_model)
+    resolved_assay = _resolve_str(assay)
+    gene_fsc_requested = bool(enable_fsc and resolved_assay)
+    # Before any work: a single tool with other settings than the folder's record would leave the
+    # first run's extra tables looking current. run-all and the PON build own the record.
+    if not owns_sample_record:
+        from .output_provenance import (
+            refuse_a_bed_the_record_does_not_describe,
+            refuse_a_different_configuration,
+        )
+
+        settings: Dict[str, Any] = {
+            "genome": genome,
+            "assay": resolved_assay,
+            "target_regions": resolved_target_regions,
+        }
+        if gene_fsc_requested:  # E1 decides a table only gene FSC writes
+            settings["fsc_e1_aggregation"] = not disable_e1_aggregation
+        refuse_a_different_configuration(
+            output_dir,
+            sample_name,
+            settings,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+        # A BED from another folder: its tables would be made from fragments other filters chose.
+        refuse_a_bed_the_record_does_not_describe(
+            bed_path,
+            output_dir,
+            sample_name,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+    # Before any work: an unusable PON stops the run before a table is written.
+    loaded_pon = load_requested_pon(
+        resolved_pon_model,
+        record_dir=None if owns_sample_record else output_dir,
+        sample=sample_name,
+        output_format=resolved_output_format,
+        compress=resolved_compress,
+    )
     resolved_fsc_bins = _resolve_path(fsc_bins)
     resolved_fsd_arms = _resolve_path(fsd_arms)
     resolved_wps_anchors = _resolve_path(wps_anchors)
@@ -246,7 +283,6 @@ def run_features(
 
     # Resolve optional bool and string parameters
     resolved_wps_empty = _resolve_bool(wps_empty, False)
-    resolved_assay = _resolve_str(assay)
 
     # Configure thread pool (may fail if already configured by parent process)
     if resolved_threads > 0:
@@ -295,11 +331,53 @@ def run_features(
     except ValueError as e:
         raise FileNotFoundError(f"Invalid genome: {e}")
 
-    # GC correction assets
-    gc = resolve_gc_assets(
-        assets, output_dir, sample_name, bed_path, gc_correct, genome
+    # GC factor tables: the ones extraction fitted beside the BED, or none -- no feature step fits
+    # one. One resolver (core.gc_assets.resolve_gc_factors) for the Rust pass and for gene FSC,
+    # panel WPS, TFBS and ATAC. Each Python call site used to build its own
+    # `.correction_factors[.ontarget].tsv` path; production (`--output-format both --compress`)
+    # writes only `.tsv.gz` and `.parquet`, so those features ran uncorrected against PON donors
+    # that were corrected (TSV is forced for PON builds).
+    gc_off, gc_on = resolve_feature_gc_tables(
+        bed_path, gc_correct=gc_correct, panel_mode=bool(is_panel_mode)
     )
-    outputs.gc_factors = gc.factors_out
+    if not owns_sample_record:
+        from .output_provenance import refuse_a_different_gc_choice
+
+        # Before any work: the record names the tables this sample's features correct with. The
+        # Rust pass corrects every table it writes, its on-target ones too, with the off-target
+        # table; only gene FSC, panel WPS, TFBS and ATAC read the on-target one.
+        reads_on_target = bool(
+            is_panel_mode
+            and resolved_assay
+            and (enable_fsc or enable_wps or enable_tfbs or enable_atac)
+        )
+        refuse_a_different_gc_choice(
+            output_dir,
+            sample_name,
+            {"off_target": gc_off, "on_target": gc_on},
+            populations=(
+                ("off_target", "on_target") if reads_on_target else ("off_target",)
+            ),
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+    gc_str = str(gc_off.path) if gc_off.found else None
+    gc_ontarget_str = str(gc_on.path) if gc_on.found else None
+    report_gc_tables(
+        gc_off,
+        gc_on,
+        gc_correct=gc_correct,
+        panel_mode=bool(is_panel_mode),
+        off_effect="Every feature that corrects with it runs without GC correction.",
+        on_effect=(
+            "on-target features fall back to the off-target table and gene FSC runs "
+            "uncorrected."
+        ),
+        log=logger,
+    )
+    # run-all's mFSD corrects with these too, so it neither looks again nor warns again.
+    outputs.gc_factors_choice = {"off_target": gc_off, "on_target": gc_on}
+    outputs.panel_mode = bool(is_panel_mode)
 
     # FSC/FSR bins (shared - only load if either enabled)
     need_fsc_bins = enable_fsc or enable_fsr
@@ -406,23 +484,14 @@ def run_features(
     # 4. RUN RUST UNIFIED PIPELINE
     # =========================================================================
 
-    if gc.factors_out:
-        # Refitting from the BED into output_dir: an older table there, in any format, would win
-        # the next lookup over the one written now (or stand in for none, if nothing fits).
-        remove_factor_tables(output_dir, sample_name, ("off_target",))
-
     logger.info("Running Rust unified pipeline...")
     rust_start = time.time()
 
     try:
         _core.run_unified_pipeline(
             str(bed_path),
-            # GC Correction (compute)
-            str(gc.gc_ref) if gc.gc_ref else None,
-            str(gc.valid_regions) if gc.valid_regions else None,
-            str(gc.factors_out) if gc.factors_out else None,
-            # GC Correction (load pre-computed)
-            str(gc.factors_input) if gc.factors_input else None,
+            # GC correction: extraction's off-target table, or None (uncorrected)
+            gc_str,
             # FSC
             str(res_bins) if need_fsc_bins else None,
             str(out_fsc_counts) if need_fsc_bins else None,
@@ -466,7 +535,7 @@ def run_features(
     pon_parquet = None
     pon_for_zscore = None  # Separate variable for z-score normalization
     if resolved_pon_model:
-        pon = load_pon_model(resolved_pon_model)
+        pon = loaded_pon
         # Only after the load succeeded.
         #
         # `pon_parquet` is handed to the Rust scorers as a *path* -- FSD, WPS,
@@ -474,13 +543,9 @@ def run_features(
         # unconditionally meant a PON the version guard had just refused was
         # still normalised against by every one of them: the Python half
         # stopped and the Rust half carried on.
+        # load_requested_pon raised on an unusable model, so a refused PON never reaches here; the
+        # conditional stays so the Rust scorers can only ever see a model that loaded.
         pon_parquet = resolved_pon_model if pon else None
-        if resolved_pon_model and not pon:
-            logger.error(
-                f"PON at {resolved_pon_model.name} was refused; every feature "
-                "keeps its raw values and gets no z-score. Nothing is scored "
-                "against a model this build cannot vouch for."
-            )
         if pon:
             logger.info(f"PON loaded: {pon.assay} (n={pon.n_samples})")
             # When skip_pon_zscore is True (--skip-pon mode), don't pass PON for z-scores
@@ -493,8 +558,10 @@ def run_features(
 
     # Process FSC
     if enable_fsc and out_fsc_counts and out_fsc_counts.exists():
-        # Use read_table() for Parquet-first auto-detection (handles .tsv, .tsv.gz, .parquet)
-        df_counts = read_table(out_fsc_counts)
+        # Exactly the TSV the Rust pass just wrote. Parquet-first (`read_table`) took the
+        # `.parquet` an earlier run converted it to, so a rerun into the folder computed FSC and
+        # FSR from that run's counts.
+        df_counts = read_fsc_counts(out_fsc_counts)
         assert df_counts is not None, "fsc_counts file missing after existence check"
         if skip_pon_zscore and pon:
             logger.info("  FSC: --skip-pon active, outputting raw values (no z-scores)")
@@ -517,7 +584,7 @@ def run_features(
         out_fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
         if is_panel_mode and out_fsc_counts_on.exists():
             outputs.fsc_ontarget = output_dir / f"{sample_name}.FSC.ontarget.tsv"
-            df_counts_on = read_table(out_fsc_counts_on)
+            df_counts_on = read_fsc_counts(out_fsc_counts_on)
             assert (
                 df_counts_on is not None
             ), "fsc_counts_on file missing after existence check"
@@ -539,8 +606,8 @@ def run_features(
 
     # Process FSR (same fsc_counts input, different normalization → ratio output)
     if enable_fsr and out_fsc_counts and out_fsc_counts.exists():
-        # Use read_table() for Parquet-first auto-detection
-        df_counts = read_table(out_fsc_counts)
+        # Exactly the TSV the Rust pass wrote, as for FSC above.
+        df_counts = read_fsc_counts(out_fsc_counts)
         assert df_counts is not None, "fsc_counts file missing after existence check"
         if skip_pon_zscore and pon:
             logger.info("  FSR: --skip-pon active, outputting raw values (no z-scores)")
@@ -564,7 +631,7 @@ def run_features(
         # feature_serializer.from_outputs() already reads this file (L343-352).
         out_fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
         if is_panel_mode and out_fsc_counts_on.exists() and outputs.fsr_ontarget:
-            df_counts_on = read_table(out_fsc_counts_on)
+            df_counts_on = read_fsc_counts(out_fsc_counts_on)
             assert (
                 df_counts_on is not None
             ), "fsc_counts_on file missing after existence check"
@@ -580,10 +647,10 @@ def run_features(
             logger.info(f"✓ FSR on-target: {outputs.fsr_ontarget.name}")
 
     # Convert fsc_counts to requested output format.
-    # FSC and FSR have already consumed the raw TSV via read_table() above;
+    # FSC and FSR have already consumed the raw TSV above;
     # now re-write to produce .parquet / .tsv.gz as requested.
     if out_fsc_counts and out_fsc_counts.exists():
-        df_counts_fmt = read_table(out_fsc_counts)
+        df_counts_fmt = read_fsc_counts(out_fsc_counts)
         if df_counts_fmt is not None:
             write_table(
                 df_counts_fmt,
@@ -599,7 +666,7 @@ def run_features(
     # Convert on-target fsc_counts if present (panel mode)
     out_fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
     if out_fsc_counts_on.exists():
-        df_counts_on_fmt = read_table(out_fsc_counts_on)
+        df_counts_on_fmt = read_fsc_counts(out_fsc_counts_on)
         if df_counts_on_fmt is not None:
             write_table(
                 df_counts_on_fmt,
@@ -614,38 +681,9 @@ def run_features(
                 f"fsc_counts.ontarget format conversion: {out_fsc_counts_on.name}"
             )
 
-    # =========================================================================
-    # 4b. RESOLVE GC FACTOR TABLES (every Python-side consumer)
-    # =========================================================================
-    # One resolver (core.gc_assets.resolve_gc_factors) for gene FSC, panel WPS, TFBS and ATAC.
-    # Each call site used to build its own `.correction_factors[.ontarget].tsv` path; production
-    # (`--output-format both --compress`) writes only `.tsv.gz` and `.parquet`, so these features
-    # ran uncorrected against PON donors that were corrected (TSV is forced for PON builds).
-    gc_off, gc_on = resolve_feature_gc_tables(
-        bed_path,
-        output_dir,
-        sample_name,
-        gc_correct=gc_correct,
-        panel_mode=bool(is_panel_mode),
-        refitted=gc.factors_input is None,
-    )
-    gc_str = str(gc_off.path) if gc_off.found else None
-    gc_ontarget_str = str(gc_on.path) if gc_on.found else None
-    if gc_correct and not gc_off.found:
-        logger.warning(
-            f"GC factors (off-target) {gc_off.reason} (looked for {', '.join(gc_off.searched)}); "
-            "panel WPS, TFBS and ATAC run without GC correction"
-        )
-    if gc_correct and is_panel_mode and not gc_on.found:
-        logger.warning(
-            f"GC factors (on-target) {gc_on.reason} (looked for {', '.join(gc_on.searched)}); "
-            "on-target features fall back to the off-target table and gene FSC runs uncorrected"
-        )
-    for _label, _c in (("off-target", gc_off), ("on-target", gc_on)):
-        if _c.path is not None:
-            logger.info(f"  GC factors ({_label}): {_c.path.name} [{_c.kind}]")
-    outputs.gc_factors_choice = {"off_target": gc_off, "on_target": gc_on}
-    outputs.panel_mode = bool(is_panel_mode)
+    # What each optional stage below did, recorded once at the end (`record_stage_outcomes`).
+    # Each one carries on past its own failure, so this is the only place it is visible.
+    stage_outcomes: Dict[str, Outcome] = {}
 
     # Gene-centric FSC (if assay provided)
     # Uses on-target GC correction factors for accurate copy number analysis
@@ -667,8 +705,8 @@ def run_features(
             genes = load_gene_bed(assay=resolved_assay, genome=gene_genome)
             outputs.fsc_gene = output_dir / f"{sample_name}.FSC.gene.tsv"
 
-            # Gene regions are on-target: use the on-target table (resolved in 4b). Rust loads it
-            # from the path; the Python dict path it replaces loaded zero factors.
+            # Gene regions are on-target: use the on-target table (resolved in section 2). Rust
+            # loads it from the path; the Python dict path it replaces loaded zero factors.
             gene_fsc_factors = gc_ontarget_str
             if gene_fsc_factors:
                 logger.info(
@@ -787,18 +825,29 @@ def run_features(
                     )
             elif not disable_e1_aggregation:
                 logger.warning("FSC E1-only skipped: no FSC regions file to filter")
+            stage_outcomes["gene_fsc"] = Outcome("ran")
         except Exception as e:
             logger.warning(f"Gene FSC aggregation failed: {e}")
+            stage_outcomes["gene_fsc"] = Outcome.failed(e)
 
     # Process FSD
     # Use pon_parquet only when skip_pon_zscore is False, consistent with
     # how FSC/FSR/WPS/OCF/TFBS/ATAC all respect the --skip-pon flag.
     fsd_pon_path = pon_parquet if (pon_parquet and not skip_pon_zscore) else None
-    # resolve_table_path, not .exists(): `outputs.fsd` names the .tsv, but
+    # `written_table`, not .exists(): `outputs.fsd` names the .tsv, but
     # the Rust writer honours --output-format and may have written only
     # .parquet or .tsv.gz. The bare exists() check silently skipped FSD
-    # post-processing -- PON normalisation included -- under parquet.
-    if enable_fsd and outputs.fsd and resolve_table_path(outputs.fsd) is not None:
+    # post-processing -- PON normalisation included -- under parquet. Exactly
+    # this run's format, not any that exists, which can be an earlier run's.
+    if (
+        enable_fsd
+        and outputs.fsd
+        and written_table(
+            outputs.fsd,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        ).exists()
+    ):
         if skip_pon_zscore and pon:
             logger.info(
                 "  FSD: --skip-pon active, outputting raw values (no log-ratios)"
@@ -813,16 +862,18 @@ def run_features(
 
         # On-target FSD: use fsd_baseline_ontarget table from PON
         #
-        # `resolve_table_path`, not `.exists()` on the `.tsv` -- the same fix
-        # already applied to the genome-wide branch fifteen lines above, and
+        # `written_table`, not `.exists()` on the `.tsv` -- the same fix
+        # already applied to the genome-wide branch above, and once
         # missed here. The FSD writer honours --output-format, so under
         # `parquet` this `.tsv` never exists, the whole block was skipped, and
         # the on-target table shipped unscored: 69 columns and zero `_logR`
         # against the genome-wide table's 137. Confirmed on a real XS1 and XS2
         # plasma sample before the fix.
         out_fsd_on = output_dir / f"{sample_name}.FSD.ontarget.tsv"
-        resolved_fsd_on = resolve_table_path(out_fsd_on)
-        if is_panel_mode and resolved_fsd_on is not None:
+        fsd_on_written = written_table(
+            out_fsd_on, output_format=resolved_output_format, compress=resolved_compress
+        ).exists()
+        if is_panel_mode and fsd_on_written:
             outputs.fsd_ontarget = out_fsd_on
             process_fsd(
                 out_fsd_on,
@@ -837,7 +888,7 @@ def run_features(
         elif is_panel_mode:
             logger.warning(
                 f"FSD on-target table not found for {sample_name} (looked for "
-                f"{out_fsd_on.name} in any format); it will carry no PON "
+                f"{out_fsd_on.name} as this run's format); it will carry no PON "
                 "log-ratios."
             )
 
@@ -887,9 +938,6 @@ def run_features(
                 logger.info(f"Running panel WPS ({resolved_assay})...")
                 _core.run_unified_pipeline(
                     str(bed_path),
-                    None,
-                    None,
-                    None,  # GC already computed
                     # Use on-target GC factors for panel WPS: anchors overlap
                     # capture regions, so on-target correction is more accurate.
                     # Falls back to off-target if on-target factors unavailable.
@@ -931,8 +979,16 @@ def run_features(
                     )
                     logger.info(f"✓ WPS panel: {n_panel} anchors scored vs PON")
                 logger.info(f"✓ WPS panel: {outputs.wps_panel.name}")
+                stage_outcomes["panel_wps"] = Outcome("ran")
+            else:
+                logger.warning(
+                    f"Panel WPS skipped: no WPS anchors for assay '{resolved_assay}'"
+                )
+                stage_outcomes["panel_wps"] = Outcome("unavailable")
         except Exception as e:
-            logger.debug(f"Panel WPS not available: {e}")
+            # Warning, not debug: this stage failing used to leave no trace at the default level.
+            logger.warning(f"Panel WPS failed: {e}")
+            stage_outcomes["panel_wps"] = Outcome.failed(e)
 
     # Move OCF files from temp dir to final locations
     # Rust OCF now produces 6 files in panel mode:
@@ -1126,8 +1182,7 @@ def run_features(
     if enable_tfbs or enable_atac:
         from .region_entropy_processor import process_region_entropy
 
-        # Note: load_pon_model is imported at module level (line 41)
-        # Note: gc_str and gc_ontarget_str are resolved above (section 4b)
+        # Note: gc_str and gc_ontarget_str are resolved above (section 2)
 
         # Use pon_parquet directly for Z-score normalization (Rust implementation)
         entropy_pon_parquet = (
@@ -1187,7 +1242,7 @@ def run_features(
                 if out_tfbs_sync_raw.exists():
                     outputs.tfbs_sync = output_dir / f"{sample_name}.TFBS.sync.tsv"
                     out_tfbs_sync_raw.rename(outputs.tfbs_sync)
-                    _df_sync = read_table(outputs.tfbs_sync)
+                    _df_sync = read_exact_table(outputs.tfbs_sync)
                     if _df_sync is not None:
                         write_table(
                             _df_sync,
@@ -1257,7 +1312,7 @@ def run_features(
                                 output_dir / f"{sample_name}.TFBS.ontarget.sync.tsv"
                             )
                             out_tfbs_ont_sync_raw.rename(outputs.tfbs_sync_ontarget)
-                            _df_sync = read_table(outputs.tfbs_sync_ontarget)
+                            _df_sync = read_exact_table(outputs.tfbs_sync_ontarget)
                             if _df_sync is not None:
                                 write_table(
                                     _df_sync,
@@ -1275,8 +1330,13 @@ def run_features(
                                 f"{outputs.tfbs_sync_ontarget.name}"
                             )
 
+                stage_outcomes["tfbs"] = Outcome("ran")
             except Exception as e:
                 logger.warning(f"TFBS entropy failed: {e}")
+                stage_outcomes["tfbs"] = Outcome.failed(e)
+        elif enable_tfbs:
+            logger.warning(f"TFBS entropy skipped: no TFBS regions for {genome}")
+            stage_outcomes["tfbs"] = Outcome("unavailable")
 
         # ATAC Entropy - Dual output architecture:
         # 1. Genome-wide: Uses all ATAC regions for WGS-comparable output
@@ -1323,7 +1383,7 @@ def run_features(
                 if out_atac_sync_raw.exists():
                     outputs.atac_sync = output_dir / f"{sample_name}.ATAC.sync.tsv"
                     out_atac_sync_raw.rename(outputs.atac_sync)
-                    _df_sync = read_table(outputs.atac_sync)
+                    _df_sync = read_exact_table(outputs.atac_sync)
                     if _df_sync is not None:
                         write_table(
                             _df_sync,
@@ -1393,7 +1453,7 @@ def run_features(
                                 output_dir / f"{sample_name}.ATAC.ontarget.sync.tsv"
                             )
                             out_atac_ont_sync_raw.rename(outputs.atac_sync_ontarget)
-                            _df_sync = read_table(outputs.atac_sync_ontarget)
+                            _df_sync = read_exact_table(outputs.atac_sync_ontarget)
                             if _df_sync is not None:
                                 write_table(
                                     _df_sync,
@@ -1411,8 +1471,13 @@ def run_features(
                                 f"{outputs.atac_sync_ontarget.name}"
                             )
 
+                stage_outcomes["atac"] = Outcome("ran")
             except Exception as e:
                 logger.warning(f"ATAC entropy failed: {e}")
+                stage_outcomes["atac"] = Outcome.failed(e)
+        elif enable_atac:
+            logger.warning(f"ATAC entropy skipped: no ATAC regions for {genome}")
+            stage_outcomes["atac"] = Outcome("unavailable")
 
     # =========================================================================
     # 7. SUMMARY
@@ -1449,7 +1514,7 @@ def run_features(
     # `pon_for_zscore`, not `pon`: a model that loaded but was withheld by
     # --skip-pon scored nothing, and recording it as applied would be a lie
     # about the columns in this directory.
-    from .output_provenance import stamp_metadata
+    from .output_provenance import record_stage_outcomes, stamp_metadata
 
     stamp_metadata(
         output_dir,
@@ -1459,6 +1524,23 @@ def run_features(
         output_format=resolved_output_format,
         compress=resolved_compress,
         gc_factors=outputs.gc_factors_choice,
+        owns_record=owns_sample_record,
+        settings={"fsc_e1_aggregation": not disable_e1_aggregation},
+    )
+    # A separate call: the stamp returns early for a single tool that keeps the record, and a
+    # single tool's own stages must still be recorded. Only what this run attempted: gene FSC
+    # and panel WPS need an assay, TFBS and ATAC need enabling. run-all, owning the record,
+    # also says which were not requested; a single tool never does.
+    if owns_sample_record:
+        for stage in ("gene_fsc", "panel_wps", "tfbs", "atac"):
+            stage_outcomes.setdefault(stage, Outcome("not_requested"))
+    record_stage_outcomes(
+        output_dir,
+        sample_name,
+        stage_outcomes,
+        output_format=resolved_output_format,
+        compress=resolved_compress,
+        owns_record=owns_sample_record,
     )
 
     logger.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")

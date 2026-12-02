@@ -33,8 +33,17 @@ logger = logging.getLogger("region_entropy")
 
 # Import asset resolution and startup banner
 from .core.asset_resolution import resolve_target_regions, resolve_pon_model
-from .core.gc_assets import resolve_gc_factors
+from .core.gc_assets import (
+    gc_populations_needed,
+    report_gc_tables,
+    resolve_feature_gc_tables,
+)
 from .core.logging import log_startup_banner, ResolvedAsset
+from .core.output_provenance import (
+    Outcome,
+    record_stage_outcomes,
+    refuse_a_different_gc_choice,
+)
 from . import __version__
 
 
@@ -62,13 +71,6 @@ def region_entropy(
     ),
     gc_correct: bool = typer.Option(
         True, "--gc-correct/--no-gc-correct", help="Apply GC bias correction"
-    ),
-    gc_factors: Optional[Path] = typer.Option(
-        None,
-        "--gc-factors",
-        "-F",
-        help="Off-target GC factor table (.parquet/.tsv.gz/.tsv). "
-        "Default: the tables extract wrote beside the BED, as run-all uses",
     ),
     pon_model: Optional[Path] = typer.Option(
         None, "--pon-model", "-P", help="PON model for z-score computation"
@@ -146,9 +148,6 @@ def region_entropy(
     if atac_regions and atac_regions.exists():
         logger.debug(f"Validating user-provided ATAC regions: {atac_regions}")
         validate_file(atac_regions, FileSchema.REGION_BED)
-    if gc_factors and gc_factors.exists():
-        logger.debug(f"Validating user-provided GC factors: {gc_factors}")
-        validate_file(gc_factors, FileSchema.GC_FACTORS_TSV)
     if target_regions and target_regions.exists():
         logger.debug(f"Validating user-provided target regions: {target_regions}")
         validate_file(target_regions, FileSchema.BED3)
@@ -175,6 +174,18 @@ def region_entropy(
             variant=pon_variant,
             log=logger,
         )
+        # Before any work: an unusable PON, or one other than the PON this sample's record
+        # names, stops the run before a table is written. Rust reads the PON path itself and
+        # never checks the version, so without this a refused model still z-scored TFBS/ATAC.
+        from .core.pon_integration import load_requested_pon
+
+        requested_pon = load_requested_pon(
+            resolved_pon_path,
+            record_dir=output,
+            sample=sample_name,
+            output_format=output_format,
+            compress=compress,
+        )
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
@@ -187,6 +198,28 @@ def region_entropy(
             assets=assets,
             log=logger,
         )
+        # Before any work: other settings than the folder's record would leave the first run's
+        # extra tables looking current, and a BED from another folder may hold other fragments.
+        # A `ConfigurationMismatch` is a ValueError.
+        from .core.output_provenance import (
+            refuse_a_bed_the_record_does_not_describe,
+            refuse_a_different_configuration,
+        )
+
+        refuse_a_different_configuration(
+            output,
+            sample_name,
+            {"genome": genome, "assay": assay, "target_regions": resolved_target_path},
+            output_format=output_format,
+            compress=compress,
+        )
+        refuse_a_bed_the_record_does_not_describe(
+            bedgz_input,
+            output,
+            sample_name,
+            output_format=output_format,
+            compress=compress,
+        )
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
@@ -194,23 +227,43 @@ def region_entropy(
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
     target_regions_str = str(resolved_target_path) if is_panel_mode else None
 
-    # GC correction factors, as run-all resolves them: --gc-factors for the off-target table if
-    # given, otherwise the tables extract wrote beside the BED (or in the output directory).
-    # Without this the single tool ran uncorrected unless the flag was passed, unlike run-all.
-    gc_str = gc_ontarget_str = None
-    if gc_correct:
-        if gc_factors and gc_factors.exists():
-            gc_str = str(gc_factors)
-        else:
-            off = resolve_gc_factors(bedgz_input, output, sample_name, "off_target")
-            gc_str = str(off.path) if off.found else None
-            if not off.found:
-                logger.warning(
-                    f"No GC factors ({off.reason}); TFBS/ATAC run uncorrected"
-                )
-        if is_panel_mode:
-            on = resolve_gc_factors(bedgz_input, output, sample_name, "on_target")
-            gc_ontarget_str = str(on.path) if on.found else None
+    # GC factor tables, found, checked and reported as run-all's feature pass does: the tables
+    # extract wrote beside the BED, and no other (a table from elsewhere may be another
+    # extraction's, and the sample's record holds one choice). Before any work, so an unreadable
+    # table, or tables other than the ones the record names, stop the run before a table is
+    # written.
+    try:
+        gc_off, gc_on = resolve_feature_gc_tables(
+            bedgz_input, gc_correct=gc_correct, panel_mode=is_panel_mode
+        )
+        # The record names the tables this sample's features correct with: genome-wide TFBS and
+        # ATAC correct with the off-target table, and a panel's split its on-target half with
+        # the on-target one.
+        refuse_a_different_gc_choice(
+            output,
+            sample_name,
+            {"off_target": gc_off, "on_target": gc_on},
+            populations=gc_populations_needed(is_panel_mode) if (tfbs or atac) else (),
+            output_format=output_format,
+            compress=compress,
+        )
+    except (RuntimeError, ValueError) as e:  # a `GcChoiceMismatch` is a ValueError
+        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        raise typer.Exit(1)
+    report_gc_tables(
+        gc_off,
+        gc_on,
+        gc_correct=gc_correct,
+        panel_mode=is_panel_mode,
+        off_effect="Genome-wide TFBS and ATAC run without GC correction.",
+        on_effect=(
+            "the on-target half of the target split, and with --assay the panel TFBS and "
+            "ATAC, fall back to the off-target table."
+        ),
+        log=logger,
+    )
+    gc_str = str(gc_off.path) if gc_off.found else None
+    gc_ontarget_str = str(gc_on.path) if gc_on.found else None
 
     # Use PON parquet directly for Z-score normalization (Rust implementation)
     entropy_pon_parquet = (
@@ -218,6 +271,9 @@ def region_entropy(
         if (resolved_pon_path and resolved_pon_path.exists())
         else None
     )
+
+    n_scored = 0  # labels z-scored against the PON, across TFBS and ATAC
+    ran = {}  # the stages this run wrote tables for, for the sample's record
 
     # Build list of enabled features
     features = []
@@ -282,7 +338,7 @@ def region_entropy(
                 )
 
                 # Process off-target output (primary)
-                process_region_entropy(
+                n_scored += process_region_entropy(
                     out_raw,
                     out_final,
                     entropy_pon_parquet,
@@ -292,6 +348,7 @@ def region_entropy(
                 )
                 out_raw.unlink(missing_ok=True)
                 logger.info(f"✅ TFBS: {out_final} ({n_off} TFs)")
+                ran["tfbs"] = Outcome("ran")
 
             else:
                 logger.warning("TFBS regions not available for this genome")
@@ -319,7 +376,7 @@ def region_entropy(
                         not verbose,
                     )
 
-                    process_region_entropy(
+                    n_scored += process_region_entropy(
                         out_raw_ont,
                         out_final_ont,
                         entropy_pon_parquet,
@@ -356,7 +413,7 @@ def region_entropy(
                 )
 
                 # Process off-target output (primary)
-                process_region_entropy(
+                n_scored += process_region_entropy(
                     out_raw,
                     out_final,
                     entropy_pon_parquet,
@@ -366,6 +423,7 @@ def region_entropy(
                 )
                 out_raw.unlink(missing_ok=True)
                 logger.info(f"✅ ATAC: {out_final} ({n_off} cancer types)")
+                ran["atac"] = Outcome("ran")
 
             else:
                 logger.warning("ATAC regions not available for this genome")
@@ -393,7 +451,7 @@ def region_entropy(
                         not verbose,
                     )
 
-                    process_region_entropy(
+                    n_scored += process_region_entropy(
                         out_raw_ont,
                         out_final_ont,
                         entropy_pon_parquet,
@@ -406,6 +464,28 @@ def region_entropy(
                         f"✅ ATAC on-target: {out_final_ont} ({n_ont} cancer types)"
                     )
 
+        from .core.output_provenance import record_pon_used
+
+        # As run-all records them: rerunning this command (at run-all's --output-format) is how a TFBS or ATAC stage that
+        # failed under run-all gets fixed. What it wrote, and nothing else.
+        record_stage_outcomes(
+            output,
+            sample_name,
+            ran,
+            output_format=output_format,
+            compress=compress,
+            owns_record=False,
+        )
+        record_pon_used(
+            output,
+            sample_name,
+            (
+                requested_pon if n_scored else None
+            ),  # recorded as scored only if something was
+            entropy_pon_parquet,
+            output_format=output_format,
+            compress=compress,
+        )
     except FileNotFoundError as e:
         logger.error(str(e))
         raise typer.Exit(1)

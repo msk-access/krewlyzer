@@ -14,7 +14,7 @@ Complete reference for every file Krewlyzer produces — what it contains, what 
 | [`{s}.FSC.gene.tsv`](#fsc-gene-level) | FSC | Per gene | Gene fragmentation composition |
 | [`{s}.FSC.regions.tsv`](#fsc-region-level) | FSC | Per exon/target | Exon fragmentation composition |
 | [`{s}.FSC.regions.e1only.tsv`](#fsc-e1-only) | FSC-E1 | Per gene (E1) | Promoter-proximal signal |
-| [`{s}.fsc_counts.tsv`](#fsc-counts-pre-correction) | FSC-raw | Per GC bin | GC correction diagnostics |
+| [`{s}.fsc_counts.tsv`](#fsc-counts) | FSC-raw | Per 100 kb bin | Fragment counts behind FSC and FSR |
 | [`{s}.WPS.parquet`](#wps-windowed-protection-score) | WPS | Per anchor | Nucleosome positioning |
 | [`{s}.WPS.panel.parquet`](#wps-panel) | WPS | Panel anchors | Gene-level nucleosome |
 | [`{s}.WPS_background.parquet`](#wps-background) | WPS-bg | Alu stacks | Global chromatin state |
@@ -490,17 +490,16 @@ X = df["promoter_short"].values
 
 ---
 
-### FSC Counts (Pre-Correction)
+### FSC Counts
 
-**File:** `{sample}.fsc_counts.tsv` / `{sample}.correction_factors.ontarget.tsv`
+**File:** `{sample}.fsc_counts.tsv` / `{sample}.fsc_counts.ontarget.tsv` (panel mode)
 
-Raw bin-level fragment counts before GC correction — used internally for GC model training.
+The fragment counts FSC and FSR are computed from: the six size channels, `total` and `mean_gc` for each 100 kb bin. With GC correction on, each fragment adds its GC correction factor rather than 1, so the counts are GC-weighted and not whole numbers. Each count is written as the shortest decimal that reads back to the same float, so a bin's channels add up to its `total` to float precision.
 
 #### Purpose & Use Cases
 
-- **GC bias diagnostics**: Compare observed vs expected counts per (length, GC) bin
-- **Batch QC**: Libraries with systematic GC bias show large correction factors in specific bins
-- **Not for ML features**: GC-corrected values in `FSC.tsv` are the right input; `fsc_counts` is pre-correction
+- **Evidence behind a ratio**: `total` says how many (weighted) fragments each bin contributes to FSC and FSR
+- **Not for ML features**: these are the per-bin inputs; the features are FSC (`FSC.tsv`) and FSR (`FSR.tsv`), built from them
 
 ---
 
@@ -1006,6 +1005,7 @@ Per-tissue × per-size fragment distributions.
 ### mFSD (Mutant Fragment Size Distribution)
 
 **File:** `{sample}.mFSD.tsv`  
+**Format:** the run's `--output-format`: `.tsv`, `.tsv.gz` (`--compress`), `.parquet`, or both. Rust writes a `.tsv` first; it is removed once converted unless it is one of the run's formats.  
 **Requires:** `--maf` / `run-all` with MAF input
 
 Per-variant fragment size analysis. Compares ALT-bearing fragments vs REF, NonREF, and N (uncertain) allele classes.
@@ -1068,29 +1068,33 @@ Per-variant raw size histograms for manual inspection.
 ### UXM (Methylation)
 
 **File:** `{sample}.UXM.tsv`  
+**Format:** the run's `--output-format`: `.tsv`, `.tsv.gz` (`--compress`), `.parquet`, or both. Rust writes a `.tsv` first; it is removed once converted unless it is one of the run's formats.  
 **Requires:** Methylation-enabled BAM input
 
-CpG methylation classification per genomic region. Each fragment is classified as Unmethylated (U), Partially-methylated (X), or fully Methylated (M).
+CpG methylation classification per marker region. Each read over the marker is classified as Unmethylated (U, at most 25% of its CpG calls methylated), Mixed (X, between), or Methylated (M, at least 75%); both mates of a pair count, and so do CpG calls outside the marker ([what UXM counts](../features/methylation/uxm.md#what-krewlyzer-counts)).
 
 #### Columns
 
 | Column | Description |
 |--------|-------------|
 | `region` | Genomic region identifier |
-| `U` | Fraction of unmethylated fragments |
-| `X` | Fraction of partially methylated fragments |
-| `M` | Fraction of fully methylated fragments |
+| `total` | Reads classified at the marker |
+| `U` | Share of `total` that is U (at most 25% methylated); `NaN` when `total` is 0 |
+| `X` | Share of `total` that is X (mixed); `NaN` when `total` is 0 |
+| `M` | Share of `total` that is M (at least 75% methylated); `NaN` when `total` is 0 |
 
 #### Purpose & Use Cases
 
 - **Tumor DNA methylation**: Cancer shows global hypomethylation (↑U) and focal hypermethylation (↑M at TSGs)
-- **Tissue-of-origin**: Tissue-specific methylation patterns enable ctDNA source attribution
+- **Tissue-of-origin**: the method's use, cell-type deconvolution; krewlyzer's shares are per read
+  and cannot be used for it yet ([#119](https://github.com/msk-access/krewlyzer/issues/119))
 - **Multi-modal fusion**: Combine with FSR and MDS for maximum sensitivity in early detection
 
 #### ML Use Case
 
 ```python
 df = pd.read_csv("sample.UXM.tsv", sep="\t").set_index("region")
+df = df[df["total"] > 0]  # a marker with no classified read has no U, X or M
 
 # 3-class methylation state per region
 X = df[["U", "X", "M"]].values  # shape: (n_regions, 3); rows sum to 1.0
@@ -1164,11 +1168,13 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `target_regions` | str | Path to the target BED, when in panel mode |
 | `extraction_time_seconds` | float | Wall-clock extraction time |
 | `mds_score` | float | Genome-wide motif diversity score |
-| `filters_mapq` | int | Minimum MAPQ applied |
-| `filters_min_length` / `filters_max_length` | int | Fragment length filter, 65–1000 bp |
-| `gc_correction_computed` | bool | Whether GC factors were derived for this sample |
-| `gc_factors_offtarget` / `gc_factors_ontarget` | str | Which factor table each population was corrected with, by kind: `parquet`, `tsv.gz`, `tsv`, `recomputed` (refitted from the BED by a single tool), or `none:<reason>` |
-| `gc_correction_applied_offtarget` / `gc_correction_applied_ontarget` | bool | Whether that population's GC-weighted features were corrected |
+| `filters_mapq` | int | The minimum MAPQ the extraction applied (`--mapq`). Before this release every record said 20, whatever the run used |
+| `filters_min_length` / `filters_max_length` | int | The fragment length range the extraction applied (`--minlen` / `--maxlen`). Before this release every record said 65 and 1000, whatever the run used |
+| `filters_skip_duplicates` / `filters_require_proper_pair` | bool | Whether the extraction skipped duplicate reads and required proper pairs (`--[no-]skip-duplicates` / `--[no-]require-proper-pair`). New in this release, so a record holding them is one whose filters can be trusted |
+| `filters_blacklist_sha256` | str | The SHA-256 of the blacklist file the extraction applied (`--exclude-regions`, else the genome's bundled one), by its bytes: the same file at another path gives the same value, an edited one another. Empty when none was applied. New in this release |
+| `gc_correction_computed` | bool | Whether extraction wrote an off-target GC factor table for this sample. `False` also when GC correction ran but no length bin had enough fragments to fit, which writes no table (before this release that case recorded `True`). No feature step fits one, so the features then correct nothing with an off-target table (`gc_correction_applied_offtarget=False`) |
+| `gc_factors_offtarget` / `gc_factors_ontarget` | str | Which factor table each population's features correct with, by kind: `parquet`, `tsv.gz`, `tsv` (the table extraction wrote beside the BED), or `none:<reason>`. Written by extraction; a later tool whose tables differ stops before writing ([GC correction](../guides/gc-correction.md)) |
+| `gc_correction_applied_offtarget` / `gc_correction_applied_ontarget` | bool | Whether that population's GC-weighted features are corrected, with the three exceptions the [GC correction](../guides/gc-correction.md) guide names |
 | `fragments_on_missing_contig` | int | Fragments on contigs the reference FASTA lacks under either `chr` spelling, such as decoys and alts; their GC is unresolved and they enter no GC model. A non-primary contig at another length counts here too. Warned about above 1% of fragments. A primary contig the reference lacks, or has at another length, is refused before extraction |
 | `gc_fetch_failed` | int | Fragments whose reference sequence could not be fetched; they enter no GC model, and any is warned about |
 | `timestamp` | str | ISO timestamp of the run |
@@ -1181,13 +1187,96 @@ mean.
 | Column | Type | Description |
 |--------|------|-------------|
 | `krewlyzer_version` | str | The build that wrote this sample |
-| `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon`, for no PON, and for a PON the version guard refused — all three are legitimately unscored, and this is what distinguishes them from scoring that failed |
+| `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
 | `pon_model` | str | The PON, by **basename** — never the full path |
 | `pon_cohort_digest` | str | The salted digest of the healthy cohort that PON was fitted to; answers "the same cohort?" without naming anyone |
+| `pon_digest` | str | sha256 of the PON's baseline rows: answers "the same baselines?". A PON rebuilt from the same donors keeps its name and cohort digest and gets a new `pon_digest`; `stamp-pon` leaves it unchanged. run-all reuses cached motif tables only under the same `pon_digest`, and a single tool refuses a PON with another one. Absent from directories written before this release |
 | `pon_krewlyzer_version` | str | The release the PON was stamped with |
+| `fsc_e1_aggregation` | bool | run-all's E1 setting (`False` with `--disable-e1-aggregation`). Recorded so a rerun with the other setting is refused; absent from directories written before this release |
+| `table_formats` | str | The extensions the folder's tables are written in: `.parquet`, `.tsv`, `.tsv.gz`, `.parquet,.tsv` or `.parquet,.tsv.gz` (from `--output-format` and `--compress`; compression changes no Parquet file). Recorded so a rerun in another format is refused; absent from directories written before this release |
+
+**One folder, one configuration.** A rerun into a sample's folder must use the settings recorded
+there: `genome` (`hg19` and `GRCh37` are one build), `assay`, the target regions (by file name),
+the five read filters, the blacklist (by content) and, where gene FSC is written,
+`fsc_e1_aggregation`. run-all, `extract` and every feature tool that takes these settings refuse a
+run with others before writing anything, naming the setting; `motif` and `region-mds` compare the
+filters they take (`motif` the blacklist too), since they read the BAM again rather than the BED,
+`mfsd` its mapq and length range (run-all gives it those, runs it without the proper-pair filter,
+and it drops duplicates whatever its flag says), and `uxm` compares the genome, which picks its
+markers. Without that, a rerun that writes fewer tables (a panel folder rerun without its assay)
+left the first run's extra tables -- `TFBS.ontarget`, `FSC.regions.e1only` -- reading as the second
+run's, and a run-all after `extract --mapq 30` kept that BED and wrote its motif tables at mapq 20,
+under one record. The filters are compared only when the record holds all six: one without them may
+hold values its run did not use (every record a release wrote said 20/65/1000), so a rerun is not
+refused for those values. run-all extracts that folder's BED again instead of reusing it (as it
+does a BED with no record beside it), unless tables were made from it, whether or not it is still
+there: then it refuses, like `extract`, since a run stopped after extracting would leave a new BED
+and a fresh record over them. A run-all folder whose record lacks the filter columns, from any
+earlier build, is therefore rerun into a fresh output folder. `motif`, `region-mds` and `mfsd`
+cannot extract again, so over such a record they refuse when the folder holds the BED or tables
+another step made, and otherwise warn that the filters could not be compared, and run. run-all also
+refuses tables with no record beside them, since the record it writes would vouch for them; a
+single tool writes no record into such a folder, and runs. A tool reading the BED from another
+folder (`fsd -i a/S.bed.gz -o b`) compares the genome, assay, targets, read filters and blacklist
+recorded beside that BED with the output folder's record (the GC factor table beside the BED comes
+with it), and refuses other ones, a record on either side that cannot name the filters, or one
+beside the BED that cannot be read. It refuses a BED not named for the sample
+(`fsd -i b/T.bed.gz -s S`) whatever made it. A link to a BED is followed to its end, as the reader
+follows it, and judged, with the GC factor table beside it, at the last file along it that an
+extraction claims: one of the same name, or a renamed one with a record of its name beside the link
+or any record (a file named `*.metadata.*`) in its own folder if that is another. A file of another
+name no extraction claims (a versioned `S.v1.bed.gz` beside the link with no record of that name,
+or a git-annex, DataLad or DVC object in a store that holds no record) holds the BED of the link's
+own folder, read with the table beside the link; a renamed file in another folder holding any
+record is refused as not named for the sample. Into a folder without a record the BED tool runs.
+`extract` and run-all refuse a folder where a file extraction writes -- the BED, its index, the
+record, a GC factor table -- is a link (as Nextflow stages inputs, or `ln -s`): written through, it
+would rewrite the file it points to in another folder. A link to a feature table is not refused: a
+tool that writes the table writes through it.
+
+**`extract` rewrites this table only in a folder it wrote alone.** It refuses, before writing
+anything, a folder holding any table the output contract declares other than its own record and
+factor table and UXM's, which never reads the BED (in any format), or a record holding a provenance
+column or a stage status (see *Optional stages* below). Either means something read this BED, and a
+new BED would leave that table under its recorded `ran`. The record alone is not enough to tell: a
+run-all killed before its final stamp, or a folder from before provenance was recorded, has feature
+tables beside a record that looks like extraction's. The output format is one
+of these settings for every tool, `mfsd` included: every CLI defaults to `-F tsv` and Nextflow
+writes Parquet, so a tool run by hand without `-F` into a Nextflow folder rewrote its tables as
+TSV and left the Parquet ones, which downstream reads, from the earlier run. The refusal names
+the option to pass (`--output-format parquet`). A folder written before `table_formats` was
+recorded is judged by its record files: `S.metadata.parquet` alone is Parquet, and a
+`.parquet` with a `.tsv` is `both`. To change settings, use a fresh output folder. Nextflow cannot be checked
+this way, since each task starts in an empty work folder; there, publish a different
+configuration to a different `--outdir`.
+
+**Optional stages.** run-all carries on when an optional stage fails, so that one
+stage cannot cost a sample its other features. What each one did is recorded
+here, so "not requested" and "requested and failed" no longer look the same.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist); `failed` (it raised; run-all carried on) |
+| `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
+
+`{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
+`atac` (each writes its own tables), and `mds_z`, `mds_z_ontarget` and `region_mds_z`
+(the PON z-scores of `MDS`, `MDS.ontarget` and `MDS.gene`). run-all writes every
+status on every run, except that a rerun reusing cached motif tables leaves
+`mds_z*` as the run that wrote those tables recorded them. A single tool records
+only the stages whose outputs it rewrote, each as it ended -- `not_requested`
+included, as `motif --skip-pon` records `mds_z` for the `MDS` it rewrote without
+one -- and only into the copies of this table in the format(s) it wrote its own
+tables in; it creates none. `extract` never clears them:
+into a folder whose record holds a status or a provenance column, written by run-all or by a
+single tool, it stops before writing anything, because a new fragment BED would leave every
+table made from the old one under its recorded `ran`. To re-extract, use a fresh folder. All
+are absent from directories written before this release, and Nextflow tool-level
+mode writes no metadata table at all, so it records none. `validate-output`
+reads them: see [`validate-output`](../cli/index.md#validate-output).
 
 **Use**: Filter samples by QC before ML training (e.g. `total_fragments > 5e6`),
-and by `krewlyzer_version` / `pon_cohort_digest` to be sure a cohort was
+and by `krewlyzer_version` / `pon_digest` to be sure a cohort was
 produced by one build against one baseline.
 
 ---

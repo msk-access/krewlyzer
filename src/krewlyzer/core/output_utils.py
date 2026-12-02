@@ -27,7 +27,7 @@ import io
 import zlib
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -167,6 +167,28 @@ def cleanup_intermediate_tsv(
         logger.debug("Cleaned up intermediate TSV: %s", tsv_path.name)
 
 
+def convert_rust_tsv(tsv_path: Path, *, output_format: str, compress: bool) -> None:
+    """Rewrite a table Rust wrote as ``.tsv`` into exactly this run's formats.
+
+    Reads that exact file (`read_exact_table`, never a sibling an earlier run left), writes it
+    with `write_table`, then removes the raw ``.tsv`` unless it *is* an output
+    (`cleanup_intermediate_tsv`). Leaving it put a second format in the folder, which
+    `validate-output` reads as a later run's (``FORMAT.MIXED``). Raises `FileNotFoundError` when
+    Rust wrote nothing: a stage that converted no table did not run.
+    """
+    if output_format == "tsv" and not compress:
+        if not tsv_path.exists():
+            raise FileNotFoundError(f"{tsv_path.name} was not written")
+        return  # the raw TSV is the output
+    df = read_exact_table(tsv_path)
+    if df is None:
+        raise FileNotFoundError(f"{tsv_path.name} was not written")
+    write_table(
+        df, tsv_path.with_suffix(""), output_format=output_format, compress=compress
+    )
+    cleanup_intermediate_tsv(tsv_path, output_format, compress)
+
+
 # ---------------------------------------------------------------------------
 # Reader
 # ---------------------------------------------------------------------------
@@ -198,6 +220,43 @@ def _read_gzip_member_prefix(path: Path) -> "str | None":
 TABLE_EXTENSIONS = (".tsv", ".tsv.gz", ".parquet")
 
 
+def table_extensions(*, output_format: str, compress: bool) -> List[str]:
+    """The extensions a run of this format writes, Parquet first: exactly, never a fallback.
+
+    ``parquet`` -> ``.parquet``; ``tsv`` -> ``.tsv`` (``.tsv.gz`` with ``compress``); ``both`` ->
+    both. The one statement of what `write_table` produces, for every reader that must find *this*
+    run's file rather than whatever an earlier run left (`resolve_table_path` and `read_table`
+    take the first that exists, in their own order).
+    """
+    if output_format not in ("tsv", "parquet", "both"):
+        raise ValueError(f"unknown output format {output_format!r}")
+    tsv = ".tsv.gz" if compress else ".tsv"
+    return {"parquet": [".parquet"], "tsv": [tsv], "both": [".parquet", tsv]}[
+        output_format
+    ]
+
+
+def table_formats(*, output_format: str, compress: bool) -> str:
+    """`table_extensions` as one recorded value, e.g. ``.parquet`` or ``.parquet,.tsv``.
+
+    What a folder's tables are written in, so a rerun in another format can be refused: two
+    settings become one value, and ``-F parquet --compress`` equals ``-F parquet`` because
+    compression changes no Parquet file.
+    """
+    return ",".join(table_extensions(output_format=output_format, compress=compress))
+
+
+def table_paths(base: Path, *, output_format: str, compress: bool) -> List[Path]:
+    """The files a run of this format writes for ``base`` (a path without its extension).
+
+    By name, not `Path.with_suffix`: compound names such as ``S.EndMotif`` would lose a segment.
+    """
+    return [
+        base.parent / (base.name + ext)
+        for ext in table_extensions(output_format=output_format, compress=compress)
+    ]
+
+
 def strip_table_extension(name: str) -> str:
     """Strip a known table extension, handling compound ones like ``.tsv.gz``.
 
@@ -209,6 +268,19 @@ def strip_table_extension(name: str) -> str:
         if name.endswith(ext):
             return name[: -len(ext)]
     return name
+
+
+def written_table(path: Path, *, output_format: str, compress: bool) -> Path:
+    """The table a run of this format wrote for ``path``: its Parquet when it wrote one, else its TSV.
+
+    ``path`` may carry any table extension; callers usually name the ``.tsv``. For a reader that
+    must take *this* run's file: `resolve_table_path` takes the first file that exists, in its own
+    order, and so can take one an earlier run left in the folder. Parquet first because under
+    ``both`` it is the full-precision copy (several TSVs are written at four decimals).
+    """
+    path = Path(path)
+    base = path.parent / strip_table_extension(path.name)
+    return table_paths(base, output_format=output_format, compress=compress)[0]
 
 
 def resolve_table_path(base: Path) -> "Path | None":
@@ -245,6 +317,7 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
     directory, which is what a Nextflow retry or ``-resume`` produces.
 
     Returns ``None`` when the path does not exist, matching ``read_table``.
+    Raises ``ValueError`` when a row of a TSV has more fields than its header.
     """
     import pandas as pd  # local import, as elsewhere in this module
 
@@ -255,7 +328,19 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
         return pd.read_parquet(path)
     csv_kwargs.setdefault("sep", "\t")
     csv_kwargs.setdefault("comment", "#")
-    return pd.read_csv(path, **csv_kwargs)
+    try:
+        frame = pd.read_csv(path, **csv_kwargs)
+    except pd.errors.ParserError as e:
+        # pandas names the line, not the file: a too-wide row after the first one lands here.
+        raise ValueError(f"{path.name}: {e}".rstrip()) from e
+    # A row with more fields than the header makes pandas take its first field(s) as the index and
+    # shift the rest left, every column keeping its name: UXM's error rows came back with `region`
+    # as the index and `M` empty, and were written to Parquet that way. No caller asks for an index.
+    if "index_col" not in csv_kwargs and not isinstance(frame.index, pd.RangeIndex):
+        raise ValueError(
+            f"{path.name}: a row has more fields than the header's {len(frame.columns)}"
+        )
+    return frame
 
 
 def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":

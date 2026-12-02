@@ -16,6 +16,7 @@ Key Features:
 Uses shared utilities from core/bam_utils.py for filter compatibility checking.
 """
 
+import gzip
 import typer
 from pathlib import Path
 import logging
@@ -53,12 +54,37 @@ from .core.utils import resolve_str as _resolve_str
 from .core.utils import resolve_bool as _resolve_bool
 
 # Import asset resolution functions (PON/target auto-loading)
-from .core.asset_resolution import resolve_target_regions, resolve_pon_model
-from .core.gc_assets import factor_table_path, resolve_gc_factors
+from .core.asset_resolution import (
+    resolve_exclude_regions,
+    resolve_pon_model,
+    resolve_target_regions,
+)
+from .core.fsc_processor import default_continue_n
 
 # Import startup banner logging
 from .core.logging import log_startup_banner, ResolvedAsset
 from . import __version__
+
+
+def _count_variant_records(path: Path) -> int:
+    """Data lines in a VCF or MAF: not comments, the MAF header, or blank.
+
+    Gzip is recognised from the first two bytes, as the Rust reader does, not
+    from the name. A plain-text read of a `.vcf.gz` raised UnicodeDecodeError
+    here and stopped run-all before any stage. Python's gzip reads every
+    member of a bgzip file.
+    """
+    with open(path, "rb") as raw:
+        compressed = raw.read(2) == b"\x1f\x8b"
+    opener = gzip.open if compressed else open
+    with opener(path, "rt") as f:
+        return sum(
+            1
+            for line in f
+            if not line.startswith("#")
+            and not line.startswith("Hugo_Symbol")  # MAF header
+            and line.strip()  # skip blank lines
+        )
 
 
 def run_all(
@@ -75,23 +101,34 @@ def run_all(
         ..., "--output", "-o", help="Output directory for all results"
     ),
     # Configurable filters (exposed from filters.rs)
-    mapq: int = typer.Option(20, "--mapq", "-q", help="Minimum mapping quality"),
-    minlen: int = typer.Option(65, "--minlen", help="Minimum fragment length"),
+    # None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed
+    # filters (`uxm.MAP_QUALITY`; docs/features/methylation/uxm.md).
+    mapq: int = typer.Option(
+        20, "--mapq", "-q", help="Minimum mapping quality (not applied to UXM)"
+    ),
+    minlen: int = typer.Option(
+        65, "--minlen", help="Minimum fragment length (not applied to UXM)"
+    ),
     maxlen: int = typer.Option(
         1000,
         "--maxlen",
-        help="Maximum fragment length (default: 1000 for extended FSD range)",
+        help="Maximum fragment length (default: 1000 for extended FSD range; not applied to UXM)",
     ),
     skip_duplicates: bool = typer.Option(
-        True, "--skip-duplicates/--no-skip-duplicates", help="Skip duplicate reads"
+        True,
+        "--skip-duplicates/--no-skip-duplicates",
+        help="Skip duplicate reads (UXM always skips them)",
     ),
     require_proper_pair: bool = typer.Option(
         True,
         "--require-proper-pair/--no-require-proper-pair",
-        help="Require proper pairs",
+        help="Require proper pairs (not applied to UXM)",
     ),
     exclude_regions: Optional[Path] = typer.Option(
-        None, "--exclude-regions", "-x", help="Exclude regions BED file"
+        None,
+        "--exclude-regions",
+        "-x",
+        help="Exclude regions BED file (not applied to UXM)",
     ),
     target_regions: Optional[Path] = typer.Option(
         None,
@@ -136,9 +173,8 @@ def run_all(
         "-s",
         help="Sample name for output files (default: derived from BAM filename)",
     ),
-    chromosomes: Optional[str] = typer.Option(
-        None, "--chromosomes", help="Comma-separated chromosomes to process"
-    ),
+    # (`--chromosomes` was removed: it was parsed and ignored, so a "chr1 only" run wrote a
+    # whole-genome sample under a complete-looking record.)
     threads: int = typer.Option(
         0, "--threads", "-t", help="Number of threads (0=all cores)"
     ),
@@ -390,12 +426,68 @@ def run_all(
             log=logger,
         )
     except ValueError as e:
-        # Mutual exclusivity error (--target-regions + --skip-target-regions)
+        # --target-regions with --skip-target-regions, or a named assay without its targets
+        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        raise typer.Exit(1)
+
+    # The blacklist, by the rule extract and motif use
+    try:
+        resolved_exclude_regions, _ = resolve_exclude_regions(
+            resolved_exclude_regions, assets, logger
+        )
+    except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
 
     # Panel mode detection (based on resolved targets, not raw CLI arg)
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
+
+    # Before anything is written: a rerun with other settings than the folder's record would
+    # leave the first run's extra tables looking current (Greptile on #98).
+    from .core.output_provenance import (
+        ConfigurationMismatch,
+        filter_settings,
+        refuse_a_different_configuration,
+        refuse_links_where_extraction_writes,
+    )
+
+    try:
+        # First: every check below reads the folder, and would read a linked record as its own.
+        refuse_links_where_extraction_writes(output, sample)
+        refuse_a_different_configuration(
+            output,
+            sample,
+            {
+                "genome": genome,
+                "assay": resolved_assay,
+                "target_regions": resolved_target_path,
+                # The filters and the blacklist, so a BED another run extracted is reused only
+                # if it holds the fragments this run's would.
+                **filter_settings(
+                    mapq=mapq,
+                    minlen=minlen,
+                    maxlen=maxlen,
+                    skip_duplicates=skip_duplicates,
+                    require_proper_pair=require_proper_pair,
+                    blacklist=resolved_exclude_regions,
+                ),
+                # E1 decides a table only gene FSC writes, which needs an assay: as run_features.
+                **(
+                    {
+                        "fsc_e1_aggregation": not _resolve_bool(
+                            disable_e1_aggregation, False
+                        )
+                    }
+                    if resolved_assay
+                    else {}
+                ),
+            },
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+    except ConfigurationMismatch as e:
+        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        raise typer.Exit(1)
 
     # ═══════════════════════════════════════════════════════════════════
     # STARTUP BANNER: Log comprehensive configuration
@@ -455,56 +547,47 @@ def run_all(
     if resolved_pon_path and resolved_pon_path.exists():
         from .core.pon_integration import load_pon_model
 
-        pon = load_pon_model(resolved_pon_path)
-        if pon:
-            logger.debug(f"PON model loaded: {pon.assay} (n={pon.n_samples})")
-            # Log component availability
-            components = []
-            if pon.gc_bias:
-                components.append("GC-bias")
-            if pon.fsd_baseline:
-                components.append("FSD")
-            if pon.wps_baseline:
-                components.append("WPS")
-            if pon.ocf_baseline:
-                components.append("OCF")
-            if pon.mds_baseline:
-                components.append("MDS")
-            logger.debug(
-                f"  Components: {', '.join(components) if components else 'none'}"
+        pon = load_pon_model(resolved_pon_path)  # raises if unusable
+        logger.debug(f"PON model loaded: {pon.assay} (n={pon.n_samples})")
+        # Log component availability
+        components = []
+        if pon.gc_bias:
+            components.append("GC-bias")
+        if pon.fsd_baseline:
+            components.append("FSD")
+        if pon.wps_baseline:
+            components.append("WPS")
+        if pon.ocf_baseline:
+            components.append("OCF")
+        if pon.mds_baseline:
+            components.append("MDS")
+        logger.debug(f"  Components: {', '.join(components) if components else 'none'}")
+
+        # Panel compatibility check
+        if hasattr(pon, "check_panel_compatibility"):
+            pon.check_panel_compatibility(is_panel_mode)
+
+        # PON/sample panel mode validation
+        from .pon.validation import validate_panel_config, print_validation_warnings
+
+        validation = validate_panel_config(
+            pon_model=pon, target_regions=resolved_target_path, assay=resolved_assay
+        )
+        if validation.warnings or validation.errors:
+            print_validation_warnings(validation, console)
+        if not validation.valid:
+            logger.error(
+                "PON validation failed. Use compatible PON or correct assay flag."
             )
-
-            # Panel compatibility check
-            if hasattr(pon, "check_panel_compatibility"):
-                pon.check_panel_compatibility(is_panel_mode)
-
-            # PON/sample panel mode validation
-            from .pon.validation import validate_panel_config, print_validation_warnings
-
-            validation = validate_panel_config(
-                pon_model=pon, target_regions=resolved_target_path, assay=resolved_assay
-            )
-            if validation.warnings or validation.errors:
-                print_validation_warnings(validation, console)
-            if not validation.valid:
-                logger.error(
-                    "PON validation failed. Use compatible PON or correct assay flag."
-                )
-                raise typer.Exit(1)
-        else:
-            logger.warning(f"Failed to load PON model: {resolved_pon_path}")
+            raise typer.Exit(1)
 
     # Window settings for FSC/FSR
     # fsc_windows: bin size in bp — must match the bundled bin BED (100kb)
-    # fsc_continue_n: bins per aggregated output row
-    #   WGS: 50 bins × 100kb = 5Mb windows (arm-level CNV resolution)
-    #   Panel: 1 bin = 100kb per row (preserves per-bin/gene resolution)
+    # fsc_continue_n: bins per aggregated output row, by mode (core.fsc_processor, the rule
+    #   `krewlyzer fsc`/`fsr` also use)
     fsc_windows = 100000  # Always matches bundled 100kb bin file
-    if is_panel_mode:
-        fsc_continue_n = 1
-        logger.info("Panel mode: FSC/FSR using continue_n=1 (per-bin resolution)")
-    else:
-        fsc_continue_n = 50
+    fsc_continue_n = default_continue_n(is_panel_mode)
+    logger.info(f"FSC/FSR: {fsc_continue_n} bin(s) per row")
     if bin_input:
         logger.info(f"Using custom bin file: {bin_input}")
 
@@ -552,25 +635,40 @@ def run_all(
             f"Panel mode: GC model will use off-target reads only (targets: {resolved_target_path.name})"
         )
 
-    # Determine which optional tools will run
+    # Determine which optional tools will run, and record what each optional stage did.
+    #
+    # run-all carries on past any of them failing, by design, so the record in
+    # `{sample}.metadata` is the only place a reader can tell "not requested" from
+    # "requested and failed". Written once, after Region-MDS (`record_stage_outcomes`).
+    from .core.output_provenance import Outcome, record_stage_outcomes
+
+    stage_outcomes = {
+        "uxm": Outcome("not_requested"),
+        "mfsd": Outcome("not_requested"),
+    }
     has_uxm = resolved_bisulfite_bam is not None and resolved_bisulfite_bam.exists()
+    if resolved_bisulfite_bam is not None and not has_uxm:
+        logger.warning(
+            f"--bisulfite-bam {resolved_bisulfite_bam.name} does not exist; UXM not run"
+        )
+        stage_outcomes["uxm"] = Outcome("unavailable")
 
     # mFSD: check file exists AND has data lines (not just header/comments)
     has_mfsd = False
+    if resolved_variants is not None and not resolved_variants.exists():
+        # Skipped with no log line at all, before.
+        logger.warning(
+            f"--variants {resolved_variants.name} does not exist; mFSD not run"
+        )
+        stage_outcomes["mfsd"] = Outcome("unavailable")
     if resolved_variants is not None and resolved_variants.exists():
-        with open(resolved_variants) as f:
-            variant_count = sum(
-                1
-                for line in f
-                if not line.startswith("#")
-                and not line.startswith("Hugo_Symbol")  # MAF header
-                and line.strip()  # skip blank lines
-            )
+        variant_count = _count_variant_records(resolved_variants)
         if variant_count > 0:
             has_mfsd = True
             logger.info(f"mFSD: {variant_count} variants in {resolved_variants.name}")
         else:
             logger.info(f"mFSD: 0 variants in {resolved_variants.name} — skipping mFSD")
+            stage_outcomes["mfsd"] = Outcome("no_variants")
 
     # Multi-step progress display
     with Progress(
@@ -601,29 +699,113 @@ def run_all(
         # ═══════════════════════════════════════════════════════════════════
         from .core.sample_processor import (
             extract_sample,
-            write_motif_outputs,
+            write_motif_tables,
             write_extraction_outputs,
             ExtractionResult,
         )
 
         bedgz_file = output / f"{sample}.bed.gz"
 
-        # Motif Outputs (for caching check)
-        edm_output = output / f"{sample}.EndMotif.tsv"
-        bpm_output = output / f"{sample}.BreakPointMotif.tsv"
-        mds_output = output / f"{sample}.MDS.tsv"
+        # The motif cache: reuse only if every motif table this run would write is there, in
+        # every format it writes. Hard-coded `.tsv` names meant a Parquet run-all after a TSV run
+        # reused the TSV tables and wrote no Parquet ones -- the only ones downstream reads -- and
+        # a Parquet run never reused anything.
+        from .core.output_utils import table_paths
 
-        # Caching logic: determine what needs to run
-        should_run_extract = not bedgz_file.exists()
-        should_run_engine = (
-            not bedgz_file.exists()
-            or not edm_output.exists()
-            or not bpm_output.exists()
-            or not mds_output.exists()
+        from .validate.contract import MOTIF_TABLES
+
+        cached_motif_tables = [
+            path
+            for suffix in MOTIF_TABLES
+            if is_panel_mode or ".ontarget." not in suffix
+            for path in table_paths(
+                output / f"{sample}{suffix.removesuffix('.parquet')}",
+                output_format=resolved_output_format,
+                compress=resolved_compress,
+            )
+        ]
+
+        # Caching logic: determine what needs to run. A BED is reused only when the record says
+        # which filters made it: the configuration guard has then refused any other than this
+        # run's. A BED with no record, or one from before the filters were recorded truthfully,
+        # was made with filters nobody knows, and is extracted again -- unless tables were made
+        # from it (whether or not it is still here), which a new BED and a fresh record would
+        # leave looking current: then the run is refused, as `extract` is.
+        from .core.output_provenance import (
+            UnrecordedFilters,
+            record_vouches_for_filters,
+            refuse_tables_of_unrecorded_filters,
         )
+
+        try:
+            refuse_tables_of_unrecorded_filters(
+                output,
+                sample,
+                creates_the_record=True,
+                output_format=resolved_output_format,
+                compress=resolved_compress,
+            )
+        except UnrecordedFilters as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+            raise typer.Exit(1)
+        vouched = record_vouches_for_filters(
+            output,
+            sample,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+        should_run_extract = not bedgz_file.exists() or not vouched
+        if bedgz_file.exists() and should_run_extract:
+            logger.info(
+                f"{bedgz_file.name} has no record of the filters it was extracted with; "
+                "extracting it again"
+            )
+        should_run_engine = should_run_extract or not all(
+            path.exists() for path in cached_motif_tables
+        )
+        # Cached motif tables were scored (or not) against the PON of the run that made them.
+        # Reusing them under another PON -- or with one after a run without -- ships the old
+        # scoring under this run's record (`pon_applied=True` beside an MDS with no `mds_z`).
+        if not should_run_engine:
+            from .core.output_provenance import record_names_pon, recorded_status
+
+            if not record_names_pon(
+                output,
+                sample,
+                pon,
+                resolved_pon_path if pon is not None else None,
+                output_format=resolved_output_format,
+                compress=resolved_compress,
+            ):
+                logger.info(
+                    "Cached motif tables were made against another PON (or none); "
+                    "re-running the motif step"
+                )
+                should_run_engine = True
+            elif (
+                pon is not None
+                and getattr(pon, "mds_baseline", None)
+                and recorded_status(
+                    output,
+                    sample,
+                    "mds_z",
+                    output_format=resolved_output_format,
+                    compress=resolved_compress,
+                )
+                != "ran"
+            ):
+                # The record can name this PON because a single tool scored its own tables
+                # with it, while the cached MDS was never scored: do not reuse it.
+                logger.info(
+                    "Cached MDS was not z-scored against this PON; re-running the motif step"
+                )
+                should_run_engine = True
 
         # extraction_result is initially None; set below if engine runs or cache is valid
         extraction_result: Optional[ExtractionResult] = None
+        # The MDS z-score outcomes, when the motif step runs. A rerun that reuses the motif
+        # tables leaves their record as it was, failures included.
+        motif_outcomes: dict = {}
 
         if not should_run_engine:
             progress.update(
@@ -647,7 +829,7 @@ def run_all(
                     skip_duplicates=skip_duplicates,
                     require_proper_pair=require_proper_pair,
                     target_regions=resolved_target_path,
-                    exclude_regions=resolved_exclude_regions or assets.exclude_regions,
+                    exclude_regions=resolved_exclude_regions,
                     write_bed=should_run_extract,
                     output_dir=output if should_run_extract else None,
                     sample_name=sample,
@@ -668,39 +850,8 @@ def run_all(
                     )
                     bedgz_file = extraction_result.bed_path
 
-                    # Compute on-target GC factors for panel mode
-                    # These are used by mFSD and gene-level FSC for accurate panel analysis
-                    if (
-                        is_panel_mode
-                        and len(extraction_result.gc_observations_ontarget) > 0
-                    ):
-                        try:
-                            gc_ref = assets.resolve("gc_reference")
-                            valid_regions = assets.resolve("valid_regions")
-                            factors_ontarget = factor_table_path(
-                                output, sample, "on_target"
-                            )
-                            logger.info(
-                                f"Computing on-target GC factors from {len(extraction_result.gc_observations_ontarget)} obs..."
-                            )
-                            n_factors_on = _core.gc.compute_and_write_gc_factors(
-                                extraction_result.gc_observations_ontarget,
-                                str(gc_ref),
-                                str(valid_regions),
-                                str(factors_ontarget),
-                                output_format=resolved_output_format,
-                                compress=resolved_compress,
-                            )
-                            logger.info(
-                                f"Wrote {n_factors_on} on-target GC factors: {factors_ontarget.name}"
-                            )
-                        except Exception as e:
-                            logger.warning(
-                                f"On-target GC factor computation failed: {e}"
-                            )
-
                 # Write motif outputs (EDM, BPM, MDS with z-score)
-                write_motif_outputs(
+                _, motif_outcomes = write_motif_tables(
                     result=extraction_result,
                     output_dir=output,
                     pon=pon,
@@ -750,16 +901,17 @@ def run_all(
                 bed_path=bedgz_file,
                 output_dir=output,
                 sample_name=sample,
+                owns_sample_record=True,  # run-all writes the whole sample
                 genome=genome,
                 enable_fsc=True,
                 enable_fsr=True,
                 enable_fsd=True,
                 enable_wps=True,
                 enable_ocf=assets.ocf_available,  # Skip OCF if not available for genome
-                enable_tfbs=assets.tfbs_available
-                and not no_tfbs,  # TFBS size entropy (--no-tfbs to disable)
-                enable_atac=assets.atac_available
-                and not no_atac,  # ATAC size entropy (--no-atac to disable)
+                # Asked for unless disabled; run_features checks the assets, so a missing
+                # one is recorded as unavailable rather than as not requested.
+                enable_tfbs=not no_tfbs,  # TFBS size entropy (--no-tfbs to disable)
+                enable_atac=not no_atac,  # ATAC size entropy (--no-atac to disable)
                 target_regions=resolved_target_path,
                 assay=resolved_assay,
                 pon_model=resolved_pon_path,
@@ -835,72 +987,69 @@ def run_all(
             progress.start_task(task_uxm)
             progress.update(task_uxm, description="[4/5] UXM ...")
             try:
-                from .uxm import uxm
+                from .uxm import uxm_stage
 
                 # resolved_bisulfite_bam is guaranteed non-None: has_uxm checks it above
                 assert resolved_bisulfite_bam is not None
-                uxm(
+                uxm_stage(
                     resolved_bisulfite_bam,
                     output,
                     sample,
                     None,
                     genome,
+                    threads=threads,
+                    verbose=debug,
                     output_format=resolved_output_format,
                     compress=resolved_compress,
                 )
                 progress.update(task_uxm, description="[4/5] UXM ✓", completed=100)
+                stage_outcomes["uxm"] = Outcome("ran")
             except Exception as e:
                 progress.update(
                     task_uxm, description="[4/5] UXM ✗ Error", completed=100
                 )
                 logger.warning(f"UXM failed: {e}")
+                stage_outcomes["uxm"] = Outcome.failed(e)
 
         # 4b. mFSD
         if has_mfsd:
             progress.start_task(task_mfsd)
             progress.update(task_mfsd, description="[5/5] mFSD ...")
             try:
-                from .mfsd import mfsd
+                from .mfsd import mfsd_stage
 
-                # GC factors through the one resolver. Panel mode prefers the on-target table:
-                # variants sit in captured regions, whose GC bias differs from off-target.
-                gc_choice = None
-                if is_panel_mode:
-                    gc_choice = resolve_gc_factors(
-                        bedgz_file, output, sample, "on_target"
+                # The tables the feature pass found, checked, reported and recorded for this BED:
+                # the on-target one where there is one (variants sit in captured regions, whose GC
+                # bias differs from off-target), else the off-target one, as panel WPS, TFBS and
+                # ATAC do (gene FSC runs uncorrected instead). Looking again here skipped the
+                # check and repeated the feature pass's warnings without their remedy.
+                tables = feature_outputs.gc_factors_choice
+                # Set by run_features before any feature runs; its failure ended run-all above.
+                assert tables is not None, "the feature pass chose no GC factor tables"
+                population = "on_target" if tables["on_target"].found else "off_target"
+                gc_choice = tables[population]
+                if gc_choice.found:
+                    logger.info(
+                        f"mFSD: GC factors ({population.replace('_', '-')}): "
+                        f"{gc_choice.path.name} [{gc_choice.kind}]"
                     )
-                    if gc_choice.path is not None:
-                        logger.info(
-                            f"mFSD: on-target GC factors ({gc_choice.path.name})"
-                        )
-                    else:
-                        logger.warning(
-                            f"mFSD: on-target GC factors not found ({gc_choice.reason}); "
-                            "using the off-target table"
-                        )
-                if gc_choice is None or not gc_choice.found:
-                    gc_choice = resolve_gc_factors(
-                        bedgz_file, output, sample, "off_target"
-                    )
-                if not gc_choice.found:
-                    logger.warning(
-                        f"mFSD: no GC factors ({gc_choice.reason}); running uncorrected"
+                else:
+                    logger.info(
+                        "mFSD: no GC factors; runs without GC correction (warned above)"
                     )
                 correction_factors_path = gc_choice.path
 
-                # Resolve which BAM to use for mFSD
+                # Resolve which BAM to use for mFSD. A --mfsd-bam that does not exist fails
+                # the stage (mfsd_stage raises FileNotFoundError): it used to fall back to the
+                # main BAM with duplex weighting off, silently.
                 mfsd_bam_path = (
-                    resolved_mfsd_bam
-                    if resolved_mfsd_bam and resolved_mfsd_bam.exists()
-                    else bam_input
+                    resolved_mfsd_bam if resolved_mfsd_bam is not None else bam_input
                 )
 
                 # Auto-enable duplex if dedicated mfsd_bam provided (Option A per implementation plan)
-                duplex_enabled = duplex or (
-                    resolved_mfsd_bam is not None and resolved_mfsd_bam.exists()
-                )
+                duplex_enabled = duplex or resolved_mfsd_bam is not None
 
-                if resolved_mfsd_bam and resolved_mfsd_bam.exists():
+                if resolved_mfsd_bam is not None:
                     logger.info(f"mFSD using dedicated BAM: {resolved_mfsd_bam.name}")
                     if duplex_enabled and not duplex:
                         logger.info(
@@ -912,7 +1061,7 @@ def run_all(
                 assert (
                     resolved_variants is not None
                 ), "mfsd called without resolved_variants — check has_mfsd guard"
-                mfsd(
+                mfsd_stage(
                     bam_input=mfsd_bam_path,
                     input_file=resolved_variants,
                     output=output,
@@ -937,25 +1086,35 @@ def run_all(
                     compress=resolved_compress,
                 )
                 progress.update(task_mfsd, description="[5/5] mFSD ✓", completed=100)
+                stage_outcomes["mfsd"] = Outcome("ran")
             except Exception as e:
                 progress.update(
                     task_mfsd, description="[5/5] mFSD ✗ Error", completed=100
                 )
                 logger.warning(f"mFSD failed: {e}")
+                stage_outcomes["mfsd"] = Outcome.failed(e)
 
     # ═══════════════════════════════════════════════════════════════════
     # REGION MDS (Per-exon/target Motif Diversity Score)
     # Only runs when assay is specified (implies gene annotations available)
     # ═══════════════════════════════════════════════════════════════════
+    # Its PON z-scoring is a stage of its own (`region_mds_z`): without a PON it was not
+    # requested; with one, a Region-MDS that produced no gene table left nothing to score.
+    z_if_no_table = Outcome(
+        "not_requested" if resolved_pon_path is None else "unavailable"
+    )
+    stage_outcomes["region_mds"] = Outcome("not_requested")
+    stage_outcomes["region_mds_z"] = Outcome("not_requested")
     if resolved_assay:
         try:
-            from .region_mds import region_mds as _region_mds
+            from .region_mds import region_mds_stage
 
             # Resolve gene BED for the assay
             gene_bed = assets.get_gene_bed_for_mode(resolved_assay)
             if gene_bed and gene_bed.exists():
                 logger.info(f"Running region-MDS for assay '{resolved_assay}'...")
-                n_regions, n_genes = _region_mds(
+                n_regions, n_genes, z_outcome = region_mds_stage(
+                    owns_sample_record=True,  # run-all writes the whole sample's record
                     bam_input=bam_input,
                     reference=reference,
                     output=output,
@@ -968,6 +1127,7 @@ def run_all(
                     minlen=minlen,
                     maxlen=maxlen,
                     pon_model=resolved_pon_path,
+                    pon_variant=pon_variant,
                     skip_pon=skip_pon,
                     threads=threads,
                     verbose=debug,
@@ -978,16 +1138,34 @@ def run_all(
                 logger.info(
                     f"Region-MDS complete: {n_regions} regions, {n_genes} genes"
                 )
+                stage_outcomes["region_mds"] = Outcome("ran")
+                stage_outcomes["region_mds_z"] = z_outcome
             else:
-                logger.debug(
+                logger.warning(
                     f"Skipping region-MDS: gene BED not available for assay '{resolved_assay}'"
                 )
+                stage_outcomes["region_mds"] = Outcome("unavailable")
+                stage_outcomes["region_mds_z"] = z_if_no_table
         except Exception as e:
             logger.warning(f"Region-MDS failed: {e}")
             if debug:
                 import traceback
 
                 traceback.print_exc()
+            stage_outcomes["region_mds"] = Outcome.failed(e)
+            stage_outcomes["region_mds_z"] = z_if_no_table
+
+    # Before the JSON step (the serializer reads the metadata) and the contract check (which
+    # reads these statuses), so both see this run's outcomes.
+    stage_outcomes.update(motif_outcomes)
+    record_stage_outcomes(
+        output,
+        sample,
+        stage_outcomes,
+        output_format=resolved_output_format,
+        compress=resolved_compress,
+        owns_record=True,  # run-all writes the whole sample
+    )
 
     # ═══════════════════════════════════════════════════════════════════
     # UNIFIED JSON OUTPUT (if requested)

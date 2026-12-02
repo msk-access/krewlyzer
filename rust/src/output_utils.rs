@@ -185,6 +185,20 @@ pub fn should_write_parquet(output_format: &str) -> bool {
     output_format == "parquet" || output_format == "both"
 }
 
+/// Six decimals, or the literal `NaN`: the one way a TSV cell tells a measurement from its absence.
+///
+/// `format!("{:.6}", f64::NAN)` already yields "NaN", but relying on that is
+/// relying on a formatting detail to carry the release's central distinction
+/// between a measurement and its absence. Written out so it cannot drift.
+/// Used by FSD's log-ratios and UXM's class shares.
+pub fn fmt6(value: f64) -> String {
+    if value.is_finite() {
+        format!("{:.6}", value)
+    } else {
+        "NaN".to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +274,14 @@ mod tests {
         assert!(should_write_parquet("parquet"));
         assert!(should_write_parquet("both"));
         assert!(!should_write_parquet("tsv"));
+    }
+
+    /// An absent measurement formats as NaN, never as a number.
+    #[test]
+    fn non_finite_values_are_written_as_nan() {
+        assert_eq!(fmt6(f64::NAN), "NaN");
+        assert_eq!(fmt6(f64::INFINITY), "NaN");
+        assert_eq!(fmt6(-1.5), "-1.500000");
+        assert_eq!(fmt6(0.0), "0.000000", "a real zero still prints as one");
     }
 }

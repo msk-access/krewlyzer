@@ -36,7 +36,11 @@ logger = logging.getLogger("motif")
 from krewlyzer import _core
 
 # Import asset resolution and startup banner
-from .core.asset_resolution import resolve_target_regions, resolve_pon_model
+from .core.asset_resolution import (
+    resolve_exclude_regions,
+    resolve_pon_model,
+    resolve_target_regions,
+)
 from .core.logging import log_startup_banner, ResolvedAsset
 from . import __version__
 
@@ -79,9 +83,21 @@ def motif(
         False, "--skip-pon", help="Skip PON z-score normalization"
     ),
     kmer: int = typer.Option(4, "-k", "--kmer", help="K-mer size for motif extraction"),
-    chromosomes: Optional[str] = typer.Option(
-        None, "--chromosomes", help="Comma-separated chromosomes to process"
+    # Read filters and blacklist: run-all's, so motif counts the fragments run-all's tables do
+    exclude_regions: Optional[Path] = typer.Option(
+        None,
+        "-x",
+        "--exclude-regions",
+        help="Exclude regions BED file (default: the genome's bundled blacklist)",
     ),
+    mapq: int = typer.Option(20, "--mapq", "-q", help="Minimum mapping quality"),
+    minlen: int = typer.Option(65, "--minlen", help="Minimum fragment length"),
+    maxlen: int = typer.Option(1000, "--maxlen", help="Maximum fragment length"),
+    skip_duplicates: bool = typer.Option(
+        True, "--skip-duplicates/--no-skip-duplicates", help="Skip duplicate reads"
+    ),
+    # (`--chromosomes` was removed: it was parsed and ignored, so a "chr1 only" run counted
+    # motifs over the whole genome.)
     sample_name: Optional[str] = typer.Option(
         None,
         "--sample-name",
@@ -172,6 +188,17 @@ def motif(
             variant=pon_variant,
             log=logger,
         )
+        # Before any work: an unusable PON, or one other than the PON this sample's record
+        # names, stops the run before a table is written.
+        from .core.pon_integration import load_requested_pon
+
+        requested_pon = load_requested_pon(
+            resolved_pon_path,
+            record_dir=output,
+            sample=sample_name,
+            output_format=output_format,
+            compress=compress,
+        )
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
@@ -183,6 +210,52 @@ def motif(
             skip_target_regions=skip_target_regions,
             assets=assets,
             log=logger,
+        )
+        # The blacklist before the check, which compares it with the one the BED was made with.
+        resolved_exclude_path, exclude_source = resolve_exclude_regions(
+            exclude_regions, assets, logger
+        )
+        # Before any work: other settings than the folder's record would leave the first run's
+        # extra tables looking current. `ConfigurationMismatch` and `UnrecordedFilters` are
+        # ValueErrors.
+        from .core.output_provenance import (
+            filter_settings,
+            refuse_a_different_configuration,
+        )
+
+        # The filters and the blacklist too: motif reads the BAM, so with other ones its tables
+        # would come from fragments the sample's BED does not hold.
+        refuse_a_different_configuration(
+            output,
+            sample_name,
+            {
+                "genome": genome,
+                "assay": assay,
+                "target_regions": resolved_target_path,
+                **filter_settings(
+                    mapq=mapq,
+                    minlen=minlen,
+                    maxlen=maxlen,
+                    skip_duplicates=skip_duplicates,
+                    require_proper_pair=require_proper_pair,
+                    blacklist=resolved_exclude_path,
+                ),
+            },
+            output_format=output_format,
+            compress=compress,
+        )
+        # Its filters cannot be compared with a record that does not name them: then it is
+        # refused beside tables another step made, which its own would sit beside unchecked.
+        from .core.output_provenance import refuse_tables_of_unrecorded_filters
+        from .validate.contract import MOTIF_TABLES
+
+        refuse_tables_of_unrecorded_filters(
+            output,
+            sample_name,
+            own=MOTIF_TABLES,
+            creates_the_record=False,
+            output_format=output_format,
+            compress=compress,
         )
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
@@ -210,6 +283,7 @@ def motif(
         assets=[
             ResolvedAsset("PON", resolved_pon_path, pon_source),
             ResolvedAsset("Targets", resolved_target_path, target_source),
+            ResolvedAsset("Exclude regions", resolved_exclude_path, exclude_source),
         ],
         logger=logger,
     )
@@ -219,7 +293,9 @@ def motif(
         from .core.bam_utils import check_bam_compatibility
 
         logger.info("Checking BAM read compatibility with filters...")
-        compat = check_bam_compatibility(bam_input, require_proper_pair, True, 20)
+        compat = check_bam_compatibility(
+            bam_input, require_proper_pair, skip_duplicates, mapq
+        )
 
         if compat["pass_rate"] < 0.01 and compat["total_sampled"] > 100:
             # Critical: Almost no reads would pass!
@@ -245,20 +321,20 @@ def motif(
         logger.info(f"Extracting motif features from {bam_input.name}")
 
         # Use unified extract_sample() for extraction
-        from .core.sample_processor import extract_sample, write_motif_outputs
+        from .core.sample_processor import extract_sample, write_motif_tables
 
         result = extract_sample(
             input_path=bam_input,
             reference=genome_reference,
-            mapq=20,  # Default mapQ for motif
-            minlen=65,
-            maxlen=1000,
+            mapq=mapq,
+            minlen=minlen,
+            maxlen=maxlen,
             kmer=kmer,
             threads=threads,
-            skip_duplicates=True,
+            skip_duplicates=skip_duplicates,
             require_proper_pair=require_proper_pair,
             target_regions=resolved_target_path,
-            exclude_regions=None,
+            exclude_regions=resolved_exclude_path,
             write_bed=False,  # Motif command doesn't write BED
             output_dir=None,
             sample_name=sample_name,
@@ -276,20 +352,37 @@ def motif(
             # directly here meant `krewlyzer motif` would happily score
             # against a pre-0.9.0 model that run-all refuses -- invariant #6,
             # single-tool and run-all behaving differently.
-            from .core.pon_integration import load_pon_model
-
-            pon = load_pon_model(resolved_pon_path)
-            if pon is None:
-                logger.warning(
-                    "No usable PON: MDS keeps its raw value and gets no z-score"
-                )
+            pon = requested_pon  # loaded, and checked, before the extraction
 
         # Write motif outputs using shared function
-        write_motif_outputs(
+        _, motif_outcomes = write_motif_tables(
             result=result,
             output_dir=output,
             pon=pon,
             include_ontarget=is_panel_mode,
+            output_format=output_format,
+            compress=compress,
+        )
+        from .core.output_provenance import record_pon_used, record_stage_outcomes
+
+        # What the MDS z-scores did, as run-all records it; a single tool, so only what it tried.
+        record_stage_outcomes(
+            output,
+            sample_name,
+            motif_outcomes,
+            output_format=output_format,
+            compress=compress,
+            owns_record=False,
+        )
+
+        # Recorded as scored only if the MDS z-score reached the table: from the outcome, not
+        # from the PON having a baseline, which also held when the z-score then failed.
+        scored_with = pon if motif_outcomes["mds_z"].status == "ran" else None
+        record_pon_used(
+            output,
+            sample_name,
+            scored_with,
+            resolved_pon_path,
             output_format=output_format,
             compress=compress,
         )

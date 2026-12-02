@@ -10,7 +10,7 @@ The Panel of Normals (PON) is a unified model built from healthy plasma samples 
 
 ```bash
 # Build PON from healthy samples
-krewlyzer build-pon samples.txt --assay msk-access-v2 -r hg19.fa -o pon.parquet
+krewlyzer build-pon samples.txt --assay msk-access-v2 -r hg19.fa -T targets.bed -o pon.parquet
 
 # Use PON for sample processing
 krewlyzer run-all -i sample.bam -r hg19.fa -o out/ -P pon.parquet
@@ -116,7 +116,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 
 ### Version compatibility
 
-**A PON older than 0.9.0 is refused.** That release changed what several
+**A PON older than 0.9.0 is refused, and the run stops.** That release changed what several
 features *mean* — a fabricated `wps_background`, floored σ, a region-MDS fitted
 over a different fragment range — so an older model is not merely stale, it is
 measuring something else, and every z-score against it is wrong in a way no

@@ -10,7 +10,7 @@ This module provides the core extraction infrastructure used by all commands:
 Architecture:
     extract_sample()          - Core extraction, returns ExtractionResult
     write_motif_outputs()     - Write motif files from ExtractionResult
-    write_extraction_outputs() - Write BED metadata + GC factors
+    write_extraction_outputs() - Write the record, BED index and GC factor tables (every path)
     process_sample()          - High-level orchestrator (backward compatible)
 
 The separation allows each command to use exactly what it needs while
@@ -19,7 +19,7 @@ sharing the expensive extraction logic.
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Tuple
 import logging
 import time
 from datetime import datetime
@@ -28,23 +28,84 @@ import pandas as pd
 
 from .output_utils import (
     read_exact_table,
-    read_table,
     strip_table_extension,
+    table_extensions,
+    table_formats,
     write_table,
 )  # Unified TSV/Parquet reader + writer for metadata
 
 from krewlyzer import _core
 from .unified_processor import run_features, FeatureOutputs
+from .output_provenance import TABLE_FORMATS, Outcome, blacklist_digest, gc_fields
 from .motif_processor import compute_mds
 from ..assets import AssetManager
 from .gc_assets import (
     check_reference_contigs,
+    factor_table_base,
     factor_table_path,
     remove_factor_tables,
     require_gc_for_pon,
+    resolve_feature_gc_tables,
 )
 
 logger = logging.getLogger("krewlyzer.core.sample_processor")
+
+
+def write_gc_factor_table(
+    observations: Dict[Any, Any],
+    assets: Any,
+    output_dir: Path,
+    sample: str,
+    population: str,
+    *,
+    output_format: str,
+    compress: bool,
+) -> bool:
+    """Fit one population's GC factors and write its table. True only if a table was written.
+
+    The one place a factor table is written from extraction's observations (extract, run-all and
+    the PON build, both populations), so the log names a table only when one was written: the tools
+    reading the folder take the table they find beside the BED, and a line naming one that was not
+    ("Wrote 0 on-target GC factors") sends a reader after a table that does not exist. A population
+    with no observations, or none Rust can fit (it returns 0 and writes nothing), is warned about
+    with that reason. ``assets`` is an `AssetManager` or a genome name; a failure to resolve it is
+    a failed computation like any other, warned about, never raised: the record says no table.
+
+    No other writer exists: the feature step only reads the table beside the BED, so with none
+    written here every feature that corrects with it runs uncorrected, which run_features warns
+    about and the record shows. Rust's `write_factor_tables` writes every format or none.
+    """
+    label = population.replace("_", "-")  # off_target -> off-target
+    none_written = "no factor table written"
+    if not observations:
+        logger.warning(
+            f"No {label} fragments to fit GC factors for {sample}; {none_written}"
+        )
+        return False
+    try:
+        if isinstance(assets, str):
+            assets = AssetManager(assets)
+        n_factors = _core.gc.compute_and_write_gc_factors(
+            observations,
+            str(assets.resolve("gc_reference")),
+            str(assets.resolve("valid_regions")),
+            str(factor_table_path(output_dir, sample, population)),
+            output_format=output_format,
+            compress=compress,
+        )
+    except Exception as e:
+        logger.warning(
+            f"{label} GC factor computation failed for {sample}: {e}; {none_written}"
+        )
+        return False
+    if n_factors > 0:
+        logger.info(
+            f"Wrote {n_factors} {label} GC factors: "
+            f"{factor_table_base(output_dir, sample, population).name}.*"
+        )
+        return True
+    logger.warning(f"No {label} GC factor could be fitted for {sample}; {none_written}")
+    return False
 
 
 # =============================================================================
@@ -113,6 +174,15 @@ class ExtractionResult:
     extraction_time_seconds: float = 0.0
     kmer: int = 4
     target_regions_path: Optional[str] = None  # For metadata output
+    # The read filters this extraction applied, which the record repeats. No default: the record
+    # once wrote 20/65/1000 whatever the run used (`write_extraction_outputs` refuses a None).
+    mapq: Optional[int] = None
+    minlen: Optional[int] = None
+    maxlen: Optional[int] = None
+    skip_duplicates: Optional[bool] = None
+    require_proper_pair: Optional[bool] = None
+    # The blacklist it applied, by `blacklist_digest` ("" for none).
+    blacklist_sha256: Optional[str] = None
 
 
 @dataclass
@@ -350,6 +420,12 @@ def extract_sample(
         # run writes a new BED, so a run that fits none (or another format) cannot reuse it.
         remove_factor_tables(output_dir, sample_name)
 
+    # The blacklist the engine applies, so the record names that one. A path that does not exist
+    # is none applied (the CLI resolvers refuse one before this).
+    applied_blacklist = (
+        exclude_regions if exclude_regions and exclude_regions.exists() else None
+    )
+
     # Call Rust extraction engine
     try:
         result = _core.extract_motif.process_bam_parallel(
@@ -362,11 +438,7 @@ def extract_sample(
             threads,
             bed_output_arg,
             "enable",  # Enable motif counting
-            (
-                str(exclude_regions)
-                if exclude_regions and exclude_regions.exists()
-                else None
-            ),
+            str(applied_blacklist) if applied_blacklist else None,
             str(target_regions) if is_panel_mode else None,
             skip_duplicates,
             require_proper_pair,
@@ -449,6 +521,12 @@ def extract_sample(
         extraction_time_seconds=elapsed,
         kmer=kmer,
         target_regions_path=str(target_regions) if target_regions else None,
+        mapq=mapq,
+        minlen=minlen,
+        maxlen=maxlen,
+        skip_duplicates=skip_duplicates,
+        require_proper_pair=require_proper_pair,
+        blacklist_sha256=blacklist_digest(applied_blacklist),
     )
 
 
@@ -463,9 +541,29 @@ def write_motif_outputs(
     *,
     pon: Optional[Any] = None,
     include_ontarget: bool = True,
-    output_format: str = "tsv",
-    compress: bool = False,
+    output_format: str,
+    compress: bool,
 ) -> Dict[str, Path]:
+    """Write the motif tables; returns ``{kind: path}``. See `write_motif_tables`."""
+    return write_motif_tables(
+        result,
+        output_dir,
+        pon=pon,
+        include_ontarget=include_ontarget,
+        output_format=output_format,
+        compress=compress,
+    )[0]
+
+
+def write_motif_tables(
+    result: ExtractionResult,
+    output_dir: Path,
+    *,
+    pon: Optional[Any] = None,
+    include_ontarget: bool = True,
+    output_format: str,
+    compress: bool,
+) -> Tuple[Dict[str, Path], Dict[str, Outcome]]:
     """
     Write motif analysis files from extraction result.
 
@@ -492,12 +590,17 @@ def write_motif_outputs(
         compress: Gzip TSV output when True (default: False)
 
     Returns:
-        Dict mapping output type to file path:
-        {'edm': Path, 'bpm': Path, 'mds': Path, ...}
+        ``(paths, outcomes)``: the dict mapping output type to file path
+        ({'edm': Path, 'bpm': Path, 'mds': Path, ...}), and what the MDS z-scores did, for
+        `record_stage_outcomes` (stages ``mds_z`` and ``mds_z_ontarget``). A z-score that fails
+        is logged and the tables are still written, so the outcome is the only place a caller
+        can learn of it.
 
     Example:
         >>> result = extract_sample(bam, ref)
-        >>> outputs = write_motif_outputs(result, Path("./output"))
+        >>> outputs, _ = write_motif_tables(
+        ...     result, Path("./output"), output_format="parquet", compress=False
+        ... )
         >>> print(f"MDS file: {outputs['mds']}")
     """
     from .motif_processor import process_motif_outputs
@@ -509,11 +612,8 @@ def write_motif_outputs(
     outputs = {}
 
     # Output base paths (write_table adds the correct extension)
-    ext = (
-        ".parquet"
-        if output_format == "parquet"
-        else (".tsv.gz" if compress else ".tsv")
-    )
+    # The TSV one under `both`, as before: the paths returned are the ones a caller reads back.
+    ext = table_extensions(output_format=output_format, compress=compress)[-1]
     edm_base = output_dir / f"{sample}.EndMotif"
     bpm_base = output_dir / f"{sample}.BreakPointMotif"
     mds_base = output_dir / f"{sample}.MDS"
@@ -546,30 +646,47 @@ def write_motif_outputs(
     logger.debug(f"  Off-target: {total_em:,} EM, {total_bpm:,} BPM, MDS={mds:.4f}")
 
     # Compute MDS z-score if PON provided
-    if pon and hasattr(pon, "mds_baseline") and pon.mds_baseline and mds is not None:
-        mds_z = (mds - pon.mds_baseline.mds_mean) / max(pon.mds_baseline.mds_std, 1e-10)
-        logger.debug(f"  MDS z-score: {mds_z:.3f}")
-
+    outcomes: Dict[str, Outcome] = {
+        "mds_z": Outcome("not_requested"),
+        "mds_z_ontarget": Outcome("not_requested"),
+    }
+    if pon is not None and not getattr(pon, "mds_baseline", None):
+        outcomes["mds_z"] = Outcome("unavailable")  # a BED-built PON has none
+    elif pon is not None and mds is None:
+        outcomes["mds_z"] = Outcome("unavailable")
+    elif pon is not None:
         # Append z-score to MDS file (read output, add column, re-write to base)
         try:
-            mds_df = read_table(mds_output)
-            if mds_df is not None and "mds_z" not in mds_df.columns:
-                mds_df["mds_z"] = mds_z
-                write_table(
-                    mds_df,
-                    mds_base,
-                    output_format=output_format,
-                    compress=compress,
+            mds_z = (mds - pon.mds_baseline.mds_mean) / max(
+                pon.mds_baseline.mds_std, 1e-10
+            )
+            logger.debug(f"  MDS z-score: {mds_z:.3f}")
+            # Exact: `ext` is the extension this run wrote. `read_table` is Parquet-first, so a
+            # TSV run beside an earlier run's `.MDS.parquet` read that file and, finding its
+            # `mds_z`, skipped the append: the fresh TSV shipped with no z-score.
+            mds_df = read_exact_table(mds_output)
+            if mds_df is None:
+                raise OSError(
+                    f"could not read {mds_output.name} to append the MDS z-score"
                 )
-                logger.debug(f"  Appended mds_z={mds_z:.3f} to {mds_output.name}")
-            elif mds_df is None:
-                logger.warning(
-                    f"  Could not read {mds_output.name} to append MDS z-score"
-                )
+            mds_df["mds_z"] = mds_z
+            write_table(
+                mds_df,
+                mds_base,
+                output_format=output_format,
+                compress=compress,
+            )
+            logger.debug(f"  Appended mds_z={mds_z:.3f} to {mds_output.name}")
+            outcomes["mds_z"] = Outcome("ran")
         except Exception as e:
             logger.warning(f"  Could not add MDS z-score: {e}")
+            outcomes["mds_z"] = Outcome.failed(e)
 
     # Write on-target motif files (panel mode)
+    if include_ontarget and result.is_panel_mode and pon is not None:
+        # Asked for; `ran` below if it gets there. No on-target fragments, or no baseline,
+        # means there was nothing to score.
+        outcomes["mds_z_ontarget"] = Outcome("unavailable")
     if (
         include_ontarget
         and result.is_panel_mode
@@ -614,34 +731,37 @@ def write_motif_outputs(
                 bl_name = "genome-wide (fallback)"
 
             if mds_bl:
-                mds_z_on = (mds_on_val - mds_bl.mds_mean) / max(mds_bl.mds_std, 1e-10)
-                logger.debug(
-                    f"  MDS on-target z-score: {mds_z_on:.3f} (baseline: {bl_name})"
-                )
-
                 # Append z-score to on-target MDS file
                 mds_on_output = mds_on_base.parent / (mds_on_base.name + ext)
                 try:
+                    mds_z_on = (mds_on_val - mds_bl.mds_mean) / max(
+                        mds_bl.mds_std, 1e-10
+                    )
+                    logger.debug(
+                        f"  MDS on-target z-score: {mds_z_on:.3f} (baseline: {bl_name})"
+                    )
                     # Exact: `ext` is the extension this run actually wrote, so
                     # resolving could pick a sibling from an earlier run.
                     mds_on_df = read_exact_table(mds_on_output)
-                    if mds_on_df is not None and "mds_z" not in mds_on_df.columns:
-                        mds_on_df["mds_z"] = mds_z_on
-                        write_table(
-                            mds_on_df,
-                            mds_on_base,
-                            output_format=output_format,
-                            compress=compress,
+                    if mds_on_df is None:
+                        raise OSError(
+                            f"could not read {mds_on_output.name} to append the "
+                            "on-target MDS z-score"
                         )
-                        logger.debug(
-                            f"  Appended mds_z={mds_z_on:.3f} to {mds_on_output.name}"
-                        )
-                    elif mds_on_df is None:
-                        logger.warning(
-                            f"  Could not read {mds_on_output.name} to append on-target MDS z-score"
-                        )
+                    mds_on_df["mds_z"] = mds_z_on
+                    write_table(
+                        mds_on_df,
+                        mds_on_base,
+                        output_format=output_format,
+                        compress=compress,
+                    )
+                    logger.debug(
+                        f"  Appended mds_z={mds_z_on:.3f} to {mds_on_output.name}"
+                    )
+                    outcomes["mds_z_ontarget"] = Outcome("ran")
                 except Exception as e:
                     logger.warning(f"  Could not add on-target MDS z-score: {e}")
+                    outcomes["mds_z_ontarget"] = Outcome.failed(e)
 
     # Write 1-mer End Motif (Jagged Index / C-end fraction)
     from .motif_processor import write_end_motif_1mer
@@ -699,7 +819,7 @@ def write_motif_outputs(
             )
 
     logger.info(f"  Wrote {len(outputs)} motif files")
-    return outputs
+    return outputs, outcomes
 
 
 def write_extraction_outputs(
@@ -715,15 +835,24 @@ def write_extraction_outputs(
     """
     Write extraction outputs (BED index, metadata, GC factors).
 
+    The one writer of what an extraction leaves beside its BED, for every path that extracts:
+    run-all, `extract` and the PON build (`process_sample`). The tools reading the folder, and
+    `build-pon --from-outputs` reading a kept cache, judge the BED by this record, so a path that
+    skipped it left a folder they refused, or one they judged by an earlier extraction's record.
+
     After extract_sample() writes the BED.gz file, this function:
     - Creates tabix index for the BED.gz
-    - Writes sample metadata JSON
-    - Computes and writes GC correction factors
+    - Writes the sample's record, `{sample}.metadata.*`
+    - Computes and writes GC correction factors, off-target and, for a panel, on-target
 
     Files written:
     - {sample}.bed.gz.tbi: Tabix index (for random access)
-    - {sample}.metadata.json: Sample metadata and statistics
-    - {sample}.correction_factors.{parquet,tsv.gz,tsv}: GC correction factors
+    - {sample}.metadata.{tsv,tsv.gz,parquet}: The record: the filters the extraction applied,
+      whether an off-target GC factor table was written, and the tables the sample's features
+      correct with (`gc_factors_*`, `gc_correction_applied_*`), which every later tool holds to
+    - {sample}.correction_factors.{parquet,tsv.gz,tsv}: off-target GC correction factors, when
+      any length bin could be fitted
+    - {sample}.correction_factors.ontarget.{parquet,tsv.gz,tsv}: on-target ones, for a panel
 
     Args:
         result: ExtractionResult from extract_sample()
@@ -733,14 +862,31 @@ def write_extraction_outputs(
         compute_gc_factors: Whether to compute GC correction (default: True)
 
     Returns:
-        Dict mapping output type to file path:
-        {'tbi': Path, 'metadata': Path, 'gc_factors': Path}
+        Dict mapping output type to file path, naming a factor table only when one was written:
+        {'tbi': Path, 'metadata': Path, 'gc_factors': Path, 'gc_factors_ontarget': Path}
 
     Raises:
         ValueError: If result.bed_path is None
     """
     if result.bed_path is None:
         raise ValueError("ExtractionResult has no bed_path - was write_bed=False?")
+    unrecorded = [
+        f
+        for f in (
+            "mapq",
+            "minlen",
+            "maxlen",
+            "skip_duplicates",
+            "require_proper_pair",
+            "blacklist_sha256",
+        )
+        if getattr(result, f) is None
+    ]
+    if unrecorded:
+        # Recording a default for a filter nobody reported is how every record said 20/65/1000.
+        raise ValueError(
+            f"ExtractionResult does not say which filters it used: {unrecorded}"
+        )
 
     output_dir = Path(output_dir)
     sample = result.sample_id
@@ -763,7 +909,6 @@ def write_extraction_outputs(
     # Write metadata as flat TSV/Parquet row (replaces legacy .metadata.json)
     # Using a flat dict so write_table can produce TSV or Parquet at source
     meta_base = output_dir / f"{sample}.metadata"
-    gc_correct_status = False  # Updated below if GC factors computed
     meta_flat = {
         "sample_id": sample,
         "total_fragments": result.fragment_count,
@@ -773,45 +918,83 @@ def write_extraction_outputs(
         "target_regions": str(result.target_regions_path or ""),
         "extraction_time_seconds": round(result.extraction_time_seconds, 2),
         "mds_score": round(result.mds_score, 6),
-        "filters_mapq": 20,
-        "filters_min_length": 65,
-        "filters_max_length": 1000,
-        "gc_correction_computed": gc_correct_status,
+        "filters_mapq": result.mapq,
+        "filters_min_length": result.minlen,
+        "filters_max_length": result.maxlen,
+        "filters_skip_duplicates": bool(result.skip_duplicates),
+        "filters_require_proper_pair": bool(result.require_proper_pair),
+        "filters_blacklist_sha256": result.blacklist_sha256,
+        "gc_correction_computed": False,  # True below only if a table was written
         "fragments_on_missing_contig": int(
             result.contig_guard.get("fragments_on_missing_contig", 0)
         ),
         "gc_fetch_failed": int(result.contig_guard.get("gc_fetch_failed", 0)),
         "timestamp": datetime.now().isoformat(),
+        # What this folder's tables are written in, so a rerun in another format is refused.
+        TABLE_FORMATS: table_formats(output_format=output_format, compress=compress),
     }
 
-    # Compute GC correction factors
-    if compute_gc_factors and result.gc_observations:
-        factors_path = factor_table_path(output_dir, sample, "off_target")
-        try:
-            assets = AssetManager(genome)
-            gc_ref = assets.resolve("gc_reference")
-            valid_regions = assets.resolve("valid_regions")
+    # Compute GC correction factors. The record and `outputs` say a table exists only when one
+    # was written (`write_gc_factor_table`).
+    if compute_gc_factors and write_gc_factor_table(
+        result.gc_observations,
+        genome,
+        output_dir,
+        sample,
+        "off_target",
+        output_format=output_format,
+        compress=compress,
+    ):
+        outputs["gc_factors"] = factor_table_path(output_dir, sample, "off_target")
+        meta_flat["gc_correction_computed"] = True
+    # A panel's on-target features (gene FSC, panel WPS, mFSD) correct with their own table.
+    if (
+        compute_gc_factors
+        and result.is_panel_mode
+        and write_gc_factor_table(
+            result.gc_observations_ontarget,
+            genome,
+            output_dir,
+            sample,
+            "on_target",
+            output_format=output_format,
+            compress=compress,
+        )
+    ):
+        outputs["gc_factors_ontarget"] = factor_table_path(
+            output_dir, sample, "on_target"
+        )
 
-            n_factors = _core.gc.compute_and_write_gc_factors(
-                result.gc_observations,
-                str(gc_ref),
-                str(valid_regions),
-                str(factors_path),
-                output_format=output_format,
-                compress=compress,
-            )
+    # The record is rewritten from scratch, but a setting extraction does not decide (run-all's E1
+    # aggregation) is the folder's, not this run's. Carried over for run-all re-extracting a deleted
+    # BED: until it stamps its own, a rerun with the other value is still refused.
+    from .output_provenance import recorded_settings
 
-            outputs["gc_factors"] = factors_path
-            gc_correct_status = True
-            meta_flat["gc_correction_computed"] = True
-            logger.debug(
-                f"  Wrote GC factors: {factors_path.name} ({n_factors} regions)"
-            )
-        except Exception as e:
-            logger.debug(f"  GC factor computation failed: {e}")
+    for name, value in recorded_settings(
+        output_dir, sample, output_format=output_format, compress=compress
+    ).items():
+        meta_flat.setdefault(name, value)
 
     # Write metadata (after GC compute so gc_correction_computed is accurate)
     # TSV/Parquet only — consistent with all other feature outputs.
+    write_table(
+        pd.DataFrame([meta_flat]),
+        meta_base,
+        output_format=output_format,
+        compress=compress,
+    )
+    # The GC tables this sample's features correct with, found as every tool finds them, and
+    # recorded before any feature exists: a tool that would correct otherwise stops
+    # (`refuse_a_different_gc_choice`). The first tool to reach the record used to write them, and
+    # every later one kept its choice whatever it did itself. Found once the record above is
+    # written: the off-target lookup reads this extraction's `gc_correction_computed`, not that of
+    # a record this one replaced.
+    gc_off, gc_on = resolve_feature_gc_tables(
+        result.bed_path,
+        gc_correct=compute_gc_factors,
+        panel_mode=bool(result.is_panel_mode),
+    )
+    meta_flat.update(gc_fields({"off_target": gc_off, "on_target": gc_on}))
     write_table(
         pd.DataFrame([meta_flat]),
         meta_base,
@@ -859,18 +1042,20 @@ def process_sample(
     pon_model: Optional[Path] = None,
     assay: Optional[str] = None,
     temp_dir: Optional[Path] = None,
-    # Output format (forwarded to GC factor writes; feature outputs use run_features params)
-    output_format: str = "tsv",
-    compress: bool = False,
+    # Output format of every table: extraction's record and factor tables, and the features
+    output_format: str,
+    compress: bool,
     write_motif_files: bool = False,
 ) -> SampleOutputs:
     """
     Process a single sample through full feature extraction pipeline.
 
     This is the high-level orchestrator that combines extraction with
-    all feature extraction. It is used by:
-    - wrapper.py (run-all): Single sample with all features
-    - pon/build.py (build-pon): Multi-sample PON building
+    all feature extraction. It is used by pon/build.py (build-pon), once per donor.
+
+    From a BAM it writes what run-all and `extract` write beside the BED (the record, the GC
+    factor tables and the index, `write_extraction_outputs`), then the features. A BED input
+    is not extracted, so nothing is written for it before the features.
 
     For extraction-only use cases, use extract_sample() directly.
 
@@ -895,7 +1080,6 @@ def process_sample(
         FileNotFoundError: If input file doesn't exist
     """
     params = params or SampleParams()
-    assets = AssetManager(params.genome)
 
     input_path = Path(input_path)
     output_dir = Path(output_dir)
@@ -1008,50 +1192,19 @@ def process_sample(
             f"[{short_id}] +{elapsed:.0f}s | Extract done | {result.fragment_count:,} frags | Mem: {current_mem:.1f}GB"
         )
 
-        # === Compute GC correction factors for downstream tools ===
-        # Off-target factors (WGS-like, primary)
-        if result.gc_observations:
-            try:
-                gc_ref = assets.resolve("gc_reference")
-                valid_regions = assets.resolve("valid_regions")
-                factors_path = factor_table_path(output_dir, sample_name, "off_target")
-
-                n_factors = _core.gc.compute_and_write_gc_factors(
-                    result.gc_observations,
-                    str(gc_ref),
-                    str(valid_regions),
-                    str(factors_path),
-                    output_format=output_format,
-                    compress=compress,
-                )
-                logger.debug(
-                    f"  Computed {n_factors} off-target GC factors: {factors_path.name}"
-                )
-            except Exception as e:
-                logger.warning(f"  Off-target GC factor computation failed: {e}")
-
-        # On-target factors (panel mode - used by FSC, RegionEntropy)
-        if result.gc_observations_ontarget and result.is_panel_mode:
-            try:
-                gc_ref = assets.resolve("gc_reference")
-                valid_regions = assets.resolve("valid_regions")
-                factors_ontarget_path = factor_table_path(
-                    output_dir, sample_name, "on_target"
-                )
-
-                n_factors_on = _core.gc.compute_and_write_gc_factors(
-                    result.gc_observations_ontarget,
-                    str(gc_ref),
-                    str(valid_regions),
-                    str(factors_ontarget_path),
-                    output_format=output_format,
-                    compress=compress,
-                )
-                logger.info(
-                    f"  Computed {n_factors_on} on-target GC factors: {factors_ontarget_path.name}"
-                )
-            except Exception as e:
-                logger.debug(f"  On-target GC factor computation failed: {e}")
+        # === The record and GC factor tables, by the writer run-all and `extract` use ===
+        # `run_features` below stamps this record, and `build-pon --from-outputs` judges a kept
+        # cache's donor by it. Without it every donor was refused as written before the GC-lookup
+        # fix, or an earlier extraction's record in the folder was stamped and disowned the
+        # tables written here.
+        write_extraction_outputs(
+            result,
+            output_dir,
+            genome=params.genome,
+            assay=assay,
+            output_format=output_format,
+            compress=compress,
+        )
     else:
         outputs.bed_path = input_path
         logger.info("Using pre-extracted BED.gz")
@@ -1067,6 +1220,7 @@ def process_sample(
         bed_path=outputs.bed_path,
         output_dir=output_dir,
         sample_name=sample_name,
+        owns_sample_record=True,  # the PON build writes the whole sample
         genome=params.genome,
         enable_fsc=enable_fsc,
         enable_fsr=enable_fsr,
@@ -1084,6 +1238,8 @@ def process_sample(
         wps_background=params.wps_background,
         ocf_regions=params.ocf_regions,
         threads=params.threads,
+        output_format=output_format,
+        compress=compress,
     )
 
     outputs.feature_outputs = feature_outputs

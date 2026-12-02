@@ -25,16 +25,32 @@ declares it, and `krewlyzer validate-output` checks it.
 
 ## Changing the contract
 
-- **Adding a table or renaming a suffix** needs an entry in `contract.py` *and*
-  a matching declaration downstream. A suffix nothing declares is a suffix
-  nothing reads.
-- **Adding a numeric column** requires a `must_vary` setting. If it is
-  legitimately constant, `Vary.NEVER` demands a written `constant_reason` —
-  silencing a degeneracy finding should cost a sentence the next person can
-  judge. A column that is legitimately **mostly NaN** (WPS `prot_frac_tf` on
-  panel data) takes a written `sparse_reason` instead: the gate then judges it
-  only on samples that have values, and reports a SKIP quoting the reason when
-  none do. Without one, an all-NaN column is identical in every sample — an error.
+- **Adding a table or renaming a suffix** needs an entry in `contract.py` *and*,
+  for a table kreview reads, a matching declaration there. A suffix nothing
+  declares is a suffix nothing reads.
+- **Every table krewlyzer writes gets column rules**, whether or not kreview
+  reads it: a wrong value is a defect whoever reads it, and UXM ships in
+  Parquet and `features.json`. Whether a missing table is a fault
+  (`TableRule.consumed`) sets only the severity of its absence and of the stage
+  findings about it. It is true for every table kreview reads (kreview's own
+  `source_file` declarations), and for the genome-wide OCF table and the three
+  OCF `.sync` tables, which kreview does not read. Every run with OCF writes the
+  genome-wide table and its `.sync`, so an absent one is a table the run
+  dropped; the on- and off-target `.sync` are written with the summaries kreview
+  reads, only when a fragment end of that kind falls in an OCF region, so a run
+  without targets is reported missing them as it is the summaries (#110). Four tables have no rules
+  yet (`NOT_CONSUMED`: mFSD, FSC e1only, `fsc_counts`, `correction_factors`)
+  and are only listed. Five that run-all writes are declared nowhere, so
+  nothing checks them: the TFBS and ATAC `.sync` tables, their on-target
+  copies, and `fsc_counts.ontarget`.
+- **Adding a numeric column** requires choosing its `vary` (`ColumnRule.vary`;
+  the default is `Vary.CROSS`). If it is legitimately constant, `Vary.NEVER`
+  demands a written `constant_reason` — silencing a degeneracy finding should
+  cost a sentence the next person can judge. A column that is legitimately
+  **mostly NaN** (WPS `prot_frac_tf` on panel data) takes a written
+  `sparse_reason` instead: the gate then judges it only on samples that have
+  values, and reports a SKIP quoting the reason when none do. Without one, an
+  all-NaN column is identical in every sample — an error.
 - **Changing a value's semantics** (a boundary, a denominator, a units change)
   is a release-note event. Precedent: the region-MDS E1 entry, which carries an
   explicit "values are not comparable" warning.

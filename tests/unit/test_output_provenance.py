@@ -51,6 +51,7 @@ def test_a_scored_sample_records_what_it_was_scored_against(tmp_path):
         pon=_Pon(),
         pon_path=Path("/data/pon/xs1.all_unique.pon.parquet"),
         output_format="parquet",
+        compress=False,
     )
 
     row = pd.read_parquet(marker).iloc[0]
@@ -80,6 +81,7 @@ def test_the_pon_path_is_never_recorded_in_full(tmp_path):
         pon=_Pon(),
         pon_path=Path("/mnt/scratch/analyst-a/private/xs1.duplex.pon.parquet"),
         output_format="parquet",
+        compress=False,
     )
     recorded = str(
         pd.read_parquet(tmp_path / "S1.metadata.parquet")["pon_model"].iloc[0]
@@ -95,7 +97,7 @@ def test_an_unscored_run_says_so_rather_than_saying_nothing(tmp_path):
     columns cannot tell them from a run whose scoring silently failed.
     """
     _marker(tmp_path)
-    stamp_metadata(tmp_path, "S1", output_format="parquet")
+    stamp_metadata(tmp_path, "S1", output_format="parquet", compress=False)
     row = pd.read_parquet(tmp_path / "S1.metadata.parquet").iloc[0]
     assert bool(row["pon_applied"]) is False
     assert row["pon_model"] == ""
@@ -115,7 +117,7 @@ def test_a_refused_pon_is_not_an_applied_one():
 
 def test_no_metadata_table_is_not_a_failure(tmp_path):
     """A single-feature CLI run writes one table and no completion marker."""
-    assert stamp_metadata(tmp_path, "S1") is False
+    assert stamp_metadata(tmp_path, "S1", output_format="tsv", compress=False) is False
 
 
 def test_stamping_twice_does_not_accumulate(tmp_path):
@@ -133,6 +135,7 @@ def test_stamping_twice_does_not_accumulate(tmp_path):
             pon=_Pon(),
             pon_path=Path("p.parquet"),
             output_format="parquet",
+            compress=False,
         )
     columns = list(pd.read_parquet(tmp_path / "S1.metadata.parquet").columns)
     assert len(columns) == len(set(columns)), columns
@@ -144,7 +147,7 @@ def test_the_original_columns_survive(tmp_path):
     """The stamp adds; it must not rewrite the marker's existing content."""
     _marker(tmp_path)
     before = pd.read_parquet(tmp_path / "S1.metadata.parquet").iloc[0].to_dict()
-    stamp_metadata(tmp_path, "S1", output_format="parquet")
+    stamp_metadata(tmp_path, "S1", output_format="parquet", compress=False)
     after = pd.read_parquet(tmp_path / "S1.metadata.parquet").iloc[0]
     for key, value in before.items():
         assert after[key] == value, f"{key} changed"
@@ -189,7 +192,9 @@ def test_the_gc_tables_used_are_recorded(tmp_path):
             None, "none", "not found beside the BED or in the output directory"
         ),
     }
-    assert stamp_metadata(tmp_path, "S1", output_format="parquet", gc_factors=choices)
+    assert stamp_metadata(
+        tmp_path, "S1", output_format="parquet", gc_factors=choices, compress=False
+    )
     row = pd.read_parquet(marker).iloc[0]
     assert row["gc_factors_offtarget"] == "parquet"
     assert (
@@ -199,6 +204,53 @@ def test_the_gc_tables_used_are_recorded(tmp_path):
     assert bool(row["gc_correction_applied_offtarget"]) is True
     assert bool(row["gc_correction_applied_ontarget"]) is False
     assert "S1" not in row["gc_factors_offtarget"] + row["gc_factors_ontarget"]
+
+
+def test_a_different_gc_choice_is_refused_and_two_nones_are_not(tmp_path):
+    """What a single tool compares before any work (`refuse_a_different_gc_choice`). A table on one
+    side only, or two kinds of table, is refused; two nones are both uncorrected whatever their
+    reasons; a population the run does not correct with, or a record without the field, is not
+    compared."""
+    from krewlyzer.core.gc_assets import GcFactorsChoice
+    from krewlyzer.core.output_provenance import (
+        ConfigurationMismatch,
+        GcChoiceMismatch,
+        refuse_a_different_gc_choice,
+    )
+
+    marker = _marker(tmp_path)
+    frame = pd.read_parquet(marker)
+    frame["gc_factors_offtarget"] = "parquet"
+    frame["gc_correction_applied_offtarget"] = True
+    frame["gc_factors_ontarget"] = "none:gc correction disabled"
+    frame["gc_correction_applied_ontarget"] = False
+    frame.to_parquet(marker, index=False)
+    parquet = GcFactorsChoice(tmp_path / "S1.correction_factors.parquet", "parquet")
+    tsv_gz = GcFactorsChoice(tmp_path / "S1.correction_factors.tsv.gz", "tsv.gz")
+    none = GcFactorsChoice(None, "none", "not found beside the BED")
+
+    def check(off, on, populations=("off_target", "on_target")):
+        refuse_a_different_gc_choice(
+            tmp_path,
+            "S1",
+            {"off_target": off, "on_target": on},
+            populations=populations,
+            output_format="parquet",
+            compress=False,
+        )
+
+    check(parquet, none)
+    for off in (none, tsv_gz):
+        with pytest.raises(GcChoiceMismatch, match="off-target") as refused:
+            check(off, none)
+        assert isinstance(refused.value, ConfigurationMismatch)
+    with pytest.raises(GcChoiceMismatch, match="on-target"):
+        check(parquet, parquet)
+    check(parquet, parquet, populations=("off_target",))
+    frame.drop(columns=[c for c in frame.columns if c.startswith("gc_")]).to_parquet(
+        marker, index=False
+    )
+    check(none, parquet)
 
 
 def test_the_contract_declares_the_gc_columns():
@@ -214,3 +266,144 @@ def test_the_contract_declares_the_gc_columns():
     ):
         assert name in by_name, name
         assert by_name[name].vary is Vary.NEVER and by_name[name].constant_reason
+
+
+def test_the_stamp_reads_the_file_this_run_wrote_not_a_stale_sibling(tmp_path):
+    """A TSV run beside an earlier run's `.parquet`: the stamp found the `.tsv` but read the
+    Parquet (`read_table` is Parquet-first), so it wrote the earlier run's row back over this
+    run's. Review of #88's plan."""
+    pd.DataFrame([{"sample_id": "S1", "total_fragments": 10, "genome": "hg19"}]).to_csv(
+        tmp_path / "S1.metadata.tsv", sep="\t", index=False
+    )
+    pd.DataFrame(
+        [{"sample_id": "S1", "total_fragments": 99, "genome": "hg19"}]
+    ).to_parquet(tmp_path / "S1.metadata.parquet")
+
+    assert stamp_metadata(tmp_path, "S1", output_format="tsv", compress=False)
+    frame = pd.read_csv(tmp_path / "S1.metadata.tsv", sep="\t")
+    assert frame["total_fragments"].iloc[0] == 10
+
+
+def test_a_single_tool_keeps_the_record_run_all_wrote(tmp_path):
+    """`krewlyzer fsc --skip-pon` into a run-all directory rewrote pon_applied for the whole
+    sample, and validate-output stopped requiring every other table's z columns. A single tool
+    fills the record in only where none exists (operator, 20 Nov)."""
+    path = _marker(tmp_path)
+    stamp_metadata(
+        tmp_path,
+        "S1",
+        pon=_Pon(),
+        pon_path=Path("x.pon.parquet"),
+        output_format="parquet",
+        compress=False,
+    )
+    assert bool(pd.read_parquet(path)["pon_applied"].iloc[0])
+
+    assert not stamp_metadata(
+        tmp_path,
+        "S1",
+        pon=None,
+        output_format="parquet",
+        owns_record=False,
+        compress=False,
+    )
+    assert bool(
+        pd.read_parquet(path)["pon_applied"].iloc[0]
+    ), "run-all's record was overwritten"
+
+    assert stamp_metadata(
+        tmp_path,
+        "S1",
+        pon=None,
+        output_format="parquet",
+        owns_record=True,
+        compress=False,
+    )
+    assert not bool(pd.read_parquet(path)["pon_applied"].iloc[0])
+
+
+def test_a_single_tool_fills_in_a_record_that_does_not_exist_yet(tmp_path):
+    """After `krewlyzer extract`, the metadata has no provenance: the first tool records it."""
+    path = _marker(tmp_path)
+    assert stamp_metadata(
+        tmp_path,
+        "S1",
+        pon=None,
+        output_format="parquet",
+        owns_record=False,
+        compress=False,
+    )
+    assert "pon_applied" in pd.read_parquet(path).columns
+
+
+def test_only_run_all_and_the_pon_build_own_the_sample_record():
+    import inspect
+
+    from krewlyzer import wrapper
+    from krewlyzer.core import sample_processor, unified_processor
+
+    assert "owns_record=owns_sample_record" in inspect.getsource(unified_processor)
+    for module in (wrapper, sample_processor):
+        assert "owns_sample_record=True" in inspect.getsource(module), module.__name__
+
+
+def test_single_tools_give_the_same_record_in_any_order(tmp_path):
+    """extract, then `fsd --skip-pon`, then `wps --pon-model X`: the first tool's unscored record
+    must not stand, or validate-output stops requiring WPS's z columns. A single tool may raise
+    pon_applied, never lower it."""
+    path = _marker(tmp_path)
+    stamp_metadata(
+        tmp_path,
+        "S1",
+        pon=None,
+        output_format="parquet",
+        owns_record=False,
+        compress=False,
+    )
+    assert not bool(pd.read_parquet(path)["pon_applied"].iloc[0])
+    stamp_metadata(
+        tmp_path,
+        "S1",
+        pon=_Pon(),
+        pon_path=Path("x.pon.parquet"),
+        output_format="parquet",
+        owns_record=False,
+        compress=False,
+    )
+    assert bool(pd.read_parquet(path)["pon_applied"].iloc[0])
+    stamp_metadata(
+        tmp_path,
+        "S1",
+        pon=None,
+        output_format="parquet",
+        owns_record=False,
+        compress=False,
+    )
+    assert bool(pd.read_parquet(path)["pon_applied"].iloc[0])
+
+
+def test_a_blacklist_digest_of_digits_reads_back_from_tsv_as_the_same_digest(tmp_path):
+    """A SHA-256 of digits only, or digits and one `e`, reads back from a TSV as a number unless
+    it is read as text (`_RECORD_TEXT`), and then equals no run's digest."""
+    from krewlyzer.core.output_provenance import (
+        FILTER_FIELDS,
+        TABLE_FORMATS,
+        refuse_a_different_configuration,
+        table_formats,
+    )
+
+    digest = "0" * 63 + "1"
+    row = {f: 1 for f in FILTER_FIELDS}
+    row.update(
+        filters_blacklist_sha256=digest,
+        **{TABLE_FORMATS: table_formats(output_format="tsv", compress=False)},
+    )
+    pd.DataFrame([row]).to_csv(tmp_path / "S1.metadata.tsv", sep="\t", index=False)
+
+    refuse_a_different_configuration(
+        tmp_path,
+        "S1",
+        {"filters_blacklist_sha256": digest},
+        output_format="tsv",
+        compress=False,
+    )

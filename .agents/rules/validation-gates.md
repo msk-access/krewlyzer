@@ -36,7 +36,7 @@ difference. Rebuild before believing either result.
 | `black` / `ruff` / `mypy` | Only `src/krewlyzer/` and `tests/` are checked in CI. `scripts/` is **not** linted |
 | `check_output_format.py` | Whether a CLI *exposes* an option — it only verifies internal call sites forward it |
 | `test_claims_registry.py` | A number that appears in a doc but has no registry entry. The registry only checks what it knows about |
-| `validate-output` | A single sample. Degeneracy is cross-sample by nature; use `validate-cohort` |
+| `validate-output` | A single sample. Degeneracy is cross-sample by nature; use `validate-cohort`. Of a rerun into a used folder it sees another format (`FORMAT.MIXED`, where the record holds `table_formats`) and a stage's table the rerun did not write (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`; WARN for UXM, mFSD and FSC e1only), but another assay, targets or genome leaves nothing it can read. The pipeline runs no `validate-output` on the published folder, so run it on `--outdir` yourself. The values of the four tables with no column rules yet (`NOT_CONSUMED`: mFSD and three more), and the five tables run-all writes that are declared nowhere (the TFBS and ATAC `.sync` tables and three more). And `FLAT` counts `NaN` as a value, so a column constant wherever it was measured passes if any row was not. UXM's columns must differ between samples, not between markers, so one sample's UXM table whose every marker reads the same passes; what UXM promises per marker is checked instead (`UXM.UXM_SHARES_FOLLOW_TOTAL`) |
 | `check_phi_guard.sh` | Identifiers inside `.gitleaks.toml` itself — gitleaks skips its own config |
 
 ## What a review has to ask
@@ -151,3 +151,30 @@ only a cohort can tell a varying metric from a constant one.
 was fitted on, so a shifted z-score mean is expected biology. The calibration
 checks here are deliberately loose — they reject a scale error (a floored
 sigma, a mismatched baseline), not a shifted one.
+
+## The local Nextflow gate
+
+```bash
+KREWLYZER_NEXTFLOW=/path/to/nextflow NXF_VER=25.10.4 python -m pytest tests/nextflow_stub -q
+KREWLYZER_NEXTFLOW=/path/to/nextflow NXF_VER=26.04.6 python -m pytest tests/nextflow_stub -q
+```
+
+**Local only**, like the cohort gate: unset the variable and it skips, and CI
+has no Nextflow. It runs the pipeline with `-stub` on samplesheets of each kind
+of row and reads which tasks each sample reached, so it sees what the text tests
+on `nextflow/` cannot: what Nextflow actually builds from the files. Run it on
+both versions; 26.04 rejects scripts that 25.10 accepts.
+
+It counts each sample's tasks, so a row sent to one tool twice fails it too.
+
+**Blind spot.** A stub task runs no tool, so it shows only routing: which
+tasks a row reaches and which rows are refused, never what a tool computes from
+its inputs. Nor does it reach mFSD for a tool-level row with a multi-sample
+MAF: FILTER_MAF's stub writes a header-only MAF, which the workflow drops as
+empty before mFSD. And it stages by symlink, as every profile here does: a
+missing file a task does not read would be staged without complaint, which
+copy staging would not do, so the stub tests assert an unread one is not
+staged at all. Nor does a stub tool open a BAM: htslib looks for an index
+beside the staged link, and run-all once staged no `meth_bam` index, so UXM
+counted nothing for every sample in the default mode while every stub run passed.
+The stub tests now assert each index is staged in the task that reads it.

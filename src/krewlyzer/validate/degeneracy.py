@@ -28,13 +28,14 @@ import pandas as pd
 from .contract import ColumnRule, Kind, Vary
 from .findings import Category, Finding, Severity
 
-# Cap the rows used to fingerprint a column. Deterministic head slice: enough
-# to distinguish samples in practice, bounded for the 200-float WPS vectors
-# across ~15k anchors.
-_SIGNATURE_ROWS = 2000
+# A column is fingerprinted over every row the gate read. The read is what is
+# bounded, per table (`TableRule.scan_rows`: 256 rows of the 200-float WPS
+# vectors); every other table is read whole, so hashing all of it costs nothing
+# more. Hashing only the first 2000 rows made two UXM tables one table whenever
+# their first 2000 markers were uncovered in both.
 
 
-def _reduce_lists(head: pd.Series) -> pd.Series:
+def _reduce_lists(series: pd.Series) -> pd.Series:
     """Collapse array-valued rows to one float each.
 
     Array columns cannot be hashed or counted directly -- ``Series.nunique``
@@ -56,18 +57,17 @@ def _reduce_lists(head: pd.Series) -> pd.Series:
         finite = arr[~np.isnan(arr)]
         return float(finite.mean()) if finite.size else np.nan
 
-    return pd.Series([reduce(v) for v in head], dtype=float)
+    return pd.Series([reduce(v) for v in series], dtype=float)
 
 
 def column_signature(series: pd.Series, kind: Kind) -> str:
     """A stable fingerprint of a column's contents."""
-    head = series.iloc[:_SIGNATURE_ROWS]
     if kind is Kind.STRING:
-        return hashlib.sha1("\x00".join(head.astype(str)).encode()).hexdigest()[:16]
+        return hashlib.sha1("\x00".join(series.astype(str)).encode()).hexdigest()[:16]
     reduced = (
-        _reduce_lists(head)
+        _reduce_lists(series)
         if kind is Kind.LIST
-        else pd.to_numeric(head, errors="coerce")
+        else pd.to_numeric(series, errors="coerce")
     )
     # NaN has no stable byte pattern to hash, so map it to a sentinel that no
     # real measurement produces.
@@ -77,9 +77,8 @@ def column_signature(series: pd.Series, kind: Kind) -> str:
 
 def _nunique(series: pd.Series, kind: Kind) -> int:
     """Distinct-value count that also works for array-valued columns."""
-    head = series.iloc[:_SIGNATURE_ROWS]
     if kind is Kind.LIST:
-        return int(_reduce_lists(head).nunique(dropna=False))
+        return int(_reduce_lists(series).nunique(dropna=False))
     return int(series.nunique(dropna=False))
 
 

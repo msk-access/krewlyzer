@@ -4,18 +4,22 @@ Each check takes a DataFrame and returns a list of human-readable problems --
 empty means it passed. The caller turns them into Findings, so checks stay
 free of reporting concerns and are trivial to unit test.
 
-Float tolerance policy: there is no global epsilon, and the tolerance is
-derived rather than chosen. For every sum-style check the dominant error is not
-float arithmetic but the **decimal precision the value was written at** --
-krewlyzer's writers emit ``%.2f`` / ``%.4f`` / ``%.6f`` depending on the table.
-A value written at *d* decimals carries up to ``0.5e-d`` of rounding, and
-summing *n* of them accumulates *n* times that in the worst case. So each check
-infers *d* from the data and scales by the number of terms.
+Float tolerance policy: there is no global epsilon; each sum check takes its
+tolerance from the table's writer. A value written at *d* decimals carries up
+to ``0.5e-d`` of rounding, so *n* of them can miss their sum by *n* times that,
+and reading each back as float64 adds up to an ulp more
+(``quantization_tolerance``). *d* is the writer's, named once:
+``MOTIF_DECIMALS`` for EndMotif frequencies and 1-mer fractions,
+``FSC_RATIO_DECIMALS`` for the FSC gene and region ratios, and
+``UXM_SHARE_DECIMALS`` for UXM's shares; the two Rust ones are pinned to their
+format strings in ``claims.py``. *d* was once inferred from the values being
+judged, which failed both ways: a value under 1e-4 reads back as ``4e-05`` and
+made the check 8 decimals tight, and round values gave 0 decimals, so an
+all-zero table passed.
 
-Deriving it this way matters: assuming exact integer conservation for the FSC
-channels is wrong, because GC correction makes them weighted floats, and a
-hand-picked epsilon would either mask real drift on 6-decimal tables or
-manufacture failures on 2-decimal ones.
+The FSC channels are not rounded: ``fsc_counts`` is written exactly, so a row's
+channels must match its ``total`` to float error. GC correction makes them
+weighted floats, so that is not an integer check either.
 """
 
 from __future__ import annotations
@@ -26,6 +30,8 @@ from typing import Callable, Dict, List
 import numpy as np
 import pandas as pd
 
+from krewlyzer.core.motif_processor import MOTIF_DECIMALS
+
 ACGT = set("ACGT")
 _SIZE_BIN = re.compile(r"^\d+-\d+$")
 #: The PON log-ratio for one size bin, e.g. `65-69_logR`. Named from the bin, so
@@ -34,60 +40,37 @@ _SIZE_BIN_LOGRATIO = re.compile(r"^\d+-\d+_logR$")
 _REGION = re.compile(r"^chr[\dXYMT]+:\d+-\d+$")
 
 
-_MAX_DECIMALS = 8
-
-
-def written_decimals(series: pd.Series, sample: int = 500) -> int:
-    """Infer the decimal precision the column was written at.
-
-    Capped, because a genuinely full-precision float (1/3) would otherwise
-    report 17 and make the tolerance meaninglessly tight.
-    """
-    values = pd.to_numeric(series, errors="coerce").dropna().iloc[:sample]
-    if values.empty:
-        return _MAX_DECIMALS
-    widest = 0
-    for v in values:
-        text = repr(float(v))
-        if "e" in text or "E" in text:
-            return _MAX_DECIMALS
-        frac = text.partition(".")[2]
-        widest = max(widest, len(frac.rstrip("0")))
-        if widest >= _MAX_DECIMALS:
-            return _MAX_DECIMALS
-    return widest
+#: float64's machine epsilon: the spacing of floats at 1.
+_EPS = float(np.finfo(float).eps)
 
 
 def quantization_tolerance(n_terms: int, decimals: int) -> float:
-    """Worst-case rounding accumulated by summing n values written at d dp."""
-    return max(n_terms, 1) * 0.5 * (10.0**-decimals)
+    """How far n values written at `decimals` places, read back as float64, can miss their sum.
+
+    Each carries up to half a unit in its last written place, and reading it and adding it costs
+    up to an ulp more. Without that ulp a sum exactly at the rounding bound failed by float noise:
+    six FSC ratios each written half a unit up, in 9 of 18,199 real FSC.regions tables.
+    """
+    n = max(n_terms, 1)
+    return n * 0.5 * 10.0**-decimals + n * _EPS
 
 
-def _sum_tolerance(series: pd.Series, n_terms: int) -> float:
-    dtype_floor = (
-        n_terms * float(np.finfo(np.float32).eps) * 4
-        if series.dtype == np.float32
-        else 1e-9
-    )
-    return max(dtype_floor, quantization_tolerance(n_terms, written_decimals(series)))
-
-
-def _sums_to_one(df: pd.DataFrame, column: str) -> List[str]:
+def _sums_to_one(df: pd.DataFrame, column: str, decimals: int) -> List[str]:
     if column not in df.columns:
         return [f"missing column '{column}'"]
     total = float(df[column].sum())
-    tol = _sum_tolerance(df[column], len(df))
+    tol = quantization_tolerance(len(df), decimals)
     if abs(total - 1.0) > tol:
         return [f"'{column}' sums to {total:.9f}, expected 1.0 +/- {tol:.2e}"]
     return []
 
 
 def frequency_sums_to_one(df: pd.DataFrame) -> List[str]:
-    return _sums_to_one(df, "Frequency")
+    return _sums_to_one(df, "Frequency", MOTIF_DECIMALS)
 
 
 def fraction_sums_to_one(df: pd.DataFrame) -> List[str]:
-    return _sums_to_one(df, "fraction")
+    return _sums_to_one(df, "fraction", MOTIF_DECIMALS)
 
 
 def acgt_4mers(df: pd.DataFrame) -> List[str]:
@@ -190,11 +173,16 @@ def fsc_has_log2(df: pd.DataFrame) -> List[str]:
 
 
 def fsc_channels_sum_to_total(df: pd.DataFrame) -> List[str]:
-    """The six channels must partition 'total'.
+    """The six channels must partition 'total', to float error.
 
-    Not an integer check: GC correction makes these weighted floats, written
-    at the table's decimal precision, so six rounded addends can miss their
-    rounded total by six half-ulps of that precision.
+    Not an integer check: GC correction makes the counts weighted floats. They
+    are written exactly (`fsc.rs` `write_counts`), and Rust adds each fragment's
+    weight to its channel and to `total`, so each side carries the error of
+    about `total` float additions, plus the 49 that join 50 bins into a
+    whole-genome row and the 7 made here. The bound `eps * total * (total + 64)`
+    is that error for fragments of weight about 1, rounded up. Over 35,000
+    simulated sparse rows (weights 0.01 to 2.8) the largest gap was 3% of it, and
+    one missing fragment of weight 0.2 is still reported at 100x.
     """
     channels = [
         "ultra_short",
@@ -207,15 +195,19 @@ def fsc_channels_sum_to_total(df: pd.DataFrame) -> List[str]:
     missing = [c for c in channels if c not in df.columns]
     if missing or "total" not in df.columns:
         return []  # schema check already reports the absence
-    tol = quantization_tolerance(len(channels) + 1, written_decimals(df["total"]))
+    total = df["total"].abs()
+    bound = _EPS * total * (total + 64)
     diff = (df[channels].sum(axis=1) - df["total"]).abs()
-    off = int((diff > tol).sum())
+    beyond = diff > bound
+    off = int(beyond.sum())
     if off:
-        worst = float(diff.max())
+        worst = float(diff[beyond].max())
         return [
-            f"{off} bin(s) where the six channels do not sum to 'total' "
-            f"(largest gap {worst:g}, tolerance {tol:g}); channel/total ratios "
-            "are only interpretable if the channels partition the total"
+            f"{off} bin(s) where the six channels do not sum to 'total' beyond float "
+            f"error (largest gap {worst:g}); channel/total ratios are only "
+            "interpretable if the channels partition the total. FSC tables written by "
+            "krewlyzer 0.9.2 or earlier rounded each count to 2 decimals and fail this "
+            "check; rerun FSC to regenerate them"
         ]
     return []
 
@@ -236,6 +228,10 @@ KREVIEW_FSC_RATIOS = [
 ]
 
 FSC_GENE_RATIOS = KREVIEW_FSC_RATIOS + ["ultra_long_ratio"]
+
+#: The decimals `fsc.rs` writes the gene and region ratios at. Pinned to both
+#: writers' format strings in `claims.py`.
+FSC_RATIO_DECIMALS = 4
 
 
 def fsc_gene_ratios_sum_to_one(df: pd.DataFrame) -> List[str]:
@@ -264,9 +260,7 @@ def fsc_gene_ratios_sum_to_one(df: pd.DataFrame) -> List[str]:
     if df.empty:
         return []
 
-    tol = quantization_tolerance(
-        len(FSC_GENE_RATIOS), written_decimals(df["ultra_short_ratio"])
-    )
+    tol = quantization_tolerance(len(FSC_GENE_RATIOS), FSC_RATIO_DECIMALS)
     summed = df[FSC_GENE_RATIOS].sum(axis=1)
 
     # A region with no fragments has no ratios to partition.
@@ -419,6 +413,48 @@ def unique_group_id(df: pd.DataFrame) -> List[str]:
     return []
 
 
+#: UXM's share columns, in the order it writes them.
+_UXM_SHARES = ("U", "X", "M")
+#: The decimals UXM writes U, X and M at: Rust's `fmt6` (`output_utils.rs`). Every route, the
+#: Parquet included, carries pandas' reading of that text. Pinned to the writer in `claims.py`.
+UXM_SHARE_DECIMALS = 6
+
+
+def uxm_shares_follow_total(df: pd.DataFrame) -> List[str]:
+    """What UXM promises: some marker has a classified read; a marker with none (`total` 0) has
+    `NaN` shares; elsewhere U, X and M are shares of `total`, so they sum to 1 within the
+    rounding of UXM's six-decimal writer.
+
+    A missing, mistyped or empty column is reported by the table's column and row rules, so this
+    reads with coercion and says nothing about a table it cannot judge.
+    """
+    if df.empty or not {"total", *_UXM_SHARES} <= set(df.columns):
+        return []
+    total = pd.to_numeric(df["total"], errors="coerce")
+    shares = df[list(_UXM_SHARES)].apply(pd.to_numeric, errors="coerce")
+    problems = []
+    if not (total > 0).any():
+        problems.append(
+            "no marker has a classified read (every `total` is 0); UXM refuses to write "
+            "such a table"
+        )
+    with_share = int(shares[total == 0].notna().any(axis=1).sum())
+    if with_share:
+        problems.append(
+            f"{with_share} marker(s) have a share where `total` is 0, which should be `NaN`: "
+            "nothing was classified there"
+        )
+    sums = shares[total > 0].sum(axis=1, min_count=len(_UXM_SHARES))
+    tol = quantization_tolerance(len(_UXM_SHARES), UXM_SHARE_DECIMALS)
+    off = int((sums.isna() | ((sums - 1.0).abs() > tol)).sum())
+    if off:
+        problems.append(
+            f"U + X + M do not sum to 1 at {off} marker(s) with classified reads; they are "
+            "shares of `total`"
+        )
+    return problems
+
+
 REGISTRY: Dict[str, Callable[[pd.DataFrame], List[str]]] = {
     "acgt_4mers": acgt_4mers,
     "acgt_bases": acgt_bases,
@@ -433,5 +469,6 @@ REGISTRY: Dict[str, Callable[[pd.DataFrame], List[str]]] = {
     "no_collided_columns": no_collided_columns,
     "plausible_z_scores": plausible_z_scores,
     "unique_group_id": unique_group_id,
+    "uxm_shares_follow_total": uxm_shares_follow_total,
     "wps_arrays_nonempty": wps_arrays_nonempty,
 }

@@ -4,6 +4,7 @@ import pysam
 import pytest
 from pathlib import Path
 
+from conftest import requires_data
 from krewlyzer.wrapper import run_all
 
 
@@ -83,6 +84,8 @@ def create_dummy_data(temp_dir):
     return bam, ref, out_dir, bins, arms, ocr, wps
 
 
+# Takes the genome's bundled blacklist (no -x): needs the data package.
+@requires_data
 @pytest.mark.slow
 def test_run_all_unified():
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -115,7 +118,6 @@ def test_run_all_unified():
                 bisulfite_bam=None,
                 variants=None,
                 duplex=False,
-                chromosomes=None,
                 bait_padding=50,
                 pon_model=None,
                 skip_pon=False,

@@ -52,18 +52,17 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--input` | `-i` | PATH | *required* | Input BAM file |
 | `--reference` | `-r` | PATH | *required* | Reference genome FASTA (indexed) |
 | `--output` | `-o` | PATH | *required* | Output directory |
-| `--genome` | `-G` | TEXT | hg19 | Genome build for GC assets |
-| `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for auto-loading bundled targets |
+| `--genome` | `-G` | TEXT | hg19 | Genome build for bundled assets (targets, blacklist, GC reference); an unknown build is an error, and so is a bundled file the run needs that is missing (see `--assay` and `--exclude-regions`) |
+| `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for auto-loading bundled targets. A named assay whose bundled targets are missing is an error, not WGS; `wgs` has none by design |
 | `--target-regions` | `-T` | PATH | | Target BED (panel mode: GC from off-target) |
 | `--skip-target-regions` | | FLAG | | Disable panel mode even when --assay is specified |
-| `--gc-correct` | | FLAG | True | Compute GC correction factors |
-| `--exclude-regions` | `-x` | PATH | | BED file of regions to exclude |
+| `--gc-correct` | | FLAG | True | Compute GC correction factors. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
+| `--exclude-regions` | `-x` | PATH | bundled blacklist | BED file of regions to exclude (default: the genome's bundled blacklist, with or without `--gc-correct`; if it is missing, that is an error). To exclude nothing, pass an empty file or `/dev/null`. A directory is refused, and so is anything else not a regular file (a pipe, as process substitution gives, or a device): its bytes are read for the record's digest and again by the filter |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
 | `--maxlen` | | INT | 1000 | Maximum fragment length |
 | `--skip-duplicates` | | FLAG | True | Skip duplicate reads |
 | `--require-proper-pair` | | FLAG | True | Require proper read pairs |
-| `--chromosomes` | | TEXT | | Comma-separated chromosomes to process |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
 | `--verbose` | `-v` | FLAG | | Enable verbose logging |
 | `--threads` | `-t` | INT | 0 | Number of threads (0=all) |
@@ -77,7 +76,26 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `{sample}.bed.gz` | Block-gzipped BED with fragment coordinates + GC |
 | `{sample}.bed.gz.tbi` | Tabix index for random access |
 | `{sample}.metadata.tsv`  | Run statistics and configuration (tabular) |
-| `{sample}.correction_factors.tsv` | GC correction factors (with --gc-correct) |
+| `{sample}.correction_factors.tsv` | GC correction factors (with --gc-correct), when at least one length bin had enough fragments to fit |
+
+`{sample}.metadata.*` is the sample's record, and downstream's completion marker. It repeats the
+filters this run applied (`filters_mapq`, `filters_min_length`, `filters_max_length`,
+`filters_skip_duplicates`, `filters_require_proper_pair`, and `filters_blacklist_sha256`, the
+blacklist's SHA-256) and says in `gc_correction_computed` whether the off-target factor table was
+written.
+
+`extract` refuses, before writing anything, a folder that holds any feature table for the sample
+(UXM's aside: it reads the BAM at a fixed mapq, never the BED) or whose record run-all or a single
+tool has written into: a new BED would leave the tables made from the old one looking current, and
+replacing that record would drop its provenance and stage columns. Rerunning `extract` over a
+folder it wrote alone is allowed, with the same genome, assay, targets, format and filters; other
+filters are refused like any other setting. run-all reuses a BED `extract` wrote only when the
+filters match; with others it is refused. Both refuse a folder where the BED, its index, the record
+or a GC factor table is a link to a file elsewhere, which writing would rewrite.
+
+`--chromosomes` was removed. It was accepted and ignored, so a run asking for one chromosome
+wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:
+to lower memory, lower `--threads`.
 
 ### GC Correction Factors Format
 
