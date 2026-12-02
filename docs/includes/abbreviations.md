@@ -10,7 +10,7 @@
 *[EDM]: End Dinucleotide Matrix - 16x16 matrix of terminal dinucleotide frequencies
 *[BPM]: Breakpoint Motif - 4-mer motif frequencies at fragment breakpoints
 *[PON]: Panel of Normals - Reference model from healthy plasma samples
-*[UXM]: Fragment-level Methylation - Methylation state of individual fragments
+*[UXM]: Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker
 *[mFSD]: Mutant Fragment Size Distribution - Size distribution around somatic mutations
 *[cfDNA]: Cell-free DNA - Circulating DNA fragments in blood plasma
 *[ctDNA]: Circulating tumor DNA - Tumor-derived cfDNA fragments

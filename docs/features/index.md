@@ -14,7 +14,7 @@ Krewlyzer provides 11 standalone feature extraction commands plus a unified `run
 | [`wps`](core/wps.md) | BED.gz | `.WPS.parquet` | Nucleosome positioning |
 | [`ocf`](regulatory/ocf.md) | BED.gz | `.OCF.tsv` | Tissue of origin |
 | [`region-entropy`](regulatory/region-entropy.md) | BED.gz | `.TFBS.tsv`, `.ATAC.tsv` | Regulatory region analysis |
-| [`uxm`](methylation/uxm.md) | Bisulfite BAM | `.UXM.tsv` | Methylation deconvolution |
+| [`uxm`](methylation/uxm.md) | Bisulfite BAM | `.UXM.tsv` | Methylation shares per marker |
 | [`mfsd`](variant/mfsd.md) | BAM + VCF/MAF | `.mFSD.tsv` | Mutant vs wild-type sizes |
 | `run-all` | BAM | All outputs | Complete analysis |
 
@@ -82,7 +82,7 @@ flowchart LR
 | Feature | Biological Signal | Clinical Application |
 |---------|-------------------|---------------------|
 | **mFSD** | Mutant vs wild-type sizes | MRD monitoring, ctDNA quantification |
-| **UXM** | Fragment methylation (U/X/M) | Cell-type deconvolution |
+| **UXM** | U/X/M shares of reads per marker | Cell-type deconvolution, once [#119](https://github.com/msk-access/krewlyzer/issues/119) lands |
 
 ---
 
@@ -90,7 +90,7 @@ flowchart LR
 
 ### For Cancer Detection
 ```bash
-krewlyzer run-all sample.bam -r hg19.fa -o output/
+krewlyzer run-all -i sample.bam -r hg19.fa -o output/
 # Focus on: FSR (tumor fraction), FSC (CNV), Motif (MDS)
 ```
 
@@ -107,10 +107,10 @@ krewlyzer ocf -i sample.bed.gz -o output/
 krewlyzer mfsd -i sample.bam -V variants.vcf -o output/
 ```
 
-### For Methylation Deconvolution
+### For Methylation Markers
 ```bash
 # Requires bisulfite sequencing BAM
-krewlyzer uxm bisulfite.bam -o output/
+krewlyzer uxm -i bisulfite.bam -o output/
 ```
 
 ---

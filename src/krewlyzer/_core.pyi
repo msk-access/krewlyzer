@@ -29,9 +29,6 @@ def configure_threads(num_threads: int = 0) -> None:
 
 def run_unified_pipeline(
     bed_path: str,
-    gc_ref_path: str | None,
-    valid_regions_path: str | None,
-    correction_out_path: str | None,
     correction_input_path: str | None,
     fsc_bins: str | None,
     fsc_output: str | None,
@@ -121,6 +118,9 @@ class gc:
         compress: bool = False,
     ) -> int:
         """Compute LOESS GC correction factors and write TSV/Parquet output.
+
+        Every format the call asks for is written, or none: when one fails (``"both"``), the
+        tables it had already written are removed before the error is raised.
 
         Returns:
             Number of correction factor bins written (0, and no file, when nothing could be fitted).
@@ -397,8 +397,11 @@ class uxm:
         min_cpg: int,
         methy_threshold: float,
         unmethy_threshold: float,
-        pe_type: str,
         silent: bool = False,
     ) -> None:
-        """Compute UXM (UnMethylated/eXtreme Methylation) scores from BAM."""
+        """Write UXM's table (`region total U X M`) for a bisulfite BAM's marker regions.
+
+        Raises `OSError` when the BAM or its index cannot be read and `ValueError` when the
+        markers are malformed or no marker has a classified read; it then writes nothing.
+        """
         ...

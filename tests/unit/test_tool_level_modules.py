@@ -243,6 +243,11 @@ def _channel_size(subworkflow: str, argument: str) -> int:
         re.M | re.S,
     )
     if defined:
+        # The refusal passes each row on unchanged: the size is the input channel's.
+        first = defined.group(1).strip().splitlines()[0].strip()
+        passed = re.fullmatch(r"(\w+)\.map\(refuse_a_published_record\)", first)
+        if passed:
+            return _channel_size(subworkflow, passed.group(1))
         return _items(_last_list(defined.group(1)))
     take = re.search(rf"^\s*{argument}\s*//\s*\[([^\]]*)\]", subworkflow, re.M)
     assert take, f"cannot tell what {argument} carries"
@@ -335,3 +340,75 @@ def test_a_flag_is_passed_under_run_alls_condition(module):
     assert (
         not differ
     ), f"{module} passes {differ} (tool, run-all) under other conditions"
+
+
+def _main_block(source: str) -> str:
+    return source[source.index("\n    main:") : source.index("\n    emit:")]
+
+
+def _refusal() -> str:
+    main = _main_block(nf.TOOL_LEVEL.read_text())
+    check = main[main.index("def refuse_a_published_record") :]
+    return check[: check.index("\n    }\n") + 6]
+
+
+def test_tool_level_refuses_a_sample_run_all_published():
+    """Every module publishes into `{outdir}/{sample}/`, so over a run-all sample tool-level mode
+    replaced the BED, the factor tables and the feature tables under run-all's record, which
+    still said `ran`. Each task starts in an empty work folder and never sees the published
+    folder, so the CLI's refusal cannot fire: the subworkflow lists that folder for a record, in
+    every format the record is written in, and stops when it finds one."""
+    from krewlyzer.core.output_utils import TABLE_EXTENSIONS
+
+    check = _refusal()
+    # The folder every module publishes into, taken literally as `publishDir` takes it.
+    assert '"${params.outdir}/${meta.id}"' in _RUN_ALL_PUBLISH
+    assert 'file("${params.outdir}/${meta.id}", glob: false)' in check
+    # Any record there, whatever prefix run-all named it with, in every format.
+    # Only an existing folder is walked: a fresh --outdir has none, and `eachFile` on a missing
+    # one throws. `isFile()` or `!isDirectory()` here would never refuse, or crash every first run.
+    listed = re.search(
+        r"if \(folder\.isDirectory\(\)\) \{\s*"
+        r"folder\.eachFile \{ (\w+) ->\s*if \(\1\.name ==~ /(.*)/\) \{\s*records\.add\(\1\)",
+        check,
+    )
+    assert listed, "the folder's files are not what is searched"
+    pattern = re.compile(listed.group(2))
+    for ext in TABLE_EXTENSIONS:
+        assert pattern.fullmatch(f"P-0000000.metadata{ext}"), ext
+    for other in (
+        "P-0000000.FSD.parquet",
+        "P-0000000.metadata.json",
+        "P-0000000.bed.gz",
+    ):
+        assert not pattern.fullmatch(other), other
+    assert re.search(r"if \(records\) \{\s*error ", check), "found, and not refused"
+    assert re.search(
+        r"return row\s*\}$", check
+    ), "a passed row is not passed on unchanged"
+
+
+def test_the_refusal_uses_nothing_a_supported_nextflow_deprecates():
+    """The pipeline accepts Nextflow 22.10.1 and later. 26.04 deprecates `Path.listFiles()`, and
+    its replacement `listDirectory()` does not exist before 26.04, so the folder is walked with
+    `eachFile`, which every supported version has. 26.04's strict parser, now the default, also
+    deprecates the implicit closure parameter `it`: every closure names its parameter, and none
+    is called `it`, so none can lean on the implicit one."""
+    check = _refusal()
+    assert "listFiles" not in check and "listDirectory" not in check
+    assert not re.search(r"\bit\b", check), "the refusal uses `it`"
+
+
+@pytest.mark.parametrize("channel", ["ch_extract", "ch_beds", "ch_methyl", "ch_mfsd"])
+def test_every_sample_entering_tool_level_is_checked_first(channel):
+    """A sample on any input channel publishes into its folder, a pre-extracted BED's included.
+    Each channel the subworkflow takes is read once, through the refusal, and the body uses only
+    what the refusal passed on."""
+    source = nf.TOOL_LEVEL.read_text()
+    main = _main_block(source)
+    raw = f"{channel}_in"
+    assert re.search(rf"^\s*{raw}\b", source[: source.index("\n    main:")], re.M)
+    assert re.findall(rf"\b{raw}\b", main) == [raw]
+    assert re.search(
+        rf"^\s*{channel}\s*=\s*{raw}\.map\(refuse_a_published_record\)", main, re.M
+    )

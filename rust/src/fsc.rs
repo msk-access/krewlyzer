@@ -242,16 +242,22 @@ impl FscConsumer {
         false
     }
     
-    /// Write counts to file
+    /// Write counts to file.
+    ///
+    /// The six channels and `total` are written with `{:?}`: the shortest text that reads back
+    /// as the same f64, always with a `.` or an exponent. Python adds whole-genome bins into FSC
+    /// rows (50 to a row), and its partition check compares a row's channels with its `total` at
+    /// float precision; counts rounded here would add their rounding into every row. `{}` would
+    /// write a whole count as `1234`, which pandas reads into an int64 column.
     fn write_counts(&self, counts: &[BinResult], path: &Path) -> Result<()> {
         let file = File::create(path)?;
         let mut writer = std::io::BufWriter::new(file);
-        
+
         writeln!(writer, "chrom\tstart\tend\tultra_short\tcore_short\tmono_nucl\tdi_nucl\tlong\tultra_long\ttotal\tmean_gc")?;
-        
+
         for bin in counts {
             let mean_gc = if bin.gc_count > 0.0 { bin.gc_sum / bin.gc_count } else { 0.0 };
-            writeln!(writer, "{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.4}",
+            writeln!(writer, "{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:.4}",
                 bin.chrom, bin.start, bin.end,
                 bin.ultra_short_count, bin.core_short_count, bin.mono_nucl_count, 
                 bin.di_nucl_count, bin.long_count, bin.ultra_long_count, bin.total_count, mean_gc
@@ -1076,5 +1082,59 @@ mod tests {
         d.add_fragment(10, 1.0);
         c.merge(&d);
         assert_eq!(c.unclassified, 2.0, "unclassified did not survive merge");
+    }
+
+    /// `fsc_counts` is how the bin counts reach Python, which adds 50 bins into each
+    /// whole-genome FSC row. Rounded per bin, as `{:.2}` did, the GC-weighted channels missed
+    /// `total` by up to 0.035 a bin, and validate-output's partition check failed every
+    /// GC-corrected whole-genome sample. Each count must read back as the same f64, and as a
+    /// float: `{}` writes 1234.0 as `1234`, which pandas reads into an int64 column.
+    #[test]
+    fn write_counts_round_trips_weighted_counts() {
+        let rows = [
+            [0.6180339887498949, 12.345678901234567, 1234.5678901234567, 0.1 + 0.2, 7.0, 1e-7, 1254.0],
+            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 21.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ];
+        let bins: Vec<BinResult> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, v)| BinResult {
+                chrom: "chr1".to_string(),
+                start: i as u64 * 100_000,
+                end: (i as u64 + 1) * 100_000,
+                ultra_short_count: v[0],
+                core_short_count: v[1],
+                mono_nucl_count: v[2],
+                di_nucl_count: v[3],
+                long_count: v[4],
+                ultra_long_count: v[5],
+                total_count: v[6],
+                ..Default::default()
+            })
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("S.fsc_counts.tsv");
+        FscConsumer::new(&[], &mut ChromosomeMap::new(), None, None)
+            .write_counts(&bins, &path)
+            .unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().skip(1).collect();
+        assert_eq!(lines.len(), rows.len());
+        for (line, expected) in lines.iter().zip(rows.iter()) {
+            let fields: Vec<&str> = line.split('\t').collect();
+            for (field, value) in fields[3..10].iter().zip(expected.iter()) {
+                assert_eq!(
+                    field.parse::<f64>().unwrap(),
+                    *value,
+                    "`{field}` does not read back as {value:?}"
+                );
+                assert!(
+                    field.contains('.') || field.contains('e'),
+                    "`{field}` has no decimal point; pandas reads its column as int64"
+                );
+            }
+        }
     }
 }

@@ -270,6 +270,19 @@ def strip_table_extension(name: str) -> str:
     return name
 
 
+def written_table(path: Path, *, output_format: str, compress: bool) -> Path:
+    """The table a run of this format wrote for ``path``: its Parquet when it wrote one, else its TSV.
+
+    ``path`` may carry any table extension; callers usually name the ``.tsv``. For a reader that
+    must take *this* run's file: `resolve_table_path` takes the first file that exists, in its own
+    order, and so can take one an earlier run left in the folder. Parquet first because under
+    ``both`` it is the full-precision copy (several TSVs are written at four decimals).
+    """
+    path = Path(path)
+    base = path.parent / strip_table_extension(path.name)
+    return table_paths(base, output_format=output_format, compress=compress)[0]
+
+
 def resolve_table_path(base: Path) -> "Path | None":
     """Find the file actually written for ``base``, whatever the output format.
 
@@ -304,6 +317,7 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
     directory, which is what a Nextflow retry or ``-resume`` produces.
 
     Returns ``None`` when the path does not exist, matching ``read_table``.
+    Raises ``ValueError`` when a row of a TSV has more fields than its header.
     """
     import pandas as pd  # local import, as elsewhere in this module
 
@@ -314,7 +328,19 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
         return pd.read_parquet(path)
     csv_kwargs.setdefault("sep", "\t")
     csv_kwargs.setdefault("comment", "#")
-    return pd.read_csv(path, **csv_kwargs)
+    try:
+        frame = pd.read_csv(path, **csv_kwargs)
+    except pd.errors.ParserError as e:
+        # pandas names the line, not the file: a too-wide row after the first one lands here.
+        raise ValueError(f"{path.name}: {e}".rstrip()) from e
+    # A row with more fields than the header makes pandas take its first field(s) as the index and
+    # shift the rest left, every column keeping its name: UXM's error rows came back with `region`
+    # as the index and `M` empty, and were written to Parquet that way. No caller asks for an index.
+    if "index_col" not in csv_kwargs and not isinstance(frame.index, pd.RangeIndex):
+        raise ValueError(
+            f"{path.name}: a row has more fields than the header's {len(frame.columns)}"
+        )
+    return frame
 
 
 def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":

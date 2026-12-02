@@ -421,12 +421,13 @@ MEANINGS: Dict[str, Meaning] = {
     ),
     # -- optional outputs -----------------------------------------------------
     #
-    # Not in ``CONTRACT``: each needs an input the pipeline cannot assume, so
-    # gating on them would fail every run that legitimately lacks one. They are
-    # still described, because a file sitting in the directory needs an entry
-    # here whether or not anything downstream reads it -- a section with a shape
-    # and no interpretation was the exact complaint that put `describe-output`
-    # on `NOT_CONSUMED` in the first place.
+    # Not read by kreview, so an absent one is not a fault (`TableRule.consumed`,
+    # or `NOT_CONSUMED` for those with no column rules yet): most need an input
+    # the pipeline cannot assume. They are still described, because a file
+    # sitting in the directory needs an entry here whether or not anything
+    # downstream reads it -- a section with a shape and no interpretation was the
+    # exact complaint that put `describe-output` on `NOT_CONSUMED` in the first
+    # place.
     ".mFSD.parquet": Meaning(
         "Fragment sizes carrying the mutant allele versus the reference allele, "
         "per variant. The only output that separates tumour from background "
@@ -453,13 +454,13 @@ MEANINGS: Dict[str, Meaning] = {
         "Needs a methylation-aware BAM (`--bisulfite-bam`). Absent from an "
         "ordinary run, which is not a failure.",
         why=(
-            "Methylation is the sharpest tissue-of-origin signal in cfDNA, and calling it per fragment rather than per CpG keeps the read as the unit of evidence -- a fragment is either from that tissue or it is not."
+            "Methylation is the sharpest tissue-of-origin signal in cfDNA. The method classifies per fragment rather than per CpG, so a molecule's CpGs stay together as one piece of evidence -- a fragment is either from that tissue or it is not. krewlyzer does not do that yet: it classifies each read, each mate of a pair on its own, by all its CpG calls, including those outside the marker (msk-access/krewlyzer#119)."
         ),
         how=(
-            "Each read's CpGs are read from its bisulfite tag and the read is classified U, X or M by the fraction methylated; the three counts are then summed per marker region."
+            "Each read's CpGs are read from its bisulfite tag and the read is classified U, X or M by the fraction methylated; `total` is the reads classified at the marker region, and U, X and M are the share of them in each class."
         ),
         what=(
-            "`U + X + M` sums to 1 by construction, so only two of the three are independent. Compare the U fraction at markers for a candidate tissue against the same markers in a normal."
+            "Where `total` is above 0, `U + X + M` sums to 1, so only two of the three are independent; where it is 0 they are `NaN`, no measurement. Compare the U fraction at markers for a candidate tissue against the same markers in a normal."
         ),
     ),
     ".OCF.parquet": Meaning(
@@ -472,8 +473,9 @@ MEANINGS: Dict[str, Meaning] = {
         "as FSC",
     ),
     ".fsc_counts.parquet": Meaning(
-        "The raw per-bin fragment counts behind FSC, before GC correction and "
-        "before conversion to ratios.",
+        "The per-bin fragment counts behind FSC and FSR, before conversion to "
+        "ratios. With GC correction on, each fragment adds its correction "
+        "factor rather than 1, so the counts are weighted, not whole numbers.",
         None,
         why=(
             "FSC ships ratios, which are scale-free and therefore hide how much evidence is behind them. This is the count each ratio was computed from."
@@ -486,8 +488,10 @@ MEANINGS: Dict[str, Meaning] = {
         ),
     ),
     ".correction_factors.parquet": Meaning(
-        "The GC bias model this run applied: the correction factor fitted for "
-        "each fragment-length and GC-content bin.",
+        "The GC bias model extraction fitted: the correction factor for each "
+        "fragment-length and GC-content bin. The sample's record "
+        "(`gc_correction_applied_offtarget`) says whether its features were "
+        "corrected with it.",
         None,
         "Diagnostic output. Factors far from 1 mean the correction is doing a "
         "lot of work, which is a fact about the library, not about the tumour.",
