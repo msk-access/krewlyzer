@@ -218,6 +218,17 @@ def test_the_record_says_whether_gc_correction_ran(sample, tmp_path):
         assert named.startswith("none:gc correction disabled") is not gc_correct, named
 
 
+def _same(a: pd.DataFrame, b: pd.DataFrame) -> bool:
+    """Equal as the parity tests compare: to float error. Not `DataFrame.equals`: once a test has
+    set the global thread pool wider than one, FSD's sums come in another order, and two runs of
+    one folder differ in the 15th digit."""
+    try:
+        pd.testing.assert_frame_equal(a, b, check_dtype=False)
+    except AssertionError:
+        return False
+    return True
+
+
 def _corrected_tables(out: Path) -> Dict[str, pd.DataFrame]:
     """A run-all folder's corrected tables that hold rows."""
     tables = _tables({f.name: out for f in out.iterdir() if f.is_file()})
@@ -259,7 +270,7 @@ def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
     assert str(row["gc_factors_offtarget"]).startswith("none:gc correction disabled")
     assert not bool(row["gc_correction_applied_offtarget"])
     after = _corrected_tables(out)
-    still = [n for n in before if before[n].equals(after.get(n))]
+    still = [n for n in before if n in after and _same(before[n], after[n])]
     assert not still, f"still corrected after the switch: {still}"
 
 
@@ -278,7 +289,7 @@ def test_run_all_switched_on_over_its_own_folder_corrects(sample, tmp_path):
     assert bool(row["gc_correction_applied_offtarget"]), row["gc_factors_offtarget"]
     rerun, expected = _corrected_tables(out), _corrected_tables(fresh)
     assert expected and set(rerun) == set(expected)
-    differ = [n for n in expected if not expected[n].equals(rerun[n])]
+    differ = [n for n in expected if not _same(expected[n], rerun[n])]
     assert not differ, f"the rerun is not the fresh corrected run: {differ}"
 
 
