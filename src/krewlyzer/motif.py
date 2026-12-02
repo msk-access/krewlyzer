@@ -290,32 +290,17 @@ def motif(
 
     # Pre-check BAM compatibility with current filters
     if require_proper_pair:
-        from .core.bam_utils import check_bam_compatibility
+        from .core.bam_utils import refuse_filters_the_bam_cannot_pass
 
         logger.info("Checking BAM read compatibility with filters...")
-        compat = check_bam_compatibility(
-            bam_input, require_proper_pair, skip_duplicates, mapq
+        refuse_filters_the_bam_cannot_pass(
+            bam_input,
+            require_proper_pair,
+            skip_duplicates,
+            mapq,
+            rerun=f"krewlyzer motif {bam_input.name} -r {genome_reference.name} -o {output}",
+            console=console,
         )
-
-        if compat["pass_rate"] < 0.01 and compat["total_sampled"] > 100:
-            # Critical: Almost no reads would pass!
-            console.print("\n[bold red]⚠️  FILTER COMPATIBILITY WARNING[/bold red]\n")
-            console.print(
-                f"Only [bold]{compat['pass_rate']:.2%}[/bold] of sampled reads would pass current filters.\n"
-            )
-
-            for issue in compat["issues"]:
-                console.print(f"  • {issue}")
-
-            if compat["suggested_flags"]:
-                suggested = " ".join(compat["suggested_flags"])
-                console.print("\n[bold yellow]Suggested command:[/bold yellow]")
-                console.print(
-                    f"  krewlyzer motif {bam_input.name} -r {genome_reference.name} -o {output} [bold]{suggested}[/bold]\n"
-                )
-
-                logger.error(f"Filter mismatch detected. Re-run with: {suggested}")
-                raise typer.Exit(1)
 
     try:
         logger.info(f"Extracting motif features from {bam_input.name}")

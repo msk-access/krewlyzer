@@ -164,3 +164,50 @@ def check_bam_compatibility(
         "issues": issues,
         "suggested_flags": suggested_flags,
     }
+
+
+def refuse_filters_the_bam_cannot_pass(
+    bam_path: Path,
+    require_proper_pair: bool,
+    skip_duplicates: bool,
+    mapq_threshold: int,
+    *,
+    rerun: str,
+    console: Any,
+) -> None:
+    """Sample the BAM under the run's filters; refuse a run almost no read would pass.
+
+    Exits 1 (`typer.Exit`) when under 1% of more than 100 sampled reads pass and a flag would fix
+    it, printing ``rerun`` (the command line to repeat, without flags) with that flag; a consensus
+    BAM run with the proper-pair filter on is the usual case. Under 50% with an issue found, it
+    prints a note and returns. One function for every tool that reads the BAM with these filters,
+    so each says the same thing.
+    """
+    import typer
+
+    compat = check_bam_compatibility(
+        bam_path, require_proper_pair, skip_duplicates, mapq_threshold
+    )
+
+    if compat["pass_rate"] < 0.01 and compat["total_sampled"] > 100:
+        console.print("\n[bold red]⚠️  FILTER COMPATIBILITY WARNING[/bold red]\n")
+        console.print(
+            f"Only [bold]{compat['pass_rate']:.2%}[/bold] of sampled reads would pass current filters.\n"
+        )
+
+        for issue in compat["issues"]:
+            console.print(f"  • {issue}")
+
+        if compat["suggested_flags"]:
+            suggested = " ".join(compat["suggested_flags"])
+            console.print("\n[bold yellow]Suggested command:[/bold yellow]")
+            console.print(f"  {rerun} [bold]{suggested}[/bold]\n")
+
+            logger.error(f"Filter mismatch detected. Re-run with: {suggested}")
+            raise typer.Exit(1)
+    elif compat["pass_rate"] < 0.5 and compat["issues"]:
+        # Warning but continue
+        console.print("\n[yellow]⚠️  Filter compatibility note:[/yellow]")
+        for issue in compat["issues"]:
+            console.print(f"  • {issue}")
+        console.print()

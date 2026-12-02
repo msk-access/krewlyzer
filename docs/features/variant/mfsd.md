@@ -95,7 +95,7 @@ For optimal results with duplex sequencing panels (e.g., MSK-ACCESS), use separa
 ```bash
 # Provide dedicated duplex BAM for mFSD
 krewlyzer run-all -i sample.all_unique.bam --mfsd-bam sample.duplex.bam \
-    -r hg19.fa -o out/ --assay xs2 --variants sample.maf
+    -r hg19.fa -o out/ --assay xs2 --variants sample.maf --no-require-proper-pair
 ```
 
 !!! note
@@ -103,6 +103,10 @@ krewlyzer run-all -i sample.all_unique.bam --mfsd-bam sample.duplex.bam \
     If no duplex tags (cD/Marianas) are found, a warning is logged but processing continues with weight=1.0.
     A `--mfsd-bam` that does not exist fails mFSD (`mfsd_status=failed` in the metadata) rather
     than falling back to the main BAM with duplex weighting off, as it once did silently.
+    mFSD reads `--mfsd-bam` with the run's read filters, the proper-pair filter included, and
+    run-all samples it first as it samples the main BAM: a consensus BAM, which carries no
+    proper-pair flag, is refused under `--require-proper-pair` (the default), naming
+    `--no-require-proper-pair`.
 
 ### Via Nextflow Samplesheet
 
@@ -128,7 +132,7 @@ ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,,/path/to
 | `--minlen` | | INT | 65 | Minimum fragment length |
 | `--maxlen` | | INT | 1000 | Maximum fragment length |
 | `--skip-duplicates` | | FLAG | True | Skip reads flagged duplicate (0x400); `--no-skip-duplicates` counts them. Consensus BAMs (duplex ACCESS) are not marked by MarkDuplicates, so there it changes nothing |
-| `--require-proper-pair` | | FLAG | False | Refused: run-all never applies the proper-pair filter to mFSD. `--no-require-proper-pair` (the default) is accepted |
+| `--require-proper-pair` | | FLAG | True | Drop paired reads not flagged a proper pair (0x2), as run-all does by default. Consensus BAMs (duplex ACCESS) carry no such flag: use `--no-require-proper-pair`; the BAM is sampled first, and a run almost no read would pass is refused, naming it |
 | `--output-distributions` | `-d` | FLAG | | Output per-variant size distributions |
 | `--verbose` | `-v` | FLAG | | Enable verbose logging |
 | `--threads` | `-t` | INT | 0 | Number of threads (0=all) |

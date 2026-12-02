@@ -22,7 +22,6 @@ import shutil
 
 import pandas as pd
 import pytest
-from rich.text import Text
 from typer.testing import CliRunner
 
 from conftest import requires_data
@@ -420,13 +419,12 @@ def _mfsd(sample, out, vcf, *extra):
         (("--minlen", "80"), "filters_min_length"),
         (("--maxlen", "600"), "filters_max_length"),
         (("--no-skip-duplicates",), "filters_skip_duplicates"),
+        (("--no-require-proper-pair",), "filters_require_proper_pair"),
     ],
 )
 def test_mfsd_with_other_filters_is_refused(sample, tmp_path, option, column):
-    """`mfsd` reads the BAM, as `motif` does, and run-all gives it the sample's mapq, length range
-    and duplicate filter (`--mfsd-bam` included). Not the proper-pair filter: run-all always runs
-    it without one, so the record's is extraction's alone, and `mfsd` refuses to apply it
-    (`test_mfsd_with_the_proper_pair_filter_is_refused`)."""
+    """`mfsd` reads the BAM, as `motif` does, and run-all gives it the sample's five read filters
+    (`--mfsd-bam` included)."""
     out = tmp_path / "out"
     assert synth_run_all(sample, out) is None
     vcf = write_vcf(tmp_path / "variants.vcf")
@@ -439,22 +437,90 @@ def test_mfsd_with_other_filters_is_refused(sample, tmp_path, option, column):
     assert _files(out) == before
 
 
-def test_mfsd_with_the_proper_pair_filter_is_refused(sample, tmp_path):
-    """The record's `filters_require_proper_pair` is extraction's (True by default), and run-all
-    runs mFSD without the filter whatever it says: `mfsd --require-proper-pair` would put tables
-    made from other fragments under the record, so it is refused before anything is written.
-    """
+def _bam_of_pairs(path, reads):
+    """R1 reads over chr1:1001, each flagged a proper pair or not."""
+    import pysam
+
+    header = {"HD": {"VN": "1.0"}, "SQ": [{"LN": 10000, "SN": "chr1"}]}
+    with pysam.AlignmentFile(str(path), "wb", header=header) as bam:
+        for i, (base, length, proper) in enumerate(reads):
+            read = pysam.AlignedSegment()
+            read.query_name = f"read{i}"
+            read.query_sequence = base * 5
+            read.flag = 0x41 | (0x2 if proper else 0)  # paired, R1
+            read.reference_id = 0
+            read.reference_start = 1000
+            read.mapping_quality = 60
+            read.cigar = ((0, 5),)
+            read.template_length = length
+            bam.write(read)
+    pysam.sort("-o", str(path), str(path))
+    pysam.index(str(path))
+    return path
+
+
+@pytest.mark.parametrize("require_proper_pair", [True, False])
+def test_run_all_gives_mfsd_its_proper_pair_filter(
+    sample, tmp_path, require_proper_pair
+):
+    """run-all ran mFSD without the proper-pair filter whatever it was given, while the record
+    said the filter applied. Through `--mfsd-bam`, a BAM with improper pairs at the variant:
+    the filter decides whether they count, and the record says what mFSD applied."""
+    mfsd_bam = _bam_of_pairs(
+        tmp_path / "mfsd.bam",
+        # (base at the variant, fragment length, proper pair)
+        [("T", 150, True), ("A", 200, True), ("T", 150, False), ("A", 200, False)],
+    )
+    vcf = tmp_path / "variants.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t1001\t.\tA\tT\t.\t.\t.\n"
+    )
     out = tmp_path / "out"
-    assert synth_run_all(sample, out) is None
+
+    assert (
+        synth_run_all(
+            sample,
+            out,
+            variants=vcf,
+            mfsd_bam=mfsd_bam,
+            require_proper_pair=require_proper_pair,
+        )
+        is None
+    )
+
+    row = pd.read_parquet(out / f"{SAMPLE}.mFSD.parquet").iloc[0]
+    expected = (1, 1) if require_proper_pair else (2, 2)
+    assert (int(row["ALT_Count"]), int(row["REF_Count"])) == expected
+    assert bool(record(out)["filters_require_proper_pair"]) is require_proper_pair
+
+
+def test_run_all_checks_the_mfsd_bam_against_its_filters(sample, tmp_path):
+    """mFSD reads `--mfsd-bam` with the run's filters, so run-all samples it as it samples the
+    main BAM: a consensus BAM (no proper-pair flag) under the filter would count no fragment.
+    """
+    mfsd_bam = _bam_of_pairs(
+        tmp_path / "consensus.bam",
+        [("T" if i % 2 else "A", 150 + i, False) for i in range(150)],
+    )
     vcf = write_vcf(tmp_path / "variants.vcf")
-    before = _files(out)
 
-    result = _mfsd(sample, out, vcf, "--require-proper-pair")
+    refused = tmp_path / "refused"
+    assert synth_run_all(sample, refused, variants=vcf, mfsd_bam=mfsd_bam) == 1
+    assert not (refused / f"{SAMPLE}.metadata.parquet").exists()
 
-    message = Text.from_ansi(result.output).plain  # Rich may style it under CI
-    assert result.exit_code == 1, message
-    assert "--require-proper-pair is refused" in message
-    assert _files(out) == before
+    lenient = tmp_path / "lenient"
+    assert (
+        synth_run_all(
+            sample,
+            lenient,
+            variants=vcf,
+            mfsd_bam=mfsd_bam,
+            require_proper_pair=False,
+        )
+        is None
+    )
+    assert (lenient / f"{SAMPLE}.mFSD.parquet").exists()
 
 
 def test_mfsd_with_the_folders_filters_runs(sample, tmp_path):

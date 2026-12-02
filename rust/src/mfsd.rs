@@ -1074,9 +1074,8 @@ enum ReadRejection {
     ImproperPair,
 }
 
-/// The read filters of `calculate_mfsd`, applied to R1 and R2 alike. `skip_duplicates` is the
-/// caller's: the reader dropped duplicates whatever it was given, so `--no-skip-duplicates` changed
-/// nothing while run-all recorded it.
+/// The read filters of `calculate_mfsd`, applied to R1 and R2 alike: the run's mapq, duplicate and
+/// proper-pair settings, as extraction applies them, and the fixed exclusions.
 fn read_rejection(
     record: &bam::Record,
     map_quality: u8,
@@ -1098,7 +1097,7 @@ fn read_rejection(
     if record.is_supplementary() {
         return Some(ReadRejection::Supplementary);
     }
-    // Optional: duplex BAMs often lack the proper-pair flag.
+    // Consensus BAMs carry no proper-pair flag; they are run with the filter off.
     if require_proper_pair && record.is_paired() && !record.is_proper_pair() {
         return Some(ReadRejection::ImproperPair);
     }
@@ -1121,7 +1120,8 @@ fn read_rejection(
 /// * `output_distributions` - If true, write per-variant size distributions
 /// * `reference_path` - Optional path to reference FASTA (for GC computation)
 /// * `correction_factors_path` - Optional path to pre-computed correction_factors.csv
-/// * `require_proper_pair` - Require proper pairs (disable for duplex BAMs)
+/// * `require_proper_pair` - Drop paired reads not flagged a proper pair (0x2), the run's setting.
+///   Consensus BAMs carry no such flag: run them with it off.
 /// * `duplex_mode` - Enable duplex weighting (fgbio cD tag / Marianas)
 /// * `silent` - Suppress progress bar output
 /// * `min_baseq` - Minimum base quality at variant position (P1: quality gating)

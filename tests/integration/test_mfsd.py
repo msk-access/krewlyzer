@@ -24,6 +24,7 @@ def create_mock_bam(path, reads_config=None):
         - template_length: int
         - is_first_in_template: bool (default True for R1)
         - duplicate: bool (default False): flagged 0x400, as MarkDuplicates does
+        - proper_pair: bool (default True): flagged 0x2, as an aligner flags a proper pair
     """
     header = {"HD": {"VN": "1.0"}, "SQ": [{"LN": 10000, "SN": "chr1"}]}
 
@@ -50,6 +51,8 @@ def create_mock_bam(path, reads_config=None):
             a.query_name = cfg.get("name", f"read{i}")
             a.query_sequence = cfg["query_sequence"]
             a.flag = 0x41 if cfg.get("is_first_in_template", True) else 0x81  # R1 or R2
+            if cfg.get("proper_pair", True):
+                a.flag |= 0x2
             if cfg.get("duplicate", False):
                 a.flag |= 0x400
             a.reference_id = 0
@@ -925,18 +928,64 @@ def test_mfsd_skip_duplicates_decides_whether_duplicates_count(tmp_path):
     assert counts == {"skip": (1, 1), "keep": (2, 2)}
 
 
-def test_mfsd_refuses_the_proper_pair_filter(tmp_path):
-    """run-all never applies the proper-pair filter to mFSD, so tables made with it are not a
-    sample's mFSD tables. `--no-require-proper-pair`, the only value it uses, is still accepted
-    (the Nextflow module passes it)."""
-    result, output_dir = _run_mfsd(tmp_path, "refused", None, "--require-proper-pair")
+def test_mfsd_require_proper_pair_decides_whether_improper_pairs_count(tmp_path):
+    """mFSD honours the run's proper-pair setting, as extraction does: one setting, applied to
+    every reader. Two settings, two outputs (invariant #1). Consensus BAMs (duplex ACCESS) carry
+    no proper-pair flag and are run with `--no-require-proper-pair`; this BAM is flagged as an
+    aligner flags a standard one."""
+    reads = [
+        {"query_sequence": "TTTTT", "reference_start": 1000, "template_length": 150},
+        {"query_sequence": "AAAAA", "reference_start": 1000, "template_length": 200},
+        {
+            "query_sequence": "TTTTT",
+            "reference_start": 1000,
+            "template_length": 150,
+            "proper_pair": False,
+        },
+        {
+            "query_sequence": "AAAAA",
+            "reference_start": 1000,
+            "template_length": 200,
+            "proper_pair": False,
+        },
+    ]
+    counts = {}
+    for name, extra in (
+        ("default", ()),
+        ("require", ("--require-proper-pair",)),
+        ("keep", ("--no-require-proper-pair",)),
+    ):
+        result, output_dir = _run_mfsd(tmp_path, name, reads, *extra)
+        assert result.exit_code == 0, result.output
+        row = pd.read_csv(output_dir / "test.mFSD.tsv", sep="\t").iloc[0]
+        counts[name] = (int(row["ALT_Count"]), int(row["REF_Count"]))
+    assert counts == {"default": (1, 1), "require": (1, 1), "keep": (2, 2)}
+
+
+def test_mfsd_checks_the_bam_against_the_proper_pair_filter_as_run_all_does(tmp_path):
+    """A consensus BAM run with the filter on would count no fragment. run-all, `extract` and
+    `motif` sample the BAM first and refuse, naming the flag; `mfsd` now applies the filter, so
+    it does the same, through the same function."""
+    reads = [
+        {
+            "query_sequence": "TTTTT" if i % 2 else "AAAAA",
+            "reference_start": 1000,
+            "template_length": 150 + i,
+            "proper_pair": False,
+        }
+        for i in range(150)
+    ]
+    result, output_dir = _run_mfsd(
+        tmp_path, "consensus", reads, "--require-proper-pair"
+    )
     message = Text.from_ansi(result.output).plain  # Rich may style it under CI
     assert result.exit_code == 1, message
-    assert "--require-proper-pair is refused" in message
+    assert "FILTER COMPATIBILITY WARNING" in message
+    assert "krewlyzer mfsd" in message and "--no-require-proper-pair" in message
     assert not output_dir.exists(), "a refused run wrote its output folder"
 
     result, output_dir = _run_mfsd(
-        tmp_path, "accepted", None, "--no-require-proper-pair"
+        tmp_path, "lenient", reads, "--no-require-proper-pair"
     )
     assert result.exit_code == 0, result.output
     assert (output_dir / "test.mFSD.tsv").exists()

@@ -52,6 +52,7 @@ def mfsd_stage(
     minlen: int = 65,
     maxlen: int = 1000,
     skip_duplicates: bool = True,
+    require_proper_pair: bool = True,
     duplex: bool = False,
     output_distributions: bool = False,
     min_baseq: int = 20,
@@ -67,9 +68,7 @@ def mfsd_stage(
     `typer.Exit`, so a caller recording what went wrong would only ever see `Exit`; run-all calls
     this instead, and so can record the real class.
 
-    Never with the proper-pair filter: run-all has not applied one to mFSD, and the record's
-    `filters_require_proper_pair` is extraction's, so there is nothing to record it against.
-    ``skip_duplicates`` is the run's, as the record holds it.
+    ``skip_duplicates`` and ``require_proper_pair`` are the run's, as the record holds them.
     """
     # Set log level based on verbose flag
     if verbose:
@@ -145,7 +144,7 @@ def mfsd_stage(
         output_distributions,
         str(reference) if reference else None,
         str(correction_factors) if correction_factors else None,
-        False,  # require_proper_pair: never (see the docstring)
+        require_proper_pair,
         duplex,
         min_baseq=min_baseq,
         skip_duplicates=skip_duplicates,
@@ -208,11 +207,11 @@ def mfsd(
         ),
     ),
     require_proper_pair: bool = typer.Option(
-        False,
+        True,
         "--require-proper-pair/--no-require-proper-pair",
         help=(
-            "Refused: run-all never applies the proper-pair filter to mFSD. "
-            "--no-require-proper-pair (the default) is accepted"
+            "Require proper pairs, as run-all does by default. Consensus BAMs (duplex ACCESS) "
+            "carry no proper-pair flag: use --no-require-proper-pair"
         ),
     ),
     duplex: bool = typer.Option(
@@ -270,23 +269,11 @@ def mfsd(
     - {sample}.mFSD.tsv: Summary statistics (46 columns)
     - {sample}.mFSD.distributions.tsv: Per-size fragment counts (optional, with -d)
     """
-    # The proper-pair filter is refused, not applied: run-all has never applied it to mFSD, and the
-    # record's `filters_require_proper_pair` is extraction's (True by default), so it cannot be
-    # compared, and tables made with it are not the sample's mFSD tables. The false value is
-    # accepted: it is the only one run-all uses, and the Nextflow module passes it.
-    if require_proper_pair:
-        console.print(
-            "[bold red]❌ ERROR:[/bold red] --require-proper-pair is refused: run-all never "
-            "applies the proper-pair filter to mFSD, so tables made with it would not be this "
-            "sample's mFSD tables. Drop it (--no-require-proper-pair is the default)."
-        )
-        raise typer.Exit(1)
-
     # Before any work: mFSD's tables depend on no assay or targets, but a run in another format
     # than the folder's leaves its earlier tables beside the new ones, and downstream reads the
-    # Parquet. The filters too: mFSD reads the BAM, and run-all gives it the sample's mapq, length
-    # range and duplicate filter (`--mfsd-bam` included), so other ones would put a second fragment
-    # set under the record. run-all checks its own folder; it calls `mfsd_stage`, not this command.
+    # Parquet. The filters too: mFSD reads the BAM, and run-all gives it the sample's five read
+    # filters (`--mfsd-bam` included), so other ones would put a second fragment set under the
+    # record. run-all checks its own folder; it calls `mfsd_stage`, not this command.
     from .core.output_provenance import (
         ConfigurationMismatch,
         filter_settings,
@@ -304,6 +291,7 @@ def mfsd(
                 minlen=minlen,
                 maxlen=maxlen,
                 skip_duplicates=skip_duplicates,
+                require_proper_pair=require_proper_pair,
             ),
             output_format=output_format,
             compress=compress,
@@ -321,6 +309,18 @@ def mfsd(
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
 
+    # The check run-all gives its BAMs: a consensus BAM under the proper-pair filter counts nothing.
+    from .core.bam_utils import refuse_filters_the_bam_cannot_pass
+
+    refuse_filters_the_bam_cannot_pass(
+        bam_input,
+        require_proper_pair,
+        skip_duplicates,
+        mapq,
+        rerun=f"krewlyzer mfsd -i {bam_input.name} -V {input_file.name} -o {output}",
+        console=console,
+    )
+
     try:
         mfsd_stage(
             bam_input,
@@ -333,6 +333,7 @@ def mfsd(
             minlen=minlen,
             maxlen=maxlen,
             skip_duplicates=skip_duplicates,
+            require_proper_pair=require_proper_pair,
             duplex=duplex,
             output_distributions=output_distributions,
             min_baseq=min_baseq,

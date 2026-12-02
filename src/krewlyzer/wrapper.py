@@ -152,7 +152,10 @@ def run_all(
     mfsd_bam: Optional[Path] = typer.Option(
         None,
         "--mfsd-bam",
-        help="Separate BAM for mFSD (e.g., duplex consensus). Uses main input BAM if not specified.",
+        help=(
+            "Separate BAM for mFSD (e.g., duplex consensus), read with the run's filters: a "
+            "consensus BAM needs --no-require-proper-pair. Uses main input BAM if not specified."
+        ),
     ),
     duplex: bool = typer.Option(
         False,
@@ -597,36 +600,16 @@ def run_all(
     )
 
     # Pre-check BAM compatibility with current filters (avoid 0 fragment issue)
-    from .core.bam_utils import check_bam_compatibility
+    from .core.bam_utils import refuse_filters_the_bam_cannot_pass
 
-    compat = check_bam_compatibility(
-        bam_input, require_proper_pair, skip_duplicates, mapq
+    refuse_filters_the_bam_cannot_pass(
+        bam_input,
+        require_proper_pair,
+        skip_duplicates,
+        mapq,
+        rerun=f"krewlyzer run-all -i {bam_input.name} -r {reference.name} -o {output}",
+        console=console,
     )
-
-    if compat["pass_rate"] < 0.01 and compat["total_sampled"] > 100:
-        console.print("\n[bold red]⚠️  FILTER COMPATIBILITY WARNING[/bold red]\n")
-        console.print(
-            f"Only [bold]{compat['pass_rate']:.2%}[/bold] of sampled reads would pass current filters.\n"
-        )
-
-        for issue in compat["issues"]:
-            console.print(f"  • {issue}")
-
-        if compat["suggested_flags"]:
-            suggested = " ".join(compat["suggested_flags"])
-            console.print("\n[bold yellow]Suggested command:[/bold yellow]")
-            console.print(
-                f"  krewlyzer run-all -i {bam_input.name} -r {reference.name} -o {output} [bold]{suggested}[/bold]\n"
-            )
-
-            logger.error(f"Filter mismatch detected. Re-run with: {suggested}")
-            raise typer.Exit(1)
-    elif compat["pass_rate"] < 0.5 and compat["issues"]:
-        # Warning but continue
-        console.print("\n[yellow]⚠️  Filter compatibility note:[/yellow]")
-        for issue in compat["issues"]:
-            console.print(f"  • {issue}")
-        console.print()
 
     if is_panel_mode:
         # resolved_target_path is guaranteed non-None when is_panel_mode=True
@@ -669,6 +652,17 @@ def run_all(
         else:
             logger.info(f"mFSD: 0 variants in {resolved_variants.name} — skipping mFSD")
             stage_outcomes["mfsd"] = Outcome("no_variants")
+    # mFSD reads `--mfsd-bam` with the run's filters too, so it gets the check the main BAM got:
+    # a consensus mFSD BAM under the proper-pair filter would count no fragment.
+    if has_mfsd and resolved_mfsd_bam is not None and resolved_mfsd_bam.exists():
+        refuse_filters_the_bam_cannot_pass(
+            resolved_mfsd_bam,
+            require_proper_pair,
+            skip_duplicates,
+            mapq,
+            rerun=f"krewlyzer run-all -i {bam_input.name} -r {reference.name} -o {output}",
+            console=console,
+        )
 
     # Multi-step progress display
     with Progress(
@@ -1076,6 +1070,7 @@ def run_all(
                     minlen=minlen,
                     maxlen=maxlen,
                     skip_duplicates=skip_duplicates,  # what the record holds
+                    require_proper_pair=require_proper_pair,  # likewise
                     duplex=duplex_enabled,
                     output_distributions=False,
                     min_baseq=min_baseq,
