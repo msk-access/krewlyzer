@@ -12,16 +12,20 @@ corrected tables are uncorrected either way, and this test would pass for nothin
 
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import logging
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Iterator, Tuple
 
 import pandas as pd
 import pytest
 
 import nextflow_modules as nf
 from conftest import requires_data
+from krewlyzer.assets import AssetManager
+from krewlyzer.core import gene_bed as gene_bed_module
 
 from .runall import SAMPLE, record, synth_run_all, write_vcf
 from .synth import GC_FIT, make_sample
@@ -30,20 +34,35 @@ from .tool_level import run_tools
 pytestmark = [pytest.mark.invariant, pytest.mark.slow, requires_data]
 
 #: The tables GC correction weights: every fragment count behind them is multiplied by its factor.
+#: The panel-only ones (gene FSC, panel WPS, on-target TFBS/ATAC) take the on-target table.
 CORRECTED = (
     "*.FSC.parquet",
     "*.FSC.ontarget.parquet",
+    "*.fsc_counts.parquet",
+    "*.fsc_counts.ontarget.parquet",
+    "*.FSC.gene.parquet",
+    "*.FSC.regions.parquet",
+    "*.FSC.regions.e1only.parquet",
     "*.FSR.parquet",
     "*.FSR.ontarget.parquet",
     "*.FSD.parquet",
     "*.FSD.ontarget.parquet",
     "*.WPS.parquet",
+    "*.WPS.panel.parquet",
     "*.OCF.parquet",
     "*.OCF.sync.parquet",
+    "*.OCF.ontarget.parquet",
+    "*.OCF.ontarget.sync.parquet",
     "*.OCF.offtarget.parquet",
     "*.OCF.offtarget.sync.parquet",
     "*.TFBS.parquet",
+    "*.TFBS.sync.parquet",
+    "*.TFBS.ontarget.parquet",
+    "*.TFBS.ontarget.sync.parquet",
     "*.ATAC.parquet",
+    "*.ATAC.sync.parquet",
+    "*.ATAC.ontarget.parquet",
+    "*.ATAC.ontarget.sync.parquet",
 )
 
 #: Tables nothing corrects: they must not move with the switch.
@@ -52,6 +71,8 @@ UNCORRECTED = (
     "*.BreakPointMotif*.parquet",
     "*.MDS.parquet",
     "*.MDS.ontarget.parquet",
+    "*.MDS.exon.parquet",
+    "*.MDS.gene.parquet",
     "*.UXM.parquet",
     # `WpsBackgroundConsumer::new` takes no factor table: the Alu background is stacked from raw
     # fragments while the foreground WPS is weighted. If that changes, move it to CORRECTED.
@@ -73,6 +94,32 @@ NO_ROWS = {
     ("wgs", "*.FSR.parquet"): "as FSC",
 }
 
+#: Corrected tables only a panel writes: from its targets, gene BED, anchors or regions.
+PANEL_ONLY = tuple(
+    g
+    for g in CORRECTED
+    if any(
+        k in g for k in (".ontarget.", ".offtarget.", ".gene.", ".regions.", ".panel.")
+    )
+)
+
+#: Corrected tables a mode or a layout does not write, with the reason. Checked to be absent, so an
+#: entry goes stale when it is written.
+NOT_WRITTEN = {
+    "wgs": dict.fromkeys(
+        PANEL_ONLY, "a panel table, and the WGS layout has no targets"
+    ),
+    "tool-level": dict.fromkeys(
+        (
+            "*.TFBS.sync.parquet",
+            "*.TFBS.ontarget.sync.parquet",
+            "*.ATAC.sync.parquet",
+            "*.ATAC.ontarget.sync.parquet",
+        ),
+        "`region-entropy` run on its own writes no sync tables (#100, docs/nextflow/outputs.md)",
+    ),
+}
+
 MODES = ("run-all", "tool-level")
 LAYOUTS = ("panel", "wgs")
 
@@ -87,35 +134,90 @@ def _tables(folder_of: Dict[str, Path]) -> Dict[str, pd.DataFrame]:
     }
 
 
+#: The panel's gene BED in the bundled layout (`data/genes/GRCh37/xs1.genes.bed.gz`): the
+#: synthetic `genes.bed` is the WGS layout, in which the panel parser finds no gene.
+PANEL_GENE_HEADER = (
+    "#chrom\tstart\tend\tgene\tname\ttranscript_id\texon_number\tstrand"
+    "\tis_e1\tis_alt_e1\tis_first_captured"
+)
+
+
+@contextmanager
+def _layout(s, layout: str) -> Iterator[Tuple[object, dict]]:
+    """``(the sample, run-all's layout options)``, with a panel's assets on the synthetic contigs.
+
+    The bundled xs1 gene BED, panel WPS anchors and panel TFBS/ATAC regions are hg19 coordinates
+    outside the synthetic contigs: gene FSC counted zeros, and WPS.panel, TFBS.ontarget and
+    ATAC.ontarget held no rows, all equal on and off for nothing. They are pointed at synthetic
+    files here. The targets are the whole of chr1: the 8 x 2 kb ones hold too few fragments for
+    an on-target factor table, the one gene FSC corrects with, so it ran uncorrected both ways.
+    """
+    if layout != "panel":
+        yield s, {}
+        return
+    folder = s.directory / "panel"
+    folder.mkdir(exist_ok=True)
+    targets = folder / "targets.bed"
+    targets.write_text("chr1\t0\t300000\n")
+    genes = folder / "genes.bed"
+    rows = [PANEL_GENE_HEADER]
+    for exon, line in enumerate(s.assets.targets.read_text().splitlines()):
+        chrom, start, end = line.split("\t")[:3]
+        first = int(exon % 4 == 0)  # four exons a contig, one gene a contig
+        rows.append(
+            f"{chrom}\t{start}\t{end}\tGENE_{chrom}\texon_{exon}\tENST_{chrom}"
+            f"\t{exon % 4 + 1}\t+\t{first}\t0\t{first}"
+        )
+    genes.write_text("\n".join(rows) + "\n")
+    anchors, regions = s.assets.anchors, s.assets.regions
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(gene_bed_module, "get_bundled_gene_bed", lambda *a, **k: genes)
+        mp.setattr(
+            AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes
+        )
+        mp.setattr(AssetManager, "get_wps_anchors", lambda self, assay=None: anchors)
+        mp.setattr(AssetManager, "get_tfbs_regions", lambda self, assay=None: regions)
+        mp.setattr(AssetManager, "get_atac_regions", lambda self, assay=None: regions)
+        panel = dataclasses.replace(
+            s, assets=dataclasses.replace(s.assets, targets=targets)
+        )
+        yield panel, dict(
+            skip_target_regions=False, target_regions=targets, assay="xs1"
+        )
+
+
+def _run_all(s, out: Path, layout: str = "wgs", **options) -> None:
+    with _layout(s, layout) as (s, layout_options):
+        code = synth_run_all(s, out, **layout_options, **options)
+    assert code in (None, 0), f"run-all exited {code}"
+
+
 def _run(
     mode: str, layout: str, gc_correct: bool, root: Path, s, vcf
 ) -> Dict[str, Path]:
     """``{file name: the folder holding it}``: what the mode publishes."""
-    panel = layout == "panel"
     if mode == "run-all":
         out = root / "runall"
-        layout_options = (
-            dict(
-                skip_target_regions=False, target_regions=s.assets.targets, assay="xs1"
-            )
-            if panel
-            else {}
-        )
-        code = synth_run_all(
+        _run_all(
             s,
             out,
+            layout,
             no_tfbs=False,
             no_atac=False,
             variants=vcf,
             gc_correct=gc_correct,
-            **layout_options,
         )
-        assert code in (None, 0), f"run-all exited {code}"
         return {f.name: out for f in out.iterdir() if f.is_file()}
     published: Dict[str, Path] = {}
-    folders = run_tools(
-        s, root, ["--output-format", "parquet"], panel, vcf, gc_correct=gc_correct
-    )
+    with _layout(s, layout) as (s, _):
+        folders = run_tools(
+            s,
+            root,
+            ["--output-format", "parquet"],
+            layout == "panel",
+            vcf,
+            gc_correct=gc_correct,
+        )
     for module, folder in folders.items():
         declared = nf.outputs(module)
         for f in folder.iterdir():
@@ -152,6 +254,27 @@ def test_gc_correct_writes_factor_tables_and_no_gc_correct_none(on_and_off):
         "correction_factors" in n for n in on
     ), "nothing was fitted: the test is void"
     assert not [n for n in off if "correction_factors" in n]
+
+
+def test_every_table_is_classified(on_and_off):
+    """A table in none of the lists is never compared: a stage that ignored the switch there would
+    pass. Gene FSC, panel WPS and on-target TFBS/ATAC were in none until #124's review.
+    """
+    globs = CORRECTED + UNCORRECTED + RUN_ALL_ONLY
+    tables = _tables(on_and_off[0])
+    assert not [n for n in tables if not any(fnmatch.fnmatchcase(n, g) for g in globs)]
+
+
+def test_every_corrected_table_is_written(on_and_off):
+    """A corrected table that is not written is compared with nothing. An empty one is caught by
+    the next test; this one catches the table that is not there."""
+    on = on_and_off[0]
+    mode, layout = on_and_off[2:]
+    absent = {**NOT_WRITTEN.get(mode, {}), **NOT_WRITTEN.get(layout, {})}
+    missing = [g for g in CORRECTED if g not in absent and not fnmatch.filter(on, g)]
+    stale = [g for g in absent if fnmatch.filter(on, g)]
+    assert not missing, f"not written: {missing}"
+    assert not stale, f"written, so off NOT_WRITTEN: {stale}"
 
 
 def test_the_switch_moves_every_corrected_table(on_and_off):
@@ -240,13 +363,20 @@ def _corrected_tables(out: Path) -> Dict[str, pd.DataFrame]:
     }
 
 
+#: Every stage a rerun can reach with factor tables beside the BED, region entropy included.
+ALL_STAGES = dict(no_tfbs=False, no_atac=False)
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
 def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
-    sample, tmp_path, monkeypatch
+    sample, tmp_path, monkeypatch, layout
 ):
     """The rerun that reaches `run_features` with factor tables beside the BED: run-all corrected
     the folder, and run-all `--no-gc-correct` reuses that BED, whose tables a fresh extraction
     would have cleared. Only the setting handed to `run_features` keeps them unused, by every
-    stage and by mFSD, which takes the feature pass's choice."""
+    stage and by mFSD, which takes the feature pass's choice. The one test in which a stage that
+    found its table beside the BED for itself would correct: in a fresh folder there is none.
+    """
     import krewlyzer.mfsd
 
     s, vcf = sample
@@ -256,44 +386,51 @@ def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
         "mfsd_stage",
         lambda **kwargs: given.append(kwargs.get("correction_factors")),
     )
-    out = tmp_path / "out"
-    assert synth_run_all(s, out, variants=vcf, gc_correct=True) in (None, 0)
+    out, fresh = tmp_path / "out", tmp_path / "fresh"
+    _run_all(s, out, layout, variants=vcf, gc_correct=True, **ALL_STAGES)
     before = _corrected_tables(out)
     assert before, "no corrected table was written"
     assert sorted(
         out.glob("*.correction_factors*")
     ), "the corrected run fitted no table"
-    assert synth_run_all(s, out, variants=vcf, gc_correct=False) in (None, 0)
+    _run_all(s, out, layout, variants=vcf, gc_correct=False, **ALL_STAGES)
     assert sorted(out.glob("*.correction_factors*")), "the BED was not reused: void"
     assert given[0] is not None, "mFSD was given no factors with GC correction on"
     assert given[1] is None, f"mFSD corrected with {given[1]} under --no-gc-correct"
     row = record(out)
     assert str(row["gc_factors_offtarget"]).startswith("none:gc correction disabled")
-    assert not bool(row["gc_correction_applied_offtarget"])
     after = _corrected_tables(out)
     still = [n for n in before if n in after and _same(before[n], after[n])]
     assert not still, f"still corrected after the switch: {still}"
+    _run_all(s, fresh, layout, variants=vcf, gc_correct=False, **ALL_STAGES)
+    _assert_as(out, fresh, layout, corrected=False)
 
 
-def test_run_all_switched_on_over_its_own_folder_corrects(sample, tmp_path, caplog):
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_run_all_switched_on_over_its_own_folder_corrects(
+    sample, tmp_path, caplog, layout
+):
     """The other way: run-all `--no-gc-correct`, then run-all into the same folder. The BED it
     reuses was extracted without a factor table, so reusing it ran uncorrected (with a warning)
     a run that asked for correction. It must equal a corrected run into a fresh folder.
     """
     s, _ = sample
     out, fresh = tmp_path / "out", tmp_path / "fresh"
-    assert synth_run_all(s, out, gc_correct=False) in (None, 0)
+    _run_all(s, out, layout, gc_correct=False, **ALL_STAGES)
     assert not sorted(out.glob("*.correction_factors*"))
     extracted = _bed_written(out)
     with caplog.at_level(logging.INFO):
-        assert synth_run_all(s, out, gc_correct=True) in (None, 0)
+        _run_all(s, out, layout, gc_correct=True, **ALL_STAGES)
     assert _bed_written(out) != extracted, "the BED without a factor table was reused"
     assert "has no GC factor table to correct with; extracting it again" in caplog.text
-    assert synth_run_all(s, fresh, gc_correct=True) in (None, 0)
-    _assert_corrected_as(out, fresh)
+    _run_all(s, fresh, layout, gc_correct=True, **ALL_STAGES)
+    _assert_as(out, fresh, layout, corrected=True)
 
 
-def test_run_all_on_off_on_reuses_a_bed_that_has_its_tables(sample, tmp_path, caplog):
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_run_all_on_off_on_reuses_a_bed_that_has_its_tables(
+    sample, tmp_path, caplog, layout
+):
     """run-all, run-all `--no-gc-correct`, run-all, into one folder. The second run leaves the
     tables the first fitted beside the BED (and says so in the record: extraction wrote one), so
     the third reuses the BED and corrects with them. Extracting it again cost a whole BAM pass,
@@ -301,20 +438,20 @@ def test_run_all_on_off_on_reuses_a_bed_that_has_its_tables(sample, tmp_path, ca
 
     s, _ = sample
     out, fresh = tmp_path / "out", tmp_path / "fresh"
-    assert synth_run_all(s, out, gc_correct=True) in (None, 0)
-    assert synth_run_all(s, out, gc_correct=False) in (None, 0)
+    _run_all(s, out, layout, gc_correct=True, **ALL_STAGES)
+    _run_all(s, out, layout, gc_correct=False, **ALL_STAGES)
     assert sorted(
         out.glob("*.correction_factors*")
     ), "the switch-off left no table: void"
     extracted = _bed_written(out)
     with caplog.at_level(logging.INFO):
-        assert synth_run_all(s, out, gc_correct=True) in (None, 0)
+        _run_all(s, out, layout, gc_correct=True, **ALL_STAGES)
     assert (
         _bed_written(out) == extracted
     ), "a BED with its factor tables was extracted again"
     assert "extracting it again" not in caplog.text
-    assert synth_run_all(s, fresh, gc_correct=True) in (None, 0)
-    _assert_corrected_as(out, fresh)
+    _run_all(s, fresh, layout, gc_correct=True, **ALL_STAGES)
+    _assert_as(out, fresh, layout, corrected=True)
 
 
 def _bed_written(out: Path) -> int:
@@ -322,14 +459,18 @@ def _bed_written(out: Path) -> int:
     return (out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns
 
 
-def _assert_corrected_as(out: Path, fresh: Path) -> None:
-    """``out`` is corrected, and holds the corrected tables a run into a fresh folder writes."""
+def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
+    """``out`` is corrected or not as asked, both sides on a panel, and holds the corrected
+    tables a run into a fresh folder writes, to float error."""
     row = record(out)
-    assert bool(row["gc_correction_applied_offtarget"]), row["gc_factors_offtarget"]
+    sides = ("offtarget", "ontarget") if layout == "panel" else ("offtarget",)
+    for side in sides:
+        applied = bool(row[f"gc_correction_applied_{side}"])
+        assert applied is corrected, (side, row[f"gc_factors_{side}"])
     rerun, expected = _corrected_tables(out), _corrected_tables(fresh)
     assert expected and set(rerun) == set(expected)
     differ = [n for n in expected if not _same(expected[n], rerun[n])]
-    assert not differ, f"the rerun is not the fresh corrected run: {differ}"
+    assert not differ, f"the rerun is not the fresh run: {differ}"
 
 
 def _pon(path: Path) -> Path:
