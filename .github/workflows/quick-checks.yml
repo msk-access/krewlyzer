@@ -147,5 +147,4 @@ jobs:
             tests/unit/test_cli_documented.py \
             tests/unit/test_nextflow_params.py \
             tests/unit/test_nextflow_samplesheet.py \
-            tests/unit/test_lint_script_matches_ci.py \
-            tests/unit/test_no_site_paths.py
+            tests/unit/test_lint_script_matches_ci.py

@@ -337,10 +337,9 @@ All notable changes to this project will be documented in this file.
   there is no default to fall back to. The script's usage comment and
   `docs/nextflow/examples.md` show both, and that page's other IRIS examples now use `/path/to/`
   placeholders in place of the cluster's folders. Held by `tests/unit/test_iris_launch_script.py`,
-  which submits the script through stubs of `sbatch`, `micromamba` and `nextflow`, and by
-  `tests/unit/test_no_site_paths.py`, which checks that this script, `scripts/build_pon.sh` and
-  `docs/nextflow/examples.md` hold no path under the cluster's data, software, scratch or home
-  folders; `quick-checks.yml` runs it, so a change to the docs alone is checked too.
+  which submits the script through stubs of `sbatch`, `micromamba` and `nextflow`. That no
+  tracked file names a folder below the cluster's data, software, scratch or home folders is
+  held by `scripts/check_phi_guard.sh` (below).
 - **`scripts/build_pon.sh` requires `REFERENCE`.** It fell back to one cluster's reference FASTA,
   so a build submitted without `REFERENCE` used that file without a word, and a public repository
   named the path. An unset or empty `REFERENCE` now stops the script before `krewlyzer` runs, with
@@ -364,7 +363,9 @@ All notable changes to this project will be documented in this file.
   index, so it cannot see inside a compressed file, nor a path added in one commit and removed in
   a later one; and it runs in CI and by hand, not in the hooks.
   `tests/unit/test_output_provenance.py`, which used an invented path below a scratch folder, now
-  uses `/path/to/`.
+  uses `/path/to/`. The guard replaces `tests/unit/test_no_site_paths.py`, which checked three
+  files and was a second list of the same folders. That test also refused a bare cluster folder
+  and a variable directly below one; the guard allows both, since neither names anyone.
 
 ### Fixed
 

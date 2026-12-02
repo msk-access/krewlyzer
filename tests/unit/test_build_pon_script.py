@@ -8,8 +8,9 @@ message naming it and giving an example.
 
 The script is submitted as the operator submits it, ``sbatch build_pon.sh
 <assay> <variant>``, through stubs of ``sbatch``, ``micromamba`` and
-``krewlyzer`` (``slurm_stubs``). That it names no site path is checked in
-``test_no_site_paths``.
+``krewlyzer`` (``slurm_stubs``). That it names no folder below a home folder or
+a cluster's data, software or scratch folder is checked by assertion 5 of
+``scripts/check_phi_guard.sh``, over every tracked file.
 """
 
 from __future__ import annotations
