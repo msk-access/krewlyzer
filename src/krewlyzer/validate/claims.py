@@ -264,13 +264,62 @@ CLAIMS: Tuple[Claim, ...] = (
         "uxm.methylated_threshold",
         "0.75",
         PyConst("krewlyzer.uxm", "METHY_THRESHOLD"),
-        "above this a fragment is M; equal thresholds make X unreachable",
+        "at or above this a read is M; equal thresholds make X unreachable",
     ),
     Claim(
         "uxm.unmethylated_threshold",
         "0.25",
         PyConst("krewlyzer.uxm", "UNMETHY_THRESHOLD"),
-        "below this a fragment is U; the gap between the two is the X class",
+        "at or below this a read is U; the gap between the two is the X class",
+    ),
+    Claim(
+        "uxm.min_cpg",
+        "1",
+        PyConst("krewlyzer.uxm", "MIN_CPG"),
+        "a read is classified once it carries this many CpG calls; uxm.md says one is enough",
+    ),
+    Claim(
+        "uxm.map_quality",
+        "20",
+        PyConst("krewlyzer.uxm", "MAP_QUALITY"),
+        "reads below this mapping quality are skipped; uxm.md says 20, fixed",
+    ),
+    # The gate lets U + X + M miss 1 by the rounding of this many decimals, so it must be the
+    # number UXM's writer rounds to. One entry per side, so the two cannot drift apart.
+    Claim(
+        "uxm.share_decimals.gate",
+        "6",
+        PyConst("krewlyzer.validate.checks", "UXM_SHARE_DECIMALS"),
+        "the decimals `uxm_shares_follow_total` assumes U, X and M were written at",
+    ),
+    Claim(
+        "uxm.share_decimals.writer",
+        "6",
+        RustPattern(
+            "output_utils.rs",
+            r"pub fn fmt6\(value: f64\) -> String \{\s*if value\.is_finite\(\) \{\s*"
+            r'format!\("\{:\.(\d+)\}"',
+            "the decimals fmt6 writes UXM's shares at",
+        ),
+        "the decimals UXM writes U, X and M at; the gate's tolerance assumes them",
+    ),
+    Claim(
+        "fsc.ratio_decimals.gate",
+        "4",
+        PyConst("krewlyzer.validate.checks", "FSC_RATIO_DECIMALS"),
+        "the decimals `fsc_gene_ratios_sum_to_one` assumes the six ratios were written at",
+    ),
+    Claim(
+        "fsc.ratio_decimals.writer",
+        "4,4",
+        RustPattern(
+            "fsc.rs",
+            # Seven counts, then six ratios that must share the first one's decimals.
+            r"(?:\\t\{:\.2\}){7}\\t\{:\.(\d+)\}(?:\\t\{:\.\1\}){5}",
+            "the decimals the gene and region writers write their six ratios at",
+        ),
+        "the decimals FSC.gene and FSC.regions carry their six ratios at; the gate's "
+        "tolerance assumes them",
     ),
     # -- FSC channels -------------------------------------------------------
     # Non-overlapping by design: overlapping channels would make the ML

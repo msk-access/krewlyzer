@@ -60,11 +60,6 @@ from .core.asset_resolution import (
     resolve_target_regions,
 )
 from .core.fsc_processor import default_continue_n
-from .core.gc_assets import (
-    factor_table_path,
-    remove_factor_tables,
-    resolve_gc_factors,
-)
 
 # Import startup banner logging
 from .core.logging import log_startup_banner, ResolvedAsset
@@ -106,23 +101,34 @@ def run_all(
         ..., "--output", "-o", help="Output directory for all results"
     ),
     # Configurable filters (exposed from filters.rs)
-    mapq: int = typer.Option(20, "--mapq", "-q", help="Minimum mapping quality"),
-    minlen: int = typer.Option(65, "--minlen", help="Minimum fragment length"),
+    # None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed
+    # filters (`uxm.MAP_QUALITY`; docs/features/methylation/uxm.md).
+    mapq: int = typer.Option(
+        20, "--mapq", "-q", help="Minimum mapping quality (not applied to UXM)"
+    ),
+    minlen: int = typer.Option(
+        65, "--minlen", help="Minimum fragment length (not applied to UXM)"
+    ),
     maxlen: int = typer.Option(
         1000,
         "--maxlen",
-        help="Maximum fragment length (default: 1000 for extended FSD range)",
+        help="Maximum fragment length (default: 1000 for extended FSD range; not applied to UXM)",
     ),
     skip_duplicates: bool = typer.Option(
-        True, "--skip-duplicates/--no-skip-duplicates", help="Skip duplicate reads"
+        True,
+        "--skip-duplicates/--no-skip-duplicates",
+        help="Skip duplicate reads (UXM always skips them)",
     ),
     require_proper_pair: bool = typer.Option(
         True,
         "--require-proper-pair/--no-require-proper-pair",
-        help="Require proper pairs",
+        help="Require proper pairs (not applied to UXM)",
     ),
     exclude_regions: Optional[Path] = typer.Option(
-        None, "--exclude-regions", "-x", help="Exclude regions BED file"
+        None,
+        "--exclude-regions",
+        "-x",
+        help="Exclude regions BED file (not applied to UXM)",
     ),
     target_regions: Optional[Path] = typer.Option(
         None,
@@ -167,9 +173,8 @@ def run_all(
         "-s",
         help="Sample name for output files (default: derived from BAM filename)",
     ),
-    chromosomes: Optional[str] = typer.Option(
-        None, "--chromosomes", help="Comma-separated chromosomes to process"
-    ),
+    # (`--chromosomes` was removed: it was parsed and ignored, so a "chr1 only" run wrote a
+    # whole-genome sample under a complete-looking record.)
     threads: int = typer.Option(
         0, "--threads", "-t", help="Number of threads (0=all cores)"
     ),
@@ -428,7 +433,7 @@ def run_all(
             log=logger,
         )
     except ValueError as e:
-        # Mutual exclusivity error (--target-regions + --skip-target-regions)
+        # --target-regions with --skip-target-regions, or a named assay without its targets
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
 
@@ -448,10 +453,14 @@ def run_all(
     # leave the first run's extra tables looking current (Greptile on #98).
     from .core.output_provenance import (
         ConfigurationMismatch,
+        filter_settings,
         refuse_a_different_configuration,
+        refuse_links_where_extraction_writes,
     )
 
     try:
+        # First: every check below reads the folder, and would read a linked record as its own.
+        refuse_links_where_extraction_writes(output, sample)
         refuse_a_different_configuration(
             output,
             sample,
@@ -459,7 +468,16 @@ def run_all(
                 "genome": genome,
                 "assay": resolved_assay,
                 "target_regions": resolved_target_path,
-                "gc_correct": resolved_gc_correct,
+                # The filters and the blacklist, so a BED another run extracted is reused only
+                # if it holds the fragments this run's would.
+                **filter_settings(
+                    mapq=mapq,
+                    minlen=minlen,
+                    maxlen=maxlen,
+                    skip_duplicates=skip_duplicates,
+                    require_proper_pair=require_proper_pair,
+                    blacklist=resolved_exclude_regions,
+                ),
                 # E1 decides a table only gene FSC writes, which needs an assay: as run_features.
                 **(
                     {
@@ -633,11 +651,6 @@ def run_all(
         logger.info(
             "GC correction off (--no-gc-correct): no factor tables, no stage corrected"
         )
-        # A reused BED keeps the tables an earlier run fitted beside it (a fresh extraction clears
-        # them). Read by nothing now, but published beside a record saying none were used. The
-        # guard has refused a folder whose record holds the other setting; this is one written
-        # before the setting was recorded.
-        remove_factor_tables(output, sample)
     elif is_panel_mode:
         # resolved_target_path is guaranteed non-None when is_panel_mode=True
         assert resolved_target_path is not None
@@ -722,26 +735,55 @@ def run_all(
         # a Parquet run never reused anything.
         from .core.output_utils import table_paths
 
-        motif_tables = ["EndMotif", "EndMotif1mer", "BreakPointMotif", "MDS"]
-        if is_panel_mode:
-            motif_tables += [
-                "EndMotif.ontarget",
-                "BreakPointMotif.ontarget",
-                "MDS.ontarget",
-            ]
+        from .validate.contract import MOTIF_TABLES
+
         cached_motif_tables = [
             path
-            for table in motif_tables
+            for suffix in MOTIF_TABLES
+            if is_panel_mode or ".ontarget." not in suffix
             for path in table_paths(
-                output / f"{sample}.{table}",
+                output / f"{sample}{suffix.removesuffix('.parquet')}",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
             )
         ]
 
-        # Caching logic: determine what needs to run
-        should_run_extract = not bedgz_file.exists()
-        should_run_engine = not bedgz_file.exists() or not all(
+        # Caching logic: determine what needs to run. A BED is reused only when the record says
+        # which filters made it: the configuration guard has then refused any other than this
+        # run's. A BED with no record, or one from before the filters were recorded truthfully,
+        # was made with filters nobody knows, and is extracted again -- unless tables were made
+        # from it (whether or not it is still here), which a new BED and a fresh record would
+        # leave looking current: then the run is refused, as `extract` is.
+        from .core.output_provenance import (
+            UnrecordedFilters,
+            record_vouches_for_filters,
+            refuse_tables_of_unrecorded_filters,
+        )
+
+        try:
+            refuse_tables_of_unrecorded_filters(
+                output,
+                sample,
+                creates_the_record=True,
+                output_format=resolved_output_format,
+                compress=resolved_compress,
+            )
+        except UnrecordedFilters as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+            raise typer.Exit(1)
+        vouched = record_vouches_for_filters(
+            output,
+            sample,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+        should_run_extract = not bedgz_file.exists() or not vouched
+        if bedgz_file.exists() and should_run_extract:
+            logger.info(
+                f"{bedgz_file.name} has no record of the filters it was extracted with; "
+                "extracting it again"
+            )
+        should_run_engine = should_run_extract or not all(
             path.exists() for path in cached_motif_tables
         )
         # Cached motif tables were scored (or not) against the PON of the run that made them.
@@ -830,38 +872,6 @@ def run_all(
                         compress=resolved_compress,
                     )
                     bedgz_file = extraction_result.bed_path
-
-                    # Compute on-target GC factors for panel mode
-                    # These are used by mFSD and gene-level FSC for accurate panel analysis
-                    if (
-                        resolved_gc_correct
-                        and is_panel_mode
-                        and len(extraction_result.gc_observations_ontarget) > 0
-                    ):
-                        try:
-                            gc_ref = assets.resolve("gc_reference")
-                            valid_regions = assets.resolve("valid_regions")
-                            factors_ontarget = factor_table_path(
-                                output, sample, "on_target"
-                            )
-                            logger.info(
-                                f"Computing on-target GC factors from {len(extraction_result.gc_observations_ontarget)} obs..."
-                            )
-                            n_factors_on = _core.gc.compute_and_write_gc_factors(
-                                extraction_result.gc_observations_ontarget,
-                                str(gc_ref),
-                                str(valid_regions),
-                                str(factors_ontarget),
-                                output_format=resolved_output_format,
-                                compress=resolved_compress,
-                            )
-                            logger.info(
-                                f"Wrote {n_factors_on} on-target GC factors: {factors_ontarget.name}"
-                            )
-                        except Exception as e:
-                            logger.warning(
-                                f"On-target GC factor computation failed: {e}"
-                            )
 
                 # Write motif outputs (EDM, BPM, MDS with z-score)
                 _, motif_outcomes = write_motif_tables(
@@ -1031,37 +1041,26 @@ def run_all(
             try:
                 from .mfsd import mfsd_stage
 
-                # GC factors through the one resolver. Panel mode prefers the on-target table:
-                # variants sit in captured regions, whose GC bias differs from off-target.
-                # None under --no-gc-correct: a table an earlier run left in the folder must
-                # not correct this one's mFSD.
-                gc_choice = None
-                if not resolved_gc_correct:
-                    logger.info("mFSD: GC correction off (--no-gc-correct)")
-                elif is_panel_mode:
-                    gc_choice = resolve_gc_factors(
-                        bedgz_file, output, sample, "on_target"
+                # The tables the feature pass found, checked, reported and recorded for this BED:
+                # the on-target one where there is one (variants sit in captured regions, whose GC
+                # bias differs from off-target), else the off-target one, as panel WPS, TFBS and
+                # ATAC do (gene FSC runs uncorrected instead). Looking again here skipped the
+                # check and repeated the feature pass's warnings without their remedy.
+                tables = feature_outputs.gc_factors_choice
+                # Set by run_features before any feature runs; its failure ended run-all above.
+                assert tables is not None, "the feature pass chose no GC factor tables"
+                population = "on_target" if tables["on_target"].found else "off_target"
+                gc_choice = tables[population]
+                if gc_choice.found:
+                    logger.info(
+                        f"mFSD: GC factors ({population.replace('_', '-')}): "
+                        f"{gc_choice.path.name} [{gc_choice.kind}]"
                     )
-                    if gc_choice.path is not None:
-                        logger.info(
-                            f"mFSD: on-target GC factors ({gc_choice.path.name})"
-                        )
-                    else:
-                        logger.warning(
-                            f"mFSD: on-target GC factors not found ({gc_choice.reason}); "
-                            "using the off-target table"
-                        )
-                if resolved_gc_correct and (gc_choice is None or not gc_choice.found):
-                    gc_choice = resolve_gc_factors(
-                        bedgz_file, output, sample, "off_target"
+                else:
+                    logger.info(
+                        "mFSD: no GC factors; runs without GC correction (warned above)"
                     )
-                if gc_choice is not None and not gc_choice.found:
-                    logger.warning(
-                        f"mFSD: no GC factors ({gc_choice.reason}); running uncorrected"
-                    )
-                correction_factors_path = (
-                    gc_choice.path if gc_choice is not None else None
-                )
+                correction_factors_path = gc_choice.path
 
                 # Resolve which BAM to use for mFSD. A --mfsd-bam that does not exist fails
                 # the stage (mfsd_stage raises FileNotFoundError): it used to fall back to the

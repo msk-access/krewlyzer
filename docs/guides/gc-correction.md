@@ -70,14 +70,21 @@ krewlyzer run-all -i sample.bam -r hg19.fa -o output/ --no-gc-correct
 krewlyzer fsc -i sample.bed.gz --no-gc-correct -o output/
 ```
 
-`run-all --no-gc-correct` fits no factor table and corrects no stage, mFSD included: mFSD is
-handed no table, even one an earlier run left in the folder. `extract --no-gc-correct` writes
-no factor table and the same BED as with correction on (the blacklist and the assay's targets
-still apply), so a tool run on it has nothing to correct with. The sample's record holds the
-setting (`gc_correct`), and a rerun into the folder with the other one is refused before it
-writes anything: its tables would sit beside the first run's under one record. In Nextflow,
-`--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every tool that
-takes it in tool-level mode.
+`run-all --no-gc-correct` fits no factor table and corrects no stage, mFSD included, which
+takes the feature pass's tables. A BED it reuses keeps the tables an earlier run fitted beside
+it, and none is used. `extract --no-gc-correct` writes no factor table and the same BED as with
+correction on (the blacklist and the assay's targets still apply), so a tool run on it has
+nothing to correct with. The sample's record names each population's table as
+`none:gc correction disabled` ([`gc_factors_*`](../reference/output-files.md)), and a later
+single tool that would correct with a table is refused.
+
+Every PON's baselines are fitted to GC-corrected donors, so `--no-gc-correct` with a PON is
+refused before any work: uncorrected features z-scored against them would carry the sample's GC
+bias as signal. Add `--skip-pon` to write them unscored. Motif and region-MDS tables, which
+nothing GC-weights, are scored as before.
+
+In Nextflow, `--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every
+tool that takes it in tool-level mode.
 
 ### Using Pre-computed Factors
 
@@ -102,7 +109,7 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 | **FSD** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
 | **WPS** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
 | **OCF** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
-| **Region Entropy** | `--gc-correct`, `--gc-factors` | From extract | TFBS/ATAC fragment weighting |
+| **Region Entropy** | `--gc-correct` | From extract | TFBS/ATAC fragment weighting |
 | **Region MDS** | | N/A | Uses raw motif counts (no GC correction) |
 | **mFSD** | `--correction-factors` | Manual input | Uses pre-computed CSV |
 | **motif** | N/A | N/A | No GC correction |
@@ -116,10 +123,46 @@ When `--target-regions` is provided to `extract`:
 - Generates both `.correction_factors.*` (off-target) and `.correction_factors.ontarget.*` (on-target), in the run's `--output-format`
 
 **Which table a feature uses.** Every consumer finds its table through one resolver
-(`core.gc_assets.resolve_gc_factors`): beside the BED first, then in the output directory;
-Parquet, then `.tsv.gz`, then `.tsv`. TSV keeps full precision, so all three carry identical
+(`core.gc_assets.resolve_gc_factors`): beside the BED only, where extraction wrote it with the
+BED's fragments; Parquet, then `.tsv.gz`, then `.tsv`. TSV keeps full precision, so all three carry identical
 factors and GC correction does not depend on the output format. Each sample's metadata records
-the kind of table each population used (`gc_factors_offtarget`, `gc_factors_ontarget`).
+the kind of table each population corrects with (`gc_factors_offtarget`, `gc_factors_ontarget`).
+
+**Only extraction fits a table.** When it fitted no off-target table (a panel whose targets hold
+almost every fragment), or the table is not beside the BED, no feature step fits one: run-all, the
+tools on the unified pipeline (`fsc`, `fsr`, `fsd`, `wps`, `ocf`) and `region-entropy` run the
+features that correct with it uncorrected, and warn, saying whether re-extracting can give one; a
+single tool whose sample record names a table stops instead (below). A panel with no on-target
+table corrects panel WPS, TFBS and ATAC with the off-target one, runs gene FSC uncorrected, and
+warns. Extraction records it (`gc_correction_applied_offtarget=False`). A table
+that cannot be read stops the run before any feature that corrects with it is computed. A table
+elsewhere, such as in the folder a tool writes to, is never used: it may be another extraction's.
+Nor is one beside the BED when extraction's record says it wrote none
+(`gc_correction_computed=False`): a feature step of an earlier build fitted it there, under
+extraction's name. With no record beside the BED, as in a `build-pon --keep-sample-outputs` cache
+kept by 0.9.2 or earlier, the table there is used, whatever wrote it. `build-pon` refuses a donor without extraction's table,
+from a BAM or a BED, and stops; with `--allow-failures` it leaves the donor out. `--from-outputs`
+refuses a donor recorded as corrected with a table extraction did not write.
+
+**Extraction records the choice, and every tool holds to it.** `extract`, run-all and `build-pon`
+from a BAM write each population's choice into `{sample}.metadata` (`gc_factors_*`,
+`gc_correction_applied_*`), found by the same resolver beside the BED they wrote, before any feature
+is computed. A single tool never writes these fields. One whose tables differ from the record's (a
+table on one side only, or two kinds) exits 1 before writing anything, as `wps --no-gc-correct`
+does over a corrected extraction, or `wps` once the table is removed; rerun it with the GC setting
+the record names, restore the table, or use a fresh output folder. Two runs without a table agree,
+whatever the reasons. A tool compares only the tables it corrects with: the on-target one only for
+gene FSC, for WPS, TFBS or ATAC over a panel's targets (`--assay`), or for region-entropy's target
+split. A record without these fields, as 0.9.x wrote, stays without them, and
+`build-pon --from-outputs` refuses it.
+
+So `gc_correction_applied_*` says how a population's features are corrected by run-all, the tools
+on the unified pipeline and `region-entropy`, with three exceptions. The main pass corrects every
+table it writes, its `.ontarget` tables included, with the off-target table. A panel with no
+on-target table records `gc_correction_applied_ontarget=False`, yet corrects panel WPS, TFBS and
+ATAC, and the on-target half of region-entropy's target split, with the off-target one (above). The
+single `mfsd` corrects with whatever `--correction-factors` names, which the record does not
+describe.
 
 !!! warning "0.9.x cohorts"
     Up to 0.9.2, panel WPS, every TFBS and ATAC table, and gene FSC looked only for a plain

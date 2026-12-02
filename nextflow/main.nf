@@ -23,6 +23,7 @@ nextflow.enable.dsl = 2
 */
 
 include { KREWLYZER } from './workflows/krewlyzer/main'
+include { samplesheetRows } from './subworkflows/local/input_check/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -39,7 +40,7 @@ def helpMessage() {
      nextflow run main.nf --samplesheet samples.csv --ref hg19.fa [options]
 
      Required:
-     --samplesheet     CSV with columns: sample, bam, meth_bam, vcf, bed, maf, single_sample_maf, assay, pon, targets
+     --samplesheet     CSV with columns: sample, bam, mfsd_bam, meth_bam, vcf, bed, maf, single_sample_maf, assay, pon, targets
      --ref             Reference genome FASTA
 
      Mode Selection:
@@ -48,10 +49,10 @@ def helpMessage() {
 
      Options:
      --outdir          Output directory (default: ./results)
-     --genome          Genome build: hg19, hg38 (default: hg19)
-     --mapq            Min MAPQ (default: 20)
-     --minlen          Min fragment length (default: 65)
-     --maxlen          Max fragment length (default: 1000)
+     --genome          Genome build: hg19, GRCh37, hg38, GRCh38 (default: hg19)
+     --mapq            Min MAPQ (default: 20; not applied to UXM)
+     --minlen          Min fragment length (default: 65; not applied to UXM)
+     --maxlen          Max fragment length (default: 1000; not applied to UXM)
      --generate_json   Generate unified sample.features.json (default: true)
      --min_baseq       Minimum base quality for mFSD (default: 20)
      
@@ -66,7 +67,7 @@ def helpMessage() {
      --disable_e1_aggregation  Skip E1-only FSC aggregation
      --region_mds_e1_only      Run region-MDS on E1 only
 
-     Assay Codes (samplesheet 'assay' column):
+     Assay Codes (samplesheet 'assay' column, in any case; empty for another panel):
      XS1               MSK-ACCESS v1 (128 genes)
      XS2               MSK-ACCESS v2 (146 genes)
      WGS               Whole Genome Sequencing
@@ -99,11 +100,24 @@ workflow NFCORE_KREWLYZER {
         System.exit(1)
     }
 
-    ch_samplesheet = Channel.value(file(params.samplesheet, checkIfExists: true))
-    ch_fasta = file(params.ref, checkIfExists: true)
+    // The genome builds the CLI has assets for, listed once, in the schema. An
+    // unknown one failed every extract task instead, and the institutional
+    // retry-then-ignore policy turned that into a run that "finished" with no
+    // samples. Nothing validates params against the schema, so check it here.
+    def genomes = new groovy.json.JsonSlurper()
+        .parseText(file("${projectDir}/nextflow_schema.json").text)['properties']['genome']['enum']
+    if (!(params.genome in genomes)) {
+        log.error "ERROR: --genome '${params.genome}' is not one of: ${genomes.join(', ')}"
+        System.exit(1)
+    }
+
+    // Read and checked now, while the workflow is built: a row the pipeline cannot run stops the
+    // run before any task starts, and the rows reach the tools only through the check.
+    ch_rows = Channel.fromList(samplesheetRows(file(params.samplesheet, checkIfExists: true, glob: false)))
+    ch_fasta = file(params.ref, checkIfExists: true, glob: false)
 
     KREWLYZER(
-        ch_samplesheet,
+        ch_rows,
         ch_fasta
     )
 }

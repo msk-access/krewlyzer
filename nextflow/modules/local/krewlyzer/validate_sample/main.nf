@@ -63,7 +63,7 @@ process KREWLYZER_VALIDATE_SAMPLE {
     stub:
     def prefix = task.ext.prefix ?: "${meta.id}"
     """
-    echo '{"fingerprint_version": "1", "sample": "${prefix}", "observations": {}}' \\
+    echo '{"fingerprint_version": "2", "sample": "${prefix}", "observations": {}}' \\
         > ${prefix}.fingerprint.json
     echo '{"schema_version": "1", "findings": [], "exit_code": 0}' \\
         > ${prefix}.validation.json

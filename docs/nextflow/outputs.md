@@ -122,8 +122,19 @@ into.
     sample is complete, and extraction's record would appear before any feature table, without
     `krewlyzer_version` or `pon_applied`. So a sample from a fresh `--outdir` is not read
     downstream, and `krewlyzer validate-output` reports `COMPLETION.MARKER_ABSENT`. Use run-all
-    for a cohort. In an `--outdir` an earlier run-all used, that run's record stays and marks the
-    sample complete, describing the earlier run: use a fresh `--outdir`.
+    for a cohort.
+
+!!! warning "Refused over a run-all sample"
+    A sample whose `{outdir}/{sample}/` already holds a record (`*.metadata.parquet`, `.tsv` or
+    `.tsv.gz`), which only run-all publishes, stops the pipeline before any of that sample's
+    tool-level tasks runs. Every tool-level module publishes into that folder, so the run would
+    replace run-all's BED, GC factor tables and feature tables while run-all's record still said
+    `ran`, and keep a factor table the new extraction did not fit. Use a fresh `--outdir`. Samples
+    are checked as they arrive, so other samples' tasks may already have published when one is
+    refused. Not covered: over an earlier tool-level run's folder nothing is refused (there is no
+    record, so `-resume` works), and files the second run does not write, such as a factor table
+    it could not fit, stay; nor is run-all over a tool-level folder, where tool-level tables
+    run-all does not write stay beside its new record.
 
 Not published: `fsr`'s copy of `fsc_counts` (`fsc` publishes the same table), and the Rust
 intermediates `region-entropy` leaves (`*.raw.tsv`).

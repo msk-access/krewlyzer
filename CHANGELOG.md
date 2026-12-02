@@ -23,11 +23,33 @@ All notable changes to this project will be documented in this file.
   `not_requested` included, as `motif --skip-pon` does for `mds_z` in the `MDS` it rewrote without
   one; `uxm`, `mfsd`, `region-mds` and `region-entropy` record `ran` when rerun by hand at
   run-all's `--output-format`, which is how a stage that failed under run-all gets fixed, and
-  `motif` its MDS z-scores. `extract` rewrites the table from scratch and so clears them. The
-  columns are in the output contract as optional strings.
+  `motif` its MDS z-scores. `extract` never clears them: it refuses a record they are in (see
+  *Fixed*). The columns are in the output contract as optional strings.
 
 ### Removed
 
+- **`krewlyzer extract --chromosomes`.** It was parsed and the result discarded, so
+  `--chromosomes chr1` wrote a whole-genome BED, and a sample whose record looked complete. It is
+  now refused as an unknown option (exit 2) rather than ignored. Passing it through was not an
+  option: nothing recorded the subset, and a one-chromosome sample under a completion marker is
+  indistinguishable from a whole one downstream. The docs advised it for memory errors; they now
+  advise `--threads`.
+- **`krewlyzer run-all --chromosomes` and `krewlyzer motif --chromosomes`.** Both were parsed
+  and never read, so `--chromosomes chr1` processed the whole genome, and `run-all` wrote that
+  whole-genome sample under a `{sample}.metadata.parquet` that looked complete. They are now
+  refused as unknown options (exit 2), before anything is written, rather than ignored. Passing
+  the value through was not an option: nothing records a chromosome subset, and a
+  one-chromosome sample under a completion marker is indistinguishable from a whole one
+  downstream. The `motif` docs listed the option; they no longer do
+  (`tests/invariants/test_no_ignored_options.py`).
+- **`krewlyzer region-entropy --gc-factors`.** It corrected with a table other than the one
+  extraction wrote beside the BED, and the sample's record, which holds one choice per
+  population, then recorded that table for features that never used it. It is now refused as an
+  unknown option (exit 2), before anything is written. To correct with a table, keep extraction's
+  table beside the BED, where every feature step looks; `--no-gc-correct` still runs uncorrected.
+  Its short flag `-F` was also `--output-format`'s, and Click gave it to `--output-format`, so it
+  never named a factor table and every run printed four warnings about it; `-F` is now only
+  `--output-format` (`tests/cli/test_cli.py` refuses a flag two options share).
 - **`statrs`, an unused Rust dependency, and the redundant `homepage` key.**
   Cargo warned about both on every build of `rust/`, and a build whose output
   is always two warnings long is a build nobody reads — the ubuntu-26.04
@@ -54,6 +76,76 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **FSC bin counts are written exactly.** `fsc_counts.tsv` rounded each count to 2 decimals. With
+  GC correction on the counts are weighted, so every bin moved by up to 0.005, and a whole-genome
+  FSC row adds 50 bins: its channels missed its own `total` by far more than float error, which
+  `validate-output` reported. Rust now writes each count as the shortest decimal that reads back
+  to the same float (`{:?}`, so a whole count keeps its `.0` and stays float64), and the reads
+  that compute FSC and FSR, and the format conversion, go through `fsc_processor.read_fsc_counts`,
+  which parses it exactly. Each bin's counts move by up to 0.005, so a row of n bins by up to
+  n x 0.005 per channel: on a panel row holding a few fragments a channel can move about 0.5% and
+  its `_log2` about 0.01. `FSC.gene` and `FSC.regions` are computed in Rust and do not move, and
+  a PON built from older counts remains usable at that size of difference. `fsc_counts` is about
+  1.9x larger as TSV and 1.7x as Parquet, and `features.json` about 2 MB larger for a
+  whole-genome sample. Rerun FSC before validating results written before this. The docs called
+  `fsc_counts` counts before GC correction, used to train the GC model; they are the GC-weighted
+  counts FSC and FSR are computed from.
+
+- **Only extraction fits a GC factor table; a feature step corrects with that table or runs
+  uncorrected.** A feature step that found no off-target table beside its BED refitted one from the
+  whole BED -- on-target fragments included in panel mode, so not the model extraction fits -- into
+  its output folder, and corrected with it. It did so after run-all's or `build-pon`'s own
+  extraction fitted none (a panel whose targets hold almost every fragment), while the record said
+  none was computed; in every single tool and in Nextflow's tool-level mode; and in a rerun over a
+  folder an earlier feature step had refitted into, which took that table for extraction's;
+  `build-pon`'s GC gate accepted a donor corrected with it. The refit also numbered chromosomes
+  once for the valid regions and again for the BED, so unless the BED met the valid regions'
+  contigs in their order, with no contig only one of them holds ahead of the others, its fragments
+  were checked against another chromosome's valid regions. The refit
+  is removed (`run_unified_pipeline` no longer takes `gc_ref_path`, `valid_regions_path` or
+  `correction_out_path`), and a table is looked for only beside the BED: one in the output folder
+  may be another extraction's. With none, every feature that corrects with it runs uncorrected;
+  run-all and the tools on the unified pipeline (`fsc`, `fsr`, `fsd`, `wps`, `ocf`) warn with each
+  cause and its remedy, for the on-target table too: re-extract with GC correction, unless too few
+  fragments left nothing to fit. Extraction records it (`gc_factors_offtarget=none:<reason>`,
+  `gc_correction_applied_offtarget=False`); no single tool writes the GC choice, and one whose
+  sample record names a table stops instead (next entry). A table beside the BED is not used either
+  when extraction's record says it wrote none (`gc_correction_computed=False`): a feature step of an
+  earlier build fitted it there, under extraction's name, and a rerun reusing the BED took it for
+  extraction's. With no record beside the BED, the table there is used, whatever wrote it.
+  `build-pon` refuses a donor whose extraction fitted no table, from a BAM or a BED, and stops; with
+  `--allow-failures` it leaves the donor out. `build-pon --from-outputs` refuses a donor recorded as
+  corrected with a table extraction did not write. `tests/invariants/test_factor_table_writes.py`
+  pins these, and that the table extraction fitted changes the features.
+
+  > **Output change:** where extraction fits no off-target table (a panel whose targets hold almost
+  > every fragment), run-all, a single tool and Nextflow's tool-level mode now write uncorrected
+  > GC-weighted features, where they used to correct them with a table refitted from the whole BED:
+  > FSC, FSR, FSD, WPS, OCF and genome-wide TFBS and ATAC, and, where the on-target table is
+  > missing too, panel WPS, TFBS and ATAC and run-all's mFSD, which fall back to the off-target
+  > one. `build-pon`, from a BAM or a BED.gz, now stops on such a donor, or with `--allow-failures`
+  > leaves it out. A single tool or tool-level mode given a BED with no extraction table beside it
+  > does the same, and `region-entropy` no longer uses a table it finds in its output folder. A
+  > folder an earlier build wrote into after extraction fitted no table can hold a refitted table
+  > beside the BED, under extraction's name: run-all's folder, a single tool's with `-o` set to the
+  > BED's own folder, or a `build-pon --keep-sample-outputs` cache. It is not used where
+  > extraction's record says it wrote none. It is used where there is no record (a PON cache kept
+  > by 0.9.2 or earlier),
+  > or where a 0.9.x record says a table was computed when none was written. run-all and `extract`
+  > refuse a 0.9.x folder, whose record does not list the read filters: re-extract into a fresh
+  > folder, and do not give such a folder's BEDs to a single tool or `build-pon`.
+- **A single tool whose GC tables differ from the sample's record exits 1 before writing.** `fsc`,
+  `fsr`, `fsd`, `wps`, `ocf` and `region-entropy` compare the tables they would correct with
+  against the ones extraction recorded, for the populations they correct only. A table found on
+  one side only, or two kinds, stops the run with the remedy: rerun with the GC setting the record
+  names, restore the table extraction wrote beside the BED, or use a fresh output folder. Two runs
+  without a table agree, whatever the reasons. They used to run, and leave the sample's features
+  corrected two ways under a record that names one.
+
+  > **Output change:** an `extract` record gains `gc_factors_offtarget`, `gc_factors_ontarget`
+  > and `gc_correction_applied_*`; run-all's are unchanged. A folder only `extract` wrote before
+  > this release has none, and no later tool adds them: re-extract it before
+  > `build-pon --from-outputs`.
 - **`krewlyzer fsc` and `fsr` choose the window by mode, as run-all does.** Without
   `--continue-n`, a run with target regions now writes one 100 kb bin per row, and one without
   writes 50 (5 Mb). Both tools defaulted to 50 whatever the mode, so a panel sample's single-tool
@@ -96,15 +188,15 @@ All notable changes to this project will be documented in this file.
   `--output-format` and `--compress`; the configuration check compares it on every call, so every
   entry point refuses another format once the folder holds a record, and names the option to pass.
   `uxm`, `mfsd` and `motif` write no record, so one of them run alone in a fresh folder is not
-  checked. `mfsd` now runs the check too, for the format alone. A record from before this release
-  is judged by its record files (one `.parquet` record is Parquet; a `.parquet` and a `.tsv` are
-  `both`, though no refusal then advises `--output-format both`, since two runs look the same). A
-  copy of the record in an extension the field does not name (a TSV run published over a Parquet
-  one) makes the folder mixed, refused whatever the format. A hand rerun without `--output-format`
-  into a Parquet folder that worked before is now refused: each one left stale Parquet. For
-  Nextflow, where no task can see the published folder, `validate-output` reports a table in an
-  extension outside `table_formats` as `FORMAT.MIXED` (error), and a pre-release record with
-  tables in two extensions as `FORMAT.UNJUDGED` (skip).
+  checked. `mfsd` now runs the check too (for the format, and its read filters below). A record from
+  before this release is judged by its record files (one `.parquet` record is Parquet; a `.parquet`
+  and a `.tsv` are `both`, though no refusal then advises `--output-format both`, since two runs
+  look the same). A copy of the record in an extension the field does not name (a TSV run published
+  over a Parquet one) makes the folder mixed, refused whatever the format. A hand rerun without
+  `--output-format` into a Parquet folder that worked before is now refused: each one left stale
+  Parquet. For Nextflow, where no task can see the published folder, `validate-output` reports a
+  table in an extension outside `table_formats` as `FORMAT.MIXED` (error), and a pre-release record
+  with tables in two extensions as `FORMAT.UNJUDGED` (skip).
 
 - **Writers and readers of a sample's outputs take the format from the caller, with no default.**
   `write_motif_tables`, `record_stage_outcomes`, the `uxm`/`mfsd`/`region-mds` stage functions,
@@ -113,20 +205,22 @@ All notable changes to this project will be documented in this file.
   `process_sample` defaulted to `output_format="tsv"`, so a caller that left it out wrote -- or
   read -- TSV beside a Parquet run (invariant #6). `process_sample` did exactly that: its own
   `run_features` call passed no format (harmless only because the PON build passes TSV). They now
-  require `output_format` and `compress` by keyword, so mypy reports a call without them. A writer
+  require `output_format` and `compress` by keyword, so mypy reports a call without them.
+  `process_fsd`, `apply_fsc_gene_pon`, `apply_fsc_region_pon` and `filter_fsc_to_e1` followed,
+  since each now uses the format to choose the file it reads (see *Fixed*). A writer
   in that form needs no `scripts/check_output_format.py` rule; the rule in
   `.agents/rules/development.md` says so, and names the older processor writers that still default.
 
 - **`validate-output` reads what each optional stage did.** A stage recorded `failed` is one
   `STAGE.FAILED` finding naming the stage and the exception's class, instead of an unexplained
-  "absent" for each of its tables; ERROR when anything downstream reads one of those tables
-  (Region-MDS, gene FSC, panel WPS, TFBS, ATAC, the MDS z-scores), WARN when nothing does (UXM,
-  mFSD), which is the severity the absent tables had. A stage not requested gives no finding when
-  nothing reads its tables -- no `--variants` was a WARN on every such run -- while a consumed
+  "absent" for each of its tables; ERROR when kreview reads one of those tables (Region-MDS,
+  gene FSC, panel WPS, TFBS, ATAC, the MDS z-scores), WARN when it does not (UXM and mFSD, which
+  `features.json` reads), which is the severity the absent tables had. A stage not requested gives
+  no finding when kreview reads none of its tables -- no `--variants` was a WARN on every such run -- while a consumed
   table such as `MDS.gene` is still reported absent; making those conditional on `--assay` is its
   own change. A table present beside a stage that did not run in this run (`not_requested`,
-  `no_variants`, `unavailable`) is `STAGE.UNEXPECTED_TABLE`: ERROR when downstream reads it,
-  which it does as this run's, else WARN.
+  `no_variants`, `unavailable`) is `STAGE.UNEXPECTED_TABLE`: ERROR when kreview reads it,
+  which it does as this run's, else WARN (`features.json` carries it either way).
   `mds_z` in `MDS` and `MDS.ontarget`, never declared, is now required where the record says it
   was computed (`ColumnRule.requires_stage`), and where a single tool rewrote the table without
   the PON (`not_requested`) in a sample still recorded as `pon_applied=True` -- downstream reads
@@ -242,14 +336,13 @@ All notable changes to this project will be documented in this file.
   `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed
   corrected and one sample's tables mixed the two. In run-all mode the parameter was ignored:
   `krewlyzer run-all` had no such option. `run-all` now takes `--gc-correct/--no-gc-correct`,
-  threaded to extraction (no factor table is fitted), to every stage of `run_features`, and to
-  mFSD, which is handed no factor table even when an earlier run left one beside a reused BED. The
-  run-all module and every tool-level module whose tool takes the option pass it, under one
-  condition. Run-all under `--no-gc-correct` also removes the factor tables an earlier run left
-  beside a BED it reuses (a folder from before the setting was recorded): nothing reads them, and
-  they were published beside a record saying none was used. Measured on a synthetic sample large enough to fit factors (`GC_FIT`), the switch now
-  changes every GC-weighted table in both modes, and with it off tool-level tables equal
-  run-all's. The `WPS_background` table does not move: its consumer takes no factor table.
+  threaded to extraction (no factor table is fitted) and to every stage of `run_features`, whose
+  tables mFSD takes; a BED run-all reuses keeps the factor tables an earlier run fitted beside it,
+  and none of them is used. The run-all module and every tool-level module whose tool takes the
+  option pass it, under one condition. Measured on a synthetic sample large enough to fit factors
+  (`GC_FIT`), the switch now changes every GC-weighted table in both modes, and with it off
+  tool-level tables equal run-all's. The `WPS_background` table does not move: its consumer takes
+  no factor table.
 - **`--no-gc-correct` with a PON is refused before any work.** Every PON baseline is fitted to
   GC-corrected donors (`require_gc_for_pon`), so uncorrected FSC, FSR, FSD, WPS, OCF, TFBS or ATAC
   z-scored against one carried the sample's GC bias as signal, under `pon_applied=True`. The
@@ -258,16 +351,6 @@ All notable changes to this project will be documented in this file.
   (`pon_integration.refuse_uncorrected_scoring`) and name `--skip-pon`, which writes the features
   unscored. Motif and region-MDS z-score tables nothing GC-weights and are not refused. In
   Nextflow, `--gc_correct false` therefore needs `--skip_pon` for a sample with a PON.
-- **`extract --no-gc-correct` writes the same BED as with correction on.** It skipped loading the
-  genome's assets, so it took no bundled blacklist and no assay targets: on the synthetic sample
-  it kept the chr1 fragments the blacklist removes. Assets now load whatever the setting; only an
-  unknown genome turns correction off.
-- **The GC setting is part of a sample's configuration.** The record gains `gc_correct`, written
-  by `extract` and run-all, and a rerun into the folder with the other setting is refused before
-  it writes anything (run-all, `extract` and every tool that takes the option), as for the genome,
-  assay, targets and format: the first run's factor or corrected tables would otherwise read as
-  the second's. Folders written before this release lack the column and are not compared. The
-  column is in the output contract, optional.
 - **The flag-parity check between the tool-level modules and run-all's runs both ways.**
   `tests/unit/test_tool_level_modules.py` held only that each flag run-all's module passes, a tool
   module passes too; a flag only tool modules passed, as `--no-gc-correct` was, went unseen. Every
@@ -275,7 +358,339 @@ All notable changes to this project will be documented in this file.
   run-all's spelling where it differs: `--debug` for `--verbose`, `--wps-background` for
   `--background`), or be listed with its reason, and every flag a module passes must be an option
   of its tool.
+- **`validate-output`'s sum checks judge each table at its writer's precision, plus float
+  error.** Each check took the precision from the values it was judging, which failed both ways.
+  A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals
+  rather than the 6 it is written at, and a correct one could fail. Round values gave 0 decimals,
+  so an all-zero EndMotif or 1-mer table passed, and so did an FSC row without GC weights that was
+  missing a whole fragment. The precision is now the writer's, named once: `MOTIF_DECIMALS` in
+  `motif_processor`, and `FSC_RATIO_DECIMALS`, pinned to `fsc.rs`'s gene and region format strings
+  in `claims.py`. Every bound also allows one ulp per term for reading the text back: six FSC
+  ratios each rounded half a unit up sum to exactly the bound, and 9 of 18,199 real
+  `FSC.regions` tables failed by float noise. An FSC row, whose counts are now written exactly
+  (see *Changed*), must match its `total` to float error. An FSC table written with GC correction
+  before that change, panel or whole-genome, fails this, because its counts were rounded per bin:
+  rerun FSC before validating it. The finding says so, naming krewlyzer 0.9.2 or earlier.
 
+- **`features.json` writes a value that was not measured as `null`.** Python's `json` wrote a
+  NaN or infinite value as the bare token `NaN` or `Infinity`, which is not JSON: a strict parser
+  (JavaScript's, Go's, jq) rejects the whole file. UXM writes NaN for every marker no read covers,
+  so a run with a bisulfite BAM put thousands of them in the file. Every value is now converted
+  before the text is built, and a value JSON cannot hold stops the write before the file is opened
+  (`tests/invariants/test_features_json.py`).
+- **UXM fails instead of writing a table that counts nothing.** It opened the BAM once per
+  marker, and when that failed (no index, or not a BAM) it wrote every row as `0 0 0` with the
+  error as a fifth field and exited 0. A marker contig spelt differently from the BAM's (`chr1`
+  against `1`), a failed fetch, and a BAM with no Bismark methylation string (`XM:Z`) also gave
+  `0 0 0`, with no message; a read that failed was skipped; and a marker line it could not parse
+  was skipped or read as position 0. It now opens the BAM and its index before reading any
+  marker, then again for each parallel batch of markers; finds each marker's contig under either
+  spelling; stops on a fetch or read error, or on a malformed marker line, naming it; and refuses
+  a run in which no marker has a classified read, saying whether no read passed the filters, the
+  reads carry no `XM:Z` string (bwa's and bowtie2's `XM:i` is a mismatch count, not one), or none
+  had enough CpG calls. It raises `OSError` or `ValueError` and
+  writes no table: the command exits 1, and run-all records `uxm_status=failed`. The table gains
+  a `total` column, the reads classified; a marker with none has `U`, `X` and `M` empty (`NaN`)
+  rather than 0. The unused `pe_type` argument, and the documented `--type` option that did not
+  exist, are gone.
+- **The UXM docs say what it counts: reads, not fragments.** They said each fragment is
+  classified by its CpG methylation within the marker, as in Loyfer et al. UXM classifies each
+  read on its own by every CpG call in its `XM` string: both mates of a pair count, calls outside
+  the marker count, one call is enough, and QC-fail reads and improper pairs are kept. Its shares
+  are therefore not yet comparable with the atlas the bundled markers come from, nor usable for
+  the cell-type deconvolution the docs offered them for. `uxm.md` now says so and how they
+  differ, and #119 holds the design for counting fragments as `wgbstools` does. The HTML
+  report's UXM caption and explanation, `output-files.md` (which also called M "fully
+  methylated": it is at least 75% of a read's calls), the features overview, the Nextflow
+  module and the data README say the same; the data README now names the marker file UXM reads.
+  None of run-all's read filters (`--mapq`, `--minlen`, `--maxlen`, `--skip-duplicates`,
+  `--require-proper-pair`, `--exclude-regions`) reaches UXM; their help texts, the Nextflow
+  parameter page and the pipeline's `--help` now say so. UXM's own mapping-quality floor, 20, is
+  now the named constant `MAP_QUALITY`, pinned in `claims.py` as `MIN_CPG` is. The overview's
+  `run-all` and `uxm` examples gain the `-i` they need. No output changes.
+  `test_uxm_counts_what_its_page_says` pins which reads the page says count and how they are
+  classified, and `test_run_all_read_filters_do_not_reach_uxm` that run-all's `--mapq` and
+  `--require-proper-pair` do not reach UXM; each fails until the page and the code agree again.
+- **`validate-output` checks UXM's values, not only that the file exists.** Only the tables kreview
+  reads had column rules, so the all-zero UXM tables passed. A wrong value is no less wrong for
+  kreview not reading it, and UXM ships in Parquet and `features.json`: it now has column rules,
+  checked at ERROR like any table's: `total`, `U`, `X` and `M` must differ between samples, and each
+  table must keep what UXM promises (`UXM.UXM_SHARES_FOLLOW_TOTAL`): some marker has a classified
+  read, and `U`, `X` and `M` are `NaN` where `total` is 0 and sum to 1 elsewhere. They need not
+  differ between markers: on a few custom markers, every one covered, markers share a count or a
+  share by biology. Whether kreview reads a table sets only the severity of its absence and of the
+  stage findings about it (WARN for UXM), and each table declares it once, on its rule
+  (`TableRule.consumed`). The genome-wide `.OCF.parquet` was declared both ways, so an absent one
+  was an ERROR and a WARN; it is now one ERROR: kreview does not read it, but every run with OCF
+  writes it and its `.sync`, so an absent one is a table the run dropped. The on- and off-target
+  `.sync` tables are graded as the on- and off-target summaries they are written with. Under
+  `--strict-validation`, run-all now fails on a malformed UXM table (a table from before `total`
+  existed is `UXM.MISSING_COLUMN.total`) and on one that breaks that promise, such as a table that
+  counted nothing. `describe-output` and `report` label a table like UXM *checked*: checked when
+  present, and not a fault when absent.
+- **The degeneracy check fingerprints every row it reads, not the first 2000.** Two tables equal
+  over their first 2000 rows had one signature, so the UXM tables of a capture panel, whose first
+  2000 markers can be uncovered in every sample, would have been reported as one degenerate
+  table. The cap's reason, WPS's 200-float vectors, is already bounded where the table is read
+  (256 rows); every other table is read whole. Fingerprints are now version 2, and
+  `validate-cohort` refuses the version-1 fingerprints earlier runs wrote, run-all's
+  `{sample}.fingerprint.json` included (`FINGERPRINT.UNREADABLE`): regenerate them with
+  `krewlyzer validate-output --fingerprint-out`.
+- **A table read back after a write refuses a row wider than its header.** pandas takes such a
+  row's first field as the index and shifts the rest left, every column keeping its name: UXM's
+  error rows came back with `region` as the index and `M` empty, and were written to Parquet that
+  way. `read_exact_table`, which reads back the TSV a Rust step wrote, now raises `ValueError`
+  naming the file.
+- **`region-entropy` finds, checks and reports its GC factor tables as run-all does.** It
+  looked the tables up itself and missed part of what run-all's feature pass does with them. It
+  warned of a missing off-target table without saying whether re-extracting helps (for a panel
+  whose targets hold almost every fragment it does not), and a panel with no on-target table
+  corrected its on-target fragments with the off-target one without a word. A table it could not
+  read ended in a traceback from Rust's loader. region-entropy and run-all's feature pass now find
+  and check their tables with `resolve_feature_gc_tables` and report them with
+  `report_gc_tables`, one warning text. region-entropy refuses an unreadable table before writing
+  anything. run-all's mFSD takes the tables the feature pass chose instead of looking them up again,
+  unchecked, and repeating its warnings without the remedy
+  (`tests/invariants/test_gc_table_consumers.py`).
+- **A sample's GC record is extraction's, and no later tool changes it.** The record's
+  `gc_factors_*` and `gc_correction_applied_*` were written by the first GC-correcting tool to reach
+  it, and every later single tool kept them, whatever it did itself. `fsd` then `wps
+  --no-gc-correct` left an uncorrected WPS recorded as corrected, and `build-pon --from-outputs`
+  accepted the donor; so did `fsd`, then `wps` once the off-target table was gone. `fsd
+  --no-gc-correct` then `fsc` left a corrected FSC recorded as uncorrected. A folder whose first
+  tool corrects nothing (`motif`) or records nothing (`region-entropy`) never got the columns, and
+  `--from-outputs` refused it as written before the GC-lookup fix. Extraction (`extract`, run-all,
+  `build-pon` from a BAM) now records the choice before any feature is computed, through the
+  resolver every tool uses, and a single tool never writes it: a record without the columns, as
+  0.9.x wrote, stays without them and is still refused. The validate report's GC chart says when the
+  record shows a table fitted but not applied (`tests/invariants/test_gc_choice_record.py`).
+- **A `build-pon --keep-sample-outputs` cache carries each donor's record, and only this build's
+  files.** A successful build ends by printing the `--from-outputs` command that rebuilds the PON
+  from the cache without re-reading a BAM, and that rebuild refused every donor as written before
+  the GC-lookup fix: it reads each donor's GC provenance from its record (`{sample}.metadata`), and
+  the PON build wrote none. run-all and `extract` write the record through
+  `write_extraction_outputs`; the build's per-donor path wrote the two factor tables itself and
+  skipped it. `write_extraction_outputs` now writes the on-target table too, under one rule (GC
+  correction on, and target regions given), and run-all, `extract` and the build all call it
+  (`tests/invariants/test_pon_cache_record.py` compares the build's record with `extract`'s for
+  the same settings). A record makes an earlier build's folders readable too, so the cache must
+  now hold this build's files only: `--keep-sample-outputs` must be a new or empty directory, and
+  one an earlier run used is refused before any work, naming `--from-outputs` to rebuild from it.
+  Reused, the printed rebuild would have built from an earlier build's donors as well, read an
+  earlier record for a donor this build failed or read from a BED, or judged a donor by an earlier
+  run's `.metadata.parquet` where the build judged it by its own TSV record; the in-process build
+  would have collected an earlier build's region-MDS tables for a donor whose own were not
+  written. The printed command now comes with what `--from-outputs` would make of each folder
+  (`incomplete_reason`): how many donors it can rebuild from, and each one it refuses with the
+  reason, such as a donor given as a BED, which the build does not extract, so its folder holds no
+  record and no motif tables. With none to rebuild from, no command is printed.
+
+  > **Output change:** each donor's folder in a kept cache gains `{sample}.metadata.tsv` and the
+  > BED's tabix index. `build-pon` refuses a `--keep-sample-outputs` directory that holds
+  > anything, so a rerun of `scripts/build_pon.sh` needs a new `KEEP_DIR`.
+- **`krewlyzer extract --no-gc-correct` applies the assay's targets and the bundled blacklist.**
+  `extract` built its AssetManager only under `--gc-correct`, and both the assay's bundled
+  targets and the genome's blacklist are resolved through it. So `extract --no-gc-correct -A xs1`
+  ran in WGS mode with no blacklist and exited 0, while run-all, which always builds the
+  AssetManager, ran the same sample in panel mode with the blacklist applied. `extract` now
+  builds it whatever the flag says; `--no-gc-correct` turns off the factor tables and nothing
+  else. So `--no-gc-correct` now applies the genome's bundled blacklist by default; an empty `-x`
+  file excludes nothing. An unknown genome (`-G hg99`) or a `KREWLYZER_DATA_DIR` that does not
+  exist is an error, as in run-all: with `--gc-correct`, `extract` used to warn, disable GC
+  correction and carry on without the targets and the blacklist, and with `--no-gc-correct` it
+  ran without them. Held by
+  `tests/invariants/test_extract_assets_without_gc.py`, which also runs run-all on the same
+  sample and compares the regions each hands to extraction.
+- **A named assay or the default blacklist whose bundled file is missing is an error, not WGS.**
+  For a genome krewlyzer knows whose data folder lacks the files, `resolve_target_regions` took a
+  named panel assay's missing targets for WGS, at debug level, and `resolve_exclude_regions` only
+  warned that the blacklist was missing. So `extract -A xs1` and `run-all -A xs1` exited 0 with
+  `assay=xs1` and `panel_mode=False` in the record and the blacklisted fragments kept: a panel
+  sample measured as WGS. Every tool that takes `--assay` (`extract`, `run-all`, `fsc`, `fsd`,
+  `fsr`, `wps`, `ocf`, `region-entropy`, `motif`, `build-pon`) now stops with an error naming
+  where it looked: pass `--target-regions`, or `--skip-target-regions` or `--assay wgs` if WGS is
+  meant. `wgs` has no bundled targets by design and is unchanged. `build-pon` with a custom assay
+  name and no `-T` built a WGS-mode PON under that name; it now needs `-T` or
+  `--skip-target-regions`, and its "rebuild from the kept outputs" hint carries `-T` or
+  `--skip-target-regions` and `-G`. A missing bundled blacklist is an error in `extract`,
+  `run-all` and `motif` unless `-x/--exclude-regions` is given (an empty file excludes nothing).
+  A bundled targets file or blacklist that is a Git LFS pointer (a clone that skipped
+  `git lfs pull`) counts as missing: it passed the existence check, so the targets were read as
+  a panel of nothing and the blacklist excluded nothing. An explicit `-T/--target-regions` that
+  does not exist is an error too: it was warned about and the sample then ran as WGS. When the
+  data folder itself is absent (a pip install without the data clone: the wheel has no `data/`),
+  these errors say so and name `KREWLYZER_DATA_DIR`; a command that needs nothing bundled still
+  runs. A `KREWLYZER_DATA_DIR` that names a file rather than a directory is an error. Held by
+  `tests/invariants/test_missing_bundled_assets.py`, which points `KREWLYZER_DATA_DIR` at a folder
+  with every genome directory and none of the files, then at one holding LFS pointers, and runs
+  extract (with and without `--gc-correct`) and run-all. An explicit `-T` or `-x` that is an LFS
+  pointer is refused the same way. Five tests that take the bundled blacklist by default are now
+  marked `requires_data` (without the data, or with only its LFS pointers, they had run without
+  one), and the synthetic motif test passes the harness's own blacklist.
+- **Nextflow: an unknown `--genome` stops the run at launch.** It failed every extract task
+  instead, which the institutional retry-then-ignore error strategy turned into a run that
+  finished with no samples. `nextflow_schema.json` now lists the builds as an enum, and `main.nf`
+  checks `params.genome` against that list before any task is submitted (nothing validated
+  params against the schema). Held by `tests/unit/test_nextflow_genome.py`, which also checks
+  the enum against the builds the CLI accepts.
+- **Nextflow: every samplesheet row reaches the tools it names, or stops the run at launch.** A
+  row with only a `bed` ran nothing and exited 0: the parse routed rows to the BED tools by the
+  slot holding `meth_bam`, so a BED was read only when a `meth_bam` was also set. Run-all mode
+  dropped every row without a `bam`, and a row with both a `bam` and a `bed` ignored the BED
+  without a word. In tool-level mode a row with a `meth_bam`, or a `maf` or `vcf`, and no BAM
+  crashed a task on a null path. A row wider or narrower than the header was misread, since
+  `splitCsv` drops extra fields and fills missing ones (a MAF landed in `single_sample_maf`, so
+  mFSD was skipped); two rows of one sample wrote into one folder; a `#` line holding a comma
+  crashed the parse. A misspelled column (`methbam`) was read as absent, so its tool never ran; a
+  column named twice kept only its last value; a `#` line before the header was taken as the
+  header; a second header line ran as a sample named `sample`. `samplesheetRows` now reads the
+  samplesheet while the workflow is built and refuses, in one error naming each line, what the
+  pipeline cannot run: a column it does not read, a column named twice, a repeated header, the
+  wrong number of fields, no sample name, a sample on a second row, no `bam` in run-all mode,
+  nothing to run, or a `maf` or `vcf` with no BAM for mFSD to read. `#` lines and lines of empty
+  fields are skipped, before the header too, and every value is trimmed once, so `XS1 ` resolves
+  its assay's PON. Every closure over the parsed rows names its slots instead of indexing them,
+  and a row with both `bam` and `bed` warns that the BED is ignored. Six example rows in `docs/`
+  and `nextflow/samplesheet.csv` were misaligned the same way and are fixed, and
+  `docs/nextflow/samplesheet.md` says which mode runs each kind of row. `validate-output --expect`
+  reads a samplesheet as the pipeline does, comments and lines of empty fields skipped before the
+  header too, a byte-order mark and spaces around column names dropped: the shipped example's five
+  comments are no longer five samples reported missing, and a sheet saved as Excel's "CSV UTF-8"
+  is no longer refused. Held by `tests/unit/test_nextflow_samplesheet.py` (renamed from
+  `test_nextflow_samplesheet_vcf.py`), which also checks every example samplesheet against its
+  header, and by `tests/nextflow_stub/`, which runs the pipeline with `-stub` on samplesheets of
+  each kind of row when `KREWLYZER_NEXTFLOW` names a Nextflow (local only).
+- **Nextflow: what a samplesheet row reads must exist, and its assay be one the pipeline knows.**
+  A missing BAM, MAF, VCF, BED, PON or targets file, or a BAM with no index, passed the launch and
+  failed the task that read it; under a retry-then-ignore profile the sample was dropped and the
+  run reported complete. A `meth_bam` with no index made UXM count nothing and exit 0, and in
+  run-all mode, the default, no `meth_bam` index was staged at all, so it did that for every
+  sample with a `meth_bam`: RUNALL now stages it. An unknown assay (`xs3`) failed every task, or,
+  given targets, ran with no PON, genome-wide WPS anchors and no gene tables. Assay codes were
+  case-sensitive: a `wgs` row ran region-MDS and recorded `assay=wgs`, which a `WGS` row does
+  not. The launch check
+  now refuses, in its one error, an assay other than `XS1`, `XS2` or `WGS` (in any case; a row for
+  another panel leaves it empty and gives `pon` and `targets`), a path the row's route reads that
+  does not exist, a BAM it reads with no `.bai`, and a `--targets`, `--wps_anchors`,
+  `--wps_background` or `--asset_dir` that does not exist. A path the route does not read may be
+  missing: a `vcf` beside a `maf`, a `bed` beside a `bam`, an `mfsd_bam` with no variants (now not
+  staged either, with a warning, so a run that copies its inputs does not fail on it), a `pon` or
+  `targets` on a row no BAM or BED tool reads or under its skip flag. The assay is handed on in
+  upper case, and each BAM is staged with the index the check found; an index named `k.bai` beside
+  `x.bam/k.bam` is now found (the old lookup tried `x.bai/k.bai`). A path holding `[`, `*`, `?` or
+  `{`, in the samplesheet or given as `--samplesheet`, `--ref`, `--wps_background` or
+  `--pon_model`, is read as a name, not a glob. The error now opens "The pipeline cannot run the
+  samplesheet". On `-resume`, every run-all task runs again (RUNALL takes the `meth_bam` index as
+  a new input), and SPLIT_MAF for a MAF shared with a row whose assay was written in lower case;
+  in tool-level mode only such a row's tasks run again. A `wgs` row no longer writes region-MDS
+  tables. `--help` lists `mfsd_bam` among the columns. Held by
+  `tests/unit/test_nextflow_samplesheet.py` and `tests/nextflow_stub/`.
+- **`extract` no longer replaces a record run-all or a single tool wrote into.** Run into a folder
+  `run-all` had finished (`run-all -A xs1`, then `extract -A xs1`), it rewrote
+  `{sample}.metadata.parquet`, downstream's completion marker, with extraction's fields alone:
+  about thirty columns dropped, `krewlyzer_version`, `pon_applied` and every `{stage}_status` among
+  them. `validate-output` errors rose, but a reader of the marker alone still saw a complete
+  sample. It now stops before writing anything when any copy of the record (`.tsv`, `.tsv.gz`,
+  `.parquet`) holds a provenance column or a stage status, which only run-all and the single tools
+  write, or when any table the output contract declares beside its own exists for the sample, in
+  any format, but UXM's, which reads the BAM at a fixed mapq and never the BED
+  (`output_provenance.refuse_to_replace_a_later_record`, `contract.feature_table_suffixes`). The
+  record alone was not enough: a run-all killed between writing the record and stamping it, or a
+  folder from before provenance, has feature tables beside a record that looks like extraction's,
+  and `extract` with new filters replaced the BED and the marker under them. Updating only its own
+  fields was not enough either: a new BED from other filters would leave every table made from the
+  old one under its recorded `ran`. A rerun of `extract` into a folder it wrote alone is still
+  allowed.
+- **The record's filters and GC flag say what the run did.** `write_extraction_outputs` wrote
+  `filters_mapq` 20, `filters_min_length` 65 and `filters_max_length` 1000 whatever the run used;
+  they now come from the `ExtractionResult`, which carries the filters `extract_sample` applied,
+  and a result without them is refused rather than recorded with a default.
+  `gc_correction_computed` was `True` whenever the factor computation returned, including when
+  Rust fitted no length bin, returned 0 and wrote no table; it is now `True` only when a table was
+  written, and `extract` logs a factor table (and the metadata file, which it named
+  `.metadata.json`) only when it exists. A factor computation that raised (an unreadable GC reference,
+  for one) is now warned about rather than logged at debug. Each
+  record value is pinned by two runs that must record two different values
+  (`tests/invariants/test_extract_record.py`).
+- **A GC factor table is written in every format or none, and named only when written.** With
+  `-F both`, Rust wrote the TSV factor table and then failed on the Parquet one: the record said
+  `gc_correction_computed=False` while a `.tsv` table sat in the folder, and every tool reading it
+  found and used that table. Extraction's Rust writer (`compute_and_write_gc_factors`), now the
+  only one (see Changed), writes every format or none, removing what it wrote before raising
+  (`gc_correction::write_factor_tables`). run-all's on-target write logged "Wrote 0 ... GC
+  factors", and `process_sample`'s (`build-pon`) two writes "Computed 0", when nothing was fitted
+  or written, and a population with no observations at all (a panel
+  whose targets no fragment reaches) was skipped without a word. Every write from extraction's
+  observations now goes through one helper, `sample_processor.write_gc_factor_table`, which names
+  a table only when it wrote one and warns, per population, when there was nothing to fit, none
+  could be fitted, or the computation failed (`tests/invariants/test_factor_table_writes.py`, which
+  pins each write site).
+- **run-all no longer scores a BED extracted with other filters.** `extract --mapq 30 -F parquet`
+  then `run-all` (mapq 20) into the same folder exited 0: the BED existed, so run-all kept it and
+  extract's record, and read the BAM again at mapq 20 for the motif tables. Two filter sets under
+  one record. `extract -x` with another blacklist was the same case. The five read filters and the
+  blacklist are now settings a rerun is checked against (`output_provenance.FILTER_FIELDS`):
+  run-all, `extract`, `motif`, `region-mds` (the three filters it takes; it applies no blacklist)
+  and `mfsd` (mapq and the length range, which run-all gives it; it runs without the proper-pair
+  filter in run-all and drops duplicates whatever its flag says) refuse a run whose filters differ
+  from the record's, before writing anything. The record gains `filters_skip_duplicates` and
+  `filters_require_proper_pair`, which it did not hold, and `filters_blacklist_sha256`: the SHA-256
+  of the blacklist file's bytes, so the same file at another path (the bundled one sits at another
+  path in every install) is the same blacklist, and an edited one under the same name is not. A
+  record without them was written before the filters were recorded truthfully (every record a
+  release wrote said 20/65/1000), so its values are not compared. `-x` given a directory is
+  refused, as a missing file is, and so is anything else not a regular file (a pipe, as process
+  substitution gives, or a device): the digest reads it before the filter does, so a pipe would
+  leave the filter nothing and `/dev/zero` would never end. `-x /dev/null` excludes nothing.
+  run-all extracts that folder's BED again rather than reuse it, as it now does a BED with no
+  record beside it, unless feature tables were made from it, whether or not it is still there: then
+  it refuses, like `extract`, so a run-all folder whose record lacks these columns, from any
+  earlier build, is rerun into a fresh output folder. `motif`, `region-mds` and `mfsd`, which
+  cannot extract again, refuse such a folder when it holds the BED or tables another step made
+  (their own they replace), and otherwise warn that the filters could not be compared: one check
+  for all four (`output_provenance.refuse_tables_of_unrecorded_filters`). The BED counts, so the
+  order the tools run in no longer decides: `motif --minlen 150` over an old `extract` folder
+  warned and ran, and `fsd` then read the BED unchecked. run-all also refuses a folder of tables
+  with no record beside it, since its record would vouch for them; a single tool writes no record
+  there, and runs. The tools reading the BED compare a BED from another folder with the output
+  folder's record: `fsd -i a/S.bed.gz -o b` rewrote b's FSD from a's minlen-150 fragments under b's
+  record, which says 65. Another genome, assay, targets (the GC factor table beside the BED comes
+  with it), other filters or another blacklist are refused, and so is a BED or a folder whose
+  record cannot name the filters, or a BED whose record beside it cannot be read; so is a BED not
+  named for the sample (`fsd -i b/T.bed.gz -s S` in a folder two samples share), whatever made it.
+  A link to a BED is followed to its end, as the reader follows it, and judged, with the GC factor
+  table beside it, at the last file along it that an extraction claims
+  (`output_provenance.bed_as_extracted`, `gc_assets.resolve_gc_factors`): `fsd -i c/S.bed.gz -o b`
+  over `c/S.bed.gz -> b/S.bed.gz` reads b's own BED, and was refused; `fsd -i b/S.bed.gz -o b` over
+  `b/S.bed.gz -> a/S.bed.gz`, or through a renamed link
+  (`b/S.bed.gz -> b/S.v1.bed.gz -> a/S.bed.gz`), read a's minlen-150 fragments under b's record,
+  and is refused. A file of another name no extraction claims (a versioned `S.v1.bed.gz` beside the
+  link with no record of that name, or a git-annex, DataLad or DVC object in a store holding no
+  file named `*.metadata.*`) holds the BED of the link's own folder, read with the table beside the
+  link: judged by it, the folder's own BED was refused as another sample's, and the tools refitted
+  GC factors and removed extract's table. A renamed file in another folder holding any record is
+  that folder's, and is refused as not named for the sample. `extract` and run-all refuse a folder
+  where a file extraction writes (the BED, its index, the record, a GC factor table) is a link:
+  written through, `b/S.bed.gz -> a/S.bed.gz` rewrote a's BED under a's record, and nothing in b
+  could see it (`output_provenance.refuse_links_where_extraction_writes`). A link to a feature
+  table is not refused: a tool that writes the table writes through it. From the sample's own BED
+  in the folder, or into a folder without a record (Nextflow's tasks), they run as before
+  (`output_provenance.refuse_a_bed_the_record_does_not_describe`,
+  `tests/invariants/test_rerun_bed.py`); a samplesheet BED that Nextflow stages as a link, a route
+  the pipeline cannot reach today, is read with the GC factor table beside its source, where there
+  is one.
+- **Tool-level Nextflow mode refuses a sample run-all published.** Every tool-level module
+  publishes into `{outdir}/{sample}/`, holding back only extract's record. A `--use_runall false`
+  run into an `--outdir` where run-all had published the sample therefore replaced its BED, GC
+  factor tables and feature tables while run-all's `{sample}.metadata.*` -- downstream's
+  completion marker -- still said `ran`, and a factor table the new extraction did not fit was
+  left in place. The CLI refuses such a rerun, but each task starts in an empty work folder and
+  never sees the published one. The `TOOL_LEVEL` subworkflow now lists each sample's published
+  folder for a record (`*.metadata.parquet`, `.tsv`, `.tsv.gz`, whatever its prefix) before any of
+  that sample's tool-level tasks runs, and stops with an error naming the sample and the file;
+  samples are checked as they arrive, so others may already have published. A tool-level run
+  publishes no record, so its own `-resume` is not refused. run-all over a tool-level folder is
+  still not checked (`tests/unit/test_tool_level_modules.py`).
 - **Tool-level Nextflow mode (`--use_runall false`) runs, and publishes run-all's tables.**
   Measured on the synthetic sample, it could not produce a sample. Eight outputs in six modules
   required a `*.X.tsv` under the Parquet default (`fsc`, `fsr`, `fsd`, `ocf`, `motif` twice,
@@ -438,6 +853,31 @@ All notable changes to this project will be documented in this file.
   checked against it.
 - **The metadata stamp reads the file this run wrote.** It found `.tsv` first and then read
   Parquet first, so a TSV run beside an earlier run's `.parquet` wrote the earlier run's row back.
+- **A rerun into a used folder ships this run's tables.** The Rust pass writes FSC counts, OCF and
+  the TFBS/ATAC sync tables as plain TSV, and Python read each back Parquet-first to normalise it
+  and write the run's formats. A rerun in the same format found the earlier run's `.parquet` beside
+  the fresh TSV and used it: FSC and FSR, on-target included, were computed from the first run's
+  counts, and OCF and the sync tables were the first run's, copied. The format guard refuses only
+  a change of format, and the stale table carries this run's name and format, so neither it nor
+  `validate-output` could tell. Each of these reads now names the file this run wrote
+  (`read_exact_table`), as do the FSC gene, region and E1 steps (a TSV run beside an earlier
+  Parquet run scored that run's tables), the region-entropy loader, and the PON build's `MDS.exon`
+  baseline, which was fitted from a `.parquet` an earlier run had left in a kept cache rather than
+  the TSV each donor wrote. Region entropy also removes its output before Rust writes it: whether
+  Rust wrote is asked by looking for that file, so an earlier run's was taken for this run's. No
+  `core` processor module imports the resolving readers now, and a test fails if one does.
+- **FSD reads the table this run's format wrote.** It resolved `.tsv` first, so under `--compress`
+  it took the uncompressed log-ratios an earlier run with a PON had left and normalised them a
+  second time. `output_utils.written_table` names the file a run of a format wrote -- the Parquet
+  where there is one, so under `both` the log-ratios now come from the full-precision table rather
+  than the TSV rounded to four decimals. Without a PON, or with one that has no rows for the
+  baseline asked for (a custom PON without `fsd_baseline_ontarget`, where the normaliser writes
+  nothing), FSD is no longer rewritten: Rust has written exactly the run's formats, and its tables
+  ship as written, the second case with a warning that they are raw counts. The rewrite warned
+  "FSD output not found for format conversion" on every Parquet or compressed run, and under
+  `--compress` could ship an earlier run's log-ratios as this run's counts. The normaliser now
+  writes to a name of its own, removed before and after, so what is read back is what it wrote. A run with a PON no longer leaves an
+  uncompressed `FSD.tsv` beside its `FSD.tsv.gz` for the next run to read.
 
 - **MDS is the same in two runs of the same input.** `compute_mds` summed the entropy over a
   Python `set` of k-mers, which iterates in the per-process string-hash order, so the sum ran in
@@ -505,11 +945,10 @@ All notable changes to this project will be documented in this file.
     can no longer win. Columns are found by name, and a table with no rows, a missing column or a
     non-finite factor is an **error** at every consumer. A fit with no length bin writes no table.
   - The single-tool `region-entropy` resolves both tables as run-all does, and gains
-    `--gc-correct/--no-gc-correct`. Its `--gc-factors` validation now accepts the six-column table
-    in any format; it used to reject run-all's own Parquet tables.
+    `--gc-correct/--no-gc-correct`. Its `--gc-factors` is removed (see Removed).
   - Nextflow tool-level mode passes extract's factor tables to every GC-weighted tool; each used to
-    refit factors from the BED with a different algorithm. A tool that still has to refit records
-    `recomputed` and warns.
+    refit factors from the BED with a different algorithm. No tool refits now (see the entry on
+    which step fits a GC factor table).
   - `--no-gc-correct` is honoured by these consumers; previously a stale table was applied anyway.
   - `metadata` records which kind of table each population used (`gc_factors_offtarget`,
     `gc_factors_ontarget`, `gc_correction_applied_*`), plus `fragments_on_missing_contig` and
@@ -520,8 +959,8 @@ All notable changes to this project will be documented in this file.
     directories written before this fix. Both apply one rule: a panel donor needs its on-target
     table too (`--from-outputs` checked only off-target, so a panel donor whose on-target fit did
     not run entered the baseline with uncorrected gene FSC).
-  - A factor table never outlives the BED it was fitted on: writing a new BED, or refitting from
-    one, first removes that sample's earlier tables in every format. A rerun that fitted nothing,
+  - A factor table never outlives the BED it was fitted on: writing a new BED first removes that
+    sample's earlier tables in every format. A rerun that fitted nothing,
     or wrote another format, used to reuse the previous run's weights (the resolver prefers
     Parquet) while the metadata recorded the correction as applied.
   - Both loaders require all six documented columns; a table without `length_bin_max` passed

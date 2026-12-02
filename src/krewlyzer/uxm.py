@@ -1,13 +1,16 @@
 """
 Fragment-level Methylation analysis (UXM) calculation.
 
-Analyzes CpG methylation patterns in cell-free DNA fragments using bisulfite BAM.
-UXM (Unmethylated-to-methylated Xition) scores measure epigenetic tissue signatures.
+Classifies the reads over each methylation marker of a bisulfite BAM as U (unmethylated), X
+(mixed) or M (methylated) by the share of their CpG calls that are methylated. Each read is
+classified on its own, by every call in its `XM` string, so both mates of a pair count and so do
+calls outside the marker: not yet the per-fragment, in-marker count of Loyfer et al. (#119).
 
 Uses Rust backend for accelerated computation.
 
 Input: Bisulfite-converted BAM file (from WGBS or capture panel)
-Output: {sample}.UXM.tsv - Fragment-level methylation scores at marker regions
+Output: {sample}.UXM.{tsv,parquet} - per marker region: `region`, `total` (reads classified)
+and the share of them that are U, X and M (`NaN` where `total` is 0)
 
 Markers: Genomic regions where methylation status differs between tissues.
 """
@@ -40,20 +43,24 @@ logger = logging.getLogger("uxm")
 from krewlyzer import _core
 
 # ---------------------------------------------------------------------------
-# Fragment methylation classification thresholds (Loyfer et al., Nature 2022)
+# Read classification thresholds (Loyfer et al., Nature 2022)
 #
-# A fragment is classified by the fraction of its CpGs that are methylated:
+# A read is classified by the fraction of its CpG calls that are methylated:
 #     ratio >= METHY_THRESHOLD    -> M (methylated)
 #     ratio <= UNMETHY_THRESHOLD  -> U (unmethylated)
 #     otherwise                   -> X (mixed / intermediate)
 #
 # These MUST straddle a gap. Passing an equal value for both (the historical
 # 0.5 / 0.5) makes the X branch unreachable because the Rust backend tests
-# `>= methy` first, so every fragment collapses into M or U and the published
+# `>= methy` first, so every read collapses into M or U and the published
 # X column is identically zero.
 # ---------------------------------------------------------------------------
 METHY_THRESHOLD = 0.75
 UNMETHY_THRESHOLD = 0.25
+#: A read with fewer CpG calls than this is not classified and not counted in `total`.
+MIN_CPG = 1
+#: Reads below this mapping quality are skipped. Fixed: run-all's `--mapq` does not reach UXM.
+MAP_QUALITY = 20
 
 
 def _sample_name(bam_input: Path, sample_name: Optional[str]) -> str:
@@ -76,6 +83,11 @@ def uxm_stage(
     compress: bool,
 ) -> Path:
     """Compute UXM for one sample and return the table written. Raises on failure.
+
+    Rust raises `OSError` when the markers, the BAM or its index cannot be read and `ValueError`
+    when the markers are malformed or no marker has a classified read (no read passed the filters,
+    no `XM:Z` methylation string, or too few CpG calls), and then writes nothing. It used to
+    write a table that counted nothing and succeed.
 
     The body of the `uxm` command, with plain arguments. run-all used to call the typer command
     as a function and pass no `threads`, so `OptionInfo > 0` raised `TypeError` on every run and
@@ -141,11 +153,10 @@ def uxm_stage(
         str(bam_input),
         str(mark_input),
         str(output_file),
-        20,  # map_quality
-        1,  # min_cpg
+        MAP_QUALITY,
+        MIN_CPG,
         METHY_THRESHOLD,  # methy_threshold (ratio >= this -> M)
         UNMETHY_THRESHOLD,  # unmethy_threshold (ratio <= this -> U)
-        "SE",  # pe_type (single-end default)
     )
 
     # Rust always writes TSV; it becomes exactly the run's formats here (Parquet, gzip), and the
@@ -199,8 +210,9 @@ def uxm(
     """
     Calculate Fragment-level Methylation (UXM) features for a single sample.
 
-    Input: Bisulfite BAM file
-    Output: {sample}.UXM.tsv file with fragment-level methylation scores
+    Input: Bisulfite BAM file, indexed
+    Output: {sample}.UXM.tsv, .tsv.gz or .parquet (--output-format, --compress): per marker, the
+    reads classified and the share that is U, X and M
     """
     # Before any work: UXM chooses its marker file by genome, so a folder written for another one
     # would get UXM over the wrong markers, recorded as `ran`. run-all owns the record and checks

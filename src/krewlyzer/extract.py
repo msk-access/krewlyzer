@@ -9,7 +9,7 @@ Uses Rust backend for accelerated extraction.
 Output Files:
     - {sample}.bed.gz: Fragment coordinates (chrom, start, end, strand, gc%, gc_weight)
     - {sample}.correction_factors.{parquet,tsv.gz,tsv}: LOESS-based GC correction factors
-    - {sample}.metadata.json: Processing statistics
+    - {sample}.metadata.{tsv,tsv.gz,parquet}: The sample's record (filters, GC status)
 
 GC Correction: Computes per-fragment GC weights for all downstream tools.
 Panel Mode: GC model trained on off-target reads only for unbiased correction.
@@ -41,7 +41,7 @@ from .core.bam_utils import check_bam_compatibility
 
 # Asset resolution for --assay auto-loading
 from .core.asset_resolution import resolve_exclude_regions, resolve_target_regions
-from .core.gc_assets import factor_table_base, factor_table_path
+from .core.gc_assets import factor_table_base
 
 
 def extract(
@@ -57,7 +57,7 @@ def extract(
         "hg19",
         "-G",
         "--genome",
-        help="Genome build for GC correction assets (hg19/GRCh37/hg38/GRCh38)",
+        help="Genome build for bundled assets: targets, blacklist, GC reference (hg19/GRCh37/hg38/GRCh38)",
     ),
     gc_correct: bool = typer.Option(
         True, "--gc-correct/--no-gc-correct", help="Compute GC correction factors"
@@ -98,10 +98,8 @@ def extract(
         "--require-proper-pair/--no-require-proper-pair",
         help="Require proper pairs",
     ),
-    # Other options
-    chromosomes: Optional[str] = typer.Option(
-        None, "--chromosomes", help="Comma-separated chromosomes to process"
-    ),
+    # Other options. (`--chromosomes` was removed: it was parsed and ignored, so a "chr1 only"
+    # run wrote a whole-genome BED under a complete-looking record.)
     sample_name: Optional[str] = typer.Option(
         None,
         "--sample-name",
@@ -145,7 +143,8 @@ def extract(
     Output:
     - {sample}.bed.gz: Fragment coordinates with GC content
     - {sample}.bed.gz.tbi: Tabix index
-    - {sample}.metadata.json: Fragment count and metadata
+    - {sample}.metadata.{tsv,tsv.gz,parquet}: The sample's record, which extract refuses
+      to replace once run-all or a single tool has written into it
     - {sample}.correction_factors.{parquet,tsv.gz,tsv}: GC correction factors (if --gc-correct)
     """
     from .assets import AssetManager
@@ -176,48 +175,40 @@ def extract(
         logger.error(f"Reference genome not found: {genome_reference}")
         raise typer.Exit(1)
 
-    # The genome's assets: the GC reference, and the blacklist and assay targets that decide which
-    # fragments the BED holds. Loaded whatever --gc-correct says: without them `--no-gc-correct`
-    # took no bundled blacklist and no assay targets, and wrote another BED than run-all's.
-    assets = None
+    # The genome's assets: the assay's targets and the blacklist come from them whatever
+    # --gc-correct says, as in run-all; the flag decides only whether factors are computed.
+    # A genome AssetManager does not know is an error, as in run-all: carrying on would mean
+    # no targets and no blacklist, not just no GC correction. A missing or unfetched (LFS
+    # pointer) target set or blacklist is an error in the two resolvers below.
     try:
         assets = AssetManager(genome)
         logger.info(f"Genome: {assets.raw_genome} -> {assets.genome_dir}")
     except ValueError as e:
-        logger.warning(f"AssetManager error: {e}. GC correction disabled.")
-        gc_correct = False
+        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        raise typer.Exit(1)
 
     # Resolve target regions (auto-load from --assay if not explicit)
-    resolved_target_path = target_regions
-    if assets:
-        try:
-            resolved_target_path, target_source = resolve_target_regions(
-                explicit_path=target_regions,
-                assay=assay,
-                skip_target_regions=skip_target_regions,
-                assets=assets,
-                log=logger,
+    try:
+        resolved_target_path, target_source = resolve_target_regions(
+            explicit_path=target_regions,
+            assay=assay,
+            skip_target_regions=skip_target_regions,
+            assets=assets,
+            log=logger,
+        )
+        if resolved_target_path and target_source == "bundled":
+            logger.info(
+                f"Auto-loaded target regions for assay '{assay}': {resolved_target_path.name}"
             )
-            if resolved_target_path and target_source == "bundled":
-                logger.info(
-                    f"Auto-loaded target regions for assay '{assay}': {resolved_target_path.name}"
-                )
-        except ValueError as e:
-            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
-            raise typer.Exit(1)
+    except ValueError as e:
+        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        raise typer.Exit(1)
 
-    # The blacklist, by the rule run-all and motif use. (Without assets, i.e. an unknown genome,
-    # only an explicit one applies.)
-    if assets:
-        try:
-            exclude_regions, _ = resolve_exclude_regions(
-                exclude_regions, assets, logger
-            )
-        except ValueError as e:
-            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
-            raise typer.Exit(1)
-    elif exclude_regions and not exclude_regions.exists():
-        logger.error(f"Exclude regions file not found: {exclude_regions}")
+    # The blacklist, by the rule run-all and motif use.
+    try:
+        exclude_regions, _ = resolve_exclude_regions(exclude_regions, assets, logger)
+    except ValueError as e:
+        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
 
     # Create output directory
@@ -231,10 +222,16 @@ def extract(
     # settings than the folder's it would replace them, and a later rerun would pass the check.
     from .core.output_provenance import (
         ConfigurationMismatch,
+        RecordInUse,
+        filter_settings,
         refuse_a_different_configuration,
+        refuse_links_where_extraction_writes,
+        refuse_to_replace_a_later_record,
     )
 
     try:
+        # First: every check below reads the folder, and would read a linked record as its own.
+        refuse_links_where_extraction_writes(output, sample_name)
         refuse_a_different_configuration(
             output,
             sample_name,
@@ -242,22 +239,24 @@ def extract(
                 "genome": genome,
                 "assay": assay,
                 "target_regions": resolved_target_path,
-                "gc_correct": gc_correct,
+                **filter_settings(
+                    mapq=mapq,
+                    minlen=minlen,
+                    maxlen=maxlen,
+                    skip_duplicates=skip_duplicates,
+                    require_proper_pair=require_proper_pair,
+                    blacklist=exclude_regions,
+                ),
             },
             output_format=output_format,
             compress=compress,
         )
-    except ConfigurationMismatch as e:
+        # Then even with the same settings: a record run-all or a single tool wrote into is
+        # theirs. Second, so a run with other settings is told which setting differs.
+        refuse_to_replace_a_later_record(output, sample_name)
+    except (ConfigurationMismatch, RecordInUse) as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
-
-    # Parse chromosomes
-    chromosomes.split(",") if chromosomes else None
-
-    # Output paths
-    output / f"{sample_name}.bed"  # Temp uncompressed
-    output / f"{sample_name}.bed.gz"
-    output / f"{sample_name}.metadata.json"
 
     try:
         # Pre-check BAM compatibility with current filters
@@ -303,7 +302,10 @@ def extract(
             )
 
         # Use unified extract_sample() for extraction
-        from .core.sample_processor import extract_sample, write_extraction_outputs
+        from .core.sample_processor import (
+            extract_sample,
+            write_extraction_outputs,
+        )
 
         result = extract_sample(
             input_path=bam_input,
@@ -325,48 +327,21 @@ def extract(
 
         logger.info(f"Extracted {result.fragment_count:,} fragments")
 
-        # Write extraction outputs (BED index, metadata, GC factors)
-        write_extraction_outputs(
+        # Write extraction outputs (BED index, metadata, GC factors, on-target ones for a panel)
+        written = write_extraction_outputs(
             result=result,
             output_dir=output,
             genome=genome,
             assay=assay,
-            compute_gc_factors=gc_correct and assets is not None,
+            compute_gc_factors=gc_correct,
             output_format=output_format,
             compress=compress,
         )
 
-        # On-target GC correction (panel mode only) - additional to standard outputs
-        if (
-            resolved_target_path
-            and gc_correct
-            and assets
-            and len(result.gc_observations_ontarget) > 0
-        ):
-            try:
-                gc_ref = assets.resolve("gc_reference")
-                valid_regions = assets.resolve("valid_regions")
-                factors_ontarget = factor_table_path(output, sample_name, "on_target")
-                logger.info(
-                    f"Computing ON-TARGET GC correction factors from {len(result.gc_observations_ontarget)} observation bins..."
-                )
-                n_factors_on = _core.gc.compute_and_write_gc_factors(
-                    result.gc_observations_ontarget,
-                    str(gc_ref),
-                    str(valid_regions),
-                    str(factors_ontarget),
-                    output_format=output_format,
-                    compress=compress,
-                )
-                logger.info(
-                    f"Computed {n_factors_on} on-target correction factors: {factors_ontarget}"
-                )
-            except Exception as e:
-                logger.warning(f"On-target GC correction failed: {e}")
-
+        # Name only what was written: `written` holds a factor table only when one exists.
         logger.info(f"Output: {result.bed_path}")
-        logger.info(f"Metadata: {output / f'{sample_name}.metadata.json'}")
-        if gc_correct:
+        logger.info(f"Metadata: {written['metadata']}")
+        if "gc_factors" in written:
             logger.info(
                 f"Correction factors: {factor_table_base(output, sample_name, 'off_target')}.*"
             )

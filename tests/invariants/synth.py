@@ -47,7 +47,9 @@ class FragmentSpec:
     start: int
     length: int
     r1_reverse: bool = False
-    xm: Optional[str] = None  # bismark methylation tag, for UXM
+    xm: Optional[str] = (
+        None  # Bismark methylation tag, on both mates: see `bisulfite_fragments`
+    )
 
     @property
     def end(self) -> int:
@@ -350,6 +352,7 @@ class SynthSample:
     directory: Path
     reference: Path
     bam: Path
+    bisulfite_bam: Optional[Path]  # None without the UXM marker's contig
     truth_bed: Path
     fragments: List[FragmentSpec]
     contigs: List[Contig]
@@ -357,6 +360,32 @@ class SynthSample:
 
 
 DEFAULT_CONTIGS = (Contig("chr1", 300_000), Contig("chr2", 300_000))
+
+#: The one marker of the bundled hg19 UXM markers (`Markers.U250.hg19.bed.gz`) inside the
+#: synthetic contigs. UXM reads the bundled markers whatever the BAM, so its table carries data on
+#: the synthetic sample only through fragments over this marker.
+UXM_MARKER = ("chr2", 191_755, 192_358)
+
+
+def bisulfite_fragments(contigs: Sequence[Contig]) -> List[FragmentSpec]:
+    """Fragments over `UXM_MARKER`, two of each class: M (4/4 CpGs), U (0/4) and X (2/4).
+
+    A bisulfite BAM is a separate assay from the sample's own BAM, as in the pipeline's
+    `meth_bam`. No read of the main BAM is over a marker, and UXM refuses it. Placed on the
+    marker's contig under the sample's spelling (`chr2` or `2`); none when the sample has no such
+    contig.
+    """
+    chrom, start, end = UXM_MARKER
+    key = chrom.removeprefix("chr")
+    named = [
+        c.name for c in contigs if c.name.removeprefix("chr") == key and c.length >= end
+    ]
+    if not named:
+        return []
+    return [
+        FragmentSpec(named[0], start + 100 + 20 * i, 200, xm=xm)
+        for i, xm in enumerate(["ZZZZ", "ZZZZ", "zzzz", "zzzz", "ZZzz", "ZZzz"])
+    ]
 
 
 def make_sample(
@@ -374,6 +403,18 @@ def make_sample(
         reference,
         read_len=profile.read_len,
     )
+    methylated = bisulfite_fragments(contigs)
+    bisulfite_bam = (
+        write_bam(
+            directory / f"{profile.name}.bisulfite.bam",
+            methylated,
+            contigs,
+            reference,
+            read_len=profile.read_len,
+        )
+        if methylated
+        else None
+    )
     truth = write_truth_bed(directory / f"{profile.name}.truth.bed", fragments)
     assets = make_assets(directory / "assets", contigs)
     return SynthSample(
@@ -381,6 +422,7 @@ def make_sample(
         directory=directory,
         reference=reference,
         bam=bam,
+        bisulfite_bam=bisulfite_bam,
         truth_bed=truth,
         fragments=list(fragments),
         contigs=list(contigs),

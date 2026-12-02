@@ -3,7 +3,7 @@
     KREWLYZER_UXM
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     Fragment-level Methylation (UXM) from bisulfite sequencing BAMs.
-    Quantifies hypermethylated and unmethylated fragment fractions.
+    Writes the U, X and M shares of the reads over each marker (krewlyzer#119: not yet fragments).
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
@@ -57,7 +57,7 @@ process KREWLYZER_UXM {
     stub:
     def prefix = task.ext.prefix ?: "${meta.id}"
     """
-    echo -e "region\\thypermeth\\tunmeth\\tratio" > ${prefix}.UXM.tsv
+    echo -e "region\\ttotal\\tU\\tX\\tM" > ${prefix}.UXM.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

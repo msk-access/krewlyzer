@@ -93,6 +93,48 @@ def test_reads_the_sample_column_of_a_samplesheet(tmp_path: Path):
     assert read_expected(sheet) == SAMPLES
 
 
+def test_comment_and_blank_lines_in_a_samplesheet_are_not_samples(tmp_path: Path):
+    """The pipeline skips ``#`` lines and lines of empty fields, before the
+    header too; the gate checking its output must skip the same lines, or each
+    comment is a sample reported missing."""
+    sheet = tmp_path / "samplesheet.csv"
+    sheet.write_text(
+        "# cohort, batch 1\n\nsample,bam\n# a comment\n"
+        + "".join(f"{s},/x/{s}.bam\n" for s in SAMPLES)
+        + ",\n   \n"
+    )
+    assert read_expected(sheet) == SAMPLES
+
+
+@pytest.mark.parametrize(
+    "header",
+    [",,\nsample,bam", " sample , bam", "﻿sample,bam"],
+    ids=["a line of empty fields first", "spaces around names", "a byte-order mark"],
+)
+def test_reads_a_samplesheet_as_the_pipeline_does(tmp_path: Path, header: str):
+    """The pipeline runs each of these sheets; Excel's "CSV UTF-8" writes the
+    byte-order mark. Refused here, a good run could not be blessed."""
+    sheet = tmp_path / "samplesheet.csv"
+    sheet.write_text(
+        header + "\n" + "".join(f"{s},/x/{s}.bam\n" for s in SAMPLES), encoding="utf-8"
+    )
+    assert read_expected(sheet) == SAMPLES
+
+
+def test_reads_the_samples_the_pipeline_runs_from_the_shipped_samplesheet():
+    """The example users copy has five comment lines. Read as rows, they were
+    five samples missing from a good run, an ERROR at the blessing gate."""
+    shipped = Path(__file__).resolve().parents[2] / "nextflow" / "samplesheet.csv"
+    assert read_expected(shipped) == [
+        "ACCESS_V1_001",
+        "ACCESS_V1_002",
+        "ACCESS_V2_001",
+        "WGS_001",
+        "CUSTOM_001",
+        "RERUN_001",
+    ]
+
+
 def test_reads_a_plain_list_ignoring_comments(tmp_path: Path):
     listing = tmp_path / "ids.txt"
     listing.write_text("# cohort\n" + "\n".join(SAMPLES) + "\n\n")

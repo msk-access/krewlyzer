@@ -214,76 +214,53 @@ def test_the_record_says_whether_gc_correction_ran(sample, tmp_path):
         assert synth_run_all(s, out, gc_correct=gc_correct) in (None, 0)
         row = record(out)
         assert bool(row["gc_correction_applied_offtarget"]) is gc_correct
-        assert str(row["gc_correct"]).lower() == str(gc_correct).lower()
+        named = str(row["gc_factors_offtarget"])
+        assert named.startswith("none:gc correction disabled") is not gc_correct, named
 
 
-def test_run_all_hands_mfsd_no_factors_without_gc_correction(
+def _corrected_tables(out: Path) -> Dict[str, pd.DataFrame]:
+    """A run-all folder's corrected tables that hold rows."""
+    tables = _tables({f.name: out for f in out.iterdir() if f.is_file()})
+    return {
+        n: t
+        for n, t in tables.items()
+        if not t.empty and any(fnmatch.fnmatchcase(n, g) for g in CORRECTED)
+    }
+
+
+def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
     sample, tmp_path, monkeypatch
 ):
-    """mFSD runs after `run_features`, in the CLI: it follows the switch too. Left here beside a
-    BED run-all reuses (a fresh extraction clears them): an earlier run's factor tables, with no
-    record to refuse the rerun (`refuse_a_different_configuration` needs one; a folder from
-    before the field has none). Run-all removes them under `--no-gc-correct`; mFSD's own check
-    of the setting is a second line behind that, which this test no longer reaches alone.
-    """
-    import shutil
-
+    """The rerun that reaches `run_features` with factor tables beside the BED: run-all corrected
+    the folder, and run-all `--no-gc-correct` reuses that BED, whose tables a fresh extraction
+    would have cleared. Only the setting handed to `run_features` keeps them unused, by every
+    stage and by mFSD, which takes the feature pass's choice."""
     import krewlyzer.mfsd
 
     s, vcf = sample
-    given = {}
-
-    def capture(**kwargs):
-        given[kwargs["output"].name] = kwargs.get("correction_factors")
-
-    monkeypatch.setattr(krewlyzer.mfsd, "mfsd_stage", capture)
-    on, off = tmp_path / "on", tmp_path / "off"
-    assert synth_run_all(s, on, variants=vcf, gc_correct=True) in (None, 0)
-    off.mkdir()
-    for left in [*on.glob("*.correction_factors*"), *on.glob(f"{SAMPLE}.bed.gz*")]:
-        shutil.copy(left, off / left.name)
-    assert synth_run_all(s, off, variants=vcf, gc_correct=False) in (None, 0)
-    left = sorted(p.name for p in off.glob("*.correction_factors*"))
-    assert (
-        not left
-    ), f"the earlier run's factor tables stay beside a record saying none: {left}"
-    assert given["on"] is not None, "mFSD was given no factors with GC correction on"
-    assert (
-        given["off"] is None
-    ), f"mFSD corrected with {given['off']} under --no-gc-correct"
-
-
-def test_extract_reads_the_same_fragments_with_or_without_gc_correction(
-    sample, tmp_path
-):
-    """`extract --no-gc-correct` loaded no assets, so it took no bundled blacklist and no assay
-    targets, and wrote another BED than run-all's: here the bundled hg19 blacklist, which covers
-    the whole synthetic chr1. Not passed `-x`, as the Nextflow module passes none."""
-    import gzip
-
-    from .tool_level import run
-
-    s, _ = sample
-    beds = []
-    for gc in ([], ["--no-gc-correct"]):
-        out = tmp_path / ("off" if gc else "on")
-        run(
-            "extract",
-            "-i",
-            s.bam,
-            "-r",
-            s.reference,
-            "-o",
-            out,
-            "-s",
-            SAMPLE,
-            "--skip-target-regions",
-            "--output-format",
-            "parquet",
-            *gc,
-        )
-        beds.append(gzip.open(out / f"{SAMPLE}.bed.gz").read())
-    assert beds[0] == beds[1]
+    given = []
+    monkeypatch.setattr(
+        krewlyzer.mfsd,
+        "mfsd_stage",
+        lambda **kwargs: given.append(kwargs.get("correction_factors")),
+    )
+    out = tmp_path / "out"
+    assert synth_run_all(s, out, variants=vcf, gc_correct=True) in (None, 0)
+    before = _corrected_tables(out)
+    assert before, "no corrected table was written"
+    assert sorted(
+        out.glob("*.correction_factors*")
+    ), "the corrected run fitted no table"
+    assert synth_run_all(s, out, variants=vcf, gc_correct=False) in (None, 0)
+    assert sorted(out.glob("*.correction_factors*")), "the BED was not reused: void"
+    assert given[0] is not None, "mFSD was given no factors with GC correction on"
+    assert given[1] is None, f"mFSD corrected with {given[1]} under --no-gc-correct"
+    row = record(out)
+    assert str(row["gc_factors_offtarget"]).startswith("none:gc correction disabled")
+    assert not bool(row["gc_correction_applied_offtarget"])
+    after = _corrected_tables(out)
+    still = [n for n in before if before[n].equals(after.get(n))]
+    assert not still, f"still corrected after the switch: {still}"
 
 
 def _pon(path: Path) -> Path:

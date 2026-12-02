@@ -115,7 +115,7 @@ def run_tools(
             *mode,
         ],
         "mfsd": ["mfsd", "-i", s.bam, "-V", vcf, "-g", s.reference],
-        "uxm": ["uxm", "-i", s.bam],
+        "uxm": ["uxm", "-i", s.bisulfite_bam],
     }
     for module, args in bam_tools.items():
         folders[module] = root / module

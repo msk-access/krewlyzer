@@ -211,18 +211,3 @@ def test_an_older_two_record_folder_is_not_told_to_rerun_as_both(tmp_path):
         )
     assert "--output-format both" not in str(refused.value)
     assert "fresh output folder" in str(refused.value)
-
-
-@pytest.mark.parametrize("fmt", ["parquet", "tsv"])
-def test_gc_correction_is_compared_as_a_bool(tmp_path, fmt):
-    """A switched `--gc-correct` would leave the first run's factor tables, or its corrected
-    tables, looking current. Read back from TSV, False is the string "False"."""
-    frame = pd.DataFrame([{"sample_id": "s", "genome": "hg19", "gc_correct": False}])
-    if fmt == "tsv":
-        frame.to_csv(tmp_path / "s.metadata.tsv", sep="\t", index=False)
-    else:
-        frame.to_parquet(tmp_path / "s.metadata.parquet")
-    given = dict(output_format=fmt, compress=False)
-    refuse_a_different_configuration(tmp_path, "s", {"gc_correct": False}, **given)
-    with pytest.raises(ConfigurationMismatch, match="gc_correct"):
-        refuse_a_different_configuration(tmp_path, "s", {"gc_correct": True}, **given)

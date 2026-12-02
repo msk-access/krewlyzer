@@ -135,7 +135,8 @@ def test_a_tool_that_writes_no_gene_fsc_ignores_the_e1_setting(sample, tmp_path)
         assay="xs1",
         enable_fsd=True,
         fsd_arms=sample.directory / "arms.validated.bed",
-        threads=1,  # GC correction as run-all ran it: switching it is refused too
+        gc_correct=False,
+        threads=1,
         output_format="parquet",
         compress=False,
     )
@@ -148,7 +149,15 @@ def test_uxm_is_not_refused_for_the_assay_or_targets(sample, tmp_path):
     out = tmp_path / "out"
     assert synth_run_all(sample, out, assay="xs1") is None
     result = _cli(
-        "uxm", "-i", sample.bam, "-o", out, "--sample-name", "S", "-F", "parquet"
+        "uxm",
+        "-i",
+        sample.bisulfite_bam,
+        "-o",
+        out,
+        "--sample-name",
+        "S",
+        "-F",
+        "parquet",
     )
     assert result.exit_code == 0, result.output
 
@@ -174,9 +183,11 @@ def test_the_in_process_pon_build_is_never_refused(sample, tmp_path):
 
 
 def test_extract_keeps_the_settings_it_does_not_decide(sample, tmp_path):
-    """`extract` rewrites the record from scratch, and does not take E1. Dropping run-all's
+    """`extract` does not take E1. When it rewrote run-all's record from scratch, dropping
     `fsc_e1_aggregation` let a later run-all with the other setting pass the check, and the first
-    run's E1 table read as current (review of the branch)."""
+    run's E1 table read as current (review of the branch). It now refuses run-all's record
+    outright (`test_extract_record.py`), which keeps the setting; this pins that the later run-all
+    is still refused."""
     import pandas as pd
 
     out = tmp_path / "out"
@@ -197,7 +208,7 @@ def test_extract_keeps_the_settings_it_does_not_decide(sample, tmp_path):
         "--output-format",
         "parquet",
     )
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1, result.output
     assert bool(
         pd.read_parquet(out / "S.metadata.parquet")["fsc_e1_aggregation"].iloc[0]
     )
@@ -211,7 +222,7 @@ def test_uxm_with_another_genome_is_refused(sample, tmp_path):
     assert synth_run_all(sample, out) is None
     before = _files(out)
     result = _cli(
-        "uxm", "-i", sample.bam, "-o", out, "--sample-name", "S", "-G", "hg38"
+        "uxm", "-i", sample.bisulfite_bam, "-o", out, "--sample-name", "S", "-G", "hg38"
     )
     assert result.exit_code == 1, result.output
     assert "genome" in result.output and "Traceback" not in result.output
@@ -295,7 +306,7 @@ def test_single_tools_after_run_all_in_its_format_are_allowed_and_not_mixed(
     vcf = write_vcf(tmp_path / "v.vcf")
     output_format, compress = fmt[0], "--compress" in fmt
     flags = ["--output-format", *fmt]
-    runs = dict(variants=vcf, bisulfite_bam=sample.bam)
+    runs = dict(variants=vcf, bisulfite_bam=sample.bisulfite_bam)
     assert (
         synth_run_all(
             sample, out, output_format=output_format, compress=compress, **runs
@@ -315,7 +326,7 @@ def test_single_tools_after_run_all_in_its_format_are_allowed_and_not_mixed(
             "--sample-name",
             "S",
         ],
-        ["uxm", "-i", sample.bam, "--sample-name", "S"],
+        ["uxm", "-i", sample.bisulfite_bam, "--sample-name", "S"],
         ["fsd", "-i", bed, "-s", "S", "--skip-target-regions", "--skip-pon"],
         [
             "mfsd",
@@ -405,46 +416,3 @@ def test_extract_records_its_own_format(sample, tmp_path):
     assert result.exit_code == 0, result.output
     row = pd.read_csv(out / "S.metadata.tsv.gz", sep="\t").iloc[0]
     assert row["table_formats"] == ".tsv.gz"
-
-
-def test_run_all_with_gc_correction_switched_is_refused(sample, tmp_path):
-    out = tmp_path / "out"
-    assert synth_run_all(sample, out) is None
-    assert bool(record(out)["gc_correct"]) is True
-    before = _files(out)
-    assert synth_run_all(sample, out, gc_correct=False) == 1
-    assert _files(out) == before, "a refused run wrote into the folder"
-
-
-@pytest.mark.parametrize(
-    "command, args",
-    [
-        ("fsd", ["-i", "S.bed.gz"]),
-        ("region-entropy", ["-i", "S.bed.gz"]),
-        ("extract", ["-i", "BAM", "-r", "REF"]),
-    ],
-)
-def test_a_tool_without_gc_correction_into_a_corrected_folder_is_refused(
-    sample, tmp_path, command, args
-):
-    """Run-all corrected the folder; a tool run into it with `--no-gc-correct` would leave
-    corrected tables beside its own uncorrected one under one record."""
-    out = tmp_path / "out"
-    assert synth_run_all(sample, out) is None
-    before = _files(out)
-    paths = {"S.bed.gz": out / "S.bed.gz", "BAM": sample.bam, "REF": sample.reference}
-    result = _cli(
-        command,
-        *[paths.get(a, a) for a in args],
-        "-o",
-        out,
-        "-s",
-        "S",
-        "--skip-target-regions",
-        "--output-format",
-        "parquet",
-        "--no-gc-correct",
-    )
-    assert result.exit_code == 1, result.output
-    assert "gc_correct" in result.output and "Traceback" not in result.output
-    assert _files(out) == before
