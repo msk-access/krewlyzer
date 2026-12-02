@@ -512,6 +512,30 @@ def test_a_model_is_built_and_passes_its_own_gate(corpus, tmp_path):
     assert exit_code(findings) == 0, [f"{f.id} {f.table}.{f.column}" for f in findings]
 
 
+def test_gene_names_that_look_like_numbers_are_kept_as_written(tmp_path, monkeypatch):
+    """Gene keys are text in every baseline, whatever they look like.
+
+    The aggregation loop read FSC.gene with pandas' inference, so `01017` came back as the
+    integer 1017. The region-MDS reader kept it as text from Parquet, which left one column of
+    the PON holding both kinds, and saving the model failed:
+    ``Could not convert '7157' with type str: tried to convert to int64``.
+    """
+    genes = ("01017", "1018", "7157")
+    monkeypatch.setitem(globals(), "GENES", genes)
+    corpus = tmp_path / "runall"
+    for i in range(N_SAMPLES):
+        _sample_dir(corpus, i, band_limited=True)
+
+    output = tmp_path / "numeric.pon.parquet"
+    result = _build(corpus, output)
+    assert result.exit_code == 0, (result.output, result.exception)
+
+    pon = pd.read_parquet(output)
+    for table in ("fsc_gene_baseline", "region_mds", "region_mds_exon"):
+        keys = pon.loc[pon["table"] == table, "gene"]
+        assert sorted(keys.unique()) == sorted(genes), table
+
+
 def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):
     """Part A, reached through the whole command rather than the builder."""
     output = tmp_path / "synthetic.pon.parquet"

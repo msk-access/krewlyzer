@@ -331,18 +331,33 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- **`krewlyzer region-mds` without an assay no longer fails writing Parquet.** Rust writes
-  `MDS.exon` with `chr` stripped from every chromosome, and Python read it back with pandas' type
-  inference, which works in chunks (65,536 rows at that table's width). On the WGS gene BED's 210k
-  exons the chunks covering chr1..chr20 came back as integers and the one holding chr21 onward as
-  text, and pyarrow refused the mixed column (`Could not convert '21' with type str`). So every
-  `region-mds` run without `--assay` failed, whatever the sample's chromosome naming. run-all runs
-  Region-MDS only with an assay, whose tables (about 1,000 to 1,700 exons) fit in one chunk, so no
-  run-all sample recorded `region_mds_status=failed` from this. Those tables were typed by their
-  contents instead: `chrom` was `int64` when no exon sat on X, and a gene BED with numeric gene
-  identifiers wrote `gene` as `int64`, which no string-keyed PON baseline matches. The reader now
-  declares `gene`, `name`, `chrom` and `strand` as strings, so both tables have one schema
-  whatever they hold.
+- **Label columns are read back as text, so no table fails to write for what its names look
+  like.** Every table krewlyzer converts or aggregates was read back with pandas' type inference,
+  which types a column by its contents and, in its C parser, separately for each chunk of tens of
+  thousands of rows. A column of names that looked like numbers went wrong three ways:
+  - *A crash.* Numbered chromosomes filling one chunk and `X` in the next came back as a mix of
+    int and str, and pyarrow refused it (`Could not convert '21' with type str`). This hit
+    `region-mds` on the default WGS gene BED (210k exons; Rust strips `chr`, so it happened with
+    either naming) or any `--gene-bed` past one chunk; `FSC.regions` on a gene BED of bare
+    chromosome names past one chunk (FSC keeps the BED's names, and the bundled BEDs are
+    `chr`-prefixed); and `mfsd --output-distributions` for a MAF on bare chromosome names. run-all
+    runs Region-MDS only with an assay, whose tables fit in one chunk, so no run-all sample
+    recorded `region_mds_status=failed` from this.
+  - *A schema that followed the data.* A smaller table on numbered chromosomes wrote `chrom` as
+    `int64`, beside a string wherever an X row was present; the same for numeric gene
+    identifiers, tissue or TF labels, and sample names.
+  - *Changed values.* A gene called `01017` was read as 1017. Its gene z-score, keyed on text,
+    then matched no PON baseline, and `build-pon --from-outputs` failed to save the model once
+    one column held both forms (`Could not convert '7157' with type str`).
+
+  `read_exact_table` and `read_table` now return the columns in `output_utils.LABEL_COLUMNS`
+  (`chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, `strand` and the other names) as text,
+  from TSV and from Parquet an earlier version wrote as integers, so a cohort mixing old and new
+  outputs groups one gene as one key. Every reader of a krewlyzer table goes through them: FSC
+  counts, genes and regions, mFSD distributions, MDS, OCF, TFBS/ATAC and region entropy,
+  Region-MDS, and the PON build, whose aggregation loop read nine tables with bare
+  `pd.read_csv` and now uses `read_exact_table`. `tests/unit/test_label_columns_read_as_text.py`
+  fails on any new `read_csv` outside `output_utils`.
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals

@@ -9971,6 +9971,16 @@ All tabular outputs support three formats controlled by `--output-format`:
 
 The file **content** (columns, rows, values) is identical across formats — only the encoding changes.
 
+!!! note "Name columns are text"
+    Columns that name something — `chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, and the
+    rest of `LABEL_COLUMNS` in `krewlyzer/core/output_utils.py` — are strings in Parquet whatever
+    their values look like: chromosome `1`, gene `01017`. A plain `pd.read_csv` types them by
+    their contents, so `01017` comes back as `1017`, and a long table can come back with a mix of
+    numbers and text in one column. Pass `dtype={"chrom": str, "gene": str}`, or read with
+    `krewlyzer.core.output_utils.read_table`, which does this for every name column. Parquet
+    written by an earlier version may hold them as integers; krewlyzer's own readers return them
+    as text.
+
 ### TSV Compression (`--compress`)
 
 When `--compress` is set alongside `tsv` or `both` output format, every TSV file is

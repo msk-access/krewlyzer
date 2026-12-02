@@ -2,17 +2,19 @@
 
 Rust writes ``MDS.exon.tsv`` with ``chr`` stripped from every chromosome (``region_mds.rs``),
 so the column holds ``1``..``22``, ``X``, ``Y``, ``M`` for every gene BED, prefixed or not.
-Python read it back with pandas' type inference, which works in chunks (65,536 rows at this
-width): on the WGS gene BED (210k exons) chunks covering chr1..chr20 came back ``int`` and the
-chunk holding chr21 onwards ``str``, and pyarrow refused the mixed column::
+Python read it back with pandas' type inference, which works in chunks (65,536 rows for this
+eight-column table): on the WGS gene BED (210k exons) chunks covering chr1..chr20 came back
+``int`` and the chunk holding chr21 onwards ``str``, and pyarrow refused the mixed column::
 
     Region-MDS failed: ("Could not convert '21' with type str: tried to convert to int64",
     'Conversion failed for column chrom with type object')
 
-so every ``region-mds`` run without an assay failed. A table under one chunk did not fail but
-was typed by its contents: ``int64`` when every exon sat on a numbered chromosome, string when
-an X row was present. A gene BED with numeric gene identifiers likewise wrote ``gene`` as
-``int64``, which no string-keyed PON lookup matches.
+so ``region-mds`` on the default WGS gene BED, or any gene BED past one chunk, failed. A table
+under one chunk did not fail but was typed by its contents: ``int64`` when every exon sat on a
+numbered chromosome, string when an X row was present. A gene BED with numeric gene identifiers
+likewise wrote ``gene`` as ``int64``, which the gene z-score, keyed on text, never matched.
+
+The reader is the shared one (``output_utils.LABEL_COLUMNS``); these tests pin it on this route.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from .synth import BASELINE, Contig, make_sample
 pytestmark = pytest.mark.invariant
 
 #: pandas' low_memory C parser infers a type per chunk of this many rows, for the
-#: eight-column exon table (the chunk shrinks as columns are added).
+#: eight-column exon table (the same up to fifteen columns, fewer past that).
 _CHUNK = 65_536
 
 LABELS = ("gene", "name", "chrom", "strand")

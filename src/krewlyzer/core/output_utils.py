@@ -34,6 +34,60 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("krewlyzer.core.output_utils")
 
+#: Columns that name something -- a chromosome, gene, region, tissue, sample -- and are never a
+#: quantity. Both readers below return them as text, whatever their values look like.
+#:
+#: pandas types a column by its contents, so a name that looks like a number came back as one: a
+#: gene called `01017` as 1017, and a chromosome column of `1`..`22` as int64 beside a string
+#: wherever an X row was present. Its C parser also infers per chunk of rows, so a long table with
+#: numbered chromosomes in one chunk and `X` in the next came back as a mix of int and str, which
+#: pyarrow refuses to write. By name, not by table: the same column is a label in every table
+#: that has it. Flags such as `is_e1` are not labels; the output contract declares them numeric.
+LABEL_COLUMNS = frozenset(
+    {
+        "base",
+        "chrom",
+        "Chrom",
+        "gene",
+        "gene_id",
+        "group_id",
+        "label",
+        "Motif",
+        "name",
+        "region",
+        "region_id",
+        "region_name",
+        "region_type",
+        "Sample",
+        "sample_id",
+        "strand",
+        "tissue",
+    }
+)
+
+
+def _read_labels_as_text(csv_kwargs: dict) -> dict:
+    """``csv_kwargs`` with every label column read as text. A caller's own dtype map wins."""
+    dtype = csv_kwargs.get("dtype")
+    if dtype is None or isinstance(dtype, dict):
+        csv_kwargs["dtype"] = {**{c: str for c in LABEL_COLUMNS}, **(dtype or {})}
+    return csv_kwargs
+
+
+def _labels_as_text(frame: "pd.DataFrame") -> "pd.DataFrame":
+    """Label columns of a Parquet table as text.
+
+    Every table written from here on stores them as strings. One written before did not: a
+    numeric-looking label went to Parquet as int64, and a cohort holding both kinds of table then
+    grouped `1017` and `"1017"` apart.
+    """
+    import pandas as pd  # local import, as elsewhere in this module
+
+    for column in LABEL_COLUMNS.intersection(frame.columns):
+        if pd.api.types.is_integer_dtype(frame[column]):
+            frame[column] = frame[column].map(str, na_action="ignore")
+    return frame
+
 
 # ---------------------------------------------------------------------------
 # Writer
@@ -318,6 +372,7 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
 
     Returns ``None`` when the path does not exist, matching ``read_table``.
     Raises ``ValueError`` when a row of a TSV has more fields than its header.
+    Columns in :data:`LABEL_COLUMNS` come back as text.
     """
     import pandas as pd  # local import, as elsewhere in this module
 
@@ -325,9 +380,10 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
     if not path.exists():
         return None
     if path.suffix == ".parquet":
-        return pd.read_parquet(path)
+        return _labels_as_text(pd.read_parquet(path))
     csv_kwargs.setdefault("sep", "\t")
     csv_kwargs.setdefault("comment", "#")
+    _read_labels_as_text(csv_kwargs)
     try:
         frame = pd.read_csv(path, **csv_kwargs)
     except pd.errors.ParserError as e:
@@ -366,6 +422,7 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
     -------
     DataFrame | None
         The loaded DataFrame, or ``None`` if no candidate was found on disk.
+        Columns in :data:`LABEL_COLUMNS` come back as text.
 
     Examples
     --------
@@ -392,7 +449,7 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
         if candidate.exists():
             logger.debug("read_table: found %s", candidate)
             if candidate.suffix == ".parquet":
-                df = pd.read_parquet(candidate)
+                df = _labels_as_text(pd.read_parquet(candidate))
                 logger.debug(
                     "read_table: loaded Parquet %s (%d rows × %d cols)",
                     candidate.name,
@@ -414,6 +471,7 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
             # the unified features JSON as junk keys with NaN values.
             # Callers may override by passing comment= explicitly.
             csv_kwargs.setdefault("comment", "#")
+            _read_labels_as_text(csv_kwargs)
             try:
                 df = pd.read_csv(  # type: ignore[assignment]
                     candidate, sep="\t", compression=compression_arg, **csv_kwargs
