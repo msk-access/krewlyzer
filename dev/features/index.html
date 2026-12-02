@@ -1084,10 +1084,10 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#for-methylation-deconvolution">
+<a class="md-nav__link" href="#for-methylation-markers">
 <span class="md-ellipsis">
       
-        For Methylation Deconvolution
+        For Methylation Markers
       
     </span>
 </a>
@@ -1203,7 +1203,7 @@
 <td><a href="methylation/uxm/"><code>uxm</code></a></td>
 <td>Bisulfite <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr></td>
 <td><code>.UXM.tsv</code></td>
-<td>Methylation deconvolution</td>
+<td>Methylation shares per marker</td>
 </tr>
 <tr>
 <td><a href="variant/mfsd/"><code>mfsd</code></a></td>
@@ -1354,16 +1354,16 @@ Use mouse to pan and zoom
 <td>MRD monitoring, <abbr title="Circulating tumor DNA - Tumor-derived cfDNA fragments">ctDNA</abbr> quantification</td>
 </tr>
 <tr>
-<td><strong><abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr></strong></td>
-<td>Fragment methylation (U/X/M)</td>
-<td>Cell-type deconvolution</td>
+<td><strong><abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr></strong></td>
+<td>U/X/M shares of reads per marker</td>
+<td>Cell-type deconvolution, once <a href="https://github.com/msk-access/krewlyzer/issues/119">#119</a> lands</td>
 </tr>
 </tbody>
 </table>
 <hr>
 <h2 id="choosing-features">Choosing Features</h2>
 <h3 id="for-cancer-detection">For Cancer Detection</h3>
-<div class="highlight"><pre><span></span><code><a href="#__codelineno-0-1" id="__codelineno-0-1" name="__codelineno-0-1"></a>krewlyzer<span class="w"> </span>run-all<span class="w"> </span>sample.bam<span class="w"> </span>-r<span class="w"> </span>hg19.fa<span class="w"> </span>-o<span class="w"> </span>output/
+<div class="highlight"><pre><span></span><code><a href="#__codelineno-0-1" id="__codelineno-0-1" name="__codelineno-0-1"></a>krewlyzer<span class="w"> </span>run-all<span class="w"> </span>-i<span class="w"> </span>sample.bam<span class="w"> </span>-r<span class="w"> </span>hg19.fa<span class="w"> </span>-o<span class="w"> </span>output/
 <a href="#__codelineno-0-2" id="__codelineno-0-2" name="__codelineno-0-2"></a><span class="c1"># Focus on: FSR (tumor fraction), FSC (CNV), Motif (MDS)</span>
 </code></pre></div>
 <h3 id="for-tissue-of-origin">For Tissue of Origin</h3>
@@ -1375,9 +1375,9 @@ Use mouse to pan and zoom
 <div class="highlight"><pre><span></span><code><a href="#__codelineno-2-1" id="__codelineno-2-1" name="__codelineno-2-1"></a><span class="c1"># Compare mutant vs wild-type fragment sizes</span>
 <a href="#__codelineno-2-2" id="__codelineno-2-2" name="__codelineno-2-2"></a>krewlyzer<span class="w"> </span>mfsd<span class="w"> </span>-i<span class="w"> </span>sample.bam<span class="w"> </span>-V<span class="w"> </span>variants.vcf<span class="w"> </span>-o<span class="w"> </span>output/
 </code></pre></div>
-<h3 id="for-methylation-deconvolution">For Methylation Deconvolution</h3>
+<h3 id="for-methylation-markers">For Methylation Markers</h3>
 <div class="highlight"><pre><span></span><code><a href="#__codelineno-3-1" id="__codelineno-3-1" name="__codelineno-3-1"></a><span class="c1"># Requires bisulfite sequencing BAM</span>
-<a href="#__codelineno-3-2" id="__codelineno-3-2" name="__codelineno-3-2"></a>krewlyzer<span class="w"> </span>uxm<span class="w"> </span>bisulfite.bam<span class="w"> </span>-o<span class="w"> </span>output/
+<a href="#__codelineno-3-2" id="__codelineno-3-2" name="__codelineno-3-2"></a>krewlyzer<span class="w"> </span>uxm<span class="w"> </span>-i<span class="w"> </span>bisulfite.bam<span class="w"> </span>-o<span class="w"> </span>output/
 </code></pre></div>
 <hr>
 <h2 id="common-options">Common Options</h2>
@@ -1427,7 +1427,7 @@ Use mouse to pan and zoom
 <span class="md-icon" title="Last update">
 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
 </span>
-<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="March 3, 2026 03:20:28 UTC"><span class="timeago" datetime="2026-03-03T03:20:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="March 3, 2026 03:20:28 UTC">2026-03-03</span>
+<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 20:29:23 UTC"><span class="timeago" datetime="2026-12-01T20:29:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 20:29:23 UTC">2026-12-01</span>
 </span>
 <span class="md-source-file__fact">
 <span class="md-icon" title="Created">

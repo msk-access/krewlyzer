@@ -3447,7 +3447,7 @@ this release has none, and no later tool adds them: re-extract it before
 <p><strong><code>validate-output</code> reads what each optional stage did.</strong> A stage recorded <code>failed</code> is one
   <code>STAGE.FAILED</code> finding naming the stage and the exception's class, instead of an unexplained
   "absent" for each of its tables; ERROR when kreview reads one of those tables (Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>,
-  gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>, <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr>, the <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> z-scores), WARN when it does not (<abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> and <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>, which
+  gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>, <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr>, the <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> z-scores), WARN when it does not (<abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> and <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>, which
   <code>features.json</code> reads), which is the severity the absent tables had. A stage not requested gives
   no finding when kreview reads none of its tables -- no <code>--variants</code> was a WARN on every such run -- while a consumed
   table such as <code>MDS.gene</code> is still reported absent; making those conditional on <code>--assay</code> is its
@@ -3569,11 +3569,11 @@ this release has none, and no later tool adds them: re-extract it before
 <ul>
 <li><strong><code>features.json</code> writes a value that was not measured as <code>null</code>.</strong> Python's <code>json</code> wrote a
   NaN or infinite value as the bare token <code>NaN</code> or <code>Infinity</code>, which is not JSON: a strict parser
-  (JavaScript's, Go's, jq) rejects the whole file. <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> writes NaN for every marker no read covers,
+  (JavaScript's, Go's, jq) rejects the whole file. <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> writes NaN for every marker no read covers,
   so a run with a bisulfite <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> put thousands of them in the file. Every value is now converted
   before the text is built, and a value JSON cannot hold stops the write before the file is opened
   (<code>tests/invariants/test_features_json.py</code>).</li>
-<li><strong><abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> fails instead of writing a table that counts nothing.</strong> It opened the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> once per
+<li><strong><abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> fails instead of writing a table that counts nothing.</strong> It opened the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> once per
   marker, and when that failed (no index, or not a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>) it wrote every row as <code>0 0 0</code> with the
   error as a fifth field and exited 0. A marker contig spelt differently from the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>'s (<code>chr1</code>
   against <code>1</code>), a failed fetch, and a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> with no Bismark methylation string (<code>XM:Z</code>) also gave
@@ -3588,25 +3588,43 @@ this release has none, and no later tool adds them: re-extract it before
   a <code>total</code> column, the reads classified; a marker with none has <code>U</code>, <code>X</code> and <code>M</code> empty (<code>NaN</code>)
   rather than 0. The unused <code>pe_type</code> argument, and the documented <code>--type</code> option that did not
   exist, are gone.</li>
-<li><strong><code>validate-output</code> checks <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr>'s values, not only that the file exists.</strong> Only the tables kreview
-  reads had column rules, so the all-zero <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> tables passed. A wrong value is no less wrong for
-  kreview not reading it, and <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> ships in Parquet and <code>features.json</code>: it now has column rules,
+<li><strong>The <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> docs say what it counts: reads, not fragments.</strong> They said each fragment is
+  classified by its CpG methylation within the marker, as in Loyfer et al. <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> classifies each
+  read on its own by every CpG call in its <code>XM</code> string: both mates of a pair count, calls outside
+  the marker count, one call is enough, and QC-fail reads and improper pairs are kept. Its shares
+  are therefore not yet comparable with the atlas the bundled markers come from, nor usable for
+  the cell-type deconvolution the docs offered them for. <code>uxm.md</code> now says so and how they
+  differ, and #119 holds the design for counting fragments as <code>wgbstools</code> does. The HTML
+  report's <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> caption and explanation, <code>output-files.md</code> (which also called M "fully
+  methylated": it is at least 75% of a read's calls), the features overview, the Nextflow
+  module and the data README say the same; the data README now names the marker file <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> reads.
+  None of run-all's read filters (<code>--mapq</code>, <code>--minlen</code>, <code>--maxlen</code>, <code>--skip-duplicates</code>,
+  <code>--require-proper-pair</code>, <code>--exclude-regions</code>) reaches <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>; their help texts, the Nextflow
+  parameter page and the pipeline's <code>--help</code> now say so. <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>'s own mapping-quality floor, 20, is
+  now the named constant <code>MAP_QUALITY</code>, pinned in <code>claims.py</code> as <code>MIN_CPG</code> is. The overview's
+  <code>run-all</code> and <code>uxm</code> examples gain the <code>-i</code> they need. No output changes.
+  <code>test_uxm_counts_what_its_page_says</code> pins which reads the page says count and how they are
+  classified, and <code>test_run_all_read_filters_do_not_reach_uxm</code> that run-all's <code>--mapq</code> and
+  <code>--require-proper-pair</code> do not reach <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>; each fails until the page and the code agree again.</li>
+<li><strong><code>validate-output</code> checks <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>'s values, not only that the file exists.</strong> Only the tables kreview
+  reads had column rules, so the all-zero <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> tables passed. A wrong value is no less wrong for
+  kreview not reading it, and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> ships in Parquet and <code>features.json</code>: it now has column rules,
   checked at ERROR like any table's: <code>total</code>, <code>U</code>, <code>X</code> and <code>M</code> must differ between samples, and each
-  table must keep what <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> promises (<code>UXM.UXM_SHARES_FOLLOW_TOTAL</code>): some marker has a classified
+  table must keep what <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> promises (<code>UXM.UXM_SHARES_FOLLOW_TOTAL</code>): some marker has a classified
   read, and <code>U</code>, <code>X</code> and <code>M</code> are <code>NaN</code> where <code>total</code> is 0 and sum to 1 elsewhere. They need not
   differ between markers: on a few custom markers, every one covered, markers share a count or a
   share by biology. Whether kreview reads a table sets only the severity of its absence and of the
-  stage findings about it (WARN for <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr>), and each table declares it once, on its rule
+  stage findings about it (WARN for <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>), and each table declares it once, on its rule
   (<code>TableRule.consumed</code>). The genome-wide <code>.OCF.parquet</code> was declared both ways, so an absent one
   was an ERROR and a WARN; it is now one ERROR: kreview does not read it, but every run with <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>
   writes it and its <code>.sync</code>, so an absent one is a table the run dropped. The on- and off-target
   <code>.sync</code> tables are graded as the on- and off-target summaries they are written with. Under
-  <code>--strict-validation</code>, run-all now fails on a malformed <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> table (a table from before <code>total</code>
+  <code>--strict-validation</code>, run-all now fails on a malformed <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> table (a table from before <code>total</code>
   existed is <code>UXM.MISSING_COLUMN.total</code>) and on one that breaks that promise, such as a table that
-  counted nothing. <code>describe-output</code> and <code>report</code> label a table like <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> <em>checked</em>: checked when
+  counted nothing. <code>describe-output</code> and <code>report</code> label a table like <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> <em>checked</em>: checked when
   present, and not a fault when absent.</li>
 <li><strong>The degeneracy check fingerprints every row it reads, not the first 2000.</strong> Two tables equal
-  over their first 2000 rows had one signature, so the <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> tables of a capture panel, whose first
+  over their first 2000 rows had one signature, so the <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> tables of a capture panel, whose first
   2000 markers can be uncovered in every sample, would have been reported as one degenerate
   table. The cap's reason, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>'s 200-float vectors, is already bounded where the table is read
   (256 rows); every other table is read whole. Fingerprints are now version 2, and
@@ -3614,7 +3632,7 @@ this release has none, and no later tool adds them: re-extract it before
   <code>{sample}.fingerprint.json</code> included (<code>FINGERPRINT.UNREADABLE</code>): regenerate them with
   <code>krewlyzer validate-output --fingerprint-out</code>.</li>
 <li><strong>A table read back after a write refuses a row wider than its header.</strong> pandas takes such a
-  row's first field as the index and shifts the rest left, every column keeping its name: <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr>'s
+  row's first field as the index and shifts the rest left, every column keeping its name: <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>'s
   error rows came back with <code>region</code> as the index and <code>M</code> empty, and were written to Parquet that
   way. <code>read_exact_table</code>, which reads back the <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> a Rust step wrote, now raises <code>ValueError</code>
   naming the file.</li>
@@ -3741,7 +3759,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
 - <strong>Nextflow: what a samplesheet row reads must exist, and its assay be one the pipeline knows.</strong>
   A missing <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>, MAF, VCF, <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> or targets file, or a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> with no index, passed the launch and
   failed the task that read it; under a retry-then-ignore profile the sample was dropped and the
-  run reported complete. A <code>meth_bam</code> with no index made <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> count nothing and exit 0, and in
+  run reported complete. A <code>meth_bam</code> with no index made <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> count nothing and exit 0, and in
   run-all mode, the default, no <code>meth_bam</code> index was staged at all, so it did that for every
   sample with a <code>meth_bam</code>: RUNALL now stages it. An unknown assay (<code>xs3</code>) failed every task, or,
   given targets, ran with no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>, genome-wide <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> anchors and no gene tables. Assay codes were
@@ -3771,7 +3789,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   sample. It now stops before writing anything when any copy of the record (<code>.tsv</code>, <code>.tsv.gz</code>,
   <code>.parquet</code>) holds a provenance column or a stage status, which only run-all and the single tools
   write, or when any table the output contract declares beside its own exists for the sample, in
-  any format, but <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr>'s, which reads the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> at a fixed mapq and never the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
+  any format, but <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>'s, which reads the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> at a fixed mapq and never the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
   (<code>output_provenance.refuse_to_replace_a_later_record</code>, <code>contract.feature_table_suffixes</code>). The
   record alone was not enough: a run-all killed between writing the record and stamping it, or a
   folder from before provenance, has feature tables beside a record that looks like extraction's,
@@ -3919,7 +3937,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
     declares declared by a tool module, emits, publishing, stubs).</p>
 <ul>
 <li>
-<p><strong><abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> and <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> leave only the run's formats.</strong> Rust writes each as <code>.tsv</code>; both stages converted
+<p><strong><abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> leave only the run's formats.</strong> Rust writes each as <code>.tsv</code>; both stages converted
   it and never removed it, so every Parquet run left a <code>.mFSD.tsv</code> / <code>.UXM.tsv</code> beside the
   <code>.parquet</code> (and <code>both --compress</code> a plain <code>.tsv</code> beside the <code>.tsv.gz</code>), and <code>--output-format tsv
   --compress</code> never gzipped <code>mFSD.distributions</code>. A stray format is what <code>resolve_table_path</code>
@@ -4002,10 +4020,10 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   so a <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> run beside an earlier run's <code>.MDS.parquet</code> read that file, found its <code>mds_z</code>, and
   skipped the append: the fresh <code>.MDS.tsv</code> shipped with no z-score. It now reads the exact file,
   as the on-target append already did.</li>
-<li><strong><abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> runs under run-all.</strong> run-all called the <code>uxm</code> typer command as a plain function and
+<li><strong><abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> runs under run-all.</strong> run-all called the <code>uxm</code> typer command as a plain function and
   passed no <code>threads</code>, so a typer <code>OptionInfo</code> reached <code>threads &gt; 0</code> and raised <code>TypeError</code> on
-  every run-all given <code>--bisulfite-bam</code>. The catch-all logged "<abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> failed" and carried on, so no
-  run-all since 0.5.0 (when <code>genome</code> was inserted before <code>threads</code>) has written a <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr> table. Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> was called the same way without <code>pon_variant</code>, so an
+  every run-all given <code>--bisulfite-bam</code>. The catch-all logged "<abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> failed" and carried on, so no
+  run-all since 0.5.0 (when <code>genome</code> was inserted before <code>threads</code>) has written a <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> table. Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> was called the same way without <code>pon_variant</code>, so an
   <code>OptionInfo</code> reached the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> lookup in place of <code>--pon-variant</code>. <code>uxm</code>, <code>mfsd</code> and <code>region-mds</code>
   now each have a stage function (<code>uxm_stage</code>, <code>mfsd_stage</code>, <code>region_mds_stage</code>) that takes plain
   arguments and raises the real exception; the commands wrap it and exit as before, and run-all
@@ -6213,7 +6231,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
 </ul>
 <p>Reproduced end to end for region entropy: with a stale parquet present, the
   output carried the <strong>previous run's</strong> <code>z_score</code> and <code>entropy</code> rather than
-  this run's. Fixed at every read-after-write site — region entropy, <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>, <abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr>,
+  this run's. Fixed at every read-after-write site — region entropy, <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>, <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>,
   region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> gene and exon, on-target <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> — via a new
   <code>read_exact_table</code> helper.</p>
 <p>Also reverts an over-correction from earlier in this branch: the post-Rust
@@ -6533,7 +6551,7 @@ data-dependent. Earlier values are constants and must be discarded, not
 compared.</p>
 </blockquote>
 <ul>
-<li><strong><abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr>: the <code>X</code> (mixed-methylation) class was unreachable.</strong> The CLI passed
+<li><strong><abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>: the <code>X</code> (mixed-methylation) class was unreachable.</strong> The CLI passed
   <code>methy_threshold = unmethy_threshold = 0.5</code>. Because the backend evaluates
   <code>ratio &gt;= methy_threshold</code> first, every fragment collapsed into <code>M</code> or <code>U</code>
   and the published <code>X</code> column was identically <code>0.0</code> for every region of every

@@ -1541,7 +1541,7 @@ filters this run applied (<code>filters_mapq</code>, <code>filters_min_length</c
 blacklist's SHA-256) and says in <code>gc_correction_computed</code> whether the off-target factor table was
 written.</p>
 <p><code>extract</code> refuses, before writing anything, a folder that holds any feature table for the sample
-(<abbr title="Fragment-level Methylation - Methylation state of individual fragments">UXM</abbr>'s aside: it reads the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> at a fixed mapq, never the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>) or whose record run-all or a single
+(<abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>'s aside: it reads the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> at a fixed mapq, never the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>) or whose record run-all or a single
 tool has written into: a new <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> would leave the tables made from the old one looking current, and
 replacing that record would drop its provenance and stage columns. Rerunning <code>extract</code> over a
 folder it wrote alone is allowed, with the same genome, assay, targets, format and filters; other
