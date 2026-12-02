@@ -263,6 +263,25 @@ def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
     assert not still, f"still corrected after the switch: {still}"
 
 
+def test_run_all_switched_on_over_its_own_folder_corrects(sample, tmp_path):
+    """The other way: run-all `--no-gc-correct`, then run-all into the same folder. The BED it
+    reuses was extracted without a factor table, so reusing it ran uncorrected (with a warning)
+    a run that asked for correction. It must equal a corrected run into a fresh folder.
+    """
+    s, _ = sample
+    out, fresh = tmp_path / "out", tmp_path / "fresh"
+    assert synth_run_all(s, out, gc_correct=False) in (None, 0)
+    assert not sorted(out.glob("*.correction_factors*"))
+    assert synth_run_all(s, out, gc_correct=True) in (None, 0)
+    assert synth_run_all(s, fresh, gc_correct=True) in (None, 0)
+    row = record(out)
+    assert bool(row["gc_correction_applied_offtarget"]), row["gc_factors_offtarget"]
+    rerun, expected = _corrected_tables(out), _corrected_tables(fresh)
+    assert expected and set(rerun) == set(expected)
+    differ = [n for n in expected if not expected[n].equals(rerun[n])]
+    assert not differ, f"the rerun is not the fresh corrected run: {differ}"
+
+
 def _pon(path: Path) -> Path:
     """A PON that loads: every PON is built from GC-corrected donors (`require_gc_for_pon`)."""
     pd.DataFrame(

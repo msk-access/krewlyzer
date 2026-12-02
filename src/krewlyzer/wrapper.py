@@ -756,6 +756,7 @@ def run_all(
         # leave looking current: then the run is refused, as `extract` is.
         from .core.output_provenance import (
             UnrecordedFilters,
+            record_ran_without_gc,
             record_vouches_for_filters,
             refuse_tables_of_unrecorded_filters,
         )
@@ -777,10 +778,20 @@ def run_all(
             output_format=resolved_output_format,
             compress=resolved_compress,
         )
-        should_run_extract = not bedgz_file.exists() or not vouched
+        # A BED extracted without GC correction has no factor table: a run that corrects
+        # extracts it again, under the filters the guard has held to the record's.
+        without_gc = resolved_gc_correct and record_ran_without_gc(
+            output,
+            sample,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+        should_run_extract = not bedgz_file.exists() or not vouched or without_gc
         if bedgz_file.exists() and should_run_extract:
             logger.info(
-                f"{bedgz_file.name} has no record of the filters it was extracted with; "
+                f"{bedgz_file.name} was extracted without GC correction; extracting it again"
+                if vouched
+                else f"{bedgz_file.name} has no record of the filters it was extracted with; "
                 "extracting it again"
             )
         should_run_engine = should_run_extract or not all(

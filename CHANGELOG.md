@@ -338,7 +338,9 @@ All notable changes to this project will be documented in this file.
   `krewlyzer run-all` had no such option. `run-all` now takes `--gc-correct/--no-gc-correct`,
   threaded to extraction (no factor table is fitted) and to every stage of `run_features`, whose
   tables mFSD takes; a BED run-all reuses keeps the factor tables an earlier run fitted beside it,
-  and none of them is used. The run-all module and every tool-level module whose tool takes the
+  and none of them is used. The other way, run-all with correction on over a folder whose record
+  says its last run had it off extracts the BED again: reused, it had no factor table, and every
+  stage ran uncorrected. The run-all module and every tool-level module whose tool takes the
   option pass it, under one condition. Measured on a synthetic sample large enough to fit factors
   (`GC_FIT`), the switch now changes every GC-weighted table in both modes, and with it off
   tool-level tables equal run-all's. The `WPS_background` table does not move: its consumer takes
