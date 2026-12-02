@@ -49,7 +49,9 @@ EXIT_PASS = 0
 EXIT_VIOLATION = 1
 EXIT_STRUCTURAL = 2
 
-FINGERPRINT_VERSION = "1"
+#: "2": a signature hashes every row the gate read, not the first 2000, so a version-1 signature of
+#: the same table can differ. Compared, the two would hide a degenerate column.
+FINGERPRINT_VERSION = "2"
 
 
 @dataclass
@@ -73,7 +75,8 @@ class Fingerprint:
         if version != FINGERPRINT_VERSION:
             raise ValueError(
                 f"fingerprint version {version!r} != {FINGERPRINT_VERSION!r}; "
-                "regenerate the per-sample fingerprints"
+                "regenerate the per-sample fingerprints with "
+                "`krewlyzer validate-output --fingerprint-out`"
             )
         return cls(
             sample=raw["sample"],
@@ -371,7 +374,7 @@ def _stage_outcomes(sample_dir: Path, sample: str) -> Dict[str, Tuple[str, str]]
 _STAGE_OF = {
     suffix: stage for stage, suffixes in STAGE_TABLES.items() for suffix in suffixes
 }
-_CONSUMED = {rule.suffix for rule in CONTRACT}
+_CONSUMED = {rule.suffix for rule in CONTRACT if rule.consumed}
 
 
 def _stage_findings(
@@ -381,14 +384,15 @@ def _stage_findings(
 ) -> List[Finding]:
     """What the recorded outcomes say, before any table is read.
 
-    A failed stage is one finding with its reason, at ERROR when anything downstream reads one
-    of its tables and WARN otherwise -- the severity its absent tables had, so for absent tables
+    A failed stage is one finding with its reason, at ERROR when kreview reads one of its tables
+    and WARN otherwise -- the severity its absent tables had, so for absent tables
     `--strict-validation` fails the runs it failed before. It fails more runs than before in
     three cases, each deliberate: a failed stage whose tables are only columns (the MDS
     z-scores, which nothing reported), and a consumed table **present** beside a stage that
     failed (`STAGE.STALE_TABLE`: a previous run's table, or a partial one) or that did not run
-    in this run (`STAGE.UNEXPECTED_TABLE`: left from another configuration). Downstream reads a
-    consumed table as this run's either way. For a table nothing reads, both are WARN.
+    in this run (`STAGE.UNEXPECTED_TABLE`: left from another configuration). kreview reads a
+    consumed table as this run's either way. For a table kreview does not read (UXM, mFSD, FSC
+    e1only) both are WARN, though `features.json` carries it as this run's.
     """
     findings: List[Finding] = []
     for stage, (status, error) in outcomes.items():
@@ -559,8 +563,8 @@ def _absence_explained(suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> boo
     """Whether a recorded outcome already accounts for this table being absent.
 
     A failed stage's tables are reported once, as `STAGE.FAILED`. A stage that was not asked for
-    (or had no variants, or no input) explains an absent table nothing downstream reads; a
-    consumed table keeps its ABSENT ERROR, since downstream reads it either way.
+    (or had no variants, or no input) explains an absent table kreview does not read; a
+    consumed table keeps its ABSENT ERROR, since kreview reads it either way.
     """
     stage = _STAGE_OF.get(suffix)
     if stage is None or stage not in outcomes:
@@ -572,6 +576,24 @@ def _absence_explained(suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> boo
         "not_requested",
         "no_variants",
         "unavailable",
+    )
+
+
+def _absent(sample: str, suffix: str) -> Finding:
+    """An absent table: ERROR for a `consumed` one (`TableRule.consumed`), else an inventory WARN."""
+    name = suffix.lstrip(".")
+    if suffix in _CONSUMED:
+        severity, message = Severity.ERROR, f"{name} is absent"
+    else:
+        severity = Severity.WARN
+        message = f"{name} is absent (not read by kreview; reported for inventory only)"
+    return Finding(
+        id=f"{name.replace('.parquet', '')}.ABSENT",
+        severity=severity,
+        category=Category.MISSING,
+        message=message,
+        table=suffix,
+        samples=[sample],
     )
 
 
@@ -621,18 +643,8 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
     for rule in CONTRACT:
         path = sample_dir / f"{sample}{rule.suffix}"
         if not path.exists():
-            if _absence_explained(rule.suffix, outcomes):
-                continue
-            findings.append(
-                Finding(
-                    id=f"{rule.family}.ABSENT".replace(".parquet", ""),
-                    severity=Severity.ERROR,
-                    category=Category.MISSING,
-                    message=f"{rule.suffix.lstrip('.')} is absent",
-                    table=rule.suffix,
-                    samples=[sample],
-                )
-            )
+            if not _absence_explained(rule.suffix, outcomes):
+                findings.append(_absent(sample, rule.suffix))
             continue
         try:
             df, n_rows = _read_table(path, rule)
@@ -669,23 +681,10 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
         )
         del df  # the fingerprint is all the cohort stage needs
 
-    for suffix in NOT_CONSUMED:
+    for suffix in NOT_CONSUMED:  # no column rules yet: inventoried only
         if not (sample_dir / f"{sample}{suffix}").exists():
-            if _absence_explained(suffix, outcomes):
-                continue
-            findings.append(
-                Finding(
-                    id=f"{suffix.lstrip('.').replace('.parquet', '')}.ABSENT",
-                    severity=Severity.WARN,
-                    category=Category.MISSING,
-                    message=(
-                        f"{suffix.lstrip('.')} is absent (not read by "
-                        "kreview; reported for inventory only)"
-                    ),
-                    table=suffix,
-                    samples=[sample],
-                )
-            )
+            if not _absence_explained(suffix, outcomes):
+                findings.append(_absent(sample, suffix))
 
     return findings, fingerprint
 

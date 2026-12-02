@@ -60,7 +60,6 @@ from .core.asset_resolution import (
     resolve_target_regions,
 )
 from .core.fsc_processor import default_continue_n
-from .core.gc_assets import factor_table_path, resolve_gc_factors
 
 # Import startup banner logging
 from .core.logging import log_startup_banner, ResolvedAsset
@@ -102,23 +101,34 @@ def run_all(
         ..., "--output", "-o", help="Output directory for all results"
     ),
     # Configurable filters (exposed from filters.rs)
-    mapq: int = typer.Option(20, "--mapq", "-q", help="Minimum mapping quality"),
-    minlen: int = typer.Option(65, "--minlen", help="Minimum fragment length"),
+    # None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed
+    # filters (`uxm.MAP_QUALITY`; docs/features/methylation/uxm.md).
+    mapq: int = typer.Option(
+        20, "--mapq", "-q", help="Minimum mapping quality (not applied to UXM)"
+    ),
+    minlen: int = typer.Option(
+        65, "--minlen", help="Minimum fragment length (not applied to UXM)"
+    ),
     maxlen: int = typer.Option(
         1000,
         "--maxlen",
-        help="Maximum fragment length (default: 1000 for extended FSD range)",
+        help="Maximum fragment length (default: 1000 for extended FSD range; not applied to UXM)",
     ),
     skip_duplicates: bool = typer.Option(
-        True, "--skip-duplicates/--no-skip-duplicates", help="Skip duplicate reads"
+        True,
+        "--skip-duplicates/--no-skip-duplicates",
+        help="Skip duplicate reads (UXM always skips them)",
     ),
     require_proper_pair: bool = typer.Option(
         True,
         "--require-proper-pair/--no-require-proper-pair",
-        help="Require proper pairs",
+        help="Require proper pairs (not applied to UXM)",
     ),
     exclude_regions: Optional[Path] = typer.Option(
-        None, "--exclude-regions", "-x", help="Exclude regions BED file"
+        None,
+        "--exclude-regions",
+        "-x",
+        help="Exclude regions BED file (not applied to UXM)",
     ),
     target_regions: Optional[Path] = typer.Option(
         None,
@@ -840,37 +850,6 @@ def run_all(
                     )
                     bedgz_file = extraction_result.bed_path
 
-                    # Compute on-target GC factors for panel mode
-                    # These are used by mFSD and gene-level FSC for accurate panel analysis
-                    if (
-                        is_panel_mode
-                        and len(extraction_result.gc_observations_ontarget) > 0
-                    ):
-                        try:
-                            gc_ref = assets.resolve("gc_reference")
-                            valid_regions = assets.resolve("valid_regions")
-                            factors_ontarget = factor_table_path(
-                                output, sample, "on_target"
-                            )
-                            logger.info(
-                                f"Computing on-target GC factors from {len(extraction_result.gc_observations_ontarget)} obs..."
-                            )
-                            n_factors_on = _core.gc.compute_and_write_gc_factors(
-                                extraction_result.gc_observations_ontarget,
-                                str(gc_ref),
-                                str(valid_regions),
-                                str(factors_ontarget),
-                                output_format=resolved_output_format,
-                                compress=resolved_compress,
-                            )
-                            logger.info(
-                                f"Wrote {n_factors_on} on-target GC factors: {factors_ontarget.name}"
-                            )
-                        except Exception as e:
-                            logger.warning(
-                                f"On-target GC factor computation failed: {e}"
-                            )
-
                 # Write motif outputs (EDM, BPM, MDS with z-score)
                 _, motif_outcomes = write_motif_tables(
                     result=extraction_result,
@@ -1039,29 +1018,24 @@ def run_all(
             try:
                 from .mfsd import mfsd_stage
 
-                # GC factors through the one resolver. Panel mode prefers the on-target table:
-                # variants sit in captured regions, whose GC bias differs from off-target.
-                gc_choice = None
-                if is_panel_mode:
-                    gc_choice = resolve_gc_factors(
-                        bedgz_file, output, sample, "on_target"
+                # The tables the feature pass found, checked, reported and recorded for this BED:
+                # the on-target one where there is one (variants sit in captured regions, whose GC
+                # bias differs from off-target), else the off-target one, as panel WPS, TFBS and
+                # ATAC do (gene FSC runs uncorrected instead). Looking again here skipped the
+                # check and repeated the feature pass's warnings without their remedy.
+                tables = feature_outputs.gc_factors_choice
+                # Set by run_features before any feature runs; its failure ended run-all above.
+                assert tables is not None, "the feature pass chose no GC factor tables"
+                population = "on_target" if tables["on_target"].found else "off_target"
+                gc_choice = tables[population]
+                if gc_choice.found:
+                    logger.info(
+                        f"mFSD: GC factors ({population.replace('_', '-')}): "
+                        f"{gc_choice.path.name} [{gc_choice.kind}]"
                     )
-                    if gc_choice.path is not None:
-                        logger.info(
-                            f"mFSD: on-target GC factors ({gc_choice.path.name})"
-                        )
-                    else:
-                        logger.warning(
-                            f"mFSD: on-target GC factors not found ({gc_choice.reason}); "
-                            "using the off-target table"
-                        )
-                if gc_choice is None or not gc_choice.found:
-                    gc_choice = resolve_gc_factors(
-                        bedgz_file, output, sample, "off_target"
-                    )
-                if not gc_choice.found:
-                    logger.warning(
-                        f"mFSD: no GC factors ({gc_choice.reason}); running uncorrected"
+                else:
+                    logger.info(
+                        "mFSD: no GC factors; runs without GC correction (warned above)"
                     )
                 correction_factors_path = gc_choice.path
 

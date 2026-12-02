@@ -33,7 +33,12 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
-from krewlyzer.validate.describe import SampleReport, TableFacts, human_bytes
+from krewlyzer.validate.describe import (
+    SampleReport,
+    TableFacts,
+    contract_label,
+    human_bytes,
+)
 from krewlyzer.validate.plots import Chart, charts_by_suffix
 from krewlyzer.validate.verdict import Verdict
 
@@ -375,13 +380,9 @@ def _table_section(
     # Deliberately not "read downstream". Whether kreview reads a table is a
     # fact about another repository that nothing here keeps in sync, and a
     # label that quietly goes stale is worse than none. This says what this
-    # repo actually does: a gated table failing the contract check fails the
-    # run; an inventory one is reported and never gates.
-    tag = (
-        '<span class="tag read">gated</span>'
-        if t.consumed
-        else '<span class="tag unread">inventory</span>'
-    )
+    # repo actually does (`describe.contract_label`): gated, checked or inventory.
+    label = contract_label(t)
+    tag = f'<span class="tag {"unread" if label == "inventory" else "read"}">{label}</span>'
 
     parts = [
         f'<section id="{_slug(t.family)}">',

@@ -15,6 +15,7 @@ Usage:
 from pathlib import Path
 from typing import Any, Dict, Optional
 import json
+import math
 from datetime import datetime
 import pandas as pd
 import numpy as np
@@ -28,21 +29,29 @@ logger = logging.getLogger(__name__)
 SCHEMA_VERSION = "1.0"
 
 
-class NumpyEncoder(json.JSONEncoder):
-    """JSON encoder that handles numpy types."""
+def _json_safe(obj: Any) -> Any:
+    """``obj`` as values JSON defines: numpy types unwrapped, a missing value as ``None``.
 
-    def default(self, obj):
-        if isinstance(obj, np.ndarray):
-            return obj.tolist()
-        if isinstance(obj, (np.integer, np.int64)):
-            return int(obj)
-        if isinstance(obj, (np.floating, np.float64)):
-            return float(obj)
-        if isinstance(obj, np.bool_):
-            return bool(obj)
-        if pd.isna(obj):
-            return None
-        return super().default(obj)
+    ``json`` writes a float NaN or infinity as the bare token ``NaN`` or ``Infinity``, which is not
+    JSON: a strict parser (JavaScript's, Go's, jq) rejects the whole file. An encoder's
+    ``default`` hook cannot prevent it, because ``json`` never passes it a float, so every value is
+    converted here, before dumping. Dict keys are left as they are.
+    """
+    if isinstance(obj, dict):
+        return {key: _json_safe(value) for key, value in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(value) for value in obj]
+    if isinstance(obj, np.ndarray):
+        return [_json_safe(value) for value in obj.tolist()]
+    if isinstance(obj, (bool, np.bool_)):
+        return bool(obj)
+    if isinstance(obj, (int, np.integer)):
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        return float(obj) if math.isfinite(obj) else None
+    if obj is pd.NA or obj is pd.NaT:
+        return None
+    return obj
 
 
 def _resolve_output_path(output_dir: Path, sample_id: str, stem: str) -> "Path | None":
@@ -308,8 +317,10 @@ class FeatureSerializer:
         if not str(path).endswith(".features.json"):
             path = path.with_suffix(".features.json")
 
-        with open(path, "w") as f:
-            json.dump(self.to_dict(), f, indent=2, cls=NumpyEncoder)
+        # Whole text first: a value JSON cannot hold raises here, before the file is opened,
+        # instead of leaving it cut off part-way.
+        text = json.dumps(_json_safe(self.to_dict()), indent=2, allow_nan=False)
+        path.write_text(text)
 
         logger.info(f"Saved unified features JSON: {path}")
         return path

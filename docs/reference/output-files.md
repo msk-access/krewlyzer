@@ -14,7 +14,7 @@ Complete reference for every file Krewlyzer produces — what it contains, what 
 | [`{s}.FSC.gene.tsv`](#fsc-gene-level) | FSC | Per gene | Gene fragmentation composition |
 | [`{s}.FSC.regions.tsv`](#fsc-region-level) | FSC | Per exon/target | Exon fragmentation composition |
 | [`{s}.FSC.regions.e1only.tsv`](#fsc-e1-only) | FSC-E1 | Per gene (E1) | Promoter-proximal signal |
-| [`{s}.fsc_counts.tsv`](#fsc-counts-pre-correction) | FSC-raw | Per GC bin | GC correction diagnostics |
+| [`{s}.fsc_counts.tsv`](#fsc-counts) | FSC-raw | Per 100 kb bin | Fragment counts behind FSC and FSR |
 | [`{s}.WPS.parquet`](#wps-windowed-protection-score) | WPS | Per anchor | Nucleosome positioning |
 | [`{s}.WPS.panel.parquet`](#wps-panel) | WPS | Panel anchors | Gene-level nucleosome |
 | [`{s}.WPS_background.parquet`](#wps-background) | WPS-bg | Alu stacks | Global chromatin state |
@@ -490,17 +490,16 @@ X = df["promoter_short"].values
 
 ---
 
-### FSC Counts (Pre-Correction)
+### FSC Counts
 
-**File:** `{sample}.fsc_counts.tsv` / `{sample}.correction_factors.ontarget.tsv`
+**File:** `{sample}.fsc_counts.tsv` / `{sample}.fsc_counts.ontarget.tsv` (panel mode)
 
-Raw bin-level fragment counts before GC correction — used internally for GC model training.
+The fragment counts FSC and FSR are computed from: the six size channels, `total` and `mean_gc` for each 100 kb bin. With GC correction on, each fragment adds its GC correction factor rather than 1, so the counts are GC-weighted and not whole numbers. Each count is written as the shortest decimal that reads back to the same float, so a bin's channels add up to its `total` to float precision.
 
 #### Purpose & Use Cases
 
-- **GC bias diagnostics**: Compare observed vs expected counts per (length, GC) bin
-- **Batch QC**: Libraries with systematic GC bias show large correction factors in specific bins
-- **Not for ML features**: GC-corrected values in `FSC.tsv` are the right input; `fsc_counts` is pre-correction
+- **Evidence behind a ratio**: `total` says how many (weighted) fragments each bin contributes to FSC and FSR
+- **Not for ML features**: these are the per-bin inputs; the features are FSC (`FSC.tsv`) and FSR (`FSR.tsv`), built from them
 
 ---
 
@@ -1071,27 +1070,30 @@ Per-variant raw size histograms for manual inspection.
 **Format:** the run's `--output-format`: `.tsv`, `.tsv.gz` (`--compress`), `.parquet`, or both. Rust writes a `.tsv` first; it is removed once converted unless it is one of the run's formats.  
 **Requires:** Methylation-enabled BAM input
 
-CpG methylation classification per genomic region. Each fragment is classified as Unmethylated (U), Partially-methylated (X), or fully Methylated (M).
+CpG methylation classification per marker region. Each read over the marker is classified as Unmethylated (U, at most 25% of its CpG calls methylated), Mixed (X, between), or Methylated (M, at least 75%); both mates of a pair count, and so do CpG calls outside the marker ([what UXM counts](../features/methylation/uxm.md#what-krewlyzer-counts)).
 
 #### Columns
 
 | Column | Description |
 |--------|-------------|
 | `region` | Genomic region identifier |
-| `U` | Fraction of unmethylated fragments |
-| `X` | Fraction of partially methylated fragments |
-| `M` | Fraction of fully methylated fragments |
+| `total` | Reads classified at the marker |
+| `U` | Share of `total` that is U (at most 25% methylated); `NaN` when `total` is 0 |
+| `X` | Share of `total` that is X (mixed); `NaN` when `total` is 0 |
+| `M` | Share of `total` that is M (at least 75% methylated); `NaN` when `total` is 0 |
 
 #### Purpose & Use Cases
 
 - **Tumor DNA methylation**: Cancer shows global hypomethylation (↑U) and focal hypermethylation (↑M at TSGs)
-- **Tissue-of-origin**: Tissue-specific methylation patterns enable ctDNA source attribution
+- **Tissue-of-origin**: the method's use, cell-type deconvolution; krewlyzer's shares are per read
+  and cannot be used for it yet ([#119](https://github.com/msk-access/krewlyzer/issues/119))
 - **Multi-modal fusion**: Combine with FSR and MDS for maximum sensitivity in early detection
 
 #### ML Use Case
 
 ```python
 df = pd.read_csv("sample.UXM.tsv", sep="\t").set_index("region")
+df = df[df["total"] > 0]  # a marker with no classified read has no U, X or M
 
 # 3-class methylation state per region
 X = df[["U", "X", "M"]].values  # shape: (n_regions, 3); rows sum to 1.0
@@ -1169,9 +1171,9 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `filters_min_length` / `filters_max_length` | int | The fragment length range the extraction applied (`--minlen` / `--maxlen`). Before this release every record said 65 and 1000, whatever the run used |
 | `filters_skip_duplicates` / `filters_require_proper_pair` | bool | Whether the extraction skipped duplicate reads and required proper pairs (`--[no-]skip-duplicates` / `--[no-]require-proper-pair`). New in this release, so a record holding them is one whose filters can be trusted |
 | `filters_blacklist_sha256` | str | The SHA-256 of the blacklist file the extraction applied (`--exclude-regions`, else the genome's bundled one), by its bytes: the same file at another path gives the same value, an edited one another. Empty when none was applied. New in this release |
-| `gc_correction_computed` | bool | Whether an off-target GC factor table was written for this sample. `False` also when GC correction ran but no length bin had enough fragments to fit, which writes no table (before this release that case recorded `True`) |
-| `gc_factors_offtarget` / `gc_factors_ontarget` | str | Which factor table each population was corrected with, by kind: `parquet`, `tsv.gz`, `tsv`, `recomputed` (refitted from the BED by a single tool), or `none:<reason>` |
-| `gc_correction_applied_offtarget` / `gc_correction_applied_ontarget` | bool | Whether that population's GC-weighted features were corrected |
+| `gc_correction_computed` | bool | Whether extraction wrote an off-target GC factor table for this sample. `False` also when GC correction ran but no length bin had enough fragments to fit, which writes no table (before this release that case recorded `True`). No feature step fits one, so the features then correct nothing with an off-target table (`gc_correction_applied_offtarget=False`) |
+| `gc_factors_offtarget` / `gc_factors_ontarget` | str | Which factor table each population's features correct with, by kind: `parquet`, `tsv.gz`, `tsv` (the table extraction wrote beside the BED), or `none:<reason>`. Written by extraction; a later tool whose tables differ stops before writing ([GC correction](../guides/gc-correction.md)) |
+| `gc_correction_applied_offtarget` / `gc_correction_applied_ontarget` | bool | Whether that population's GC-weighted features are corrected, with the three exceptions the [GC correction](../guides/gc-correction.md) guide names |
 | `fragments_on_missing_contig` | int | Fragments on contigs the reference FASTA lacks under either `chr` spelling, such as decoys and alts; their GC is unresolved and they enter no GC model. A non-primary contig at another length counts here too. Warned about above 1% of fragments. A primary contig the reference lacks, or has at another length, is refused before extraction |
 | `gc_fetch_failed` | int | Fragments whose reference sequence could not be fetched; they enter no GC model, and any is warned about |
 | `timestamp` | str | ISO timestamp of the run |

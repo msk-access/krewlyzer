@@ -115,7 +115,7 @@ def test_a_run_all_with_every_stage_leaves_one_format(
         synth_run_all(
             synth,
             out,
-            bisulfite_bam=synth.bam,
+            bisulfite_bam=synth.bisulfite_bam,
             variants=write_vcf(tmp_path / "v.vcf"),
             output_format=output_format,
             compress=compress,

@@ -23,14 +23,54 @@ include { KREWLYZER_UXM } from '../../../modules/local/krewlyzer/uxm/main'
 
 workflow TOOL_LEVEL {
     take:
-    ch_extract    // [meta, bam, bai, pon, targets, wps_anchors]
-    ch_beds       // [meta, bed, pon, targets, wps_anchors] - pre-extracted
-    ch_methyl     // [meta, mbam, mbai]
-    ch_mfsd       // [meta, bam, bai, maf] - already filtered; the mFSD BAM (meta.mfsd_duplex)
+    ch_extract_in // [meta, bam, bai, pon, targets, wps_anchors]
+    ch_beds_in    // [meta, bed, pon, targets, wps_anchors] - pre-extracted
+    ch_methyl_in  // [meta, mbam, mbai]
+    ch_mfsd_in    // [meta, bam, bai, maf] - already filtered; the mFSD BAM (meta.mfsd_duplex)
     fasta
 
     main:
     ch_versions = Channel.empty()
+
+    // =====================================================
+    // 0. REFUSE A SAMPLE RUN-ALL PUBLISHED
+    // =====================================================
+    // `{sample}.metadata.*` is downstream's completion marker, and only run-all publishes it
+    // (extract's is held back). Every module here publishes into the same `{outdir}/{sample}/`:
+    // over a run-all sample, a new BED, new GC factor tables and new feature tables replaced
+    // run-all's while its record still said `ran`, and a factor table the new extract did not fit
+    // was left as it was. The CLI refuses such a rerun, but each task starts in an empty work
+    // folder and never sees the published one, so each sample is checked here, before any of its
+    // tool-level tasks: other samples' tasks may already have published when one is refused.
+    // Tool-level mode publishes no record, so `-resume` of a tool-level run is not refused.
+    //
+    // Any record in the folder, by suffix rather than by `meta.id`: run-all names it by its
+    // `task.ext.prefix`. `glob: false`, since `publishDir` takes the path literally and a `[` in
+    // a sample id would otherwise make `file()` a pattern. `eachFile`, because 26.04 deprecates
+    // `listFiles()` and its replacement does not exist in the 22.10 the pipeline accepts.
+    def refuse_a_published_record = { row ->
+        def meta = row[0]
+        def folder = file("${params.outdir}/${meta.id}", glob: false)
+        def records = []
+        if (folder.isDirectory()) {
+            folder.eachFile { f ->
+                if (f.name ==~ /.*\.metadata\.(parquet|tsv|tsv\.gz)/) {
+                    records.add(f)
+                }
+            }
+        }
+        if (records) {
+            error "Sample '${meta.id}': ${folder} holds ${records.collect { f -> f.name }.join(', ')}, " +
+                "the record a run-all published. Tool-level mode would publish a new BED and new " +
+                "tables beside that record, which would go on describing the earlier run. " +
+                "Use a fresh --outdir."
+        }
+        return row
+    }
+    ch_extract = ch_extract_in.map(refuse_a_published_record)
+    ch_beds    = ch_beds_in.map(refuse_a_published_record)
+    ch_methyl  = ch_methyl_in.map(refuse_a_published_record)
+    ch_mfsd    = ch_mfsd_in.map(refuse_a_published_record)
 
     // Every tool is given the sample's PON, targets and WPS anchors, as INPUT_CHECK resolved them
     // for run-all. They came from the pipeline-wide params for five tools, so a sample whose row
@@ -47,8 +87,8 @@ workflow TOOL_LEVEL {
 
     // Combine extracted BEDs with extract's GC factor tables and the sample's settings.
     // The tables are staged beside the BED in every tool's work directory, so each tool resolves
-    // them as run-all does. Without them every tool refitted its own factors from the BED with a
-    // different algorithm (all fragments, no on/off-target split).
+    // them as run-all does. Without them every tool runs without GC correction: only extraction
+    // fits a table.
     ch_extracted = KREWLYZER_EXTRACT.out.bed
         .join(KREWLYZER_EXTRACT.out.gc_factors, remainder: true)
         .join(ch_extract.map { meta, bam, bai, pon, targets, anchors -> [meta, pon, targets, anchors] })
@@ -82,7 +122,7 @@ workflow TOOL_LEVEL {
     KREWLYZER_WPS(
         ch_all_beds,
         fasta,
-        params.wps_background ? file(params.wps_background) : []
+        params.wps_background ? file(params.wps_background, glob: false) : []
     )
     ch_versions = ch_versions.mix(KREWLYZER_WPS.out.versions)
 
