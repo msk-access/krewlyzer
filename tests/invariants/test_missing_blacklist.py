@@ -13,7 +13,6 @@ lives in `extract_sample` itself, which every one of them reaches, so there is o
 from __future__ import annotations
 
 import hashlib
-import logging
 import os
 import subprocess
 import sys
@@ -23,7 +22,13 @@ import pytest
 
 from krewlyzer.core.sample_processor import SampleParams, extract_sample, process_sample
 
-from .buildpon import fragments, kept_bed, synth_build_pon
+from .buildpon import (
+    bed_donor,
+    build_with_a_bed_donor,
+    fragments,
+    kept_bed,
+    synth_build_pon,
+)
 from .synth import BASELINE, BLACKLIST_WINDOW, make_sample
 
 pytestmark = pytest.mark.invariant
@@ -252,45 +257,12 @@ def test_build_pon_refuses_a_blacklist_that_does_not_exist(sample, tmp_path):
 # extraction wrote beside it, by the rule `--from-outputs` holds a donor folder to.
 
 
-def _bed_donor(sample, folder: Path, blacklist, *, record: bool = True) -> Path:
-    """A donor BED as `extract` leaves it: `{name}.bed.gz` beside its record, extracted with
-    ``blacklist`` (None for none)."""
-    from krewlyzer.core.sample_processor import write_extraction_outputs
-
-    result = extract_sample(
-        sample.bam,
-        sample.reference,
-        threads=1,
-        exclude_regions=blacklist,
-        write_bed=True,
-        output_dir=folder,
-        sample_name="BEDDONOR",
-    )
-    write_extraction_outputs(result, folder, compute_gc_factors=False)
-    if not record:
-        for written in folder.glob("BEDDONOR.metadata.*"):
-            written.unlink()
-    return folder / "BEDDONOR.bed.gz"
-
-
-def _build_with_a_bed_donor(sample, tmp_path, bed, caplog):
-    with caplog.at_level(logging.INFO, logger="build-pon"):
-        result = synth_build_pon(
-            sample,
-            tmp_path / "build",
-            "--exclude-regions",
-            sample.assets.blacklist,
-            donors=[bed],
-        )
-    return result, caplog.text
-
-
 def test_build_pon_refuses_a_bed_donor_extracted_without_the_blacklist(
     sample, tmp_path, caplog
 ):
-    bed = _bed_donor(sample, tmp_path / "bed", None)
+    bed = bed_donor(sample, tmp_path / "bed", None)
 
-    result, logged = _build_with_a_bed_donor(sample, tmp_path, bed, caplog)
+    result, logged = build_with_a_bed_donor(sample, tmp_path, bed, caplog)
 
     assert result.exit_code == 1, result.output
     assert "BEDDONOR.bed.gz" in logged and "no blacklist applied" in logged, logged
@@ -300,9 +272,9 @@ def test_build_pon_refuses_a_bed_donor_extracted_without_the_blacklist(
 
 
 def test_build_pon_refuses_a_bed_donor_with_no_record(sample, tmp_path, caplog):
-    bed = _bed_donor(sample, tmp_path / "bed", sample.assets.blacklist, record=False)
+    bed = bed_donor(sample, tmp_path / "bed", sample.assets.blacklist, record=False)
 
-    result, logged = _build_with_a_bed_donor(sample, tmp_path, bed, caplog)
+    result, logged = build_with_a_bed_donor(sample, tmp_path, bed, caplog)
 
     assert result.exit_code == 1, result.output
     assert (
@@ -316,9 +288,9 @@ def test_build_pon_accepts_a_bed_donor_extracted_with_the_pons_blacklist(
     """The contrast: the same BED donor, extracted with the blacklist the build applies, goes on
     to processing with the BAM donor (where the synthetic genome's missing GC reference stops it,
     after extraction)."""
-    bed = _bed_donor(sample, tmp_path / "bed", sample.assets.blacklist)
+    bed = bed_donor(sample, tmp_path / "bed", sample.assets.blacklist)
 
-    result, logged = _build_with_a_bed_donor(sample, tmp_path, bed, caplog)
+    result, logged = build_with_a_bed_donor(sample, tmp_path, bed, caplog)
 
     assert "skipping BEDDONOR.bed.gz" not in logged, logged
     assert "SAMPLE PROCESSING (2 samples)" in logged, logged

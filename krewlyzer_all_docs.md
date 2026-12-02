@@ -6903,7 +6903,7 @@ This model is used for bias correction and z-score normalization during sample p
 | `--memory-per-sample` | 12 | Expected memory per sample in GB (panel: 12-20, WGS: 4-8) |
 | `--sample-timeout` | 3600 | Max seconds per sample (0=no timeout) |
 | `--allow-failures` | False | Continue if a sample fails |
-| `--require-proper-pair` | False | Only properly paired reads |
+| `--require-proper-pair` | False | Only properly paired reads. Off by default; `run-all` and `extract` default to on. A BED.gz or `--from-outputs` donor must have been extracted with the same setting, and one that differs in nothing else is told this setting takes it |
 | `-v, --verbose` | False | Verbose output |
 
 ## Pipeline Flow
@@ -7017,15 +7017,24 @@ Both BAM/CRAM and BED.gz inputs are supported:
     Give each BED.gz beside the GC factor table `krewlyzer extract` wrote with it
     (`{sample}.correction_factors.*`, and `.ontarget.*` too for a panel). No step but extraction
     fits one, and a donor without them is refused: the build stops, or with `--allow-failures`
-    leaves that donor out.
+    leaves that donor out. Its record (`{sample}.metadata.*`) must say so too, as a
+    `--from-outputs` donor folder's must: a BED whose record says no table was fitted, names one
+    extraction did not write (a feature step's refit, `recomputed`), or was written before the
+    record named them, is refused before any donor is read.
 
-!!! warning "A BED.gz donor needs its record, naming the PON's blacklist"
-    The build does not extract a BED, so its blacklist (`-x`, or the genome's bundled one)
-    never reaches one. Each BED.gz is held instead to the record its extraction wrote beside it
-    (`{sample}.metadata.*`): a donor whose record is missing, says no blacklist was applied, or
-    names another blacklist than the build's is refused, before any donor is read. The build
-    stops, or with `--allow-failures` builds without it. This is the rule `--from-outputs`
-    holds a donor folder to. Extract BED donors with the blacklist the PON is built with.
+!!! warning "A BED.gz donor needs its record, naming the PON's blacklist and read filters"
+    The build does not extract a BED, so neither its blacklist (`-x`, or the genome's bundled
+    one) nor its read filters (the mapq, length range and duplicate filter it extracts BAM donors
+    with, and `--require-proper-pair`) ever reach one. Each BED.gz is held instead to the record
+    its extraction wrote beside it (`{sample}.metadata.*`). A donor is refused, by name and
+    before any donor is read, if its record is missing, says no blacklist was applied, names
+    another blacklist than the build's, does not name every read filter (a record written
+    before they were recorded), or names other read filters than the build's. The build stops,
+    or with `--allow-failures` builds without it. This is the rule `--from-outputs` holds a
+    donor folder to. A BED.gz given as a link is judged by the record beside the BED it reaches,
+    where its GC factor tables are found too. Extract BED donors with the blacklist and read
+    filters the PON is built with: `krewlyzer extract` requires proper pairs by default and
+    `build-pon` does not, so give one of them the other's setting.
 
 ## Output
 
@@ -7417,8 +7426,9 @@ Nor is one beside the BED when extraction's record says it wrote none
 (`gc_correction_computed=False`): a feature step of an earlier build fitted it there, under
 extraction's name. With no record beside the BED, as in a `build-pon --keep-sample-outputs` cache
 kept by 0.9.2 or earlier, the table there is used, whatever wrote it. `build-pon` refuses a donor without extraction's table,
-from a BAM or a BED, and stops; with `--allow-failures` it leaves the donor out. `--from-outputs`
-refuses a donor recorded as corrected with a table extraction did not write.
+from a BAM or a BED, and stops; with `--allow-failures` it leaves the donor out. It refuses a
+donor recorded as corrected with a table extraction did not write, by the record in a
+`--from-outputs` folder or beside a BED.gz donor.
 
 **Extraction records the choice, and every tool holds to it.** `extract`, run-all and `build-pon`
 from a BAM write each population's choice into `{sample}.metadata` (`gc_factors_*`,
@@ -7429,8 +7439,8 @@ does over a corrected extraction, or `wps` once the table is removed; rerun it w
 the record names, restore the table, or use a fresh output folder. Two runs without a table agree,
 whatever the reasons. A tool compares only the tables it corrects with: the on-target one only for
 gene FSC, for WPS, TFBS or ATAC over a panel's targets (`--assay`), or for region-entropy's target
-split. A record without these fields, as 0.9.x wrote, stays without them, and
-`build-pon --from-outputs` refuses it.
+split. A record without these fields, as 0.9.x wrote, stays without them, and `build-pon`
+refuses it, in a `--from-outputs` folder or beside a BED.gz donor.
 
 So `gc_correction_applied_*` says how a population's features are corrected by run-all, the tools
 on the unified pipeline and `region-entropy`, with three exceptions. The main pass corrects every
@@ -11450,8 +11460,9 @@ changed, not the per-sample features. `--from-outputs` re-aggregates a
 directory of existing `run-all` outputs in minutes per model.
 
 ```bash
+# --require-proper-pair: run-all reads with proper pairs only by default, build-pon does not
 krewlyzer build-pon --from-outputs /path/to/runall_dirs \
-    --assay xs1 --genome hg19 -o xs1.all_unique.pon.parquet
+    --assay xs1 --genome hg19 --require-proper-pair -o xs1.all_unique.pon.parquet
 krewlyzer validate-pon xs1.all_unique.pon.parquet
 ```
 
@@ -11470,6 +11481,15 @@ donor with none applied, or whose record does not say (one written before the
 blacklist was recorded), is refused. The donors must agree: if they name more than one
 blacklist the build stops, and `-x` names the one the PON is for, refusing the
 donors extracted with another.
+
+The record must name the read filters too (the `filters_*` fields), and they
+must be the build's own: the mapq, length range and duplicate filter it extracts
+BAM donors with, and `--require-proper-pair`. A donor read with others, or whose
+record does not name every one (one written before they were recorded), is
+refused by name, so the donors also agree with each other. `run-all` requires
+proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` read
+with its defaults with `--require-proper-pair`. A donor that differs from the
+build in proper pairs alone is told so, with the setting that takes it.
 
 > [!NOTE]
 > The cohort digest is computed from the sample list, so re-aggregating the same

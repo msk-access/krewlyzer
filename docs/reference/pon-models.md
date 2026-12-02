@@ -190,8 +190,9 @@ changed, not the per-sample features. `--from-outputs` re-aggregates a
 directory of existing `run-all` outputs in minutes per model.
 
 ```bash
+# --require-proper-pair: run-all reads with proper pairs only by default, build-pon does not
 krewlyzer build-pon --from-outputs /path/to/runall_dirs \
-    --assay xs1 --genome hg19 -o xs1.all_unique.pon.parquet
+    --assay xs1 --genome hg19 --require-proper-pair -o xs1.all_unique.pon.parquet
 krewlyzer validate-pon xs1.all_unique.pon.parquet
 ```
 
@@ -210,6 +211,15 @@ donor with none applied, or whose record does not say (one written before the
 blacklist was recorded), is refused. The donors must agree: if they name more than one
 blacklist the build stops, and `-x` names the one the PON is for, refusing the
 donors extracted with another.
+
+The record must name the read filters too (the `filters_*` fields), and they
+must be the build's own: the mapq, length range and duplicate filter it extracts
+BAM donors with, and `--require-proper-pair`. A donor read with others, or whose
+record does not name every one (one written before they were recorded), is
+refused by name, so the donors also agree with each other. `run-all` requires
+proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` read
+with its defaults with `--require-proper-pair`. A donor that differs from the
+build in proper pairs alone is told so, with the setting that takes it.
 
 > [!NOTE]
 > The cohort digest is computed from the sample list, so re-aggregating the same

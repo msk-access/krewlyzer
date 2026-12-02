@@ -373,6 +373,40 @@ All notable changes to this project will be documented in this file.
   not, since which one the PON is for is not the build's to guess. `-x`, which `--from-outputs`
   ignored, now names it: a donor extracted with another is refused. Held by
   `tests/unit/test_build_pon_from_outputs.py`.
+- **`build-pon` holds every donor it does not extract to its own read filters.** It extracts its
+  BAM donors with its mapq, length range, duplicate filter and `--require-proper-pair`, and
+  compared none of them with a donor read elsewhere: a BED.gz extracted with `--minlen 150`, or a
+  `--from-outputs` folder run with `--mapq 30`, entered a PON whose BAM donors were read with the
+  build's, and the build exited 0. A BED from `extract`'s defaults was one: `extract` and
+  `run-all` require proper pairs by default, `build-pon` does not. Each such donor is now held to
+  the build's filters by the record its extraction wrote (`filters_*`), as to its blacklist,
+  through one rule for both routes (`from_outputs.filters_reason`): a donor read with others, or
+  whose record does not name every one, is refused by name. The build stops, or with
+  `--allow-failures` builds without it, and the model's `n_samples` counts only the donors it was
+  built from. `--from-outputs` donors therefore also agree with each other. A donor that differs in
+  proper pairs alone is told the setting of the build that takes it as it was read (re-extracting
+  takes hours, and for a cohort `run-all` read with its defaults points the wrong way); the
+  `--from-outputs` example in the README, `docs/reference/pon-models.md` and
+  `scripts/build_pon_array.sh` now pass `--require-proper-pair` for such a cohort. A
+  `--from-outputs` build with `--allow-failures` that refuses every donor says none is left, not
+  that none was found. The rebuild command a kept cache prints now carries `--require-proper-pair`
+  when the build used it; without it, that rebuild would refuse every donor. Held by
+  `tests/invariants/test_pon_donor_filters.py` and `tests/unit/test_build_pon_from_outputs.py`.
+- **`build-pon` holds a BED donor to its GC record, as `--from-outputs` holds a donor folder.**
+  A BED donor was judged only by whether a GC factor table was found beside it once its features
+  were being computed, so a feature step's refit there (recorded as `recomputed`), beside a record
+  that did not say extraction wrote none, was taken for extraction's. The record beside each BED
+  is now judged by the function `--from-outputs` uses (`from_outputs.gc_reason`), before any
+  donor is read: a BED whose record says no table was fitted, names a table extraction did not
+  write, or was written before the record named them, is refused by name. Held by
+  `tests/invariants/test_pon_bed_donor_gc_record.py`.
+- **`build-pon` reads a linked BED donor's record where it reads its fragments.** The record a BED
+  donor is judged by was looked for beside the path given, while the build reads the BED, and finds
+  its GC factor tables, at the end of a link (`output_provenance.bed_as_extracted`). A link to a
+  BED beside its record was refused as having no record of its blacklist, and a link from a
+  folder whose own record names the build's filters to another extraction's BED, read with
+  `--minlen 150`, was taken. The record is now read beside the BED as the build places it. Held by
+  `tests/invariants/test_pon_donor_filters.py`.
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals

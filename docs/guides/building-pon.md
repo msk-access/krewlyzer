@@ -52,7 +52,7 @@ This model is used for bias correction and z-score normalization during sample p
 | `--memory-per-sample` | 12 | Expected memory per sample in GB (panel: 12-20, WGS: 4-8) |
 | `--sample-timeout` | 3600 | Max seconds per sample (0=no timeout) |
 | `--allow-failures` | False | Continue if a sample fails |
-| `--require-proper-pair` | False | Only properly paired reads |
+| `--require-proper-pair` | False | Only properly paired reads. Off by default; `run-all` and `extract` default to on. A BED.gz or `--from-outputs` donor must have been extracted with the same setting, and one that differs in nothing else is told this setting takes it |
 | `-v, --verbose` | False | Verbose output |
 
 ## Pipeline Flow
@@ -166,15 +166,24 @@ Both BAM/CRAM and BED.gz inputs are supported:
     Give each BED.gz beside the GC factor table `krewlyzer extract` wrote with it
     (`{sample}.correction_factors.*`, and `.ontarget.*` too for a panel). No step but extraction
     fits one, and a donor without them is refused: the build stops, or with `--allow-failures`
-    leaves that donor out.
+    leaves that donor out. Its record (`{sample}.metadata.*`) must say so too, as a
+    `--from-outputs` donor folder's must: a BED whose record says no table was fitted, names one
+    extraction did not write (a feature step's refit, `recomputed`), or was written before the
+    record named them, is refused before any donor is read.
 
-!!! warning "A BED.gz donor needs its record, naming the PON's blacklist"
-    The build does not extract a BED, so its blacklist (`-x`, or the genome's bundled one)
-    never reaches one. Each BED.gz is held instead to the record its extraction wrote beside it
-    (`{sample}.metadata.*`): a donor whose record is missing, says no blacklist was applied, or
-    names another blacklist than the build's is refused, before any donor is read. The build
-    stops, or with `--allow-failures` builds without it. This is the rule `--from-outputs`
-    holds a donor folder to. Extract BED donors with the blacklist the PON is built with.
+!!! warning "A BED.gz donor needs its record, naming the PON's blacklist and read filters"
+    The build does not extract a BED, so neither its blacklist (`-x`, or the genome's bundled
+    one) nor its read filters (the mapq, length range and duplicate filter it extracts BAM donors
+    with, and `--require-proper-pair`) ever reach one. Each BED.gz is held instead to the record
+    its extraction wrote beside it (`{sample}.metadata.*`). A donor is refused, by name and
+    before any donor is read, if its record is missing, says no blacklist was applied, names
+    another blacklist than the build's, does not name every read filter (a record written
+    before they were recorded), or names other read filters than the build's. The build stops,
+    or with `--allow-failures` builds without it. This is the rule `--from-outputs` holds a
+    donor folder to. A BED.gz given as a link is judged by the record beside the BED it reaches,
+    where its GC factor tables are found too. Extract BED donors with the blacklist and read
+    filters the PON is built with: `krewlyzer extract` requires proper pairs by default and
+    `build-pon` does not, so give one of them the other's setting.
 
 ## Output
 

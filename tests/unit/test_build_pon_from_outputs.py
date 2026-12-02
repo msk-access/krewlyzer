@@ -33,6 +33,15 @@ KMERS = ["".join(p) for p in __import__("itertools").product("ACTG", repeat=4)]
 # The blacklist every donor of the corpus was extracted with, as its record names it.
 BLACKLIST = b"17\t7000100\t7000200\n"
 BLACKLIST_SHA = hashlib.sha256(BLACKLIST).hexdigest()
+# The read filters every donor of the corpus was extracted with, as its record names them: the ones
+# build-pon extracts its own donors with, without `--require-proper-pair`.
+READ_FILTERS = {
+    "filters_mapq": 20,
+    "filters_min_length": 65,
+    "filters_max_length": 1000,
+    "filters_skip_duplicates": True,
+    "filters_require_proper_pair": False,
+}
 
 
 def _write_pair(frame: pd.DataFrame, base: Path) -> None:
@@ -326,7 +335,7 @@ def _sample_dir(root: Path, index: int, *, band_limited: bool = False) -> Path:
         Path(f"{base}.FSC.regions"),
     )
     # What a run after the GC-lookup fix records: both populations corrected, by kind; and the
-    # blacklist extraction applied, by its content.
+    # blacklist and read filters extraction applied, the blacklist by its content.
     pd.DataFrame(
         [
             {
@@ -335,6 +344,7 @@ def _sample_dir(root: Path, index: int, *, band_limited: bool = False) -> Path:
                 "gc_factors_ontarget": "parquet",
                 "gc_correction_applied_offtarget": True,
                 "gc_correction_applied_ontarget": True,
+                **READ_FILTERS,
                 "filters_blacklist_sha256": BLACKLIST_SHA,
             }
         ]
@@ -741,6 +751,147 @@ def test_exclude_regions_names_the_blacklist_every_donor_must_carry(
     same.write_bytes(BLACKLIST)
     built = _build(corpus, tmp_path / "b.pon.parquet", "-x", str(same))
     assert built.exit_code == 0, built.output
+
+
+# The read filters: build-pon extracts its BAM donors with its own (the mapq, length range and
+# duplicate filter it fixes, and `--require-proper-pair`), and holds a donor it did not extract to
+# them by its record, as to the blacklist. `--from-outputs` compared none of them, so a donor
+# folder run at `--mapq 30` entered a PON whose donors were read at 20, and the build exited 0.
+
+
+def _set_record(directory: Path, drop=(), **columns) -> None:
+    meta = next(directory.glob("*.metadata.parquet"))
+    frame = pd.read_parquet(meta).drop(columns=list(drop))
+    for column, value in columns.items():
+        frame[column] = value
+    frame.to_parquet(meta)
+
+
+def _refused(caplog) -> list:
+    """The donor folders the build logged as skipped."""
+    return [
+        r.getMessage().split("skipping ", 1)[1].split(":", 1)[0]
+        for r in caplog.records
+        if "skipping " in r.getMessage()
+    ]
+
+
+def test_a_donor_read_at_another_mapq_is_refused_by_name(corpus, tmp_path, caplog):
+    victim = sorted(corpus.iterdir())[1]
+    _set_record(victim, filters_mapq=30)
+    output = tmp_path / "a.pon.parquet"
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, output)
+
+    assert result.exit_code == 1, result.output
+    assert _refused(caplog) == [victim.name], caplog.text
+    assert "filters_mapq" in caplog.text, caplog.text
+    assert not output.exists()
+
+
+def test_a_donor_whose_record_names_no_read_filters_is_refused(
+    corpus, tmp_path, caplog
+):
+    """A record written before the duplicate and proper-pair filters were recorded said 20/65/1000
+    whatever its run used (`output_provenance.filters_vouched`): it cannot say how the donor was
+    read."""
+    victim = sorted(corpus.iterdir())[2]
+    _set_record(victim, drop=("filters_skip_duplicates", "filters_require_proper_pair"))
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, tmp_path / "a.pon.parquet")
+
+    assert result.exit_code == 1, result.output
+    assert _refused(caplog) == [victim.name], caplog.text
+    assert "no record of the read filters" in caplog.text, caplog.text
+
+
+def test_with_allow_failures_the_refused_donor_is_left_out_and_not_counted(
+    corpus, tmp_path, caplog
+):
+    from krewlyzer.pon.model import PonModel
+
+    victim = sorted(corpus.iterdir())[0]
+    _set_record(victim, filters_min_length=100)
+    output = tmp_path / "a.pon.parquet"
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, output, "--allow-failures")
+
+    assert result.exit_code == 0, result.output
+    assert _refused(caplog) == [victim.name], caplog.text
+    assert PonModel.load(output).n_samples == N_SAMPLES - 1
+
+
+def test_require_proper_pair_names_the_setting_every_donor_must_carry(corpus, tmp_path):
+    """Two settings of the build, two outcomes on the same donors: the build's own filters are the
+    reference, not a constant. A cohort run-all read with proper pairs only (its default) is
+    refused by a build without `--require-proper-pair`, and builds with it."""
+    for donor in corpus.iterdir():
+        _set_record(donor, filters_require_proper_pair=True)
+
+    refused = _build(corpus, tmp_path / "a.pon.parquet")
+    built = _build(corpus, tmp_path / "b.pon.parquet", "--require-proper-pair")
+
+    assert refused.exit_code == 1, refused.output
+    assert built.exit_code == 0, built.output
+
+
+@pytest.mark.parametrize(
+    "recorded, flag", [(True, ()), (False, ("--require-proper-pair",))]
+)
+def test_a_donor_differing_only_in_proper_pairs_is_told_the_build_setting_that_takes_it(
+    corpus, tmp_path, caplog, recorded, flag
+):
+    """Re-extracting a cohort takes hours, and for one run-all read with its defaults it is the
+    wrong way round: run-all scores samples with proper pairs only, as those donors were read. The
+    build's own setting is the other remedy, so a donor that differs from the PON in proper pairs
+    alone is told which setting takes it as it was read, either way round."""
+    for donor in corpus.iterdir():
+        _set_record(donor, filters_require_proper_pair=recorded)
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, tmp_path / "a.pon.parquet", *flag)
+
+    assert result.exit_code == 1, result.output
+    reasons = [r.getMessage() for r in caplog.records if "skipping " in r.getMessage()]
+    assert len(reasons) == N_SAMPLES, caplog.text
+    side = "with" if recorded else "without"
+    assert all(
+        f"build the PON {side} --require-proper-pair" in r for r in reasons
+    ), reasons
+
+
+def test_a_donor_differing_in_more_than_proper_pairs_is_told_to_re_extract_and_none_reads_none():
+    """No setting of the build takes a donor read at another mapq, so none is offered; a filter its
+    record holds empty is named as none, as the configuration checks name it."""
+    from krewlyzer.pon.from_outputs import filters_reason
+
+    wanted = {"filters_mapq": 20, "filters_require_proper_pair": False}
+    reason = filters_reason(
+        {"filters_mapq": float("nan"), "filters_require_proper_pair": True}, wanted
+    )
+
+    assert reason is not None
+    assert "filters_mapq (none) (the PON's 20)" in reason, reason
+    assert "--require-proper-pair" not in reason and "re-extract it" in reason, reason
+
+
+def test_with_allow_failures_a_cohort_refused_whole_is_said_to_leave_no_donor(
+    corpus, tmp_path, caplog
+):
+    """The folders were found, and refused: "No samples found" sent the reader looking for a wrong
+    path."""
+    for donor in corpus.iterdir():
+        _set_record(donor, filters_mapq=30)
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, tmp_path / "a.pon.parquet", "--allow-failures")
+
+    assert result.exit_code == 1, result.output
+    assert len(_refused(caplog)) == N_SAMPLES, caplog.text
+    assert "No donors left to build from" in caplog.text, caplog.text
 
 
 # The command a kept cache (`--keep-sample-outputs`) is rebuilt with, judged by what its folders
