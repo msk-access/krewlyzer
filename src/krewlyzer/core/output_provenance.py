@@ -413,7 +413,7 @@ def _format_flags(value: str) -> Optional[str]:
     return None
 
 
-def _setting(field: str, value: Any) -> str:
+def comparable_setting(field: str, value: Any) -> str:
     """A setting in the form two runs can compare."""
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return ""
@@ -507,7 +507,8 @@ def refuse_a_different_configuration(
     for field, value in given.items():
         if field not in frame.columns or (field in FILTER_FIELDS and not vouched):
             continue
-        recorded, ours = _setting(field, frame[field].iloc[0]), _setting(field, value)
+        recorded = comparable_setting(field, frame[field].iloc[0])
+        ours = comparable_setting(field, value)
         if recorded != ours:
             differing.append(
                 f"{field}={recorded or '(none)'} there, {ours or '(none)'} here"
@@ -847,8 +848,8 @@ def refuse_a_bed_the_record_does_not_describe(
     for field in ("genome", "assay", "target_regions", *FILTER_FIELDS):
         if field not in ours.columns or field not in theirs.columns:
             continue  # in a record written before the field was recorded
-        recorded = _setting(field, ours[field].iloc[0])
-        given = _setting(field, theirs[field].iloc[0])
+        recorded = comparable_setting(field, ours[field].iloc[0])
+        given = comparable_setting(field, theirs[field].iloc[0])
         if recorded != given:
             differing.append(
                 f"{field}={recorded or '(none)'} in {here}, {given or '(none)'} in {where}"

@@ -97,6 +97,22 @@ if ! krewlyzer validate-pon --help >/dev/null 2>&1; then
     exit 3
 fi
 
+# And whether it has the fixes since: the probes ask the code, by running it on
+# input whose answer is known. The blacklist ones matter most here: an install
+# without them extracts every donor with no blacklist, while run-all scores
+# samples with one, and still exits 0. Under sbatch $0 is a spooled copy, so the
+# probe script is found from the checkout this was submitted from.
+PROBES="${KREWLYZER_REPO:-${SLURM_SUBMIT_DIR:-$(pwd)}}/scripts/check_pon_env.py"
+if [ ! -f "${PROBES}" ]; then
+    echo "FATAL: no ${PROBES}. Submit from the krewlyzer checkout, or set" >&2
+    echo "       KREWLYZER_REPO to it." >&2
+    exit 3
+fi
+if ! python "${PROBES}"; then
+    echo "FATAL: this krewlyzer fails the PON probes above; not building." >&2
+    exit 3
+fi
+
 mkdir -p "${OUTPUT_DIR}"
 
 if [ ! -f "${SAMPLE_LIST}" ]; then
