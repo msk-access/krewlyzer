@@ -352,8 +352,9 @@ def extract_sample(
 
     Raises:
         ValueError: If output_dir required but not provided, or if exclude_regions is given
-            and does not exist or is a Git LFS pointer (None is no blacklist; a path is never
-            quietly treated as one)
+            and fails `require_blacklist_file`: it does not exist, is a directory, is not a
+            regular file other than `/dev/null` (a pipe, a socket or a device), or is a Git LFS
+            pointer (None is no blacklist; a path is never quietly treated as one)
         FileNotFoundError: If input file doesn't exist
         RuntimeError: If Rust extraction fails
 
