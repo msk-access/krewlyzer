@@ -1909,11 +1909,13 @@ def build_pon(
 def _log_rebuild_command(command: str, cache: Path) -> None:
     """Name the command that rebuilds this PON from the kept cache, and the donors it would refuse.
 
-    Judged by what the folders hold, as `--from-outputs` judges them (`incomplete_reason`), not by
-    what the build was given: a donor given as a BED is not extracted, so its folder holds no record
-    and no motif tables, and a BAM donor whose motif or region-mds tables were not written lacks
-    them too. Each refused folder is named with its reason, and with none to rebuild from, no
-    command is offered.
+    Judged by what the folders hold, as `--from-outputs` judges whether they are complete
+    (`incomplete_reason`), not by what the build was given. Their read filters and blacklist are
+    this build's, and the command carries its proper-pair setting, so the rebuild's filter and
+    blacklist checks pass them. A donor given as a BED is not extracted, so its folder holds no
+    record and no motif tables, and a BAM donor whose motif or region-mds tables were not written
+    lacks them too. Each refused folder is named with its reason, and with none to rebuild from,
+    no command is offered.
     """
     from krewlyzer.pon import from_outputs as _from_outputs
 

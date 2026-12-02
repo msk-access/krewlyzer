@@ -7426,8 +7426,9 @@ Nor is one beside the BED when extraction's record says it wrote none
 (`gc_correction_computed=False`): a feature step of an earlier build fitted it there, under
 extraction's name. With no record beside the BED, as in a `build-pon --keep-sample-outputs` cache
 kept by 0.9.2 or earlier, the table there is used, whatever wrote it. `build-pon` refuses a donor without extraction's table,
-from a BAM or a BED, and stops; with `--allow-failures` it leaves the donor out. `--from-outputs`
-refuses a donor recorded as corrected with a table extraction did not write.
+from a BAM or a BED, and stops; with `--allow-failures` it leaves the donor out. It refuses a
+donor recorded as corrected with a table extraction did not write, by the record in a
+`--from-outputs` folder or beside a BED.gz donor.
 
 **Extraction records the choice, and every tool holds to it.** `extract`, run-all and `build-pon`
 from a BAM write each population's choice into `{sample}.metadata` (`gc_factors_*`,
@@ -7438,8 +7439,8 @@ does over a corrected extraction, or `wps` once the table is removed; rerun it w
 the record names, restore the table, or use a fresh output folder. Two runs without a table agree,
 whatever the reasons. A tool compares only the tables it corrects with: the on-target one only for
 gene FSC, for WPS, TFBS or ATAC over a panel's targets (`--assay`), or for region-entropy's target
-split. A record without these fields, as 0.9.x wrote, stays without them, and
-`build-pon --from-outputs` refuses it.
+split. A record without these fields, as 0.9.x wrote, stays without them, and `build-pon`
+refuses it, in a `--from-outputs` folder or beside a BED.gz donor.
 
 So `gc_correction_applied_*` says how a population's features are corrected by run-all, the tools
 on the unified pipeline and `region-entropy`, with three exceptions. The main pass corrects every
