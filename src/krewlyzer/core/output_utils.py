@@ -79,13 +79,15 @@ def _labels_as_text(frame: "pd.DataFrame") -> "pd.DataFrame":
 
     Every table written from here on stores them as strings. One written before did not: a
     numeric-looking label went to Parquet as int64, and a cohort holding both kinds of table then
-    grouped `1017` and `"1017"` apart.
+    grouped `1017` and `"1017"` apart. Integer columns only: that is what pandas' inference wrote.
+    A leading zero it dropped (`01017` stored as 1017) cannot be recovered here.
     """
     import pandas as pd  # local import, as elsewhere in this module
 
     for column in LABEL_COLUMNS.intersection(frame.columns):
         if pd.api.types.is_integer_dtype(frame[column]):
-            frame[column] = frame[column].map(str, na_action="ignore")
+            # Through object, so a nullable Int64 gives "1017" rather than "1017.0".
+            frame[column] = frame[column].astype(object).map(str, na_action="ignore")
     return frame
 
 

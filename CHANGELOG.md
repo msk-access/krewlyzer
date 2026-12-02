@@ -353,11 +353,13 @@ All notable changes to this project will be documented in this file.
   `read_exact_table` and `read_table` now return the columns in `output_utils.LABEL_COLUMNS`
   (`chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, `strand` and the other names) as text,
   from TSV and from Parquet an earlier version wrote as integers, so a cohort mixing old and new
-  outputs groups one gene as one key. Every reader of a krewlyzer table goes through them: FSC
-  counts, genes and regions, mFSD distributions, MDS, OCF, TFBS/ATAC and region entropy,
-  Region-MDS, and the PON build, whose aggregation loop read nine tables with bare
-  `pd.read_csv` and now uses `read_exact_table`. `tests/unit/test_label_columns_read_as_text.py`
-  fails on any new `read_csv` outside `output_utils`.
+  outputs groups one gene as one key -- except a leading zero, which the old Parquet no longer
+  holds: an earlier `01017` reads back as `1017`. Every TSV read goes through them: FSC counts,
+  genes and regions, mFSD distributions, MDS, OCF, TFBS/ATAC and region entropy, Region-MDS,
+  and the PON build, whose aggregation loop read nine tables with bare `pd.read_csv` and now
+  uses `read_exact_table`. Parquet that Rust writes directly (WPS) is read as it is; its name
+  columns are text already. `tests/unit/test_label_columns_read_as_text.py` fails on any new
+  `read_csv` or `pd.read_table` outside `output_utils`.
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals

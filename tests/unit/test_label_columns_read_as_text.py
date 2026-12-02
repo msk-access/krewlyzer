@@ -14,8 +14,9 @@ wrong three ways:
   matched the sample's.
 
 The shared reader now reads the columns in ``output_utils.LABEL_COLUMNS`` as text, from a TSV
-and from a Parquet an earlier version wrote, and every reader of a krewlyzer table goes
-through it.
+and from a Parquet an earlier version wrote, and every TSV read in ``src/krewlyzer`` goes
+through it. Parquet that Rust writes directly (WPS) is still read as it is; its name columns
+are text already.
 """
 
 from __future__ import annotations
@@ -107,6 +108,16 @@ def test_a_parquet_written_with_numeric_labels_reads_back_as_text(tmp_path, read
 
     assert list(frame["gene"]) == ["1017", "7157"]
     assert frame["mds"].dtype.kind == "f"
+
+
+def test_a_nullable_integer_label_reads_back_without_a_decimal_point(tmp_path):
+    from krewlyzer.core.output_utils import read_exact_table
+
+    path = tmp_path / "t.parquet"
+    pd.DataFrame({"gene": pd.array([1017, None], dtype="Int64")}).to_parquet(path)
+
+    genes = read_exact_table(path)["gene"]
+    assert genes[0] == "1017" and pd.isna(genes[1])
 
 
 def test_a_caller_s_own_dtype_is_kept(tmp_path):
@@ -242,7 +253,7 @@ def test_the_exon_baseline_pools_donors_whose_tables_typed_a_gene_differently(tm
 
 
 def test_no_table_is_read_around_the_shared_reader():
-    """`pd.read_csv` on a krewlyzer table skips the label typing. The PON build's aggregation
+    """A TSV read with pandas directly skips the label typing. The PON build's aggregation
     loop read nine tables that way."""
     calls = []
     for path in SRC.rglob("*.py"):
@@ -252,7 +263,14 @@ def test_no_table_is_read_around_the_shared_reader():
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "read_csv"
+                and (
+                    node.func.attr == "read_csv"
+                    or (
+                        node.func.attr == "read_table"
+                        and isinstance(node.func.value, ast.Name)
+                        and node.func.value.id in ("pd", "pandas")
+                    )
+                )
             ):
                 calls.append(f"{path.relative_to(SRC)}:{node.lineno}")
     assert calls == []
