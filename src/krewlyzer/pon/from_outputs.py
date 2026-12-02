@@ -168,7 +168,9 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     ]
     if missing:
         return f"missing {', '.join(missing)}"
-    return gc_reason(sample_dir, stem) or blacklist_reason(sample_dir)
+    return gc_reason(sample_dir, stem) or blacklist_reason(
+        recorded_blacklist(sample_dir / f"{stem}.metadata")
+    )
 
 
 def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
@@ -210,35 +212,48 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
 BLACKLIST_COLUMN = "filters_blacklist_sha256"
 
 
-def recorded_blacklist(sample_dir: Path) -> Optional[str]:
-    """The blacklist this donor's extraction applied, by `blacklist_digest` ("" for none), or
-    None when its record does not say."""
-    stem = sample_stem(sample_dir)
-    if stem is None:
-        return None
-    meta = _read(sample_dir / f"{stem}.metadata")
+def record_beside_bed(bed: Path) -> Path:
+    """The record `extract` and run-all write beside a fragment BED: `{name}.metadata`, without
+    its extension, for `{name}.bed.gz`."""
+    name = bed.name.removesuffix(".gz").removesuffix(".bed")
+    return bed.parent / f"{name}.metadata"
+
+
+def recorded_blacklist(record: Path) -> Optional[str]:
+    """The blacklist an extraction applied, by `blacklist_digest` ("" for none), as the record at
+    ``record`` (a path without its extension) says; None when there is none or it does not say.
+    """
+    meta = _read(record)
     if meta is None or meta.empty or BLACKLIST_COLUMN not in meta.columns:
         return None
     value = meta[BLACKLIST_COLUMN].iloc[0]
     return "" if pd.isna(value) else str(value)
 
 
-def blacklist_reason(sample_dir: Path) -> Optional[str]:
-    """Why this donor cannot enter a baseline on blacklist grounds, or None.
+def blacklist_reason(
+    recorded: Optional[str], wanted: Optional[str] = None, wanted_name: str = ""
+) -> Optional[str]:
+    """Why a donor whose extraction recorded ``recorded`` cannot enter the baseline, or None.
 
     run-all scores every sample with a blacklist applied, and the in-process build extracts its
     donors with the same one. A donor with none applied, or whose record does not say, is a
-    donor of another population. Whether the donors agree with each other is the cohort's
-    question (`build_pon`), not one folder's.
+    donor of another population, and so is one extracted with another blacklist than
+    ``wanted``, the PON's, when the PON's is known (`-x`, or the in-process build's). Without
+    it, whether the donors agree with each other is the cohort's question (`build_pon`).
     """
-    recorded = recorded_blacklist(sample_dir)
     if recorded is None:
         return (
-            f"no record of its blacklist (no {BLACKLIST_COLUMN} in its metadata): written "
-            "before the blacklist was recorded; re-run run-all"
+            f"no record of its blacklist (no {BLACKLIST_COLUMN} in a metadata record beside "
+            "it): written before the blacklist was recorded, or not by an extraction; "
+            "re-extract it"
         )
     if recorded == "":
-        return "no blacklist applied at extraction; re-run run-all with one"
+        return "no blacklist applied at extraction; re-extract it with one"
+    if wanted is not None and recorded != wanted:
+        return (
+            f"extracted with another blacklist than {wanted_name} "
+            f"(sha256 {recorded[:12]}...)"
+        )
     return None
 
 

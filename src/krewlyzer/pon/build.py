@@ -330,7 +330,8 @@ def build_pon(
         "-x",
         help="Blacklist BED applied when extracting donors (default: the genome's bundled "
         "blacklist, as run-all applies to the samples scored against the PON; if it is "
-        "missing, that is an error). To exclude nothing, pass an empty file. With "
+        "missing, that is an error), and the one a BED donor's record must name. To "
+        "exclude nothing, pass an empty file. With "
         "--from-outputs, the blacklist every donor's record must name; without it, the "
         "donors' must agree",
     ),
@@ -502,7 +503,12 @@ def build_pon(
         # does not choose one.
         blacklists: Dict[Path, str] = {}
         for d, reason in reasons.items():
-            digest = _from_outputs.recorded_blacklist(d)
+            stem = _from_outputs.sample_stem(d)
+            digest = (
+                _from_outputs.recorded_blacklist(d / f"{stem}.metadata")
+                if stem
+                else None
+            )
             if reason is None and digest:
                 blacklists[d] = digest
         if exclude_regions is not None:
@@ -513,11 +519,9 @@ def build_pon(
                 raise typer.Exit(1)
             wanted = blacklist_digest(exclude_regions)
             for d, digest in blacklists.items():
-                if digest != wanted:
-                    reasons[d] = (
-                        f"extracted with another blacklist than {exclude_regions.name} "
-                        f"(sha256 {digest[:12]}...)"
-                    )
+                reasons[d] = _from_outputs.blacklist_reason(
+                    digest, wanted, exclude_regions.name
+                )
         elif len(set(blacklists.values())) > 1:
             seen = Counter(blacklists.values())
             console.print(
@@ -555,18 +559,6 @@ def build_pon(
         source = "output directory" if from_outputs is not None else "sample list"
         logger.error(f"No samples found in {source}")
         raise typer.Exit(1)
-
-    # What the cohort was made of, recorded in the model.
-    #
-    # Derived here, before `samples` is rewritten to the aggregated sample ids
-    # further down. The gate uses it to decide whether a missing `mds_baseline`
-    # or `region_mds` is legitimate: those need a BAM, so their absence is
-    # expected for a fragment-BED cohort and a defect for a BAM one.
-    if from_outputs is not None:
-        input_kind = "outputs"
-    else:
-        n_bam = sum(1 for s in samples if str(s).endswith((".bam", ".cram")))
-        input_kind = "bam" if n_bam == n_samples else ("bed" if n_bam == 0 else "mixed")
 
     # Initialize AssetManager for bundled asset access
     from krewlyzer.assets import AssetManager
@@ -610,6 +602,56 @@ def build_pon(
         except ValueError as e:
             console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
             raise typer.Exit(1)
+
+    # A donor given as a BED is not extracted here, so the blacklist above never reaches it: it is
+    # held to the one its extraction recorded beside it, by the rule --from-outputs holds a donor
+    # folder to. A BED filtered with none, or with another, is a donor of another population.
+    if from_outputs is None:
+        from krewlyzer.pon import from_outputs as _from_outputs
+
+        assert (
+            resolved_exclude_path is not None
+        )  # resolve_exclude_regions returns or raises
+        wanted = blacklist_digest(resolved_exclude_path)
+        refused_beds = []
+        for sample_path in samples:
+            if str(sample_path).endswith((".bam", ".cram")):
+                continue
+            reason = _from_outputs.blacklist_reason(
+                _from_outputs.recorded_blacklist(
+                    _from_outputs.record_beside_bed(sample_path)
+                ),
+                wanted,
+                resolved_exclude_path.name,
+            )
+            if reason is not None:
+                refused_beds.append(sample_path)
+                logger.warning(f"  skipping {sample_path.name}: {reason}")
+        if refused_beds and not allow_failures:
+            logger.error(
+                f"{len(refused_beds)} of {n_samples} donors are BEDs not extracted with "
+                f"this PON's blacklist ({resolved_exclude_path.name}; listed above). Their "
+                "fragments were filtered another way than the BAM donors' and the samples "
+                "run-all scores. Use --allow-failures to build without them."
+            )
+            raise typer.Exit(1)
+        samples = [s for s in samples if s not in refused_beds]
+        n_samples = len(samples)
+        if n_samples < 1:
+            logger.error("No donors left to build from")
+            raise typer.Exit(1)
+
+    # What the cohort was made of, recorded in the model.
+    #
+    # Derived here, before `samples` is rewritten to the aggregated sample ids
+    # further down. The gate uses it to decide whether a missing `mds_baseline`
+    # or `region_mds` is legitimate: those need a BAM, so their absence is
+    # expected for a fragment-BED cohort and a defect for a BAM one.
+    if from_outputs is not None:
+        input_kind = "outputs"
+    else:
+        n_bam = sum(1 for s in samples if str(s).endswith((".bam", ".cram")))
+        input_kind = "bam" if n_bam == n_samples else ("bed" if n_bam == 0 else "mixed")
 
     # Panel mode detection (based on resolved targets)
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()

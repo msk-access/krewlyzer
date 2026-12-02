@@ -349,9 +349,14 @@ All notable changes to this project will be documented in this file.
   set one: every PON built from BAMs was fitted on donors with blacklisted fragments kept, while
   `run-all` drops them from every sample it scores against that PON. `build-pon` now takes
   `-x/--exclude-regions` and resolves the blacklist by run-all's rule -- the file given, else the
-  genome's bundled one, else an error; an empty file excludes nothing. **Rebuild a PON to get
-  this:** one built before it measures donors with blacklisted regions included. Held by
-  `tests/invariants/test_missing_blacklist.py` and `test_missing_bundled_assets.py`.
+  genome's bundled one, else an error; an empty file excludes nothing. A donor given as a BED.gz
+  is not extracted, so that blacklist never reaches it: it is held instead to the record its
+  extraction wrote beside it (`{sample}.metadata.*`), and refused if the record is missing, says
+  no blacklist was applied, or names another, as `--from-outputs` refuses a donor folder. A
+  cohort of BAM donors and BEDs extracted without a blacklist made one PON and exited 0.
+  **Rebuild a PON to get this:** one built before it measures donors with blacklisted regions
+  included. Held by `tests/invariants/test_missing_blacklist.py` and
+  `test_missing_bundled_assets.py`.
 - **`scripts/build_pon.sh` refuses an install without the blacklist fixes.** Its only check was
   that `validate-pon` exists, which an install from before them passes: it then extracts every
   donor with no blacklist and exits 0. The script now also runs `scripts/check_pon_env.py`,

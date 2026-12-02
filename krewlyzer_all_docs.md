@@ -6894,7 +6894,7 @@ This model is used for bias correction and z-score normalization during sample p
 | `-G, --genome` | hg19 | Genome build (hg19/GRCh37/hg38/GRCh38) |
 | `-T, --target-regions` | None | BED file with target regions (panel mode) |
 | `--skip-target-regions` | False | Force WGS mode (ignore bundled targets from --assay) |
-| `-x, --exclude-regions` | Bundled blacklist | Blacklist BED applied when extracting BAM donors: the genome's bundled one by default, as `run-all` applies to every sample scored against the PON, and an error if it is missing. To exclude nothing, pass an empty file. With `--from-outputs`, nothing is extracted: `-x` names the blacklist every donor's record must carry, and without it the donors' records must agree |
+| `-x, --exclude-regions` | Bundled blacklist | Blacklist BED applied when extracting BAM donors: the genome's bundled one by default, as `run-all` applies to every sample scored against the PON, and an error if it is missing. A BED.gz donor is not extracted: the record beside it must name this blacklist. To exclude nothing, pass an empty file. With `--from-outputs`, nothing is extracted: `-x` names the blacklist every donor's record must carry, and without it the donors' records must agree |
 | `-W, --wps-anchors` | Built-in | WPS anchors BED.gz (merged TSS+CTCF) |
 | `-b, --bin-file` | Built-in | Bin file for FSC/FSR |
 | `--temp-dir` | System temp | Directory for temporary files |
@@ -7018,6 +7018,14 @@ Both BAM/CRAM and BED.gz inputs are supported:
     (`{sample}.correction_factors.*`, and `.ontarget.*` too for a panel). No step but extraction
     fits one, and a donor without them is refused: the build stops, or with `--allow-failures`
     leaves that donor out.
+
+!!! warning "A BED.gz donor needs its record, naming the PON's blacklist"
+    The build does not extract a BED, so its blacklist (`-x`, or the genome's bundled one)
+    never reaches one. Each BED.gz is held instead to the record its extraction wrote beside it
+    (`{sample}.metadata.*`): a donor whose record is missing, says no blacklist was applied, or
+    names another blacklist than the build's is refused, before any donor is read. The build
+    stops, or with `--allow-failures` builds without it. This is the rule `--from-outputs`
+    holds a donor folder to. Extract BED donors with the blacklist the PON is built with.
 
 ## Output
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import gzip
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Sequence, Tuple
 
 from typer.testing import CliRunner
 
@@ -19,11 +19,14 @@ from krewlyzer.cli import app
 from .synth import SynthSample
 
 
-def synth_build_pon(sample: SynthSample, workdir: Path, *extra):
-    """`build-pon` on the sample's BAM, as WGS, with the synthetic bins and anchors."""
+def synth_build_pon(
+    sample: SynthSample, workdir: Path, *extra, donors: Sequence[Path] = ()
+):
+    """`build-pon` on the sample's BAM, and any further ``donors``, as WGS, with the synthetic
+    bins and anchors."""
     workdir.mkdir(parents=True, exist_ok=True)
     sample_list = workdir / "samples.txt"
-    sample_list.write_text(f"{sample.bam}\n")
+    sample_list.write_text("".join(f"{d}\n" for d in (sample.bam, *donors)))
     args = [
         "build-pon",
         sample_list,
