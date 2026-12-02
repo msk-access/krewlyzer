@@ -7365,8 +7365,9 @@ fitted is reused, and corrects with them.
 
 Every PON's baselines are fitted to GC-corrected donors, so `--no-gc-correct` with a PON is
 refused before any work: uncorrected features z-scored against them would carry the sample's GC
-bias as signal. Add `--skip-pon` to write them unscored. Motif and region-MDS tables, which
-nothing GC-weights, are scored as before.
+bias as signal. Add `--skip-pon` to write them unscored. Under run-all that leaves nothing
+scored. The single `motif` and `region-mds` tools take no GC option, and what they write nothing
+GC-weights, so over a folder `extract --no-gc-correct` wrote they still z-score against a PON.
 
 In Nextflow, `--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every
 tool that takes it in tool-level mode, and needs `--skip_pon`: without it the pipeline stops at

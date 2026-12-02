@@ -390,3 +390,46 @@ def test_a_tool_refuses_to_score_uncorrected_features_against_a_pon(
     result = CliRunner().invoke(app, [str(a) for a in args])
     assert result.exit_code == 1, result.output
     assert "--skip-pon" in result.output and "Traceback" not in result.output
+
+
+def test_motif_and_region_mds_score_against_a_pon_after_an_uncorrected_extract(
+    sample, tmp_path
+):
+    """What the GC guide says of the two tools that take no GC option: nothing they write is
+    GC-weighted, so over a folder `extract --no-gc-correct` wrote they still z-score against a PON.
+    run-all with `--no-gc-correct` and a PON scores nothing: it is refused before any work.
+    """
+    import krewlyzer
+
+    from .tool_level import run
+
+    s, _ = sample
+    out = tmp_path / "out"
+    pon = (
+        Path(krewlyzer.__file__).parent
+        / "data/pon/GRCh37/all_unique/xs1.all_unique.pon.parquet"
+    )
+    common = ["-s", SAMPLE, "-F", "parquet"]
+    run(
+        "extract",
+        *("-i", s.bam, "-r", s.reference, "-o", out, "-x", s.assets.blacklist),
+        *common,
+        "--skip-target-regions",
+        "--no-gc-correct",
+    )
+    assert str(record(out)["gc_factors_offtarget"]).startswith(
+        "none:gc correction disabled"
+    )
+    run(
+        "motif",
+        *("-i", s.bam, "-r", s.reference, "-o", out, "-x", s.assets.blacklist),
+        *common,
+        "--skip-target-regions",
+        "-P",
+        pon,
+    )
+    assert "mds_z" in pd.read_parquet(out / f"{SAMPLE}.MDS.parquet").columns
+    run("region-mds", s.bam, s.reference, out, *common, "-P", pon, "-g", s.assets.genes)
+    # Ran, not refused: the synthetic genes have no baseline in the bundled PON, so each z is NaN.
+    assert "mds_z" in pd.read_parquet(out / f"{SAMPLE}.MDS.gene.parquet").columns
+    assert record(out)["region_mds_z_status"] == "ran"

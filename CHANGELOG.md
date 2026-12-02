@@ -352,7 +352,9 @@ All notable changes to this project will be documented in this file.
   single tools allowed it before; run-all, by ignoring the setting, never reached it, and would
   now. Run-all, the `run_features` tools and `region-entropy` refuse it
   (`pon_integration.refuse_uncorrected_scoring`) and name `--skip-pon`, which writes the features
-  unscored. Motif and region-MDS z-score tables nothing GC-weights and are not refused. In
+  unscored; under run-all nothing is scored then. The single `motif` and `region-mds` tools take
+  no GC option and write nothing GC-weighted, so over an uncorrected folder they still z-score
+  against a PON. In
   Nextflow, `--gc_correct false` without `--skip_pon` stops the pipeline at launch (`main.nf`),
   for a run with no PON too: an assay loads its bundled PON unasked, and refused per sample, the
   retry-then-ignore strategy turned it into a run that finished with no samples.
