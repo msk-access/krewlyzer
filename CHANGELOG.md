@@ -343,7 +343,7 @@ All notable changes to this project will be documented in this file.
   `FSC.regions` tables failed by float noise. An FSC row, whose counts are now written exactly
   (see *Changed*), must match its `total` to float error. An FSC table written with GC correction
   before that change, panel or whole-genome, fails this, because its counts were rounded per bin:
-  rerun FSC before validating it.
+  rerun FSC before validating it. The finding says so, naming krewlyzer 0.9.2 or earlier.
 
 - **`features.json` writes a value that was not measured as `null`.** Python's `json` wrote a
   NaN or infinite value as the bare token `NaN` or `Infinity`, which is not JSON: a strict parser

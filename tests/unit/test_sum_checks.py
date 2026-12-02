@@ -122,6 +122,21 @@ def test_an_unweighted_row_missing_a_fragment_is_reported():
     assert fsc_channels_sum_to_total(missing)
 
 
+def test_an_old_writers_table_is_reported_with_its_remedy():
+    """krewlyzer 0.9.2 wrote each count rounded to 2 decimals, so its GC-weighted rows miss the
+    exact bound. The finding must say why and what to do, or a correct table reads as broken.
+    """
+    exact = dict(zip(CHANNELS, [3.217, 40.264, 120.553, 20.333, 10.118, 1.004]))
+    exact["total"] = sum(exact.values())
+    old = {k: float(f"{v:.2f}") for k, v in exact.items()}
+    assert (
+        abs(sum(old[c] for c in CHANNELS) - old["total"]) > 0.005
+    )  # the rounding shows
+    assert fsc_channels_sum_to_total(pd.DataFrame([exact])) == []
+    (problem,) = fsc_channels_sum_to_total(pd.DataFrame([old]))
+    assert "krewlyzer 0.9.2 or earlier" in problem and "rerun FSC" in problem
+
+
 HEADER = ["chrom", "start", "end", *CHANNELS, "total", "mean_gc"]
 
 

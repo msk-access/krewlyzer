@@ -205,7 +205,9 @@ def fsc_channels_sum_to_total(df: pd.DataFrame) -> List[str]:
         return [
             f"{off} bin(s) where the six channels do not sum to 'total' beyond float "
             f"error (largest gap {worst:g}); channel/total ratios are only "
-            "interpretable if the channels partition the total"
+            "interpretable if the channels partition the total. FSC tables written by "
+            "krewlyzer 0.9.2 or earlier rounded each count to 2 decimals and fail this "
+            "check; rerun FSC to regenerate them"
         ]
     return []
 
