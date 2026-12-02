@@ -29,7 +29,7 @@ BIN = 6_000
 
 
 @requires_data
-def test_run_all_fsc_counts_stay_float64(tmp_path):
+def test_run_all_fsc_rows_are_float64_and_partition_their_total(tmp_path):
     sample = make_sample(tmp_path / "in", BASELINE)
     bins = tmp_path / "in" / "bins6k.bed"
     bins.write_text(
@@ -51,3 +51,6 @@ def test_run_all_fsc_counts_stay_float64(tmp_path):
     for table in (counts, fsc):
         assert all(table[c].dtype == np.float64 for c in [*CHANNELS, "total"])
     assert fsc_channels_sum_to_total(fsc) == []
+    missing = fsc.copy()
+    missing.loc[0, "total"] += 1  # one fragment in `total` and in no channel
+    assert fsc_channels_sum_to_total(missing)

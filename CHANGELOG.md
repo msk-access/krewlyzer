@@ -331,6 +331,20 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`validate-output`'s sum checks judge each table at its writer's precision, plus float
+  error.** Each check took the precision from the values it was judging, which failed both ways.
+  A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals
+  rather than the 6 it is written at, and a correct one could fail. Round values gave 0 decimals,
+  so an all-zero EndMotif or 1-mer table passed, and so did an FSC row without GC weights that was
+  missing a whole fragment. The precision is now the writer's, named once: `MOTIF_DECIMALS` in
+  `motif_processor`, and `FSC_RATIO_DECIMALS`, pinned to `fsc.rs`'s gene and region format strings
+  in `claims.py`. Every bound also allows one ulp per term for reading the text back: six FSC
+  ratios each rounded half a unit up sum to exactly the bound, and 9 of 18,199 real
+  `FSC.regions` tables failed by float noise. An FSC row, whose counts are now written exactly
+  (see *Changed*), must match its `total` to float error. An FSC table written with GC correction
+  before that change, panel or whole-genome, fails this, because its counts were rounded per bin:
+  rerun FSC before validating it.
+
 - **`features.json` writes a value that was not measured as `null`.** Python's `json` wrote a
   NaN or infinite value as the bare token `NaN` or `Infinity`, which is not JSON: a strict parser
   (JavaScript's, Go's, jq) rejects the whole file. UXM writes NaN for every marker no read covers,

@@ -17,6 +17,10 @@ from .output_utils import write_table  # Unified TSV/Parquet I/O
 
 logger = logging.getLogger("core.motif_processor")
 
+#: The decimals EndMotif frequencies and 1-mer fractions are written at. `validate.checks`
+#: judges their sums at this precision, so the writer and the gate cannot drift apart.
+MOTIF_DECIMALS = 6
+
 
 def _write_motif_helper(
     counts: Dict[str, int],
@@ -62,7 +66,7 @@ def _write_motif_helper(
     rows = []
     for k, v in all_kmers.items():
         freq = v / total if total else 0
-        rows.append({"Motif": k, "Frequency": round(freq, 6)})
+        rows.append({"Motif": k, "Frequency": round(freq, MOTIF_DECIMALS)})
     df = pd.DataFrame(rows)
 
     # output_path is already the base (no extension); callers pass e.g. 'sample.EndMotif'.
@@ -388,7 +392,9 @@ def write_end_motif_1mer(
     for nucl in "ACGT":
         count = counts_1mer[nucl]
         frac = count / total if total > 0 else 0.0
-        rows.append({"base": nucl, "count": count, "fraction": round(frac, 6)})
+        rows.append(
+            {"base": nucl, "count": count, "fraction": round(frac, MOTIF_DECIMALS)}
+        )
 
     df = pd.DataFrame(rows)
     # output_path is already the base (no extension); callers pass e.g. 'sample.EndMotif1mer'.
