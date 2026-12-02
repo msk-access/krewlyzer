@@ -16,6 +16,7 @@ the same reason.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import logging
 from pathlib import Path
 
@@ -29,6 +30,9 @@ from krewlyzer.pon import from_outputs
 N_SAMPLES = 4
 GENES = ("TP53", "EGFR", "KRAS")
 KMERS = ["".join(p) for p in __import__("itertools").product("ACTG", repeat=4)]
+# The blacklist every donor of the corpus was extracted with, as its record names it.
+BLACKLIST = b"17\t7000100\t7000200\n"
+BLACKLIST_SHA = hashlib.sha256(BLACKLIST).hexdigest()
 
 
 def _write_pair(frame: pd.DataFrame, base: Path) -> None:
@@ -321,7 +325,8 @@ def _sample_dir(root: Path, index: int, *, band_limited: bool = False) -> Path:
         ),
         Path(f"{base}.FSC.regions"),
     )
-    # What a run after the GC-lookup fix records: both populations corrected, by kind.
+    # What a run after the GC-lookup fix records: both populations corrected, by kind; and the
+    # blacklist extraction applied, by its content.
     pd.DataFrame(
         [
             {
@@ -330,6 +335,7 @@ def _sample_dir(root: Path, index: int, *, band_limited: bool = False) -> Path:
                 "gc_factors_ontarget": "parquet",
                 "gc_correction_applied_offtarget": True,
                 "gc_correction_applied_ontarget": True,
+                "filters_blacklist_sha256": BLACKLIST_SHA,
             }
         ]
     ).to_parquet(directory / f"{stem}.metadata.parquet")
@@ -455,7 +461,7 @@ def test_the_mds_score_is_recomputed_when_its_table_is_absent(corpus):
 # ---------------------------------------------------------------------------
 
 
-def _build(corpus: Path, output: Path):
+def _build(corpus: Path, output: Path, *extra: str):
     """Always panel mode, on an explicit target BED.
 
     Without one, panel mode depends on whether the assay's bundled targets
@@ -491,6 +497,7 @@ def _build(corpus: Path, output: Path):
             str(targets),
             "--cohort-label",
             "synthetic",
+            *extra,
         ],
     )
 
@@ -671,6 +678,69 @@ def test_a_donor_whose_extraction_wrote_its_table_is_accepted(tmp_path):
         gc_correction_computed=True,
     )
     assert from_outputs.gc_reason(d, "s") is None
+
+
+# The blacklist: `run-all` scores every sample with one applied, and the in-process build extracts
+# its donors with the same one (`resolve_exclude_regions`). `--from-outputs` read no record of it,
+# so donors with none applied, or with different ones, made a PON that exited 0.
+
+
+def _set_blacklist(directory: Path, value) -> None:
+    meta = next(directory.glob("*.metadata.parquet"))
+    frame = pd.read_parquet(meta)
+    if value is None:
+        frame = frame.drop(columns="filters_blacklist_sha256")
+    else:
+        frame["filters_blacklist_sha256"] = value
+    frame.to_parquet(meta)
+
+
+@pytest.mark.parametrize(
+    "recorded, says",
+    [("", "no blacklist applied"), (None, "no record of its blacklist")],
+    ids=["none-applied", "not-recorded"],
+)
+def test_a_donor_with_no_blacklist_recorded_is_refused(corpus, recorded, says):
+    """`""` is a run that applied none; no column is a run from before the blacklist was
+    recorded, so which one it applied cannot be known. Either is a donor of another population
+    than the samples run-all scores."""
+    victim = sorted(corpus.iterdir())[0]
+    _set_blacklist(victim, recorded)
+
+    reason = from_outputs.incomplete_reason(victim)
+    assert reason is not None and says in reason, reason
+    assert from_outputs.incomplete_reason(sorted(corpus.iterdir())[1]) is None
+
+
+def test_donors_extracted_with_different_blacklists_stop_the_build(corpus, tmp_path):
+    """Which of two blacklists the PON is for is not the build's to guess, so --allow-failures
+    does not choose one: `-x` names it."""
+    victim = sorted(corpus.iterdir())[0]
+    _set_blacklist(victim, "0" * 64)
+
+    result = _build(corpus, tmp_path / "a.pon.parquet", "--allow-failures")
+
+    assert result.exit_code == 1, result.output
+    assert "different blacklists" in result.output, result.output
+    assert not (tmp_path / "a.pon.parquet").exists()
+
+
+def test_exclude_regions_names_the_blacklist_every_donor_must_carry(
+    corpus, tmp_path, caplog
+):
+    """`-x` with `--from-outputs` was read by nothing. It now names the blacklist: a donor
+    extracted with another is refused, and the same file builds."""
+    other = tmp_path / "other.bed"
+    other.write_text("1\t1\t2\n")
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        refused = _build(corpus, tmp_path / "a.pon.parquet", "-x", str(other))
+    assert refused.exit_code == 1, refused.output
+    assert "extracted with another blacklist" in caplog.text, caplog.text
+
+    same = tmp_path / "same.bed"
+    same.write_bytes(BLACKLIST)
+    built = _build(corpus, tmp_path / "b.pon.parquet", "-x", str(same))
+    assert built.exit_code == 0, built.output
 
 
 # The command a kept cache (`--keep-sample-outputs`) is rebuilt with, judged by what its folders

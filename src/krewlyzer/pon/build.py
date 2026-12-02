@@ -5,6 +5,7 @@ This module provides the CLI and logic for building unified PON models.
 """
 
 import typer
+from collections import Counter
 from pathlib import Path
 from typing import Optional, List, Dict, Tuple
 from datetime import datetime
@@ -104,9 +105,11 @@ from krewlyzer.core.sample_processor import process_sample, SampleParams, Sample
 
 # Import asset resolution functions
 from krewlyzer.core.asset_resolution import (
+    require_blacklist_file,
     resolve_exclude_regions,
     resolve_target_regions,
 )
+from krewlyzer.core.output_provenance import blacklist_digest
 
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
@@ -327,8 +330,9 @@ def build_pon(
         "-x",
         help="Blacklist BED applied when extracting donors (default: the genome's bundled "
         "blacklist, as run-all applies to the samples scored against the PON; if it is "
-        "missing, that is an error). To exclude nothing, pass an empty file. Not read "
-        "with --from-outputs",
+        "missing, that is an error). To exclude nothing, pass an empty file. With "
+        "--from-outputs, the blacklist every donor's record must name; without it, the "
+        "donors' must agree",
     ),
     cohort_label: str = typer.Option(
         "",
@@ -491,14 +495,41 @@ def build_pon(
         from krewlyzer.pon import from_outputs as _from_outputs
 
         candidates = _from_outputs.discover_samples(from_outputs)
-        from_output_dirs = [
-            d for d in candidates if _from_outputs.incomplete_reason(d) is None
-        ]
-        refused = [
-            (d, _from_outputs.incomplete_reason(d))
-            for d in candidates
-            if _from_outputs.incomplete_reason(d) is not None
-        ]
+        reasons = {d: _from_outputs.incomplete_reason(d) for d in candidates}
+        # The blacklist the donors were extracted with, as run-all scores samples with one: `-x`
+        # names it, and a donor extracted with another is refused. Without `-x` they must agree:
+        # which of two blacklists the PON is for is not the build's to guess, so --allow-failures
+        # does not choose one.
+        blacklists: Dict[Path, str] = {}
+        for d, reason in reasons.items():
+            digest = _from_outputs.recorded_blacklist(d)
+            if reason is None and digest:
+                blacklists[d] = digest
+        if exclude_regions is not None:
+            try:
+                require_blacklist_file(exclude_regions)
+            except ValueError as e:
+                console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+                raise typer.Exit(1)
+            wanted = blacklist_digest(exclude_regions)
+            for d, digest in blacklists.items():
+                if digest != wanted:
+                    reasons[d] = (
+                        f"extracted with another blacklist than {exclude_regions.name} "
+                        f"(sha256 {digest[:12]}...)"
+                    )
+        elif len(set(blacklists.values())) > 1:
+            seen = Counter(blacklists.values())
+            console.print(
+                "[bold red]❌ ERROR:[/bold red] the donors were extracted with "
+                f"{len(seen)} different blacklists ("
+                + ", ".join(f"sha256 {k[:12]}...: {n}" for k, n in seen.most_common())
+                + "). Pass the one the PON is for with -x; donors extracted with another "
+                "are then refused."
+            )
+            raise typer.Exit(1)
+        from_output_dirs = [d for d, reason in reasons.items() if reason is None]
+        refused = [(d, reason) for d, reason in reasons.items() if reason is not None]
         for directory, reason in refused:
             logger.warning(f"  skipping {directory.name}: {reason}")
         if refused and not allow_failures:
@@ -564,10 +595,14 @@ def build_pon(
 
     # The blacklist, by run-all's rule: a PON fitted on donors with blacklisted fragments kept is a
     # baseline for a population no scored sample belongs to, since run-all drops them. Only
-    # extraction applies it, so --from-outputs (which reads tables already made) needs none.
+    # extraction applies it: --from-outputs (which reads tables already made) checked each
+    # donor's record of it above instead.
     resolved_exclude_path: Optional[Path] = None
-    exclude_source = "not read (--from-outputs)"
-    if from_outputs is None:
+    exclude_source = "the donors' records, which agree (--from-outputs)"
+    if from_outputs is not None and exclude_regions is not None:
+        resolved_exclude_path = exclude_regions
+        exclude_source = "explicit, every donor's record checked (--from-outputs)"
+    elif from_outputs is None:
         try:
             resolved_exclude_path, exclude_source = resolve_exclude_regions(
                 exclude_regions, assets, logger

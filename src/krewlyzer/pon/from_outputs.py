@@ -168,7 +168,7 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     ]
     if missing:
         return f"missing {', '.join(missing)}"
-    return gc_reason(sample_dir, stem)
+    return gc_reason(sample_dir, stem) or blacklist_reason(sample_dir)
 
 
 def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
@@ -204,6 +204,41 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
                 f"GC-corrected with a {population.replace('_', '-')} table not extraction's "
                 f"({kind}); re-extract it"
             )
+    return None
+
+
+BLACKLIST_COLUMN = "filters_blacklist_sha256"
+
+
+def recorded_blacklist(sample_dir: Path) -> Optional[str]:
+    """The blacklist this donor's extraction applied, by `blacklist_digest` ("" for none), or
+    None when its record does not say."""
+    stem = sample_stem(sample_dir)
+    if stem is None:
+        return None
+    meta = _read(sample_dir / f"{stem}.metadata")
+    if meta is None or meta.empty or BLACKLIST_COLUMN not in meta.columns:
+        return None
+    value = meta[BLACKLIST_COLUMN].iloc[0]
+    return "" if pd.isna(value) else str(value)
+
+
+def blacklist_reason(sample_dir: Path) -> Optional[str]:
+    """Why this donor cannot enter a baseline on blacklist grounds, or None.
+
+    run-all scores every sample with a blacklist applied, and the in-process build extracts its
+    donors with the same one. A donor with none applied, or whose record does not say, is a
+    donor of another population. Whether the donors agree with each other is the cohort's
+    question (`build_pon`), not one folder's.
+    """
+    recorded = recorded_blacklist(sample_dir)
+    if recorded is None:
+        return (
+            f"no record of its blacklist (no {BLACKLIST_COLUMN} in its metadata): written "
+            "before the blacklist was recorded; re-run run-all"
+        )
+    if recorded == "":
+        return "no blacklist applied at extraction; re-run run-all with one"
     return None
 
 

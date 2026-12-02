@@ -348,10 +348,18 @@ All notable changes to this project will be documented in this file.
   set one: every PON built from BAMs was fitted on donors with blacklisted fragments kept, while
   `run-all` drops them from every sample it scores against that PON. `build-pon` now takes
   `-x/--exclude-regions` and resolves the blacklist by run-all's rule -- the file given, else the
-  genome's bundled one, else an error; an empty file excludes nothing. `--from-outputs` reads
-  tables `run-all` already made and needs none. **Rebuild a PON to get this:** one built before
-  it measures donors with blacklisted regions included. Held by
+  genome's bundled one, else an error; an empty file excludes nothing. **Rebuild a PON to get
+  this:** one built before it measures donors with blacklisted regions included. Held by
   `tests/invariants/test_missing_blacklist.py` and `test_missing_bundled_assets.py`.
+- **`build-pon --from-outputs` refuses donors whose blacklist is not the PON's.** It read no
+  record of the blacklist, so donors run with none applied, or with different ones, made a PON
+  and exited 0 -- the cheap rebuild of a PON fitted with blacklisted fragments kept. Each donor's
+  record must now name the blacklist its extraction applied (`filters_blacklist_sha256`): a donor
+  with none applied, or whose record does not say, is refused like an incomplete one. The donors
+  must agree, and if they name more than one blacklist the build stops, `--allow-failures` or
+  not, since which one the PON is for is not the build's to guess. `-x`, which `--from-outputs`
+  ignored, now names it: a donor extracted with another is refused. Held by
+  `tests/unit/test_build_pon_from_outputs.py`.
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals
