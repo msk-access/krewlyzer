@@ -93,6 +93,21 @@ nextflow run msk-access/krewlyzer \
     --outdir /scratch/$GROUP/results/
 ```
 
+To submit a whole run as one Slurm job, `scripts/run_krewlyzer_iris.sh` runs the pipeline from a
+checkout of this repository. It names no site path: set the pipeline and the reference first, in
+the shell you submit from. Submit from the run folder, which holds `samplesheet.csv` and receives
+`results/`.
+
+```bash
+export KREWLYZER_PIPELINE=/path/to/krewlyzer/nextflow/main.nf
+export KREWLYZER_REF=/path/to/hg19.fa
+cd /path/to/run
+sbatch /path/to/krewlyzer/scripts/run_krewlyzer_iris.sh
+sbatch /path/to/krewlyzer/scripts/run_krewlyzer_iris.sh --resume
+```
+
+A missing setting stops the job before Nextflow starts, with a message in `krewlyzer_<jobid>.err`.
+
 ## Resume Failed Run
 
 ```bash

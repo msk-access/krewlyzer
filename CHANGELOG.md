@@ -329,6 +329,16 @@ All notable changes to this project will be documented in this file.
   full suite. That run is correct -- the merge brings in whatever landed on
   the base since, and the result is a tree nobody has tested.
 
+- **`scripts/run_krewlyzer_iris.sh` takes the pipeline and the reference from the operator.** It
+  named one cluster's install folder, which held a username, and one cluster's reference FASTA,
+  in a public repository. It now reads `KREWLYZER_PIPELINE` (the pipeline's `main.nf`) and
+  `KREWLYZER_REF` (the FASTA) from the environment `sbatch` passes to the job. A setting that is
+  unset or empty stops the job before `nextflow run`, with a message naming it and an example;
+  there is no default to fall back to. The script's usage comment and
+  `docs/nextflow/examples.md` show both. Held by `tests/unit/test_iris_launch_script.py`, which
+  submits the script through stubs of `sbatch`, `micromamba` and `nextflow`, and checks that it
+  holds no path under the cluster's data, software, scratch or home folders.
+
 ### Fixed
 
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
