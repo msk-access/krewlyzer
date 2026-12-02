@@ -331,6 +331,48 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A blacklist that was asked for and is not there is an error on every path, not "none
+  applied".** `extract_sample` applied `exclude_regions` only when the file existed: a path that
+  did not was run as no blacklist -- every blacklisted fragment kept, `filters_blacklist_sha256`
+  recorded empty, exit 0. `extract`, `run-all` and `motif` refuse a missing file before they get
+  there (`resolve_exclude_regions`), but `process_sample`, the path `build-pon` takes, and any
+  direct caller passed the path straight through. The rule now lives in one place,
+  `asset_resolution.require_blacklist_file` (the path must be a regular file, or `/dev/null` to
+  exclude nothing, and not a Git LFS pointer: a directory crashed with `IsADirectoryError`, a
+  pipe was drained by the record's digest before the filter read it, and `/dev/zero` read
+  without end), applied by the resolver, to the file given and to the genome's bundled one (whose
+  own checks passed a directory), and again by `extract_sample` before it writes anything;
+  `None` is still a run with no blacklist, recorded as such, so what is recorded is what was
+  applied. Held by
+  `tests/invariants/test_missing_blacklist.py`.
+- **`build-pon` extracts its donors with the blacklist `run-all` scores samples with.** It never
+  set one: every PON built from BAMs was fitted on donors with blacklisted fragments kept, while
+  `run-all` drops them from every sample it scores against that PON. `build-pon` now takes
+  `-x/--exclude-regions` and resolves the blacklist by run-all's rule -- the file given, else the
+  genome's bundled one, else an error; an empty file excludes nothing. A donor given as a BED.gz
+  is not extracted, so that blacklist never reaches it: it is held instead to the record its
+  extraction wrote beside it (`{sample}.metadata.*`), and refused if the record is missing, says
+  no blacklist was applied, or names another, as `--from-outputs` refuses a donor folder. A
+  cohort of BAM donors and BEDs extracted without a blacklist made one PON and exited 0.
+  **Rebuild a PON to get this:** one built before it measures donors with blacklisted regions
+  included. Held by `tests/invariants/test_missing_blacklist.py` and
+  `test_missing_bundled_assets.py`.
+- **`scripts/build_pon.sh` refuses an install without the blacklist fixes.** Its only check was
+  that `validate-pon` exists, which an install from before them passes: it then extracts every
+  donor with no blacklist and exits 0. The script now also runs `scripts/check_pon_env.py`,
+  which gains two probes: extraction refuses a blacklist that is not there, and `build-pon`
+  resolves one for its donors. On code from before this release both fail and the build stops
+  (exit 3) before reading a donor. The script finds the probes in the checkout it was submitted
+  from, or in `KREWLYZER_REPO`.
+- **`build-pon --from-outputs` refuses donors whose blacklist is not the PON's.** It read no
+  record of the blacklist, so donors run with none applied, or with different ones, made a PON
+  and exited 0 -- the cheap rebuild of a PON fitted with blacklisted fragments kept. Each donor's
+  record must now name the blacklist its extraction applied (`filters_blacklist_sha256`): a donor
+  with none applied, or whose record does not say, is refused like an incomplete one. The donors
+  must agree, and if they name more than one blacklist the build stops, `--allow-failures` or
+  not, since which one the PON is for is not the build's to guess. `-x`, which `--from-outputs`
+  ignored, now names it: a donor extracted with another is refused. Held by
+  `tests/unit/test_build_pon_from_outputs.py`.
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals

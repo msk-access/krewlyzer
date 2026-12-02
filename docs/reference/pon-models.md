@@ -204,6 +204,13 @@ per-sample directories must still exist and must contain every table the model
 needs, so confirm before relying on it — a cohort cleaned up after its last
 build forces the full path.
 
+Each donor's record must also say which blacklist its extraction applied
+(`filters_blacklist_sha256`), since `run-all` scores every sample with one. A
+donor with none applied, or whose record does not say (one written before the
+blacklist was recorded), is refused. The donors must agree: if they name more than one
+blacklist the build stops, and `-x` names the one the PON is for, refusing the
+donors extracted with another.
+
 > [!NOTE]
 > The cohort digest is computed from the sample list, so re-aggregating the same
 > cohort must leave it **unchanged**. A digest that moves means the inputs moved,

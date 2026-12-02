@@ -6894,6 +6894,7 @@ This model is used for bias correction and z-score normalization during sample p
 | `-G, --genome` | hg19 | Genome build (hg19/GRCh37/hg38/GRCh38) |
 | `-T, --target-regions` | None | BED file with target regions (panel mode) |
 | `--skip-target-regions` | False | Force WGS mode (ignore bundled targets from --assay) |
+| `-x, --exclude-regions` | Bundled blacklist | Blacklist BED applied when extracting BAM donors: the genome's bundled one by default, as `run-all` applies to every sample scored against the PON, and an error if it is missing. A BED.gz donor is not extracted: the record beside it must name this blacklist. To exclude nothing, pass an empty file. With `--from-outputs`, nothing is extracted: `-x` names the blacklist every donor's record must carry, and without it the donors' records must agree |
 | `-W, --wps-anchors` | Built-in | WPS anchors BED.gz (merged TSS+CTCF) |
 | `-b, --bin-file` | Built-in | Bin file for FSC/FSR |
 | `--temp-dir` | System temp | Directory for temporary files |
@@ -7017,6 +7018,14 @@ Both BAM/CRAM and BED.gz inputs are supported:
     (`{sample}.correction_factors.*`, and `.ontarget.*` too for a panel). No step but extraction
     fits one, and a donor without them is refused: the build stops, or with `--allow-failures`
     leaves that donor out.
+
+!!! warning "A BED.gz donor needs its record, naming the PON's blacklist"
+    The build does not extract a BED, so its blacklist (`-x`, or the genome's bundled one)
+    never reaches one. Each BED.gz is held instead to the record its extraction wrote beside it
+    (`{sample}.metadata.*`): a donor whose record is missing, says no blacklist was applied, or
+    names another blacklist than the build's is refused, before any donor is read. The build
+    stops, or with `--allow-failures` builds without it. This is the rule `--from-outputs`
+    holds a donor folder to. Extract BED donors with the blacklist the PON is built with.
 
 ## Output
 
@@ -7196,6 +7205,7 @@ models as arguments:
     ```bash
     micromamba activate krewlyzer
     krewlyzer validate-pon --help >/dev/null && echo "has the PON work"
+    python scripts/check_pon_env.py
     ```
 
     **`krewlyzer --version` will not tell you.** It reports `0.8.3` on current
@@ -7209,7 +7219,17 @@ models as arguments:
     which is how four of them shipped. The first attempt at this rebuild ran 18
     minutes on such a build before the banner was noticed.
 
-    The script refuses in that case, but check anyway.
+    `validate-pon` only says the install has the PON rebuild work, not the
+    fixes since. `scripts/check_pon_env.py` asks the code itself, running each
+    fix on input whose answer is known, and exits 1 naming the one missing:
+    among them, that extraction refuses a blacklist that is not there and that
+    `build-pon` applies one to its donors. An install without those extracts
+    every donor with no blacklist, while `run-all` scores samples with one, and
+    still exits 0.
+
+    The script runs both checks and refuses in either case, but check anyway.
+    It finds `check_pon_env.py` in the checkout it was submitted from
+    (`$SLURM_SUBMIT_DIR`), or in `KREWLYZER_REPO`.
 
 ```bash
 SAMPLE_LIST=<list> OUTPUT_DIR=<dir> sbatch scripts/build_pon.sh <assay> <variant>
@@ -7222,7 +7242,7 @@ list, and only you know which is which; a script that guessed the filename
 would build the wrong variant under the right name.
 
 Overridable by environment variable: `SAMPLE_LIST`, `REFERENCE`, `OUTPUT_DIR`,
-`KEEP_DIR`, `COHORT_LABEL`, `KREWLYZER_ENV`.
+`KEEP_DIR`, `COHORT_LABEL`, `KREWLYZER_ENV`, `KREWLYZER_REPO`.
 
 Each run ends by calling `krewlyzer validate-pon` on what it produced. **A
 build that produces a model the gate rejects has not succeeded**, whatever
@@ -9046,7 +9066,7 @@ The Python layer provides:
 | `feature_serializer.py` | Unified JSON output generation |
 
 > **Architecture Note**: 
-> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`
+> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`. It does not choose a blacklist (the CLI tools resolve one with `resolve_exclude_regions`), but it refuses one it was given that is not a regular file (or `/dev/null`, which excludes nothing) or is a Git LFS pointer (`asset_resolution.require_blacklist_file`); `None` means none applied, recorded as `filters_blacklist_sha256=""`
 > - `unified_processor.py` provides `run_features()` for unified feature extraction used by all CLI tools and `wrapper.py`
 
 ### Recent Improvements (2024-2025)
@@ -11443,6 +11463,13 @@ it did: the fragment filters, the GC model, or the feature code itself. The
 per-sample directories must still exist and must contain every table the model
 needs, so confirm before relying on it — a cohort cleaned up after its last
 build forces the full path.
+
+Each donor's record must also say which blacklist its extraction applied
+(`filters_blacklist_sha256`), since `run-all` scores every sample with one. A
+donor with none applied, or whose record does not say (one written before the
+blacklist was recorded), is refused. The donors must agree: if they name more than one
+blacklist the build stops, and `-x` names the one the PON is for, refusing the
+donors extracted with another.
 
 > [!NOTE]
 > The cohort digest is computed from the sample list, so re-aggregating the same
