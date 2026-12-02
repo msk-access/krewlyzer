@@ -473,8 +473,9 @@ MEANINGS: Dict[str, Meaning] = {
         "as FSC",
     ),
     ".fsc_counts.parquet": Meaning(
-        "The raw per-bin fragment counts behind FSC, before GC correction and "
-        "before conversion to ratios.",
+        "The per-bin fragment counts behind FSC and FSR, before conversion to "
+        "ratios. With GC correction on, each fragment adds its correction "
+        "factor rather than 1, so the counts are weighted, not whole numbers.",
         None,
         why=(
             "FSC ships ratios, which are scale-free and therefore hide how much evidence is behind them. This is the count each ratio was computed from."

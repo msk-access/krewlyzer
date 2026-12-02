@@ -76,6 +76,21 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **FSC bin counts are written exactly.** `fsc_counts.tsv` rounded each count to 2 decimals. With
+  GC correction on the counts are weighted, so every bin moved by up to 0.005, and a whole-genome
+  FSC row adds 50 bins: its channels missed its own `total` by far more than float error, which
+  `validate-output` reported. Rust now writes each count as the shortest decimal that reads back
+  to the same float (`{:?}`, so a whole count keeps its `.0` and stays float64), and the reads
+  that compute FSC and FSR, and the format conversion, go through `fsc_processor.read_fsc_counts`,
+  which parses it exactly. Each bin's counts move by up to 0.005, so a row of n bins by up to
+  n x 0.005 per channel: on a panel row holding a few fragments a channel can move about 0.5% and
+  its `_log2` about 0.01. `FSC.gene` and `FSC.regions` are computed in Rust and do not move, and
+  a PON built from older counts remains usable at that size of difference. `fsc_counts` is about
+  1.9x larger as TSV and 1.7x as Parquet, and `features.json` about 2 MB larger for a
+  whole-genome sample. Rerun FSC before validating results written before this. The docs called
+  `fsc_counts` counts before GC correction, used to train the GC model; they are the GC-weighted
+  counts FSC and FSR are computed from.
+
 - **Only extraction fits a GC factor table; a feature step corrects with that table or runs
   uncorrected.** A feature step that found no off-target table beside its BED refitted one from the
   whole BED -- on-target fragments included in panel mode, so not the model extraction fits -- into
@@ -315,6 +330,20 @@ All notable changes to this project will be documented in this file.
   the base since, and the result is a tree nobody has tested.
 
 ### Fixed
+
+- **`validate-output`'s sum checks judge each table at its writer's precision, plus float
+  error.** Each check took the precision from the values it was judging, which failed both ways.
+  A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals
+  rather than the 6 it is written at, and a correct one could fail. Round values gave 0 decimals,
+  so an all-zero EndMotif or 1-mer table passed, and so did an FSC row without GC weights that was
+  missing a whole fragment. The precision is now the writer's, named once: `MOTIF_DECIMALS` in
+  `motif_processor`, and `FSC_RATIO_DECIMALS`, pinned to `fsc.rs`'s gene and region format strings
+  in `claims.py`. Every bound also allows one ulp per term for reading the text back: six FSC
+  ratios each rounded half a unit up sum to exactly the bound, and 9 of 18,199 real
+  `FSC.regions` tables failed by float noise. An FSC row, whose counts are now written exactly
+  (see *Changed*), must match its `total` to float error. An FSC table written with GC correction
+  before that change, panel or whole-genome, fails this, because its counts were rounded per bin:
+  rerun FSC before validating it. The finding says so, naming krewlyzer 0.9.2 or earlier.
 
 - **`features.json` writes a value that was not measured as `null`.** Python's `json` wrote a
   NaN or infinite value as the bare token `NaN` or `Infinity`, which is not JSON: a strict parser

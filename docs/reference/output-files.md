@@ -14,7 +14,7 @@ Complete reference for every file Krewlyzer produces — what it contains, what 
 | [`{s}.FSC.gene.tsv`](#fsc-gene-level) | FSC | Per gene | Gene fragmentation composition |
 | [`{s}.FSC.regions.tsv`](#fsc-region-level) | FSC | Per exon/target | Exon fragmentation composition |
 | [`{s}.FSC.regions.e1only.tsv`](#fsc-e1-only) | FSC-E1 | Per gene (E1) | Promoter-proximal signal |
-| [`{s}.fsc_counts.tsv`](#fsc-counts-pre-correction) | FSC-raw | Per GC bin | GC correction diagnostics |
+| [`{s}.fsc_counts.tsv`](#fsc-counts) | FSC-raw | Per 100 kb bin | Fragment counts behind FSC and FSR |
 | [`{s}.WPS.parquet`](#wps-windowed-protection-score) | WPS | Per anchor | Nucleosome positioning |
 | [`{s}.WPS.panel.parquet`](#wps-panel) | WPS | Panel anchors | Gene-level nucleosome |
 | [`{s}.WPS_background.parquet`](#wps-background) | WPS-bg | Alu stacks | Global chromatin state |
@@ -490,17 +490,16 @@ X = df["promoter_short"].values
 
 ---
 
-### FSC Counts (Pre-Correction)
+### FSC Counts
 
-**File:** `{sample}.fsc_counts.tsv` / `{sample}.correction_factors.ontarget.tsv`
+**File:** `{sample}.fsc_counts.tsv` / `{sample}.fsc_counts.ontarget.tsv` (panel mode)
 
-Raw bin-level fragment counts before GC correction — used internally for GC model training.
+The fragment counts FSC and FSR are computed from: the six size channels, `total` and `mean_gc` for each 100 kb bin. With GC correction on, each fragment adds its GC correction factor rather than 1, so the counts are GC-weighted and not whole numbers. Each count is written as the shortest decimal that reads back to the same float, so a bin's channels add up to its `total` to float precision.
 
 #### Purpose & Use Cases
 
-- **GC bias diagnostics**: Compare observed vs expected counts per (length, GC) bin
-- **Batch QC**: Libraries with systematic GC bias show large correction factors in specific bins
-- **Not for ML features**: GC-corrected values in `FSC.tsv` are the right input; `fsc_counts` is pre-correction
+- **Evidence behind a ratio**: `total` says how many (weighted) fragments each bin contributes to FSC and FSR
+- **Not for ML features**: these are the per-bin inputs; the features are FSC (`FSC.tsv`) and FSR (`FSR.tsv`), built from them
 
 ---
 

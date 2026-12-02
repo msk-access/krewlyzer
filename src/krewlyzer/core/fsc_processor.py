@@ -24,6 +24,18 @@ from .output_utils import (
 
 logger = logging.getLogger("core.fsc_processor")
 
+
+def read_fsc_counts(path: Path) -> Optional[pd.DataFrame]:
+    """Read the bin counts the Rust pass just wrote, each count exactly as written.
+
+    `fsc.rs` writes every count as the shortest text that reads back as the same f64. pandas'
+    default float parser does not: about a third of such values come back changed, by up to
+    thousands of ulps under 1e-3. FSC adds 50 whole-genome bins into each row, and
+    validate-output compares a row's channels with its `total` at float precision.
+    """
+    return read_exact_table(path, float_precision="round_trip")
+
+
 # 6 biologically-meaningful channels matching Rust backend
 # Extended to include ultra_long for fragments 401-1000bp
 CHANNELS = ["ultra_short", "core_short", "mono_nucl", "di_nucl", "long", "ultra_long"]

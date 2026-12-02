@@ -303,6 +303,24 @@ CLAIMS: Tuple[Claim, ...] = (
         ),
         "the decimals UXM writes U, X and M at; the gate's tolerance assumes them",
     ),
+    Claim(
+        "fsc.ratio_decimals.gate",
+        "4",
+        PyConst("krewlyzer.validate.checks", "FSC_RATIO_DECIMALS"),
+        "the decimals `fsc_gene_ratios_sum_to_one` assumes the six ratios were written at",
+    ),
+    Claim(
+        "fsc.ratio_decimals.writer",
+        "4,4",
+        RustPattern(
+            "fsc.rs",
+            # Seven counts, then six ratios that must share the first one's decimals.
+            r"(?:\\t\{:\.2\}){7}\\t\{:\.(\d+)\}(?:\\t\{:\.\1\}){5}",
+            "the decimals the gene and region writers write their six ratios at",
+        ),
+        "the decimals FSC.gene and FSC.regions carry their six ratios at; the gate's "
+        "tolerance assumes them",
+    ),
     # -- FSC channels -------------------------------------------------------
     # Non-overlapping by design: overlapping channels would make the ML
     # features collinear.
