@@ -25,6 +25,7 @@ def create_mock_bam(path, reads_config=None):
         - is_first_in_template: bool (default True for R1)
         - duplicate: bool (default False): flagged 0x400, as MarkDuplicates does
         - proper_pair: bool (default True): flagged 0x2, as an aligner flags a proper pair
+        - paired: bool (default True): False writes an unpaired read (no 0x1, 0x2, 0x40, 0x80)
     """
     header = {"HD": {"VN": "1.0"}, "SQ": [{"LN": 10000, "SN": "chr1"}]}
 
@@ -53,6 +54,8 @@ def create_mock_bam(path, reads_config=None):
             a.flag = 0x41 if cfg.get("is_first_in_template", True) else 0x81  # R1 or R2
             if cfg.get("proper_pair", True):
                 a.flag |= 0x2
+            if not cfg.get("paired", True):
+                a.flag = 0
             if cfg.get("duplicate", False):
                 a.flag |= 0x400
             a.reference_id = 0
@@ -932,7 +935,8 @@ def test_mfsd_require_proper_pair_decides_whether_improper_pairs_count(tmp_path)
     """mFSD honours the run's proper-pair setting, as extraction does: one setting, applied to
     every reader. Two settings, two outputs (invariant #1). Consensus BAMs (duplex ACCESS) carry
     no proper-pair flag and are run with `--no-require-proper-pair`; this BAM is flagged as an
-    aligner flags a standard one."""
+    aligner flags a standard one. Unpaired reads are no proper pair, as extraction reads the flag.
+    """
     reads = [
         {"query_sequence": "TTTTT", "reference_start": 1000, "template_length": 150},
         {"query_sequence": "AAAAA", "reference_start": 1000, "template_length": 200},
@@ -948,6 +952,18 @@ def test_mfsd_require_proper_pair_decides_whether_improper_pairs_count(tmp_path)
             "template_length": 200,
             "proper_pair": False,
         },
+        {
+            "query_sequence": "TTTTT",
+            "reference_start": 1000,
+            "template_length": 150,
+            "paired": False,
+        },
+        {
+            "query_sequence": "AAAAA",
+            "reference_start": 1000,
+            "template_length": 200,
+            "paired": False,
+        },
     ]
     counts = {}
     for name, extra in (
@@ -959,7 +975,7 @@ def test_mfsd_require_proper_pair_decides_whether_improper_pairs_count(tmp_path)
         assert result.exit_code == 0, result.output
         row = pd.read_csv(output_dir / "test.mFSD.tsv", sep="\t").iloc[0]
         counts[name] = (int(row["ALT_Count"]), int(row["REF_Count"]))
-    assert counts == {"default": (1, 1), "require": (1, 1), "keep": (2, 2)}
+    assert counts == {"default": (1, 1), "require": (1, 1), "keep": (3, 3)}
 
 
 def test_mfsd_checks_the_bam_against_the_proper_pair_filter_as_run_all_does(tmp_path):

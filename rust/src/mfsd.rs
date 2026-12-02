@@ -1097,8 +1097,9 @@ fn read_rejection(
     if record.is_supplementary() {
         return Some(ReadRejection::Supplementary);
     }
-    // Consensus BAMs carry no proper-pair flag; they are run with the filter off.
-    if require_proper_pair && record.is_paired() && !record.is_proper_pair() {
+    // As extraction reads it: an unpaired read is no proper pair. Consensus BAMs carry no
+    // proper-pair flag; they are run with the filter off.
+    if require_proper_pair && (!record.is_paired() || !record.is_proper_pair()) {
         return Some(ReadRejection::ImproperPair);
     }
     None
@@ -1851,6 +1852,10 @@ mod tests {
         let improper = read_with(0x41, 60);
         assert_eq!(read_rejection(&improper, 20, true, true), Some(ReadRejection::ImproperPair));
         assert_eq!(read_rejection(&read_with(0x43, 60), 20, true, true), None);
+        // Unpaired reads are no proper pair either, as extraction reads the flag.
+        let unpaired = read_with(0x0, 60);
+        assert_eq!(read_rejection(&unpaired, 20, true, true), Some(ReadRejection::ImproperPair));
+        assert_eq!(read_rejection(&unpaired, 20, true, false), None);
         assert_eq!(read_rejection(&read_with(0x41, 10), 20, true, false), Some(ReadRejection::LowMapq));
         assert_eq!(read_rejection(&read_with(0x45, 60), 20, true, false), Some(ReadRejection::Unmapped));
         assert_eq!(read_rejection(&read_with(0x141, 60), 20, true, false), Some(ReadRejection::Secondary));

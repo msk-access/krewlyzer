@@ -77,12 +77,14 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - **mFSD applies the run's proper-pair filter, as extraction does.** run-all ran mFSD without
-  the filter whatever `--require-proper-pair` said, while the sample's record said the filter
-  applied, so on a standard BAM extraction and mFSD counted different fragments under one
-  record. run-all now passes its setting to mFSD (`mfsd_stage(require_proper_pair=)`), for the
+  the filter whatever `--require-proper-pair` said, while extraction applied it, so on a standard
+  BAM the two counted different reads for one sample (and the record's new
+  `filters_require_proper_pair` would have described extraction alone). run-all now passes its
+  setting to mFSD (`mfsd_stage(require_proper_pair=)`), for the
   main BAM and `--mfsd-bam` alike, and samples a `--mfsd-bam` as it samples the main BAM: a
   consensus BAM under the filter, which would count no fragment, is refused before any work,
-  naming `--no-require-proper-pair`. `krewlyzer mfsd --require-proper-pair` is honoured and is now
+  naming `--no-require-proper-pair`. mFSD reads the flag as extraction does: an unpaired read is
+  no proper pair. `krewlyzer mfsd --require-proper-pair` is honoured and is now
   the default, as in run-all; `mfsd` compares it with the record's `filters_require_proper_pair`,
   and samples its BAM the same way. run-all, `extract`, `motif` and `mfsd` print that check's
   warning through one function (`bam_utils.refuse_filters_the_bam_cannot_pass`); `motif` gains the
@@ -93,6 +95,8 @@ All notable changes to this project will be documented in this file.
   > `--no-require-proper-pair` -- every consensus and duplex run, and the Nextflow default -- are
   > unchanged. A standalone `mfsd` on a consensus BAM now needs `--no-require-proper-pair`, and a
   > `run-all --mfsd-bam` with a consensus BAM needs it too (the documented example gains it).
+  > mFSD tables from earlier releases of a standard BAM run with the filter on count reads
+  > extraction dropped: rerun mFSD for them.
 
 - **FSC bin counts are written exactly.** `fsc_counts.tsv` rounded each count to 2 decimals. With
   GC correction on the counts are weighted, so every bin moved by up to 0.005, and a whole-genome
@@ -352,13 +356,13 @@ All notable changes to this project will be documented in this file.
 - **`krewlyzer mfsd --no-skip-duplicates` keeps duplicates.**
   The Rust mFSD reader dropped reads flagged duplicate (0x400) whatever `--skip-duplicates` said,
   and `mfsd_stage` never passed the flag on, so `--no-skip-duplicates` changed nothing, in `mfsd`
-  and in run-all, whose record then said duplicates were kept. The flag now reaches the reader
+  and in run-all, whose extraction kept them. The flag now reaches the reader
   (`calculate_mfsd(skip_duplicates=)`, default true, so default output is unchanged) and `mfsd`
   compares it with the record's `filters_skip_duplicates`, as it does mapq and the length range.
   Consensus BAMs (duplex ACCESS) are not marked by MarkDuplicates, so for them nothing changes;
   a MarkDuplicates-marked BAM run with `--no-skip-duplicates` now counts its duplicates in mFSD.
-  Outputs made that way before this release hold mFSD tables that dropped duplicates under a
-  record that says they were kept, and nothing marks them: rerun mFSD for them.
+  Outputs made that way before this release hold mFSD tables that dropped the duplicates
+  extraction kept, and nothing marks them: rerun mFSD for them.
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals
