@@ -7212,17 +7212,18 @@ models as arguments:
     The script refuses in that case, but check anyway.
 
 ```bash
-SAMPLE_LIST=<list> OUTPUT_DIR=<dir> sbatch scripts/build_pon.sh <assay> <variant>
+SAMPLE_LIST=<list> REFERENCE=<fasta> OUTPUT_DIR=<dir> sbatch scripts/build_pon.sh <assay> <variant>
 ```
 
-`SAMPLE_LIST` is required and never derived. **The variant comes from the
+`SAMPLE_LIST` and `REFERENCE` (the genome FASTA) are required, and neither is derived or
+defaulted: a missing one stops the script before `krewlyzer` runs. **The variant comes from the
 sample list, not a flag** — `build-pon` has none, and `all_unique` and `duplex`
 differ only in which BAMs the list points at. So each variant needs its own
 list, and only you know which is which; a script that guessed the filename
 would build the wrong variant under the right name.
 
-Overridable by environment variable: `SAMPLE_LIST`, `REFERENCE`, `OUTPUT_DIR`,
-`KEEP_DIR`, `COHORT_LABEL`, `KREWLYZER_ENV`.
+Overridable by environment variable: `OUTPUT_DIR`, `KEEP_DIR`, `COHORT_LABEL`,
+`KREWLYZER_ENV`.
 
 Each run ends by calling `krewlyzer validate-pon` on what it produced. **A
 build that produces a model the gate rejects has not succeeded**, whatever
@@ -8242,14 +8243,14 @@ For running on MSKCC's IRIS cluster, use the [nf-core/configs](https://github.co
 nextflow run msk-access/krewlyzer \
     -profile iris \
     --samplesheet samples.csv \
-    --ref /data1/ref/hg19/hg19.fa \
-    --outdir /scratch/$GROUP/results/
+    --ref /path/to/hg19.fa \
+    --outdir /path/to/results/
 ```
 
 !!! tip
     The `iris` profile automatically configures:
     - SLURM executor with proper queue settings
-    - Singularity with pre-cached images at `/data1/core006/resources/singularity_image_library`
+    - Singularity with pre-cached images at `/path/to/singularity_image_library` (the site's image library)
     - Scratch paths and work directories
 
 For preemptable (faster) queue:
@@ -8259,8 +8260,8 @@ nextflow run msk-access/krewlyzer \
     -profile iris \
     --preemptable true \
     --samplesheet samples.csv \
-    --ref /data1/ref/hg19/hg19.fa \
-    --outdir /scratch/$GROUP/results/
+    --ref /path/to/hg19.fa \
+    --outdir /path/to/results/
 ```
 
 To submit a whole run as one Slurm job, `scripts/run_krewlyzer_iris.sh` runs the pipeline from a

@@ -1,0 +1,73 @@
+"""`scripts/build_pon.sh` takes the reference FASTA from the operator.
+
+``REFERENCE`` fell back to one cluster's reference FASTA, so a build submitted
+without it used that file without a word, and the repository, which is public,
+named the path. It is now required, in the form ``build_pon_array.sh`` already
+uses: unset or empty, it stops the script before ``krewlyzer`` runs, with a
+message naming it and giving an example.
+
+The script is submitted as the operator submits it, ``sbatch build_pon.sh
+<assay> <variant>``, through stubs of ``sbatch``, ``micromamba`` and
+``krewlyzer`` (``slurm_stubs``). That it names no site path is checked in
+``test_no_site_paths``.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import List
+
+import pytest
+
+from . import slurm_stubs
+
+_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "build_pon.sh"
+_TOOLS = ("micromamba", "krewlyzer")
+
+pytestmark = pytest.mark.skipif(not slurm_stubs.BASH, reason="needs bash")
+
+
+def _sample_list(tmp_path: Path) -> str:
+    sample_list = tmp_path / "donors.txt"
+    sample_list.write_text("/bams/donor-a.bam\n/bams/donor-b.bam\n")
+    return str(sample_list)
+
+
+@pytest.mark.parametrize(
+    "args, reference",
+    [
+        (["xs1", "duplex"], "/refs/site-a/b37.fasta"),
+        (["xs2", "all_unique"], "/ref/site-b/grch37.fa"),
+    ],
+    ids=["xs1-duplex", "xs2-all_unique"],
+)
+def test_the_operators_reference_reaches_build_pon(
+    tmp_path: Path, args: List[str], reference: str
+) -> None:
+    """The positive control: without it, a stub that never ran passes the rest."""
+    settings = {"SAMPLE_LIST": _sample_list(tmp_path), "REFERENCE": reference}
+    result, log = slurm_stubs.submit(_SCRIPT, tmp_path, _TOOLS, settings, args)
+
+    assert result.returncode == 0, result.stderr
+    builds = [c for c in slurm_stubs.calls(log, "krewlyzer") if c[:1] == ["build-pon"]]
+    assert len(builds) == 1, f"build-pon ran {len(builds)} times"
+    argv = builds[0]
+    assert argv[argv.index("-r") + 1] == reference
+    assert argv[argv.index("--assay") + 1] == args[0]
+
+
+@pytest.mark.parametrize("how", ["unset", "empty"])
+def test_a_missing_reference_stops_before_krewlyzer(tmp_path: Path, how: str) -> None:
+    settings = {"SAMPLE_LIST": _sample_list(tmp_path)}
+    if how == "empty":
+        settings["REFERENCE"] = ""
+
+    result, log = slurm_stubs.submit(
+        _SCRIPT, tmp_path, _TOOLS, settings, ["xs1", "duplex"]
+    )
+
+    assert result.returncode != 0, "the script ran on without REFERENCE"
+    assert not slurm_stubs.calls(log, "krewlyzer"), "krewlyzer ran without REFERENCE"
+    assert "REFERENCE" in result.stderr, result.stderr
+    # An example of the setting, so the operator can copy it.
+    assert "REFERENCE=/" in result.stderr, result.stderr

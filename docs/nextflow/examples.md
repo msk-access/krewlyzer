@@ -72,14 +72,14 @@ For running on MSKCC's IRIS cluster, use the [nf-core/configs](https://github.co
 nextflow run msk-access/krewlyzer \
     -profile iris \
     --samplesheet samples.csv \
-    --ref /data1/ref/hg19/hg19.fa \
-    --outdir /scratch/$GROUP/results/
+    --ref /path/to/hg19.fa \
+    --outdir /path/to/results/
 ```
 
 !!! tip
     The `iris` profile automatically configures:
     - SLURM executor with proper queue settings
-    - Singularity with pre-cached images at `/data1/core006/resources/singularity_image_library`
+    - Singularity with pre-cached images at `/path/to/singularity_image_library` (the site's image library)
     - Scratch paths and work directories
 
 For preemptable (faster) queue:
@@ -89,8 +89,8 @@ nextflow run msk-access/krewlyzer \
     -profile iris \
     --preemptable true \
     --samplesheet samples.csv \
-    --ref /data1/ref/hg19/hg19.fa \
-    --outdir /scratch/$GROUP/results/
+    --ref /path/to/hg19.fa \
+    --outdir /path/to/results/
 ```
 
 To submit a whole run as one Slurm job, `scripts/run_krewlyzer_iris.sh` runs the pipeline from a

@@ -9,76 +9,25 @@ path is the same leak, and a job that silently ran another install's pipeline
 would look like a normal run.
 
 The script is run as the operator runs it, ``sbatch run_krewlyzer_iris.sh``,
-through stubs of ``sbatch``, ``micromamba`` and ``nextflow`` on ``PATH``. The
-``sbatch`` stub runs the script at once with the caller's environment, as
-Slurm's default ``--export=ALL`` hands it to the job.
+through stubs of ``sbatch``, ``micromamba`` and ``nextflow`` on ``PATH``
+(``slurm_stubs``). That it names no site path is checked in
+``test_no_site_paths``.
 """
 
 from __future__ import annotations
 
-import os
-import shutil
-import subprocess
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import List
 
 import pytest
 
+from . import slurm_stubs
+
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "run_krewlyzer_iris.sh"
 _SETTINGS = ("KREWLYZER_PIPELINE", "KREWLYZER_REF")
+_TOOLS = ("micromamba", "nextflow")
 
-# Assembled at runtime, so this file does not hold the strings it looks for, and
-# a search of the repository for one finds the script, not its test.
-_SITE_PREFIXES = tuple(
-    "/" + name for name in ("data1", "usersoftware", "scratch", "home/")
-)
-
-_BASH = shutil.which("bash") or ""
-pytestmark = pytest.mark.skipif(not _BASH, reason="needs bash")
-
-_STUBS = {
-    # Records each argument on its own line, so a test can read the command.
-    "nextflow": '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$STUB_LOG/nextflow.args"\n',
-    # `micromamba shell hook` prints nothing to eval; `activate` succeeds.
-    "micromamba": "#!/bin/sh\nexit 0\n",
-    # Runs the job now, in the submitting environment.
-    "sbatch": '#!/bin/sh\nexec bash "$@"\n',
-}
-
-
-def _submit(
-    tmp_path: Path, settings: Dict[str, str], args: List[str]
-) -> Tuple["subprocess.CompletedProcess[str]", Path]:
-    """Submit the script through the stubs; return the result and nextflow's log."""
-    stub_dir = tmp_path / "bin"
-    stub_dir.mkdir()
-    for name, body in _STUBS.items():
-        stub = stub_dir / name
-        stub.write_text(body)
-        stub.chmod(0o755)
-    log_dir = tmp_path / "log"
-    log_dir.mkdir()
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    # Not os.environ: a setting the developer has exported would reach the
-    # script, and the missing-setting cases would fail on a correct script.
-    env = {
-        "PATH": os.pathsep.join(
-            [str(stub_dir), os.path.dirname(_BASH), "/usr/bin", "/bin"]
-        ),
-        "HOME": str(tmp_path),
-        "STUB_LOG": str(log_dir),
-        **settings,
-    }
-    result = subprocess.run(
-        [str(stub_dir / "sbatch"), str(_SCRIPT), *args],
-        cwd=run_dir,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    return result, log_dir / "nextflow.args"
+pytestmark = pytest.mark.skipif(not slurm_stubs.BASH, reason="needs bash")
 
 
 @pytest.mark.parametrize(
@@ -93,13 +42,13 @@ def test_the_operators_paths_reach_nextflow(
     tmp_path: Path, args: List[str], pipeline: str, ref: str
 ) -> None:
     """The positive control: without it, a stub that never ran passes the rest."""
-    result, nextflow_log = _submit(
-        tmp_path, {"KREWLYZER_PIPELINE": pipeline, "KREWLYZER_REF": ref}, args
-    )
+    settings = {"KREWLYZER_PIPELINE": pipeline, "KREWLYZER_REF": ref}
+    result, log = slurm_stubs.submit(_SCRIPT, tmp_path, _TOOLS, settings, args)
 
     assert result.returncode == 0, result.stderr
-    assert nextflow_log.exists(), "the script never ran nextflow"
-    argv = nextflow_log.read_text().splitlines()
+    nextflow = slurm_stubs.calls(log, "nextflow")
+    assert len(nextflow) == 1, f"nextflow ran {len(nextflow)} times"
+    argv = nextflow[0]
     assert argv[:2] == ["run", pipeline]
     assert argv[argv.index("--ref") + 1] == ref
     assert ("-resume" in argv) == bool(args)
@@ -119,16 +68,10 @@ def test_a_missing_setting_stops_before_nextflow(
     else:
         settings[missing] = ""
 
-    result, nextflow_log = _submit(tmp_path, settings, [])
+    result, log = slurm_stubs.submit(_SCRIPT, tmp_path, _TOOLS, settings)
 
     assert result.returncode != 0, "the script ran on without " + missing
-    assert not nextflow_log.exists(), "nextflow ran without " + missing
+    assert not slurm_stubs.calls(log, "nextflow"), "nextflow ran without " + missing
     assert missing in result.stderr, result.stderr
     # An example of the setting, so the operator can copy it.
     assert f"export {missing}=/" in result.stderr, result.stderr
-
-
-def test_the_script_names_no_site_path() -> None:
-    text = _SCRIPT.read_text()
-    found = [prefix for prefix in _SITE_PREFIXES if prefix in text]
-    assert not found, f"{_SCRIPT.name} names a site path under {found}"

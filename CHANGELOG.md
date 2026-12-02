@@ -335,9 +335,19 @@ All notable changes to this project will be documented in this file.
   `KREWLYZER_REF` (the FASTA) from the environment `sbatch` passes to the job. A setting that is
   unset or empty stops the job before `nextflow run`, with a message naming it and an example;
   there is no default to fall back to. The script's usage comment and
-  `docs/nextflow/examples.md` show both. Held by `tests/unit/test_iris_launch_script.py`, which
-  submits the script through stubs of `sbatch`, `micromamba` and `nextflow`, and checks that it
-  holds no path under the cluster's data, software, scratch or home folders.
+  `docs/nextflow/examples.md` show both, and that page's other IRIS examples now use `/path/to/`
+  placeholders in place of the cluster's folders. Held by `tests/unit/test_iris_launch_script.py`,
+  which submits the script through stubs of `sbatch`, `micromamba` and `nextflow`, and by
+  `tests/unit/test_no_site_paths.py`, which checks that this script, `scripts/build_pon.sh` and
+  `docs/nextflow/examples.md` hold no path under the cluster's data, software, scratch or home
+  folders; `quick-checks.yml` runs it, so a change to the docs alone is checked too.
+- **`scripts/build_pon.sh` requires `REFERENCE`.** It fell back to one cluster's reference FASTA,
+  so a build submitted without `REFERENCE` used that file without a word, and a public repository
+  named the path. An unset or empty `REFERENCE` now stops the script before `krewlyzer` runs, with
+  a message naming it and an example, as `build_pon_array.sh` already required it. The script's
+  usage text and `docs/guides/building-pon.md`, which had listed it as overridable, say so. Held
+  by `tests/unit/test_build_pon_script.py`, which submits the script through stubs of `sbatch`,
+  `micromamba` and `krewlyzer`.
 
 ### Fixed
 
