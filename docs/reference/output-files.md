@@ -498,8 +498,8 @@ The fragment counts FSC and FSR are computed from: the six size channels, `total
 
 #### Purpose & Use Cases
 
-- **Evidence behind a ratio**: `total` says how many (weighted) fragments a bin's FSC and FSR values rest on
-- **Not for ML features**: the counts scale with sequencing depth; the ratios in `FSC.tsv` and `FSR.tsv` are the right input
+- **Evidence behind a ratio**: `total` says how many (weighted) fragments each bin contributes to FSC and FSR
+- **Not for ML features**: these are the per-bin inputs; the features are FSC (`FSC.tsv`) and FSR (`FSR.tsv`), built from them
 
 ---
 

@@ -1,4 +1,4 @@
-"""The FSC bin counts reach `FSC.parquet` through run-all as float64, exactly as Rust summed them.
+"""Run-all's FSC tables stay float64, and each row's channels partition its `total`.
 
 `fsc.rs` wrote each count with `{:.2}`, which for GC-weighted counts rounds every bin by up to
 0.005; a whole-genome FSC row adds 50 bins, so its channels missed its `total` by far more than
@@ -6,7 +6,9 @@ float error. It now writes `{:?}`, the shortest form that parses back to the sam
 `read_fsc_counts` parses it exactly. Rust's plain `{}` is also exact but writes 1234.0 as `1234`,
 which pandas reads as int64, so an unweighted run's tables would change type.
 
-`tests/unit/test_sum_checks.py` pins the values; this pins the route a run takes.
+The synthetic run applies no GC correction, so its counts are whole numbers, which `{:.2}` and
+pandas' default parser keep exact too: `tests/unit/test_sum_checks.py` pins exactness with
+weighted counts. This pins what a run writes, which `{}` breaks.
 """
 
 from __future__ import annotations
