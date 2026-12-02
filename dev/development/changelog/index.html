@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3627,6 +3627,40 @@ this release has none, and no later tool adds them: re-extract it before
   not, since which one the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is for is not the build's to guess. <code>-x</code>, which <code>--from-outputs</code>
   ignored, now names it: a donor extracted with another is refused. Held by
   <code>tests/unit/test_build_pon_from_outputs.py</code>.</li>
+<li><strong><code>build-pon</code> holds every donor it does not extract to its own read filters.</strong> It extracts its
+  <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donors with its mapq, length range, duplicate filter and <code>--require-proper-pair</code>, and
+  compared none of them with a donor read elsewhere: a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz extracted with <code>--minlen 150</code>, or a
+  <code>--from-outputs</code> folder run with <code>--mapq 30</code>, entered a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> whose <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donors were read with the
+  build's, and the build exited 0. A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> from <code>extract</code>'s defaults was one: <code>extract</code> and
+  <code>run-all</code> require proper pairs by default, <code>build-pon</code> does not. Each such donor is now held to
+  the build's filters by the record its extraction wrote (<code>filters_*</code>), as to its blacklist,
+  through one rule for both routes (<code>from_outputs.filters_reason</code>): a donor read with others, or
+  whose record does not name every one, is refused by name. The build stops, or with
+  <code>--allow-failures</code> builds without it, and the model's <code>n_samples</code> counts only the donors it was
+  built from. <code>--from-outputs</code> donors therefore also agree with each other. A donor that differs in
+  proper pairs alone is told the setting of the build that takes it as it was read (re-extracting
+  takes hours, and for a cohort <code>run-all</code> read with its defaults points the wrong way); the
+  <code>--from-outputs</code> example in the README, <code>docs/reference/pon-models.md</code> and
+  <code>scripts/build_pon_array.sh</code> now pass <code>--require-proper-pair</code> for such a cohort. A
+  <code>--from-outputs</code> build with <code>--allow-failures</code> that refuses every donor says none is left, not
+  that none was found. The rebuild command a kept cache prints now carries <code>--require-proper-pair</code>
+  when the build used it; without it, that rebuild would refuse every donor. Held by
+  <code>tests/invariants/test_pon_donor_filters.py</code> and <code>tests/unit/test_build_pon_from_outputs.py</code>.</li>
+<li><strong><code>build-pon</code> holds a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor to its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> record, as <code>--from-outputs</code> holds a donor folder.</strong>
+  A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor was judged only by whether a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table was found beside it once its features
+  were being computed, so a feature step's refit there (recorded as <code>recomputed</code>), beside a record
+  that did not say extraction wrote none, was taken for extraction's. The record beside each <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
+  is now judged by the function <code>--from-outputs</code> uses (<code>from_outputs.gc_reason</code>), before any
+  donor is read: a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> whose record says no table was fitted, names a table extraction did not
+  write, or was written before the record named them, is refused by name. Held by
+  <code>tests/invariants/test_pon_bed_donor_gc_record.py</code>.</li>
+<li><strong><code>build-pon</code> reads a linked <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor's record where it reads its fragments.</strong> The record a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
+  donor is judged by was looked for beside the path given, while the build reads the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and finds
+  its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables, at the end of a link (<code>output_provenance.bed_as_extracted</code>). A link to a
+  <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> beside its record was refused as having no record of its blacklist, and a link from a
+  folder whose own record names the build's filters to another extraction's <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, read with
+  <code>--minlen 150</code>, was taken. The record is now read beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> as the build places it. Held by
+  <code>tests/invariants/test_pon_donor_filters.py</code>.</li>
 <li>
 <p><strong><code>validate-output</code>'s sum checks judge each table at its writer's precision, plus float
   error.</strong> Each check took the precision from the values it was judging, which failed both ways.
