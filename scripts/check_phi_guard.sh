@@ -21,9 +21,15 @@
 #      gitleaks skips its own config, so anything pasted into a comment there is
 #      invisible to the scanner and would be published unnoticed. Only this
 #      assertion catches it. (It has already caught one.)
-#   5. HOME PATHS -- no tracked file leaks an absolute /Users or /home path.
-#      gitleaks has no rule for these and they identify a person as surely as a
-#      sample id does.
+#   5. HOME AND CLUSTER PATHS -- no tracked file names a folder below a home
+#      folder or below a cluster's data, software or scratch folder. gitleaks
+#      has no rule for these and they identify a person as surely as a sample
+#      id does. A bare folder, a variable below it and /path/to/<name> pass.
+#      Probed like 2 and 3: a synthetic path under each folder, in each shape
+#      a pasted command takes, must be flagged, and the forms the docs use must
+#      not be. It reads the index as text, so what is inside a compressed file
+#      (a BAM, a gzip) is not seen; and it runs in CI and by hand, not in the
+#      hooks.
 #
 # Exit: 0 = guard healthy, 1 = guard broken (the message says which assertion).
 set -euo pipefail
@@ -143,22 +149,123 @@ scan "$TMP/configcopy" \
 echo "        OK -- no identifiers in the config"
 
 # ---------------------------------------------------------------------------
-echo "  [5/6] no absolute home paths in tracked files ..."
-# LFS payloads excluded for the same reason as assertion 1: grepping 660 MB of
-# compressed reference data for "/Users/" costs 13 seconds and cannot match.
-(cd "$REPO_ROOT" && git lfs ls-files -n 2>/dev/null || true) | sort > "$TMP/lfs-paths"
-LEAKED="$(cd "$REPO_ROOT" && git ls-files \
-    | { [ -s "$TMP/lfs-paths" ] && grep -vxF -f "$TMP/lfs-paths" || cat; } \
-    | tr '\n' '\0' \
-    | xargs -0 grep -lE '(/Users/|/home/)[A-Za-z0-9._-]+' 2>/dev/null || true)"
-if [ -n "$LEAKED" ]; then
-    echo "        offending files:" >&2
-    printf '        %s\n' $LEAKED >&2
-    fail "assertion 5: a tracked file contains an absolute home path. That names
-      a person and hardcodes one machine. Use a relative path, an environment
-      variable, or a CLI argument."
+echo "  [5/6] no home or cluster paths in tracked files ..."
+# A path that names a folder below a person's home, or below a cluster's data,
+# software or scratch folder, can name a person and works on one machine.
+# gitleaks has no rule for it. The folders are bare words joined at runtime, so
+# a search of the repository for such a path finds the file that leaks it, not
+# this guard. A bare folder, a variable below it ($USER) and /path/to/<name>
+# pass: none of them names anyone.
+PATH_ROOTS="Users home data1 usersoftware scratch"
+PATH_RE="/($(printf '%s' "$PATH_ROOTS" | tr ' ' '|'))/[A-Za-z0-9._-]"
+
+# paths_in_tracked_files <repo>: "file:line" for each line of a tracked file
+# that matches PATH_RE, and "file (symlink target)" for a tracked link whose
+# target does. Positions only: the CI log of a public repository is public, so
+# the path itself is never printed.
+#
+# --cached reads the index: what a commit publishes, and LFS pointers rather
+# than the 660 MB of payloads (see assertion 1). -a, so a binary file is still
+# reported rather than summarised. git grep exits 1 when nothing matches and
+# above 1 when it could not search, and the second must not read as clean.
+paths_in_tracked_files() {
+    local status mode sha _stage path target
+    set +e
+    (cd "$1" && LC_ALL=C git grep --cached --no-color -a -n -E -e "$PATH_RE") \
+        > "$TMP/paths.out" 2> "$TMP/paths.err"
+    status=$?
+    set -e
+    [ "$status" -le 1 ] \
+        || fail "assertion 5: git grep could not search $1 (exit $status): $(head -c 300 "$TMP/paths.err")"
+    cut -d: -f1,2 < "$TMP/paths.out"
+    # git grep skips symlinks, but git stores a link's target as its content,
+    # so an absolute target is published like any line.
+    while read -r mode sha _stage path; do
+        [ "$mode" = 120000 ] || continue
+        target="$(cd "$1" && git cat-file blob "$sha")"
+        if [[ $target =~ $PATH_RE ]]; then
+            printf '%s (symlink target)\n' "$path"
+        fi
+    done < <(cd "$1" && git ls-files -s)
+}
+
+# Probe, as assertions 2 and 3 probe gitleaks: the same function, run on a
+# throwaway repository that tracks a synthetic path under each folder, in the
+# shapes a pasted command takes, plus the forms the docs use, which must pass.
+# The folders are written out again on purpose: one misspelt in either list,
+# dropped from PATH_ROOTS, or added to it with no probe, fails here.
+PROBE_ROOTS="Users home data1 usersoftware scratch"
+PROBE="$TMP/pathprobe"
+mkdir -p "$PROBE/scripts" "$PROBE/docs" "$PROBE/bin" "$PROBE/links"
+for root in $PROBE_ROOTS; do
+    {
+      printf 'cd /%s/analyst-a/krewlyzer\n' "$root"
+      printf 'REF="${REF:-/%s/Analyst-B/hg19.fa}"\n' "$root"
+      printf 'singularity exec -B/%s/0lab app.sif\n' "$root"
+      printf 'rsync host:/%s/analyst-a/out .\n' "$root"
+    } > "$PROBE/scripts/probe-$root.sh"
+    {
+      printf -- '--temp-dir /%s/analyst-a/tmp\n' "$root"
+      printf 'Results are in `/%s/Analyst-B/results`.\n' "$root"
+      printf -- '--output=/%s/0lab/results\n' "$root"
+      printf '[log](file:///%s/analyst-a/log.txt)\n' "$root"
+    } > "$PROBE/docs/probe-$root.md"
+    printf 'BAM\001\000\000\000/%s/analyst-a/x.bam\n' "$root" > "$PROBE/bin/probe-$root.dat"
+    ln -s "/$root/analyst-a/hg19.fa" "$PROBE/links/probe-$root"
+done
+{
+  printf -- '-i /path/to/sample.bam --output /path/to/results/\n'
+  printf -- '-B /%s:/%s\n' scratch scratch
+  printf -- '--temp-dir /%s/$USER/pon_tmp\n' scratch
+  printf 'cd /%s/${USER}/krewlyzer\n' home
+  printf 'ls /%s\n' data1
+  printf '/%s/<user>/krewlyzer\n' usersoftware
+  printf 'https://github.com/msk-access/krewlyzer\n'
+} > "$PROBE/docs/allowed.md"
+# -f: a global excludes file must not leave a probe untracked, which would make
+# the allowed forms pass without being read.
+(cd "$PROBE" && git init -q . && git add -f -- scripts docs bin links) >/dev/null 2>&1 \
+    || fail "assertion 5: could not build the probe repository in $PROBE"
+probe_files="$(cd "$PROBE" && git ls-files | wc -l | tr -d ' ')"
+probe_roots="$(printf '%s\n' $PROBE_ROOTS | wc -l | tr -d ' ')"
+[ "$probe_files" -eq $((probe_roots * 4 + 1)) ] \
+    || fail "assertion 5: the probe repository tracks $probe_files files, not $((probe_roots * 4 + 1))"
+
+paths_in_tracked_files "$PROBE" > "$TMP/probe-flagged"
+for root in $(printf '%s\n' $PATH_ROOTS $PROBE_ROOTS | LC_ALL=C sort -u); do
+    for pos in "scripts/probe-$root.sh:1" "scripts/probe-$root.sh:2" \
+               "scripts/probe-$root.sh:3" "scripts/probe-$root.sh:4" \
+               "docs/probe-$root.md:1" "docs/probe-$root.md:2" \
+               "docs/probe-$root.md:3" "docs/probe-$root.md:4" \
+               "bin/probe-$root.dat:1" "links/probe-$root (symlink target)"; do
+        grep -qxF "$pos" "$TMP/probe-flagged" \
+            || fail "assertion 5: $pos holds a synthetic path under the '$root'
+      folder and was not flagged. The pattern has stopped matching that folder
+      or that shape, or PATH_ROOTS and PROBE_ROOTS no longer name the same
+      folders. A real path of that kind would pass unnoticed."
+    done
+done
+if grep -q '^docs/allowed.md:' "$TMP/probe-flagged"; then
+    fail "assertion 5: a form the docs use was flagged
+      ($(grep '^docs/allowed.md:' "$TMP/probe-flagged" | tr '\n' ' ')). A bare
+      folder, a variable below it and /path/to/<name> name nobody; the pattern
+      has become too broad."
 fi
-echo "        OK -- no home paths in tracked files"
+
+paths_in_tracked_files "$REPO_ROOT" > "$TMP/leaked"
+SCANNED="$(cd "$REPO_ROOT" && git ls-files | wc -l | tr -d ' ')"
+[ "$SCANNED" -gt 0 ] || fail "assertion 5: $REPO_ROOT tracks no files to scan"
+if [ -s "$TMP/leaked" ]; then
+    echo "        offending lines:" >&2
+    sed 's/^/        /' "$TMP/leaked" >&2
+    fail "assertion 5: a tracked file names a folder below a home folder or
+      below a cluster's data, software or scratch folder. That can name a
+      person, and it works on one machine. Use /path/to/<name> (a name other
+      than those folders), a variable such as \$USER, or a CLI argument. The
+      match can sit anywhere in the line, inside a URL or a relative path too."
+fi
+echo "        OK -- every probe flagged; no home or cluster path in the text of
+        $SCANNED tracked files (the content of a compressed file is not read)"
 
 # ---------------------------------------------------------------------------
 echo "  [6/6] the hooks on disk are the hooks in the repo ..."

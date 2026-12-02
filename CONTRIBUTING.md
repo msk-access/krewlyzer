@@ -52,6 +52,11 @@ Use the `P-0000000` and `C-000000-L000` placeholders in docs and tests. Never a
 real identifier, and never inside `.gitleaks.toml` itself — gitleaks skips its
 own config, so only `scripts/check_phi_guard.sh` would catch it.
 
+Write paths in docs and scripts as `/path/to/<name>`, or with a variable such as
+`$USER`. `scripts/check_phi_guard.sh` fails CI on a name below a home folder or
+below a cluster's data, software or scratch folder, in any tracked file. The
+hooks do not check paths, so run it before you push a change that writes one.
+
 To check the guard is healthy:
 
 ```bash
