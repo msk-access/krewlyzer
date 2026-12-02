@@ -11899,27 +11899,33 @@ A comprehensive visual guide to Krewlyzer's fragmentomics features and analysis 
 
 ### BAM is empty, truncated or cannot be read
 **Error**: `BAM sample.bam is empty (0 bytes)`, `BAM sample.bam is truncated: it has no
-end-of-file marker ...`, or `BAM sample.bam has no index htslib can read ...`
+end-of-file marker ...`, `BAM sample.bam has no index htslib can read ...`, or
+`BAM sample.bam: a read in chr1:0-10000000 cannot be decoded ...`
 
 **Cause**: Every BAM is checked before it is read: the file is not empty, htslib can read it,
 its index and its header, and it ends with the BGZF end-of-file marker. extract, motif, run-all,
-mfsd, uxm and region-mds check their input BAM before they write anything. run-all's
+mfsd, uxm and region-mds check their input BAM before they write their outputs. run-all's
 `--mfsd-bam` and `--bisulfite-bam` fail their own stage instead, which the sample's record shows
 as `failed`, and build-pon refuses the donor. A BAM without that marker was cut short, usually by
 an interrupted copy or write. Most commands used to read it up to the cut and featurise it as if
-it were whole.
+it were whole. A BAM that is whole but has a damaged block passes the check, and fails when the
+extraction reaches the block ("cannot be decoded"); those reads used to be skipped.
 
 **Solution**: Copy or regenerate the BAM and its index again. `samtools quickcheck -v sample.bam`
-makes the same end-of-file check.
+makes the same end-of-file check. Outputs an earlier version wrote from such a BAM hold only part
+of the sample, and run-all reuses its cached `.bed.gz` when rerun into the same folder: rerun into
+a new folder, or delete the sample's outputs first.
 
 ---
 
-### Reference FASTA is empty or cannot be indexed
-**Error**: `reference FASTA hg19.fa is empty (0 bytes)` or `... cannot be indexed by htslib`
+### Reference FASTA is empty, cut short or cannot be indexed
+**Error**: `reference FASTA hg19.fa is empty (0 bytes)`, `... is cut short: its index says ...`,
+or `... cannot be indexed by htslib`
 
 **Solution**: Point `--reference` at the genome FASTA, and keep its `.fai` beside it (or let
-htslib write one: the folder must then be writable). This used to crash with a segmentation
-fault (exit 139).
+htslib write one: the folder must then be writable). A FASTA is cut short when it ends before
+its `.fai` says it does: copy it again, or rebuild the `.fai` if it came from another file. An
+empty or cut-short reference used to crash with a segmentation fault (exit 139).
 
 ---
 

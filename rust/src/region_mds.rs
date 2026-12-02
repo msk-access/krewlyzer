@@ -29,7 +29,7 @@ use std::time::Duration;
 use log::{info, debug, warn};
 
 use crate::motif_utils::{reverse_complement, kmer4_to_index, calculate_mds};
-use crate::inputs::open_bam;
+use crate::inputs::{open_bam, undecodable_read};
 
 // =============================================================================
 // DATA STRUCTURES
@@ -486,35 +486,31 @@ pub fn run_region_mds(
     // Release GIL before par_iter to prevent pyo3-log deadlock
     let n_regions = regions_arc.len();
     let results: Vec<ChunkResult> = py.allow_threads(|| {
-        chunks.par_iter().map(|chunk| {
+        chunks.par_iter().map(|chunk| -> Result<ChunkResult, String> {
         let mut result = ChunkResult::new(n_regions);
 
-        // Thread-local BAM reader
-        let mut local_bam = match open_bam(Path::new(&bam_path)) {
-            Ok(b) => b,
-            Err(_) => return result,
-        };
+        // Thread-local BAM reader. The main thread opened it, so a failure here is the file
+        // failing under the run: an error, not a chunk of the sample quietly left out.
+        let mut local_bam = open_bam(Path::new(&bam_path))?;
 
         // Fetch region
-        if local_bam.fetch((chunk.tid, chunk.start, chunk.end)).is_err() {
-            pb.inc(1);
-            return result;
-        }
+        local_bam.fetch((chunk.tid, chunk.start, chunk.end)).map_err(|e| {
+            format!("BAM {bam_path}: {}:{}-{} cannot be fetched: {e}", chunk.chrom, chunk.start, chunk.end)
+        })?;
 
         // Get tree for this chromosome
         let tree = match trees.get(&chunk.chrom_id) {
             Some(t) => t,
             None => {
                 pb.inc(1);
-                return result;
+                return Ok(result);
             }
         };
 
         for record_res in local_bam.records() {
-            let record = match record_res {
-                Ok(r) => r,
-                Err(_) => continue,
-            };
+            let record = record_res.map_err(|e| {
+                undecodable_read(Path::new(&bam_path), &chunk.chrom, chunk.start, chunk.end, e)
+            })?;
 
             // Standard filters
             if record.is_unmapped() || record.is_secondary() || record.is_supplementary()
@@ -575,9 +571,10 @@ pub fn run_region_mds(
         }
 
         pb.inc(1);
-        result
-    }).collect()
-    }); // end py.allow_threads
+        Ok(result)
+    }).collect::<Result<Vec<_>, String>>()
+    }) // end py.allow_threads
+    .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
 
     pb.finish_with_message("Done processing BAM");
 

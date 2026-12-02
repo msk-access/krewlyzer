@@ -331,22 +331,31 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- **An empty reference FASTA is an error, not a segfault; an empty or truncated BAM is refused
-  before anything is written.** A zero-byte reference killed `extract_sample`, and with it
-  extract, motif and run-all, with exit 139: rust-htslib's `faidx::Reader::from_path` returns
-  `Ok` around the NULL htslib gives for a FASTA it cannot index, and the first call on it
-  dereferenced that. Its `bam::IndexedReader` does the same with a BAM header it cannot read,
-  which panicked. And a BAM cut short (no BGZF end-of-file marker, which htslib only warns about)
-  was read up to the cut by extract, motif, run-all, mfsd and region-mds, which exited 0 with part
-  of the sample featurised as the whole; uxm failed only on a marker past the cut. Every BAM and
-  FASTA open in the Rust core now goes through `rust/src/inputs.rs`, which refuses a file that is
-  empty, that htslib cannot read or index, whose header cannot be read, or a BAM with no
-  end-of-file marker, naming the file and the reason (a test there fails on a raw `from_path`
-  anywhere else). extract, motif, run-all, mfsd, uxm and region-mds, and `extract_sample`, run
-  the same check through `_core.check_bam` before they write anything; an empty BAM was an error
-  before, but only "unable to open", after the output folder was made. run-all's `--mfsd-bam` and
-  `--bisulfite-bam` fail their own stage, recorded as `failed`, and build-pon fails the donor
-  (`tests/integration/test_unreadable_inputs.py`).
+- **An empty or cut-short reference FASTA is an error, not a segfault; an empty or truncated
+  BAM is refused before anything is written, and a damaged one fails instead of losing reads.**
+  A zero-byte reference killed `extract_sample`, and with it extract, motif and run-all, with
+  exit 139: rust-htslib's `faidx::Reader::from_path` returns `Ok` around the NULL htslib gives
+  for a FASTA it cannot index, and the first call on it dereferenced that. Its `fetch_seq` wraps
+  htslib's NULL the same way, so a FASTA cut short beside the `.fai` made when it was whole
+  crashed at the first fetch past the cut. Its `bam::IndexedReader` opens a BAM whose header
+  htslib cannot read with a NULL header, which panicked. And a BAM cut short (no BGZF
+  end-of-file marker, which htslib only warns about) was read up to the cut by extract, motif,
+  run-all, mfsd and region-mds, which exited 0 with part of the sample featurised as the whole;
+  uxm failed only on a marker past the cut. Every BAM and FASTA open in the Rust core now goes
+  through `rust/src/inputs.rs`, which refuses a file that is empty, that htslib cannot read or
+  index, whose header cannot be read, a BAM with no end-of-file marker, or a FASTA whose last
+  indexed base cannot be read, naming the file and the reason. Its `Reference` replaces
+  rust-htslib's FASTA reader, and its fetch returns htslib's NULL as an error (a test there
+  fails on a raw `from_path`, or on rust-htslib's `faidx`, anywhere else). extract, motif,
+  run-all, mfsd, uxm and region-mds, and `extract_sample`, run the same check through
+  `_core.check_bam` before they write their outputs; an empty BAM was an error before, but only
+  "unable to open", after the output folder was made. run-all's `--mfsd-bam` and
+  `--bisulfite-bam` fail their own stage, recorded as `failed`, and build-pon fails the donor.
+  A BAM that is whole but has a block htslib cannot decode passes that check; extract, motif,
+  run-all, `extract_sample` and region-mds skipped the reads they could not decode and exited 0,
+  and now fail naming the BAM and the region (`tests/integration/test_unreadable_inputs.py`).
+  Outputs an earlier version wrote from a cut-short or damaged BAM hold part of the sample, and
+  run-all reuses its cached `.bed.gz` in the same folder: rerun such a sample into a new folder.
 
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.

@@ -138,13 +138,19 @@ let chrom_id = chrom_map.get_id(chrom_norm);
 ## Opening a BAM or FASTA
 
 Through `inputs::open_bam` and `inputs::open_reference`, never rust-htslib's
-`from_path` (a test in `inputs.rs` fails on a raw one). rust-htslib returns `Ok`
-around a NULL htslib handle in two places: `faidx::Reader` for a FASTA htslib
-cannot index (a zero-byte reference segfaulted extract, motif and run-all), and
-`bam::IndexedReader` for a header it cannot read. htslib only warns about a BAM
-with no end-of-file marker; extract, motif, run-all, mfsd and region-mds read one
-to its cut and exited 0. A command that writes output calls `_core.check_bam`
-before it writes anything.
+`from_path`, and never its `faidx` at all (a test in `inputs.rs` fails on either).
+rust-htslib wraps a NULL from htslib in three places: `faidx::Reader::from_path`
+for a FASTA htslib cannot index (a zero-byte reference segfaulted extract, motif
+and run-all), its `fetch_seq` for a name the index lacks or a read that fails (a
+FASTA cut short beside its index crashed at the first fetch past the cut), and
+`bam::IndexedReader` for a header it cannot read. `open_reference` returns
+`inputs::Reference`, whose fetch returns that NULL as `Err`, and refuses a FASTA
+whose last indexed base cannot be read. htslib only warns about a BAM with no
+end-of-file marker; extract, motif, run-all, mfsd and region-mds read one to its
+cut and exited 0. extract, motif, run-all, mfsd, uxm, region-mds and
+`extract_sample` (and so build-pon, per donor) call `_core.check_bam` before
+they write their outputs. A read that cannot be decoded in a BAM that passed is
+an error through `inputs::undecodable_read`, never a skipped read.
 
 ## Gzip Support
 
