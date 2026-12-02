@@ -9,9 +9,12 @@ The typed ``params {}`` block in ``main.nf`` has Nextflow convert a command-line
 type, and refuse one that is not of it.
 
 Two kinds of launch. A stand-in launch runs without ``-stub``, with a ``krewlyzer`` on ``PATH``
-that exits 3 and ``errorStrategy 'ignore'``: every task is still created, and its
-``.command.sh`` holds the ``krewlyzer`` command line its module built (a stub task's holds the
-stub). A stub launch is enough for a refusal, and its trace records each task's queue.
+that exits 3 and ``errorStrategy 'ignore'``. Each task created has, in ``.command.sh``, the
+``krewlyzer`` command line its module built (a stub task's holds the stub). A task fed by
+another task's output is not created, as the stand-in writes none: in tool-level mode the BED
+tools after EXTRACT, so the tool-level samplesheet has a BED row for them, and the cohort
+validation after run-all. A boolean read only there would compare nothing. A stub launch is
+enough for a refusal, and its trace records each task's queue.
 
 Blind spot: what the pipeline put on each command line, staged and submitted, not what a tool
 then did with a flag. That the tools honour their flags is for their own tests.
@@ -274,10 +277,13 @@ def test_each_boolean_changes_what_runs(launched, name):
     "args, params",
     [
         (["--skip_pon", "no"], None),
+        (["--skip_pon", "yes"], None),
+        (["--skip_pon", "1"], None),
         (["--skip_pon", "maybe"], None),
         ([], {"skip_pon": "no"}),
+        ([], {"skip_pon": 1}),
     ],
-    ids=["cli-no", "cli-maybe", "params-file-no"],
+    ids=["cli-no", "cli-yes", "cli-1", "cli-maybe", "params-file-no", "params-file-1"],
 )
 def test_a_boolean_that_is_not_true_or_false_stops_the_run(
     nextflow, inputs, tmp_path, args, params
@@ -295,6 +301,49 @@ def test_a_boolean_that_is_not_true_or_false_stops_the_run(
     assert (
         "Parameter `skip_pon` with type Boolean cannot be assigned to" in launch.log
     ), launch.log[-3000:]
+
+
+@pytest.fixture(scope="module")
+def skip_pon_from_a_params_file(
+    nextflow, inputs, stand_in, tmp_path_factory
+) -> Dict[bool, Launch]:
+    root = tmp_path_factory.mktemp("skip_pon")
+    return {
+        value: _launch(
+            nextflow,
+            inputs,
+            root / str(value),
+            _RUNALL_SHEET,
+            args=["--pon_model", str(inputs / "pon.parquet")],
+            params={"skip_pon": value},
+            stand_in=stand_in,
+        )
+        for value in (False, True)
+    }
+
+
+@pytest.mark.parametrize(
+    "value, meaning",
+    [("True", True), ("TRUE", True), ("False", False), ("FALSE", False), ("", True)]
+    + [(None, True)],
+    ids=["True", "TRUE", "False", "FALSE", "empty", "bare"],
+)
+def test_each_spelling_the_docs_accept_means_what_they_say(
+    nextflow, inputs, stand_in, tmp_path, skip_pon_from_a_params_file, value, meaning
+):
+    """``docs/nextflow/parameters.md``: either case, and an empty value or a bare flag is true,
+    as Nextflow reads a flag with no value."""
+    args = ["--pon_model", str(inputs / "pon.parquet"), "--skip_pon"]
+    if value is not None:
+        args.append(value)
+    launch = _launch(
+        nextflow, inputs, tmp_path / "run", _RUNALL_SHEET, args=args, stand_in=stand_in
+    )
+    expected = {
+        v: _observed("skip_pon", skip_pon_from_a_params_file[v]) for v in (False, True)
+    }
+    assert expected[False] != expected[True], expected
+    assert _observed("skip_pon", launch) == expected[meaning]
 
 
 @pytest.mark.parametrize(
@@ -326,27 +375,37 @@ def test_a_parameter_the_pipeline_does_not_declare_stops_the_run(
 
 
 @pytest.mark.parametrize(
-    "parser, message",
+    "parser, profile, message",
     [
         (
             "v1",
+            True,
             "Parameter `samplesheet` was specified on the command line or params file but is "
             "not declared in the script or config",
         ),
         (
             "v2",
+            False,
+            "Parameter `isolated` is required but was not specified on the command line, "
+            "params file, or config",
+        ),
+        (
+            "v2",
+            True,
             "Nextflow version 25.10.4 does not match workflow required version: >=26.04.0",
         ),
     ],
+    ids=["v1", "v2", "v2-isolated-given"],
 )
 def test_nextflow_25_10_stops_before_any_task(
-    nextflow, inputs, tmp_path, parser, message
+    nextflow, inputs, tmp_path, parser, profile, message
 ):
-    """25.10's default parser cannot read the typed block, and refuses the first param given.
-    Its strict parser reads the block, but only ``main.nf`` sees the types: the modules would
-    read ``--skip_pon false`` as true. The floor stops that one. Under it a Boolean with no
-    default is required, so ``--isolated`` and ``--preemptable`` are given, as a profile
-    declaring them would, for the launch to reach the floor."""
+    """25.10's default parser cannot read the typed block, and refuses a param given, though
+    the config declares it. Its strict parser reads the block, but only ``main.nf`` sees the
+    types: the modules would read ``--skip_pon false`` as true. Under it a Boolean with no
+    default is required, and ``--isolated`` and ``--preemptable`` have none in the pipeline;
+    given them, as the institutional profile's params, the floor stops it. The Nextflow page
+    quotes each message."""
     home = Path(os.environ.get("NXF_HOME") or Path.home() / ".nextflow")
     if not (home / "framework" / "25.10.4").is_dir():
         pytest.skip("Nextflow 25.10.4 is not cached, and the gate runs offline")
@@ -355,7 +414,8 @@ def test_nextflow_25_10_stops_before_any_task(
         inputs,
         tmp_path / "run",
         _RUNALL_SHEET,
-        args=["--skip_pon", "false", "--isolated", "false", "--preemptable", "false"],
+        args=["--skip_pon", "false"]
+        + (["--isolated", "false", "--preemptable", "false"] if profile else []),
         env={"NXF_VER": "25.10.4", "NXF_SYNTAX_PARSER": parser},
     )
     assert launch.exit != 0 and not launch.tasks, (launch.exit, launch.tasks)
@@ -479,37 +539,65 @@ def test_a_command_line_number_means_what_a_params_file_says(launched_numbers):
     assert cli.commands, cli.log[-3000:]
 
 
-def test_queue_size_from_the_command_line_launches(nextflow, inputs, tmp_path):
+@pytest.mark.parametrize(
+    "source, cap",
+    [("cli", 25), ("params-file", 15), ("c-config", 50)],
+    ids=["cli", "params-file", "c-config-does-not-reach-it"],
+)
+def test_queue_size_sets_filter_maf_s_cap(nextflow, inputs, tmp_path, source, cap):
     """FILTER_MAF runs at most half of ``--queue_size`` at once. Halved in its module, the
     launch script's ``--queue_size 200`` was the String "200" there, typed or not, as a
     directive is evaluated when its module is included: "Unknown method invocation `intdiv` on
-    String type". The config halves it (``tests/unit/test_nextflow_directives.py``)."""
-    launch = _launch(
-        nextflow, inputs, tmp_path / "run", _RUNALL_SHEET, args=["--queue_size", "50"]
-    )
+    String type". The config halves it (``tests/unit/test_nextflow_directives.py``), as it is
+    parsed: a ``-c`` config's value comes later, and the default's half stands, as
+    ``docs/nextflow/parameters.md`` says. Nextflow logs each process's ``maxForks``."""
+    (tmp_path / "qs.config").write_text("params.queue_size = 7\n")
+    given = {
+        "cli": dict(args=["--queue_size", "50"]),
+        "params-file": dict(params={"queue_size": 30}),
+        "c-config": dict(args=["-c", str(tmp_path / "qs.config")]),
+    }[source]
+    launch = _launch(nextflow, inputs, tmp_path / "run", _RUNALL_SHEET, **given)
     assert launch.exit == 0, launch.log[-3000:]
     assert "FILTER_MAF (S_BAM)" in launch.tasks, launch.tasks
+    log = (tmp_path / "run" / ".nextflow.log").read_text()
+    assert re.findall(r"FILTER_MAF': maxForks=(\d+)", log) == [str(cap)]
 
 
-@pytest.mark.parametrize("value", ["lots", "20.5"])
+def _integers_declared() -> set:
+    block = re.search(r"^params\s*\{(.*?)^\}", _CONFIG.read_text(), re.M | re.S)
+    assert block, "no top-level params block in nextflow.config"
+    return set(re.findall(r"^\s{4}(\w+)\s*=\s*\d+\b", block.group(1), re.M))
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [(name, "lots") for name in sorted(_integers_declared() - {"queue_size"})]
+    + [("mapq", "20.5"), ("mapq", ""), ("mapq", None)],
+    ids=lambda v: "bare" if v is None else (v or "empty"),
+)
 def test_a_number_that_is_not_a_whole_number_stops_the_run(
-    nextflow, inputs, tmp_path, value
+    nextflow, inputs, tmp_path, name, value
 ):
-    """It reached every task's command line, and each tool refused it."""
-    launch = _launch(
-        nextflow, inputs, tmp_path / "run", _RUNALL_SHEET, args=["--mapq", value]
-    )
+    """Untyped, ``--mapq lots`` reached every task's command line, and each tool refused it
+    after the launch. An empty value and a bare flag are ``true`` to Nextflow. ``queue_size``
+    is the config's to refuse, below."""
+    args = [f"--{name}"] + ([] if value is None else [value])
+    launch = _launch(nextflow, inputs, tmp_path / "run", _RUNALL_SHEET, args=args)
     assert launch.exit != 0 and not launch.tasks, (launch.exit, launch.tasks)
     assert (
-        f"Parameter `mapq` with type Integer cannot be assigned to {value}"
+        f"Parameter `{name}` with type Integer cannot be assigned to {value or 'true'}"
         in launch.log
     ), launch.log[-3000:]
 
 
-def test_a_queue_size_that_is_not_a_number_stops_the_run(nextflow, inputs, tmp_path):
+@pytest.mark.parametrize("value", ["lots", "20.5"])
+def test_a_queue_size_that_is_not_a_number_stops_the_run(
+    nextflow, inputs, tmp_path, value
+):
     """The config reads it, so the message is the config's, and does not name it."""
     launch = _launch(
-        nextflow, inputs, tmp_path / "run", _RUNALL_SHEET, args=["--queue_size", "lots"]
+        nextflow, inputs, tmp_path / "run", _RUNALL_SHEET, args=["--queue_size", value]
     )
     assert launch.exit != 0 and not launch.tasks, (launch.exit, launch.tasks)
     assert "Unable to parse config file" in launch.log, launch.log[-3000:]

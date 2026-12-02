@@ -170,7 +170,10 @@ types a value only for a param `main.nf` types; the other module gives them in
 a `-params-file`, which is typed on every version and so could not see that.
 To read the flags each module put on its `krewlyzer` command line, it launches
 without `-stub`, with a stand-in `krewlyzer` that exits 3 and `errorStrategy
-'ignore'`, so every task is created and its `.command.sh` holds the command.
+'ignore'`, so each task created has the command in its `.command.sh`. A task fed
+by another task's output is not created, as the stand-in writes none: the
+tool-level BED tools after EXTRACT (a BED row covers them) and the cohort
+validation after run-all.
 Its institutional-profile test unsets `NXF_OFFLINE`, so the pipeline includes a
 simulated profile through `custom_config_base` as it includes the real one.
 

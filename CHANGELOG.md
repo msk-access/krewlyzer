@@ -77,11 +77,12 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - **The Nextflow pipeline requires Nextflow 26.04.0 or later** (it said 22.10.1; nothing below
-  25.10 was tested). Its typed params (see *Fixed*) need 26.04's parser: on 25.10 they refuse
-  every command-line param, or, under 25.10's strict parser, reach `main.nf` but not the
-  modules, which still read `--skip_pon false` as true. Nextflow 25.10 now stops at launch,
-  before any task: its default parser says the first param given "is not declared", its strict
-  parser that the version does not match. A site's `NXF_SYNTAX_PARSER=v1` stops 26.04 too
+  25.10 was tested). Its typed params (see *Fixed*) need 26.04's parser: 25.10's default
+  parser refuses a command-line param as not declared, and its strict parser reads the types
+  in `main.nf` but not in the modules, which would still read `--skip_pon false` as true.
+  Nextflow 25.10 now stops at launch, before any task: its default parser says a param given
+  "is not declared"; its strict parser that `isolated` is required or, given `--isolated` and
+  `--preemptable`, that the version does not match. A site's `NXF_SYNTAX_PARSER=v1` stops 26.04 too
   (`docs/nextflow/index.md` gives each message and the remedy). `scripts/run_krewlyzer_iris.sh`
   pins `NXF_VER=26.04.6`, and the local Nextflow gate runs on 26.04 only.
 - **`nextflow_schema.json` states every boolean with the config's default.**
@@ -358,8 +359,9 @@ All notable changes to this project will be documented in this file.
   a `-params-file` were right. `main.nf` now types every boolean, so `false` is false. Any other
   value (`no`, `1`) stops the run at launch, on the command line or in a `-params-file`, except
   an empty one, which Nextflow reads as true, as it does a bare `--skip_pon`; on 25.10 `no` was
-  read as true. A param the pipeline does not declare (a misspelling, or `--skip-pon`) stops the
-  run instead of being ignored. The institutional profile's `--isolated` and `--preemptable`
+  read as true. A param the pipeline does not declare stops the run instead of being ignored,
+  on the command line or in a `-params-file`: a misspelling, `--skip-pon`, or a key a params
+  file kept from another pipeline. The institutional profile's `--isolated` and `--preemptable`
   are typed as well: its queue closure read `--isolated false` as true and chose the isolated
   queue. Runs made on Nextflow 26.04 with a boolean given as `false` on the command line used
   the other value; `nextflow log` in the launch folder lists each run's command line. Rerun
@@ -380,8 +382,10 @@ All notable changes to this project will be documented in this file.
   task: "Unknown method invocation `intdiv` on String type". `scripts/run_krewlyzer_iris.sh`
   passes `--queue_size 200`. FILTER_MAF caps itself at half of it, in a directive its module
   evaluated when the module was included, where 26.04 still has a command-line value as text.
-  The cap is now set in `nextflow.config`, which reads the value as a number. 25.10 converted it
-  first and was not affected (`tests/unit/test_nextflow_directives.py`).
+  The cap is now set in `nextflow.config`, which reads the value as a number. It is read as that
+  file is parsed, so it follows `--queue_size` given on the command line or in a
+  `-params-file`, and no longer one set in a `-c` config. 25.10 converted the value first and
+  was not affected (`tests/unit/test_nextflow_directives.py`).
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals

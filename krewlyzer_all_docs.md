@@ -8309,20 +8309,26 @@ parser: without the types, that parser passes a command-line value as text, so
 [Parameters](parameters.md#values-on-the-command-line)).
 
 Nextflow 25.10 stops at launch, before any task. Its default parser cannot read the types, and
-refuses the first parameter given, whichever it is:
+refuses a parameter given on the command line, though the config declares it:
 
 ```
 Parameter `samplesheet` was specified on the command line or params file but is not declared in the script or config
 ```
 
-Under its strict parser (`NXF_SYNTAX_PARSER=v2`) the modules would not see the types, and the
-version floor stops it:
+Its strict parser (`NXF_SYNTAX_PARSER=v2`) reads the types, but the modules would not see them.
+It requires `--isolated` and `--preemptable`, which have no default in the pipeline:
+
+```
+Parameter `isolated` is required but was not specified on the command line, params file, or config
+```
+
+Given them, the version floor stops it:
 
 ```
 Nextflow version 25.10.4 does not match workflow required version: >=26.04.0
 ```
 
-Run it with `NXF_VER=26.04.6 nextflow run ...`, or install 26.04 or later.
+Run it with `NXF_VER=26.04.6 nextflow run ...`, or install Nextflow 26.04.0 or later.
 
 A site that sets `NXF_SYNTAX_PARSER=v1`, which brings back the older parser, stops every launch
 too, since that parser cannot read the types:
@@ -8699,7 +8705,7 @@ None of these read filters reaches UXM, which reads the bisulfite BAM with its o
 | `--strict_validation` | `false` | Fail a sample when its output violates the contract. The report and fingerprint are written either way; this only controls whether a violation stops the run. |
 | `--validate_min_samples` | `3` | Minimum samples before cross-sample degeneracy checks are meaningful. Below this the cohort step reports SKIP, never PASS. |
 | `--gc_correct` | `true` | Apply GC bias correction. Read only in tool-level mode (`--use_runall false`), and there only by `fsc`, `fsr`, `ocf` and `wps`: `false` leaves their tables uncorrected, while `fsd`, `region-entropy` and run-all mode still correct (`extract` writes its factor tables regardless). |
-| `--queue_size` | `100` | Maximum concurrent executor jobs; also derives `FILTER_MAF` maxForks. |
+| `--queue_size` | `100` | `FILTER_MAF` runs at most half this many tasks at once. Give it on the command line or in a `-params-file`: a `-c` config's value does not reach it. The executor's limit is `-qs` (default 100). |
 | `--partition` | `null` | Partition for `run-all` tasks (their retries go to `--long_partition` when it is set). The institutional profile reads it too, for the other tasks |
 | `--long_partition` | `null` | Partition for **retried** `run-all` tasks whose grown time request no longer fits the shortest partition in `--partition`. See below. |
 

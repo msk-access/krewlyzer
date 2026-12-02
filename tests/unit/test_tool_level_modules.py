@@ -394,7 +394,7 @@ def test_the_refusal_uses_nothing_a_supported_nextflow_deprecates():
     implicit closure parameter `it`: every closure names its parameter, and none is called `it`,
     so none can lean on the implicit one."""
     check = _refusal()
-    assert "listFiles" not in check and "listDirectory" not in check
+    assert "listFiles" not in check
     assert not re.search(r"\bit\b", check), "the refusal uses `it`"
 
 

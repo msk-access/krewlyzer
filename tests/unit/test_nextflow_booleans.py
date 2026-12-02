@@ -29,7 +29,9 @@ _NEXTFLOW = _ROOT / "nextflow"
 _CONFIG = _NEXTFLOW / "nextflow.config"
 _MAIN = _NEXTFLOW / "main.nf"
 _SCHEMA = _NEXTFLOW / "nextflow_schema.json"
-_DOCS = _ROOT / "docs" / "nextflow" / "parameters.md"
+_PAGES = _ROOT / "docs" / "nextflow"
+_DOCS = _PAGES / "parameters.md"
+_LAUNCH = _ROOT / "scripts" / "run_krewlyzer_iris.sh"
 
 #: Typed in the block but not in nextflow.config: the institutional profile (``-profile iris``)
 #: reads them, in a queue closure, which sees each task's value as the script typed it. The
@@ -101,27 +103,44 @@ def test_the_help_states_each_boolean_default_it_gives_as_the_config_does():
     assert given == {name: str(booleans[name]).lower() for name in given}
 
 
-def test_the_docs_state_the_nextflow_the_manifest_requires():
-    """The floor the types need is a number the docs quote, so it is held to the one place it
-    lives (invariant 5); the claims registry resolves Python and Rust constants, not the config.
-    Here, not beside the manifest's version test, which imports the package and so cannot run in
-    quick-checks.yml, the job that tests a docs-only change."""
+def _floor() -> str:
     floor = re.search(
         r"^\s*nextflowVersion\s*=\s*'!>=([0-9.]+)'", _CONFIG.read_text(), re.M
     )
     assert floor, "no hard nextflowVersion floor in nextflow.config"
-    pages = sorted((_ROOT / "docs" / "nextflow").glob("*.md")) + [
-        _NEXTFLOW / "README.md"
-    ]
-    stated = [
-        (page.relative_to(_ROOT).as_posix(), version)
-        for page in pages
-        for version in re.findall(
-            r"Nextflow ([0-9]+\.[0-9]+\.[0-9]+) or later", page.read_text()
-        )
-    ]
+    return floor.group(1)
+
+
+def _stating(pattern: str, paths) -> Set[tuple]:
+    return {
+        (path.relative_to(_ROOT).as_posix(), found)
+        for path in paths
+        for found in re.findall(pattern, path.read_text())
+    }
+
+
+def test_the_docs_state_the_nextflow_the_manifest_requires():
+    """The floor the types need is a number the docs and the launch script quote, so it is held
+    to the one place it lives (invariant 5); the claims registry resolves Python and Rust
+    constants, not the config. Here, not beside the manifest's version test, which imports the
+    package and so cannot run in quick-checks.yml, the job that tests a docs-only change.
+    """
+    paths = [*sorted(_PAGES.glob("*.md")), _NEXTFLOW / "README.md", _LAUNCH]
+    stated = _stating(r"Nextflow ([0-9]+\.[0-9]+\.[0-9]+) or later", paths)
+    stated |= _stating(r"required version: >=([0-9.]+)", paths)
     assert "docs/nextflow/index.md" in dict(stated), "the Nextflow page states none"
-    assert {version for _, version in stated} == {floor.group(1)}, stated
+    assert {version for _, version in stated} == {_floor()}, stated
+
+
+def test_every_pinned_nextflow_is_one_version_at_the_floor_or_later():
+    """The launch script pins the version the local gate runs; the Nextflow page and the gate's
+    rule name it. A pin below the floor would stop every launch."""
+    paths = [_LAUNCH, _ROOT / ".agents" / "rules" / "validation-gates.md"]
+    pins = _stating(r"NXF_VER=([0-9]+\.[0-9]+\.[0-9]+)", [*paths, *_PAGES.glob("*.md")])
+    assert "scripts/run_krewlyzer_iris.sh" in dict(pins), "the launch script pins none"
+    assert len({pin for _, pin in pins}) == 1, sorted(pins)
+    (pin,) = {pin for _, pin in pins}
+    assert [int(n) for n in pin.split(".")] >= [int(n) for n in _floor().split(".")]
 
 
 def _config_integers() -> Dict[str, int]:
@@ -134,8 +153,8 @@ def _config_integers() -> Dict[str, int]:
 
 
 def test_every_integer_is_typed_in_main_nf():
-    """The same defect for numbers: untyped, ``--queue_size 200`` was the String "200" and
-    ``--mapq lots`` reached every task."""
+    """The same defect for numbers: untyped, ``--mapq 20`` was the String "20", which is not
+    20, so it was put on every task, and ``--mapq lots`` reached every task."""
     assert _typed("Integer") == set(_config_integers())
 
 

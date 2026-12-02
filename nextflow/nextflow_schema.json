@@ -106,7 +106,11 @@
     "queue_size": {
       "type": "integer",
       "default": 100,
-      "description": "Maximum concurrent executor jobs; FILTER_MAF runs at most half as many"
+      "description": "FILTER_MAF runs at most half this many tasks at once; the executor's limit is -qs"
+    },
+    "partition": {
+      "type": "string",
+      "description": "Partition for run-all tasks (their retries go to long_partition when it is set); the institutional profile reads it too, for the other tasks"
     },
     "validate_min_samples": {
       "type": "integer",

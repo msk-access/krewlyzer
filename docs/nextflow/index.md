@@ -30,20 +30,26 @@ parser: without the types, that parser passes a command-line value as text, so
 [Parameters](parameters.md#values-on-the-command-line)).
 
 Nextflow 25.10 stops at launch, before any task. Its default parser cannot read the types, and
-refuses the first parameter given, whichever it is:
+refuses a parameter given on the command line, though the config declares it:
 
 ```
 Parameter `samplesheet` was specified on the command line or params file but is not declared in the script or config
 ```
 
-Under its strict parser (`NXF_SYNTAX_PARSER=v2`) the modules would not see the types, and the
-version floor stops it:
+Its strict parser (`NXF_SYNTAX_PARSER=v2`) reads the types, but the modules would not see them.
+It requires `--isolated` and `--preemptable`, which have no default in the pipeline:
+
+```
+Parameter `isolated` is required but was not specified on the command line, params file, or config
+```
+
+Given them, the version floor stops it:
 
 ```
 Nextflow version 25.10.4 does not match workflow required version: >=26.04.0
 ```
 
-Run it with `NXF_VER=26.04.6 nextflow run ...`, or install 26.04 or later.
+Run it with `NXF_VER=26.04.6 nextflow run ...`, or install Nextflow 26.04.0 or later.
 
 A site that sets `NXF_SYNTAX_PARSER=v1`, which brings back the older parser, stops every launch
 too, since that parser cannot read the types:
