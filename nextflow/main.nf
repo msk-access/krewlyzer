@@ -33,8 +33,11 @@ include { samplesheetRows } from './subworkflows/local/input_check/main'
 
 // Nextflow 26.04's parser converts a command-line value only for a param typed here. Untyped,
 // `--skip_pon false` arrived as the String "false", which is true: every boolean below came out
-// wrong for `false`, with exit 0. Typed, a value of another kind, or a param that neither this
-// file nor a config declares, stops the run at launch.
+// wrong for `false`, with exit 0, and `--mapq lots` reached the tasks. Typed, a value of another
+// kind, or a param that neither this file nor a config declares, stops the run at launch.
+//
+// The types apply after the modules are included: a process directive that is not a closure
+// still sees the text (tests/unit/test_nextflow_directives.py).
 //
 // Types only. Every default is in nextflow.config, which a profile overrides; a Boolean with
 // none there is false. tests/unit/test_nextflow_booleans.py holds this block, the config, the
@@ -57,6 +60,15 @@ params {
     generate_json: Boolean
     strict_validation: Boolean
     compress_tsv: Boolean
+
+    mapq: Integer
+    minlen: Integer
+    maxlen: Integer
+    min_baseq: Integer
+    bait_padding: Integer
+    threads: Integer
+    queue_size: Integer
+    validate_min_samples: Integer
 
     // The institutional profile's (-profile iris), which reads them in its queue closure; the
     // closure sees each value as typed here. Untyped, `--isolated false` chose the isolated

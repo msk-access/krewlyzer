@@ -439,3 +439,77 @@ def test_the_institutional_profile_reads_its_booleans_as_given(
     assert launch.exit == 0, launch.log[-3000:]
     # FILTER_MAF has no queue of its own, so the profile's closure sets it.
     assert launch.queues.get("FILTER_MAF (S_BAM)") == queue, launch.queues
+
+
+#: Every number param run-all reads, at its default: untyped, the String "20" is not 20, so each
+#: was put on the command line as if it had been changed.
+_NUMBERS = {
+    "mapq": 20,
+    "minlen": 65,
+    "maxlen": 1000,
+    "min_baseq": 20,
+    "bait_padding": 50,
+}
+
+
+@pytest.fixture(scope="module")
+def launched_numbers(
+    nextflow, inputs, stand_in, tmp_path_factory
+) -> Tuple[Launch, Launch]:
+    root = tmp_path_factory.mktemp("numbers")
+    args = [w for name, value in _NUMBERS.items() for w in (f"--{name}", str(value))]
+    return (
+        _launch(
+            nextflow, inputs, root / "cli", _RUNALL_SHEET, args=args, stand_in=stand_in
+        ),
+        _launch(
+            nextflow,
+            inputs,
+            root / "params-file",
+            _RUNALL_SHEET,
+            params=dict(_NUMBERS),
+            stand_in=stand_in,
+        ),
+    )
+
+
+def test_a_command_line_number_means_what_a_params_file_says(launched_numbers):
+    cli, params_file = launched_numbers
+    assert cli.commands == params_file.commands
+    assert cli.commands, cli.log[-3000:]
+
+
+def test_queue_size_from_the_command_line_launches(nextflow, inputs, tmp_path):
+    """FILTER_MAF runs at most half of ``--queue_size`` at once. Halved in its module, the
+    launch script's ``--queue_size 200`` was the String "200" there, typed or not, as a
+    directive is evaluated when its module is included: "Unknown method invocation `intdiv` on
+    String type". The config halves it (``tests/unit/test_nextflow_directives.py``)."""
+    launch = _launch(
+        nextflow, inputs, tmp_path / "run", _RUNALL_SHEET, args=["--queue_size", "50"]
+    )
+    assert launch.exit == 0, launch.log[-3000:]
+    assert "FILTER_MAF (S_BAM)" in launch.tasks, launch.tasks
+
+
+@pytest.mark.parametrize("value", ["lots", "20.5"])
+def test_a_number_that_is_not_a_whole_number_stops_the_run(
+    nextflow, inputs, tmp_path, value
+):
+    """It reached every task's command line, and each tool refused it."""
+    launch = _launch(
+        nextflow, inputs, tmp_path / "run", _RUNALL_SHEET, args=["--mapq", value]
+    )
+    assert launch.exit != 0 and not launch.tasks, (launch.exit, launch.tasks)
+    assert (
+        f"Parameter `mapq` with type Integer cannot be assigned to {value}"
+        in launch.log
+    ), launch.log[-3000:]
+
+
+def test_a_queue_size_that_is_not_a_number_stops_the_run(nextflow, inputs, tmp_path):
+    """The config reads it, so the message is the config's, and does not name it."""
+    launch = _launch(
+        nextflow, inputs, tmp_path / "run", _RUNALL_SHEET, args=["--queue_size", "lots"]
+    )
+    assert launch.exit != 0 and not launch.tasks, (launch.exit, launch.tasks)
+    assert "Unable to parse config file" in launch.log, launch.log[-3000:]

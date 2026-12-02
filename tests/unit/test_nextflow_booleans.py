@@ -122,3 +122,28 @@ def test_the_docs_state_the_nextflow_the_manifest_requires():
     ]
     assert "docs/nextflow/index.md" in dict(stated), "the Nextflow page states none"
     assert {version for _, version in stated} == {floor.group(1)}, stated
+
+
+def _config_integers() -> Dict[str, int]:
+    return {
+        name: int(value)
+        for name, value in re.findall(
+            r"^\s{4}(\w+)\s*=\s*(\d+)\b", _block(_CONFIG), re.M
+        )
+    }
+
+
+def test_every_integer_is_typed_in_main_nf():
+    """The same defect for numbers: untyped, ``--queue_size 200`` was the String "200" and
+    ``--mapq lots`` reached every task."""
+    assert _typed("Integer") == set(_config_integers())
+
+
+def test_the_schema_states_each_integer_s_default_as_the_config_does():
+    properties = json.loads(_SCHEMA.read_text())["properties"]
+    schema = {
+        name: spec.get("default")
+        for name, spec in properties.items()
+        if spec.get("type") == "integer"
+    }
+    assert schema == _config_integers()

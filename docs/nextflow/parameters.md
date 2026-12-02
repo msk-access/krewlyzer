@@ -12,6 +12,10 @@ parameters, so a value given on the command line means what a `-params-file` wou
   reads a flag with no value.
 - Any other value (`no`, `yes`, `1`) stops the run at launch, from the command line or a
   `-params-file`.
+- A number parameter (`--mapq`, `--minlen`, `--maxlen`, `--min_baseq`, `--bait_padding`,
+  `--threads`, `--queue_size`, `--validate_min_samples`) takes a whole number; anything else
+  stops the run at launch. For `--queue_size` the message is `Unable to parse config file`,
+  which does not name it, as the config reads it.
 - So does a parameter neither the pipeline nor the profile's config declares: a misspelling, or
   `--skip-pon` for `--skip_pon`. Each was ignored before, with exit 0.
 

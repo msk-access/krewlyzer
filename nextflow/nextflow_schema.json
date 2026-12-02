@@ -98,6 +98,21 @@
       "type": "integer",
       "default": 8
     },
+    "min_baseq": {
+      "type": "integer",
+      "default": 20,
+      "description": "Minimum base quality for mFSD variant calling"
+    },
+    "queue_size": {
+      "type": "integer",
+      "default": 100,
+      "description": "Maximum concurrent executor jobs; FILTER_MAF runs at most half as many"
+    },
+    "validate_min_samples": {
+      "type": "integer",
+      "default": 3,
+      "description": "Minimum samples for cross-sample degeneracy checks"
+    },
     "verbose": {
       "type": "boolean",
       "default": false

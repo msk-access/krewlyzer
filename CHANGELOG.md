@@ -366,6 +366,16 @@ All notable changes to this project will be documented in this file.
   those samples into a fresh `--outdir`: a rerun into the same one leaves whatever the first
   run wrote and the rerun does not. Runs on 25.10 or earlier, and runs given their booleans in a
   `-params-file`, are not affected (`tests/nextflow_stub/test_boolean_params.py`, local).
+- **On Nextflow 26.04, a number given on the command line reached the pipeline as text.** The
+  modules pass `--mapq`, `--minlen`, `--maxlen`, `--min-baseq` and `--bait-padding` only when
+  the value differs from the default, and text never equals a number, so `--mapq 20` put
+  `--mapq 20` on every task, which changed nothing. A value that is not a whole number
+  (`--mapq lots`, `--minlen 20.5`) was passed to every task, and each tool refused it (exit 2)
+  after the launch. `main.nf` now types the eight number params, so such a value stops the run
+  at launch, as an empty value or a bare `--mapq` does; for `--queue_size` the message is the
+  config's, `Unable to parse config file`, which does not name it. `nextflow_schema.json` now
+  lists `min_baseq`, `queue_size` and `validate_min_samples`. Runs on 25.10, and numbers given
+  in a `-params-file`, are not affected.
 - **On Nextflow 26.04, `--queue_size` on the command line stopped the launch**, before any
   task: "Unknown method invocation `intdiv` on String type". `scripts/run_krewlyzer_iris.sh`
   passes `--queue_size 200`. FILTER_MAF caps itself at half of it, in a directive its module
