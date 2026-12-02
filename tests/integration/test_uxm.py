@@ -290,3 +290,138 @@ def test_two_bams_give_two_tables(tmp_path):
     a, b = _table(tmp_path / "a").iloc[0], _table(tmp_path / "b").iloc[0]
     assert (a["total"], a["U"], a["M"]) == (2, 0.5, 0.5)
     assert (b["total"], b["U"], b["M"]) == (3, 0.0, 1.0)
+
+
+def _read(name, start, xm, flag=0, mapq=60, length=50, mate=None):
+    """A `length`-bp read at chr1:`start`; `xm` maps offsets in the read to `Z`/`z` calls."""
+    a = pysam.AlignedSegment()
+    a.query_name = name
+    a.query_sequence = "A" * length
+    a.flag = flag
+    a.reference_id = 0
+    a.reference_start = start
+    a.mapping_quality = mapq
+    a.cigar = ((0, length),)
+    if mate is not None:
+        a.next_reference_id = 0
+        a.next_reference_start = mate
+        a.template_length = (
+            mate + length - start if mate >= start else -(start + length - mate)
+        )
+    calls = ["."] * length
+    for offset, call in xm.items():
+        calls[offset] = call
+    a.set_tag("XM", "".join(calls))
+    return a
+
+
+def _calls(*calls):
+    """`Z`/`z` calls ten bases apart from offset 5, inside a 50-bp read."""
+    return {5 + 10 * i: c for i, c in enumerate(calls)}
+
+
+#: One marker per claim of uxm.md's "What krewlyzer counts" and "Classification": its reads,
+#: and the (total, U, X, M) the page says UXM writes for them.
+_PAGE_CASES = {
+    "both mates of a proper pair count": (
+        1000,
+        [
+            _read("pair", 1000, _calls(*"zzzz"), flag=99, mate=1010),
+            _read("pair", 1010, _calls(*"zzzz"), flag=147, mate=1000),
+        ],
+        (2, 1.0, 0.0, 0.0),
+    ),
+    "calls outside the marker count": (
+        2000,
+        # Read 1950-2020 over marker 2000-2050: four Z before the marker, one z inside it.
+        [
+            _read(
+                "outside", 1950, {5: "Z", 15: "Z", 25: "Z", 35: "Z", 55: "z"}, length=70
+            )
+        ],
+        (1, 0.0, 0.0, 1.0),
+    ),
+    "one call is enough": (3000, [_read("one", 3000, _calls("z"))], (1, 1.0, 0.0, 0.0)),
+    "a QC-fail read is kept": (
+        4000,
+        [_read("qcfail", 4000, _calls(*"zzzz"), flag=0x200)],
+        (1, 1.0, 0.0, 0.0),
+    ),
+    "a pair that is not proper is kept": (
+        5000,
+        [_read("improper", 5000, _calls(*"zzzz"), flag=97, mate=15000)],
+        (1, 1.0, 0.0, 0.0),
+    ),
+    "mapping quality 20 is kept, 19 is not": (
+        6000,
+        [
+            _read("mapq19", 6000, _calls(*"ZZZZ"), mapq=19),
+            _read("mapq20", 6000, _calls(*"zzzz"), mapq=20),
+        ],
+        (1, 1.0, 0.0, 0.0),
+    ),
+    "duplicate, unmapped, secondary and supplementary reads are skipped": (
+        7000,
+        [
+            _read("kept", 7000, _calls(*"zzzz")),
+            _read("dup", 7000, _calls(*"ZZZZ"), flag=0x400),
+            # Placed, at mapq 60: only its unmapped flag can drop it.
+            _read("unmapped", 7000, _calls(*"ZZZZ"), flag=0x4),
+            _read("secondary", 7000, _calls(*"ZZZZ"), flag=0x100),
+            _read("supplementary", 7000, _calls(*"ZZZZ"), flag=0x800),
+        ],
+        (1, 1.0, 0.0, 0.0),
+    ),
+    "75% methylated is M": (
+        9000,
+        [_read("m", 9000, _calls(*"ZZZz"))],
+        (1, 0.0, 0.0, 1.0),
+    ),
+    "25% methylated is U": (
+        10000,
+        [_read("u", 10000, _calls(*"Zzzz"))],
+        (1, 1.0, 0.0, 0.0),
+    ),
+    "50% methylated is X": (
+        11000,
+        [_read("x", 11000, _calls(*"ZZzz"))],
+        (1, 0.0, 1.0, 0.0),
+    ),
+}
+
+
+def test_uxm_counts_what_its_page_says(tmp_path):
+    """Each claim of `docs/features/methylation/uxm.md`'s "What krewlyzer counts" and
+    "Classification", on its own marker.
+
+    UXM classifies reads, not fragments, by every call in `XM` (msk-access/krewlyzer#119). The
+    page says so and says which reads are kept; this holds the code to the page, so a change to
+    either fails here until the other follows.
+    """
+    path = tmp_path / "s.bam"
+    header = {"HD": {"VN": "1.0"}, "SQ": [{"LN": 20000, "SN": "chr1"}]}
+    with pysam.AlignmentFile(str(path), "wb", header=header) as out:
+        for _, reads, _ in _PAGE_CASES.values():
+            for read in reads:
+                out.write(read)
+    pysam.sort("-o", str(path), str(path))
+    pysam.index(str(path))
+    markers = "".join(f"chr1\t{s}\t{s + 50}\n" for s, _, _ in _PAGE_CASES.values())
+
+    result = _uxm(path, markers, tmp_path / "out", "-F", "tsv")
+    assert result.exit_code == 0, result.output
+    rows = _table(tmp_path / "out").set_index("region")
+    found = {
+        case: tuple(rows.loc[f"chr1:{s}-{s + 50}", ["total", "U", "X", "M"]])
+        for case, (s, _, _) in _PAGE_CASES.items()
+    }
+    wrong = {
+        case: f"page says {expected}, UXM wrote {found[case]}"
+        for case, (_, _, expected) in _PAGE_CASES.items()
+        if found[case] != expected
+    }
+    assert not wrong, (
+        "UXM no longer counts what uxm.md's 'What krewlyzer counts' and 'Classification' "
+        "say (#119); "
+        f"change the page with the code: {wrong}"
+    )

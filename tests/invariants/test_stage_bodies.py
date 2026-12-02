@@ -14,8 +14,8 @@ import pytest
 
 from conftest import requires_data
 
-from .runall import synth_run_all, write_vcf
-from .synth import BASELINE, make_sample
+from .runall import outcomes, synth_run_all, write_vcf
+from .synth import BASELINE, UXM_MARKER, make_sample
 
 pytestmark = pytest.mark.invariant
 
@@ -27,6 +27,42 @@ def test_run_all_runs_uxm(tmp_path):
     out = tmp_path / "out"
     assert synth_run_all(sample, out, bisulfite_bam=sample.bisulfite_bam) is None
     assert (out / "S.UXM.parquet").exists(), "run-all's UXM step did not run"
+
+
+@requires_data
+def test_run_all_read_filters_do_not_reach_uxm(tmp_path):
+    """run-all's `--mapq` and `--require-proper-pair` apply to the sample's BAM, not to UXM's.
+
+    `docs/features/methylation/uxm.md`, "What krewlyzer counts", says UXM's read filters are
+    fixed. Every bisulfite read here is at mapq 25 and not a proper pair: run-all's own filters
+    (`mapq=30`, proper pairs required) would drop all of them, and UXM keeps all twelve.
+    """
+    import pandas as pd
+    import pysam
+
+    sample = make_sample(tmp_path / "in", BASELINE)
+    loose = tmp_path / "in" / "loose.bisulfite.bam"
+    with (
+        pysam.AlignmentFile(str(sample.bisulfite_bam)) as src,
+        pysam.AlignmentFile(str(loose), "wb", template=src) as dst,
+    ):
+        for read in src:
+            read.mapping_quality = 25
+            read.flag &= ~0x2
+            dst.write(read)
+    pysam.index(str(loose))
+
+    out = tmp_path / "out"
+    assert (
+        synth_run_all(
+            sample, out, bisulfite_bam=loose, mapq=30, require_proper_pair=True
+        )
+        is None
+    )
+    assert outcomes(out)["uxm"] == ("ran", "")
+    chrom, start, end = UXM_MARKER
+    table = pd.read_parquet(out / "S.UXM.parquet").set_index("region")
+    assert table.loc[f"{chrom}:{start}-{end}", "total"] == 12
 
 
 @requires_data

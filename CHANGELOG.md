@@ -337,6 +337,24 @@ All notable changes to this project will be documented in this file.
   a `total` column, the reads classified; a marker with none has `U`, `X` and `M` empty (`NaN`)
   rather than 0. The unused `pe_type` argument, and the documented `--type` option that did not
   exist, are gone.
+- **The UXM docs say what it counts: reads, not fragments.** They said each fragment is
+  classified by its CpG methylation within the marker, as in Loyfer et al. UXM classifies each
+  read on its own by every CpG call in its `XM` string: both mates of a pair count, calls outside
+  the marker count, one call is enough, and QC-fail reads and improper pairs are kept. Its shares
+  are therefore not yet comparable with the atlas the bundled markers come from, nor usable for
+  the cell-type deconvolution the docs offered them for. `uxm.md` now says so and how they
+  differ, and #119 holds the design for counting fragments as `wgbstools` does. The HTML
+  report's UXM caption and explanation, `output-files.md` (which also called M "fully
+  methylated": it is at least 75% of a read's calls), the features overview, the Nextflow
+  module and the data README say the same; the data README now names the marker file UXM reads.
+  None of run-all's read filters (`--mapq`, `--minlen`, `--maxlen`, `--skip-duplicates`,
+  `--require-proper-pair`, `--exclude-regions`) reaches UXM; their help texts, the Nextflow
+  parameter page and the pipeline's `--help` now say so. UXM's own mapping-quality floor, 20, is
+  now the named constant `MAP_QUALITY`, pinned in `claims.py` as `MIN_CPG` is. The overview's
+  `run-all` and `uxm` examples gain the `-i` they need. No output changes.
+  `test_uxm_counts_what_its_page_says` pins which reads the page says count and how they are
+  classified, and `test_run_all_read_filters_do_not_reach_uxm` that run-all's `--mapq` and
+  `--require-proper-pair` do not reach UXM; each fails until the page and the code agree again.
 - **`validate-output` checks UXM's values, not only that the file exists.** Only the tables kreview
   reads had column rules, so the all-zero UXM tables passed. A wrong value is no less wrong for
   kreview not reading it, and UXM ships in Parquet and `features.json`: it now has column rules,

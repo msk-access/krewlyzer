@@ -824,8 +824,9 @@ def methylation_composition(uxm: Optional[pd.DataFrame]) -> Chart:
     """Act 4.4 — cell-type fingerprint, when a bisulfite BAM was supplied."""
     suffix, title = ".UXM.parquet", "Methylation composition"
     caption = (
-        "Every fragment spanning a marker region is classified Unmethylated, "
-        "miXed or Methylated. Methylation is the most cell-type-specific mark "
+        "Each read over a marker region that passes UXM's filters and carries a "
+        "CpG call is classified Unmethylated, miXed or Methylated, each mate of a "
+        "pair on its own. Methylation is the most cell-type-specific mark "
         "in the genome, so the U/M pattern is a tissue fingerprint."
     )
     go = _plotly()

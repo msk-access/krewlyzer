@@ -55,6 +55,9 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs) |
 | `--exclude_regions` | | BED file of regions to exclude |
 
+None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed filters
+(see [UXM](../features/methylation/uxm.md#what-krewlyzer-counts)).
+
 ## Feature Toggles
 
 | Parameter | Default | Description |

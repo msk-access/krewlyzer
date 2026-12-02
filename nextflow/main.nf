@@ -50,9 +50,9 @@ def helpMessage() {
      Options:
      --outdir          Output directory (default: ./results)
      --genome          Genome build: hg19, GRCh37, hg38, GRCh38 (default: hg19)
-     --mapq            Min MAPQ (default: 20)
-     --minlen          Min fragment length (default: 65)
-     --maxlen          Max fragment length (default: 1000)
+     --mapq            Min MAPQ (default: 20; not applied to UXM)
+     --minlen          Min fragment length (default: 65; not applied to UXM)
+     --maxlen          Max fragment length (default: 1000; not applied to UXM)
      --generate_json   Generate unified sample.features.json (default: true)
      --min_baseq       Minimum base quality for mFSD (default: 20)
      
