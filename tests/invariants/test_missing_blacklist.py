@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -82,23 +84,75 @@ def test_extract_sample_refuses_a_blacklist_that_is_a_directory(sample, tmp_path
     assert not (out / "S.bed.gz").exists(), "a refused run wrote a BED"
 
 
+#: How long a child extraction may take to refuse a blacklist. A refusal comes before any read,
+#: so this is mostly the child's imports; without the check the digest blocks on these paths.
+REFUSAL_DEADLINE_SECONDS = 30
+
+_EXTRACT_IN_A_CHILD = """
+import sys
+from pathlib import Path
+from krewlyzer.core.sample_processor import extract_sample
+bam, reference, blacklist, out = map(Path, sys.argv[1:])
+try:
+    extract_sample(bam, reference, threads=1, exclude_regions=blacklist, write_bed=True,
+                   output_dir=out, sample_name="S")
+except ValueError as e:
+    sys.exit(f"ValueError: {e}")
+"""
+
+
+def _refusal_in_a_child(sample, out, blacklist) -> str:
+    """`extract_sample` on ``blacklist`` in a child process with a deadline, returning what it
+    printed. These paths are ones the record's digest read without end: run in-process, a
+    reverted check hung the suite until CI killed the job. Here the child is killed and the test
+    fails, naming the path."""
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    argv = [sample.bam, sample.reference, blacklist, out]
+    try:
+        child = subprocess.run(
+            [sys.executable, "-c", _EXTRACT_IN_A_CHILD, *map(str, argv)],
+            capture_output=True,
+            text=True,
+            timeout=REFUSAL_DEADLINE_SECONDS,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.fail(
+            f"extract_sample did not refuse {blacklist} in {REFUSAL_DEADLINE_SECONDS} s: "
+            "it read it instead"
+        )
+    assert child.returncode != 0, f"extract_sample took {blacklist}: {child.stderr}"
+    return child.stderr
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
 def test_extract_sample_refuses_a_blacklist_that_is_a_pipe(sample, tmp_path):
     """What process substitution gives: read once for the record's digest, the filter would
-    then get nothing, and the record would name a blacklist that was not applied."""
+    then get nothing, and the record would name a blacklist that was not applied. With no
+    writer, the digest's open waited for one."""
     pipe = tmp_path / "blacklist.fifo"
     os.mkfifo(pipe)
 
-    with pytest.raises(ValueError, match="is not a regular file"):
-        _extract(sample, tmp_path / "out", pipe)
+    assert "is not a regular file" in _refusal_in_a_child(
+        sample, tmp_path / "out", pipe
+    )
 
 
-@pytest.mark.skipif(not Path("/dev/zero").exists(), reason="no /dev/zero here")
+@pytest.mark.skipif(not hasattr(os, "openpty"), reason="no pseudo-terminals here")
 def test_extract_sample_refuses_a_blacklist_that_is_a_device(sample, tmp_path):
     """A device other than /dev/null may never end: /dev/zero read without end for the
-    record's digest, so the run hung instead of refusing."""
-    with pytest.raises(ValueError, match="is not a regular file"):
-        _extract(sample, tmp_path / "out", Path("/dev/zero"))
+    record's digest, and a terminal waited for input. A terminal here: without the check it
+    blocks, where /dev/zero would fill memory until the deadline (the resolver's own test
+    refuses /dev/zero without reading it)."""
+    leader, follower = os.openpty()
+    try:
+        terminal = Path(os.ttyname(follower))
+        printed = _refusal_in_a_child(sample, tmp_path / "out", terminal)
+    finally:
+        os.close(follower)
+        os.close(leader)
+
+    assert "is not a regular file" in printed
 
 
 @pytest.mark.skipif(not Path("/dev/null").exists(), reason="no /dev/null here")
