@@ -76,6 +76,21 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **FSC bin counts are written exactly.** `fsc_counts.tsv` rounded each count to 2 decimals. With
+  GC correction on the counts are weighted, so every bin moved by up to 0.005, and a whole-genome
+  FSC row adds 50 bins: its channels missed its own `total` by far more than float error, which
+  `validate-output` reported. Rust now writes each count as the shortest decimal that reads back
+  to the same float (`{:?}`, so a whole count keeps its `.0` and stays float64), and every read
+  goes through `fsc_processor.read_fsc_counts`, which parses it exactly. FSC and FSR values move by
+  up to 0.005 of a bin's weighted count: on a panel row holding a few fragments a channel can move
+  about 0.5% and its `_log2` about 0.01, and whole-genome rows about 1e-6 relative; `FSC.gene` and
+  `FSC.regions` are computed in Rust and do not move, and a PON built from older counts remains
+  usable at that size of difference. `fsc_counts` is about 1.9x larger as TSV and 1.7x as
+  Parquet, and `features.json` about 2 MB larger for a whole-genome sample. Rerun FSC before
+  validating results written before this. The docs called `fsc_counts` counts before GC
+  correction, used to train the GC model; they are the GC-weighted counts FSC and FSR are
+  computed from.
+
 - **Only extraction fits a GC factor table; a feature step corrects with that table or runs
   uncorrected.** A feature step that found no off-target table beside its BED refitted one from the
   whole BED -- on-target fragments included in panel mode, so not the model extraction fits -- into

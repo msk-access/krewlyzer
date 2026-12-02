@@ -4006,24 +4006,30 @@ First exon (E1) per gene. E1 = promoter-proximal region with stronger cancer sig
 
 ---
 
-### FSC Counts (Raw GC-Binned Counts)
+### FSC Counts (Per-Bin Fragment Counts)
 
-Raw per-GC-bin, per-size-class fragment counts. Source: `{sample}.fsc_counts.tsv`.
+The fragment counts `fsc` and `fsr` are computed from, one record per 100 kb bin. Source: `{sample}.fsc_counts.tsv`.
 
 ```json
 "fsc_counts": [
   {
-    "gc_bin": 0.40,
-    "len_bin": 150,
-    "count": 1234,
-    "expected": 1012.5,
-    "correction_factor": 1.218
+    "chrom": "chr1",
+    "start": 0,
+    "end": 100000,
+    "ultra_short": 41.25,
+    "core_short": 160.5,
+    "mono_nucl": 702.75,
+    "di_nucl": 98.5,
+    "long": 57.25,
+    "ultra_long": 6.0,
+    "total": 1066.25,
+    "mean_gc": 0.4123
   }
 ]
 ```
 
 !!! note
-    `fsc_counts` contains pre-correction data. The GC bias correction is already applied to `fsc`, `fsr`, and `fsd` values.
+    With GC correction on, each fragment adds its GC correction factor rather than 1, so the counts are GC-weighted and not whole numbers. They are written exactly, so a bin's six channels add up to its `total` to float precision.
 
 ---
 
@@ -4487,7 +4493,7 @@ out/
 ├── sample.FSC.gene.tsv              # Gene-level FSC (with --assay)
 ├── sample.FSC.regions.tsv           # Exon-level FSC (aggregate_by='region')
 ├── sample.FSC.regions.e1only.tsv    # E1-only FSC (first exon per gene)
-├── sample.fsc_counts.tsv            # Raw GC-binned fragment counts (pre-correction)
+├── sample.fsc_counts.tsv            # Per-bin fragment counts behind FSC/FSR (GC-weighted)
 └── sample.correction_factors.tsv    # GC correction factors
 ```
 
@@ -9920,7 +9926,7 @@ Complete reference for every file Krewlyzer produces — what it contains, what 
 | [`{s}.FSC.gene.tsv`](#fsc-gene-level) | FSC | Per gene | Gene fragmentation composition |
 | [`{s}.FSC.regions.tsv`](#fsc-region-level) | FSC | Per exon/target | Exon fragmentation composition |
 | [`{s}.FSC.regions.e1only.tsv`](#fsc-e1-only) | FSC-E1 | Per gene (E1) | Promoter-proximal signal |
-| [`{s}.fsc_counts.tsv`](#fsc-counts-pre-correction) | FSC-raw | Per GC bin | GC correction diagnostics |
+| [`{s}.fsc_counts.tsv`](#fsc-counts) | FSC-raw | Per 100 kb bin | Fragment counts behind FSC and FSR |
 | [`{s}.WPS.parquet`](#wps-windowed-protection-score) | WPS | Per anchor | Nucleosome positioning |
 | [`{s}.WPS.panel.parquet`](#wps-panel) | WPS | Panel anchors | Gene-level nucleosome |
 | [`{s}.WPS_background.parquet`](#wps-background) | WPS-bg | Alu stacks | Global chromatin state |
@@ -10396,17 +10402,16 @@ X = df["promoter_short"].values
 
 ---
 
-### FSC Counts (Pre-Correction)
+### FSC Counts
 
-**File:** `{sample}.fsc_counts.tsv` / `{sample}.correction_factors.ontarget.tsv`
+**File:** `{sample}.fsc_counts.tsv` / `{sample}.fsc_counts.ontarget.tsv` (panel mode)
 
-Raw bin-level fragment counts before GC correction — used internally for GC model training.
+The fragment counts FSC and FSR are computed from: the six size channels, `total` and `mean_gc` for each 100 kb bin. With GC correction on, each fragment adds its GC correction factor rather than 1, so the counts are GC-weighted and not whole numbers. Each count is written as the shortest decimal that reads back to the same float, so a bin's channels add up to its `total` to float precision.
 
 #### Purpose & Use Cases
 
-- **GC bias diagnostics**: Compare observed vs expected counts per (length, GC) bin
-- **Batch QC**: Libraries with systematic GC bias show large correction factors in specific bins
-- **Not for ML features**: GC-corrected values in `FSC.tsv` are the right input; `fsc_counts` is pre-correction
+- **Evidence behind a ratio**: `total` says how many (weighted) fragments a bin's FSC and FSR values rest on
+- **Not for ML features**: the counts scale with sequencing depth; the ratios in `FSC.tsv` and `FSR.tsv` are the right input
 
 ---
 

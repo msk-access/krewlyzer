@@ -34,7 +34,7 @@ import time
 
 from ..assets import AssetManager
 from .gc_assets import report_gc_tables, resolve_feature_gc_tables
-from .fsc_processor import process_fsc
+from .fsc_processor import process_fsc, read_fsc_counts
 from .fsr_processor import process_fsr
 from .fsd_processor import process_fsd
 from .wps_processor import post_process_wps
@@ -561,7 +561,7 @@ def run_features(
         # Exactly the TSV the Rust pass just wrote. Parquet-first (`read_table`) took the
         # `.parquet` an earlier run converted it to, so a rerun into the folder computed FSC and
         # FSR from that run's counts.
-        df_counts = read_exact_table(out_fsc_counts)
+        df_counts = read_fsc_counts(out_fsc_counts)
         assert df_counts is not None, "fsc_counts file missing after existence check"
         if skip_pon_zscore and pon:
             logger.info("  FSC: --skip-pon active, outputting raw values (no z-scores)")
@@ -584,7 +584,7 @@ def run_features(
         out_fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
         if is_panel_mode and out_fsc_counts_on.exists():
             outputs.fsc_ontarget = output_dir / f"{sample_name}.FSC.ontarget.tsv"
-            df_counts_on = read_exact_table(out_fsc_counts_on)
+            df_counts_on = read_fsc_counts(out_fsc_counts_on)
             assert (
                 df_counts_on is not None
             ), "fsc_counts_on file missing after existence check"
@@ -607,7 +607,7 @@ def run_features(
     # Process FSR (same fsc_counts input, different normalization → ratio output)
     if enable_fsr and out_fsc_counts and out_fsc_counts.exists():
         # Exactly the TSV the Rust pass wrote, as for FSC above.
-        df_counts = read_exact_table(out_fsc_counts)
+        df_counts = read_fsc_counts(out_fsc_counts)
         assert df_counts is not None, "fsc_counts file missing after existence check"
         if skip_pon_zscore and pon:
             logger.info("  FSR: --skip-pon active, outputting raw values (no z-scores)")
@@ -631,7 +631,7 @@ def run_features(
         # feature_serializer.from_outputs() already reads this file (L343-352).
         out_fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
         if is_panel_mode and out_fsc_counts_on.exists() and outputs.fsr_ontarget:
-            df_counts_on = read_exact_table(out_fsc_counts_on)
+            df_counts_on = read_fsc_counts(out_fsc_counts_on)
             assert (
                 df_counts_on is not None
             ), "fsc_counts_on file missing after existence check"
@@ -650,7 +650,7 @@ def run_features(
     # FSC and FSR have already consumed the raw TSV above;
     # now re-write to produce .parquet / .tsv.gz as requested.
     if out_fsc_counts and out_fsc_counts.exists():
-        df_counts_fmt = read_exact_table(out_fsc_counts)
+        df_counts_fmt = read_fsc_counts(out_fsc_counts)
         if df_counts_fmt is not None:
             write_table(
                 df_counts_fmt,
@@ -666,7 +666,7 @@ def run_features(
     # Convert on-target fsc_counts if present (panel mode)
     out_fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
     if out_fsc_counts_on.exists():
-        df_counts_on_fmt = read_exact_table(out_fsc_counts_on)
+        df_counts_on_fmt = read_fsc_counts(out_fsc_counts_on)
         if df_counts_on_fmt is not None:
             write_table(
                 df_counts_on_fmt,
