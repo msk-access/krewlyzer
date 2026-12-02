@@ -360,6 +360,82 @@ All notable changes to this project will be documented in this file.
   uses `read_exact_table`. Parquet that Rust writes directly (WPS) is read as it is; its name
   columns are text already. `tests/unit/test_label_columns_read_as_text.py` fails on any new
   `read_csv` or `pd.read_table` outside `output_utils`.
+- **A blacklist that was asked for and is not there is an error on every path, not "none
+  applied".** `extract_sample` applied `exclude_regions` only when the file existed: a path that
+  did not was run as no blacklist -- every blacklisted fragment kept, `filters_blacklist_sha256`
+  recorded empty, exit 0. `extract`, `run-all` and `motif` refuse a missing file before they get
+  there (`resolve_exclude_regions`), but `process_sample`, the path `build-pon` takes, and any
+  direct caller passed the path straight through. The rule now lives in one place,
+  `asset_resolution.require_blacklist_file` (the path must be a regular file, or `/dev/null` to
+  exclude nothing, and not a Git LFS pointer: a directory crashed with `IsADirectoryError`, a
+  pipe was drained by the record's digest before the filter read it, and `/dev/zero` read
+  without end), applied by the resolver, to the file given and to the genome's bundled one (whose
+  own checks passed a directory), and again by `extract_sample` before it writes anything;
+  `None` is still a run with no blacklist, recorded as such, so what is recorded is what was
+  applied. Held by
+  `tests/invariants/test_missing_blacklist.py`.
+- **`build-pon` extracts its donors with the blacklist `run-all` scores samples with.** It never
+  set one: every PON built from BAMs was fitted on donors with blacklisted fragments kept, while
+  `run-all` drops them from every sample it scores against that PON. `build-pon` now takes
+  `-x/--exclude-regions` and resolves the blacklist by run-all's rule -- the file given, else the
+  genome's bundled one, else an error; an empty file excludes nothing. A donor given as a BED.gz
+  is not extracted, so that blacklist never reaches it: it is held instead to the record its
+  extraction wrote beside it (`{sample}.metadata.*`), and refused if the record is missing, says
+  no blacklist was applied, or names another, as `--from-outputs` refuses a donor folder. A
+  cohort of BAM donors and BEDs extracted without a blacklist made one PON and exited 0.
+  **Rebuild a PON to get this:** one built before it measures donors with blacklisted regions
+  included. Held by `tests/invariants/test_missing_blacklist.py` and
+  `test_missing_bundled_assets.py`.
+- **`scripts/build_pon.sh` refuses an install without the blacklist fixes.** Its only check was
+  that `validate-pon` exists, which an install from before them passes: it then extracts every
+  donor with no blacklist and exits 0. The script now also runs `scripts/check_pon_env.py`,
+  which gains two probes: extraction refuses a blacklist that is not there, and `build-pon`
+  resolves one for its donors. On code from before this release both fail and the build stops
+  (exit 3) before reading a donor. The script finds the probes in the checkout it was submitted
+  from, or in `KREWLYZER_REPO`.
+- **`build-pon --from-outputs` refuses donors whose blacklist is not the PON's.** It read no
+  record of the blacklist, so donors run with none applied, or with different ones, made a PON
+  and exited 0 -- the cheap rebuild of a PON fitted with blacklisted fragments kept. Each donor's
+  record must now name the blacklist its extraction applied (`filters_blacklist_sha256`): a donor
+  with none applied, or whose record does not say, is refused like an incomplete one. The donors
+  must agree, and if they name more than one blacklist the build stops, `--allow-failures` or
+  not, since which one the PON is for is not the build's to guess. `-x`, which `--from-outputs`
+  ignored, now names it: a donor extracted with another is refused. Held by
+  `tests/unit/test_build_pon_from_outputs.py`.
+- **`build-pon` holds every donor it does not extract to its own read filters.** It extracts its
+  BAM donors with its mapq, length range, duplicate filter and `--require-proper-pair`, and
+  compared none of them with a donor read elsewhere: a BED.gz extracted with `--minlen 150`, or a
+  `--from-outputs` folder run with `--mapq 30`, entered a PON whose BAM donors were read with the
+  build's, and the build exited 0. A BED from `extract`'s defaults was one: `extract` and
+  `run-all` require proper pairs by default, `build-pon` does not. Each such donor is now held to
+  the build's filters by the record its extraction wrote (`filters_*`), as to its blacklist,
+  through one rule for both routes (`from_outputs.filters_reason`): a donor read with others, or
+  whose record does not name every one, is refused by name. The build stops, or with
+  `--allow-failures` builds without it, and the model's `n_samples` counts only the donors it was
+  built from. `--from-outputs` donors therefore also agree with each other. A donor that differs in
+  proper pairs alone is told the setting of the build that takes it as it was read (re-extracting
+  takes hours, and for a cohort `run-all` read with its defaults points the wrong way); the
+  `--from-outputs` example in the README, `docs/reference/pon-models.md` and
+  `scripts/build_pon_array.sh` now pass `--require-proper-pair` for such a cohort. A
+  `--from-outputs` build with `--allow-failures` that refuses every donor says none is left, not
+  that none was found. The rebuild command a kept cache prints now carries `--require-proper-pair`
+  when the build used it; without it, that rebuild would refuse every donor. Held by
+  `tests/invariants/test_pon_donor_filters.py` and `tests/unit/test_build_pon_from_outputs.py`.
+- **`build-pon` holds a BED donor to its GC record, as `--from-outputs` holds a donor folder.**
+  A BED donor was judged only by whether a GC factor table was found beside it once its features
+  were being computed, so a feature step's refit there (recorded as `recomputed`), beside a record
+  that did not say extraction wrote none, was taken for extraction's. The record beside each BED
+  is now judged by the function `--from-outputs` uses (`from_outputs.gc_reason`), before any
+  donor is read: a BED whose record says no table was fitted, names a table extraction did not
+  write, or was written before the record named them, is refused by name. Held by
+  `tests/invariants/test_pon_bed_donor_gc_record.py`.
+- **`build-pon` reads a linked BED donor's record where it reads its fragments.** The record a BED
+  donor is judged by was looked for beside the path given, while the build reads the BED, and finds
+  its GC factor tables, at the end of a link (`output_provenance.bed_as_extracted`). A link to a
+  BED beside its record was refused as having no record of its blacklist, and a link from a
+  folder whose own record names the build's filters to another extraction's BED, read with
+  `--minlen 150`, was taken. The record is now read beside the BED as the build places it. Held by
+  `tests/invariants/test_pon_donor_filters.py`.
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals

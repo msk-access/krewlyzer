@@ -167,9 +167,10 @@ residue left where a position had no real spread, not a measurement. Rebuild
 instead of overriding:
 
 ```bash
-# Minutes, not hours: re-aggregates existing run-all outputs, no BAM re-read
+# Minutes, not hours: re-aggregates existing run-all outputs, no BAM re-read.
+# --require-proper-pair: run-all reads with proper pairs only by default, build-pon does not
 krewlyzer build-pon --from-outputs /path/to/runall_dirs \
-    --assay xs1 --genome hg19 -o new.pon.parquet
+    --assay xs1 --genome hg19 --require-proper-pair -o new.pon.parquet
 krewlyzer validate-pon new.pon.parquet
 ```
 

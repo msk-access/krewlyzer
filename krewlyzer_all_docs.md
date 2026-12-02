@@ -6900,6 +6900,7 @@ This model is used for bias correction and z-score normalization during sample p
 | `-G, --genome` | hg19 | Genome build (hg19/GRCh37/hg38/GRCh38) |
 | `-T, --target-regions` | None | BED file with target regions (panel mode) |
 | `--skip-target-regions` | False | Force WGS mode (ignore bundled targets from --assay) |
+| `-x, --exclude-regions` | Bundled blacklist | Blacklist BED applied when extracting BAM donors: the genome's bundled one by default, as `run-all` applies to every sample scored against the PON, and an error if it is missing. A BED.gz donor is not extracted: the record beside it must name this blacklist. To exclude nothing, pass an empty file. With `--from-outputs`, nothing is extracted: `-x` names the blacklist every donor's record must carry, and without it the donors' records must agree |
 | `-W, --wps-anchors` | Built-in | WPS anchors BED.gz (merged TSS+CTCF) |
 | `-b, --bin-file` | Built-in | Bin file for FSC/FSR |
 | `--temp-dir` | System temp | Directory for temporary files |
@@ -6908,7 +6909,7 @@ This model is used for bias correction and z-score normalization during sample p
 | `--memory-per-sample` | 12 | Expected memory per sample in GB (panel: 12-20, WGS: 4-8) |
 | `--sample-timeout` | 3600 | Max seconds per sample (0=no timeout) |
 | `--allow-failures` | False | Continue if a sample fails |
-| `--require-proper-pair` | False | Only properly paired reads |
+| `--require-proper-pair` | False | Only properly paired reads. Off by default; `run-all` and `extract` default to on. A BED.gz or `--from-outputs` donor must have been extracted with the same setting, and one that differs in nothing else is told this setting takes it |
 | `-v, --verbose` | False | Verbose output |
 
 ## Pipeline Flow
@@ -7022,7 +7023,24 @@ Both BAM/CRAM and BED.gz inputs are supported:
     Give each BED.gz beside the GC factor table `krewlyzer extract` wrote with it
     (`{sample}.correction_factors.*`, and `.ontarget.*` too for a panel). No step but extraction
     fits one, and a donor without them is refused: the build stops, or with `--allow-failures`
-    leaves that donor out.
+    leaves that donor out. Its record (`{sample}.metadata.*`) must say so too, as a
+    `--from-outputs` donor folder's must: a BED whose record says no table was fitted, names one
+    extraction did not write (a feature step's refit, `recomputed`), or was written before the
+    record named them, is refused before any donor is read.
+
+!!! warning "A BED.gz donor needs its record, naming the PON's blacklist and read filters"
+    The build does not extract a BED, so neither its blacklist (`-x`, or the genome's bundled
+    one) nor its read filters (the mapq, length range and duplicate filter it extracts BAM donors
+    with, and `--require-proper-pair`) ever reach one. Each BED.gz is held instead to the record
+    its extraction wrote beside it (`{sample}.metadata.*`). A donor is refused, by name and
+    before any donor is read, if its record is missing, says no blacklist was applied, names
+    another blacklist than the build's, does not name every read filter (a record written
+    before they were recorded), or names other read filters than the build's. The build stops,
+    or with `--allow-failures` builds without it. This is the rule `--from-outputs` holds a
+    donor folder to. A BED.gz given as a link is judged by the record beside the BED it reaches,
+    where its GC factor tables are found too. Extract BED donors with the blacklist and read
+    filters the PON is built with: `krewlyzer extract` requires proper pairs by default and
+    `build-pon` does not, so give one of them the other's setting.
 
 ## Output
 
@@ -7202,6 +7220,7 @@ models as arguments:
     ```bash
     micromamba activate krewlyzer
     krewlyzer validate-pon --help >/dev/null && echo "has the PON work"
+    python scripts/check_pon_env.py
     ```
 
     **`krewlyzer --version` will not tell you.** It reports `0.8.3` on current
@@ -7215,7 +7234,17 @@ models as arguments:
     which is how four of them shipped. The first attempt at this rebuild ran 18
     minutes on such a build before the banner was noticed.
 
-    The script refuses in that case, but check anyway.
+    `validate-pon` only says the install has the PON rebuild work, not the
+    fixes since. `scripts/check_pon_env.py` asks the code itself, running each
+    fix on input whose answer is known, and exits 1 naming the one missing:
+    among them, that extraction refuses a blacklist that is not there and that
+    `build-pon` applies one to its donors. An install without those extracts
+    every donor with no blacklist, while `run-all` scores samples with one, and
+    still exits 0.
+
+    The script runs both checks and refuses in either case, but check anyway.
+    It finds `check_pon_env.py` in the checkout it was submitted from
+    (`$SLURM_SUBMIT_DIR`), or in `KREWLYZER_REPO`.
 
 ```bash
 SAMPLE_LIST=<list> OUTPUT_DIR=<dir> sbatch scripts/build_pon.sh <assay> <variant>
@@ -7228,7 +7257,7 @@ list, and only you know which is which; a script that guessed the filename
 would build the wrong variant under the right name.
 
 Overridable by environment variable: `SAMPLE_LIST`, `REFERENCE`, `OUTPUT_DIR`,
-`KEEP_DIR`, `COHORT_LABEL`, `KREWLYZER_ENV`.
+`KEEP_DIR`, `COHORT_LABEL`, `KREWLYZER_ENV`, `KREWLYZER_REPO`.
 
 Each run ends by calling `krewlyzer validate-pon` on what it produced. **A
 build that produces a model the gate rejects has not succeeded**, whatever
@@ -7403,8 +7432,9 @@ Nor is one beside the BED when extraction's record says it wrote none
 (`gc_correction_computed=False`): a feature step of an earlier build fitted it there, under
 extraction's name. With no record beside the BED, as in a `build-pon --keep-sample-outputs` cache
 kept by 0.9.2 or earlier, the table there is used, whatever wrote it. `build-pon` refuses a donor without extraction's table,
-from a BAM or a BED, and stops; with `--allow-failures` it leaves the donor out. `--from-outputs`
-refuses a donor recorded as corrected with a table extraction did not write.
+from a BAM or a BED, and stops; with `--allow-failures` it leaves the donor out. It refuses a
+donor recorded as corrected with a table extraction did not write, by the record in a
+`--from-outputs` folder or beside a BED.gz donor.
 
 **Extraction records the choice, and every tool holds to it.** `extract`, run-all and `build-pon`
 from a BAM write each population's choice into `{sample}.metadata` (`gc_factors_*`,
@@ -7415,8 +7445,8 @@ does over a corrected extraction, or `wps` once the table is removed; rerun it w
 the record names, restore the table, or use a fresh output folder. Two runs without a table agree,
 whatever the reasons. A tool compares only the tables it corrects with: the on-target one only for
 gene FSC, for WPS, TFBS or ATAC over a panel's targets (`--assay`), or for region-entropy's target
-split. A record without these fields, as 0.9.x wrote, stays without them, and
-`build-pon --from-outputs` refuses it.
+split. A record without these fields, as 0.9.x wrote, stays without them, and `build-pon`
+refuses it, in a `--from-outputs` folder or beside a BED.gz donor.
 
 So `gc_correction_applied_*` says how a population's features are corrected by run-all, the tools
 on the unified pipeline and `region-entropy`, with three exceptions. The main pass corrects every
@@ -9052,7 +9082,7 @@ The Python layer provides:
 | `feature_serializer.py` | Unified JSON output generation |
 
 > **Architecture Note**: 
-> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`
+> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`. It does not choose a blacklist (the CLI tools resolve one with `resolve_exclude_regions`), but it refuses one it was given that is not a regular file (or `/dev/null`, which excludes nothing) or is a Git LFS pointer (`asset_resolution.require_blacklist_file`); `None` means none applied, recorded as `filters_blacklist_sha256=""`
 > - `unified_processor.py` provides `run_features()` for unified feature extraction used by all CLI tools and `wrapper.py`
 
 ### Recent Improvements (2024-2025)
@@ -11446,8 +11476,9 @@ changed, not the per-sample features. `--from-outputs` re-aggregates a
 directory of existing `run-all` outputs in minutes per model.
 
 ```bash
+# --require-proper-pair: run-all reads with proper pairs only by default, build-pon does not
 krewlyzer build-pon --from-outputs /path/to/runall_dirs \
-    --assay xs1 --genome hg19 -o xs1.all_unique.pon.parquet
+    --assay xs1 --genome hg19 --require-proper-pair -o xs1.all_unique.pon.parquet
 krewlyzer validate-pon xs1.all_unique.pon.parquet
 ```
 
@@ -11459,6 +11490,22 @@ it did: the fragment filters, the GC model, or the feature code itself. The
 per-sample directories must still exist and must contain every table the model
 needs, so confirm before relying on it — a cohort cleaned up after its last
 build forces the full path.
+
+Each donor's record must also say which blacklist its extraction applied
+(`filters_blacklist_sha256`), since `run-all` scores every sample with one. A
+donor with none applied, or whose record does not say (one written before the
+blacklist was recorded), is refused. The donors must agree: if they name more than one
+blacklist the build stops, and `-x` names the one the PON is for, refusing the
+donors extracted with another.
+
+The record must name the read filters too (the `filters_*` fields), and they
+must be the build's own: the mapq, length range and duplicate filter it extracts
+BAM donors with, and `--require-proper-pair`. A donor read with others, or whose
+record does not name every one (one written before they were recorded), is
+refused by name, so the donors also agree with each other. `run-all` requires
+proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` read
+with its defaults with `--require-proper-pair`. A donor that differs from the
+build in proper pairs alone is told so, with the setting that takes it.
 
 > [!NOTE]
 > The cohort digest is computed from the sample list, so re-aggregating the same

@@ -41,12 +41,18 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import pandas as pd
 
 from krewlyzer.core.gc_assets import FACTOR_KINDS, gc_populations_needed
-from krewlyzer.core.output_provenance import extraction_wrote_no_factor_table
+from krewlyzer.core.output_provenance import (
+    FILTER_FIELDS,
+    bed_as_extracted,
+    comparable_setting,
+    extraction_wrote_no_factor_table,
+    filters_vouched,
+)
 from krewlyzer.core.output_utils import TABLE_EXTENSIONS, read_table, resolve_table_path
 
 logger = logging.getLogger("build-pon")
@@ -168,7 +174,9 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     ]
     if missing:
         return f"missing {', '.join(missing)}"
-    return gc_reason(sample_dir, stem)
+    return gc_reason(sample_dir, stem) or blacklist_reason(
+        recorded_blacklist(sample_dir / f"{stem}.metadata")
+    )
 
 
 def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
@@ -177,12 +185,17 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
     Builds before the GC-lookup fix wrote `.tsv.gz`/`.parquet` factor tables that three consumers
     never found, so their panel WPS, TFBS, ATAC and gene FSC are uncorrected and their metadata
     does not say so. A baseline from such donors would be compared with corrected samples.
+
+    Asked of a `--from-outputs` folder, and of the record `{stem}.metadata` beside a BED donor in
+    ``sample_dir``, whose features the build corrects with the table beside it (`build_pon`).
     """
     meta = _read(sample_dir / f"{stem}.metadata")
     if meta is None or meta.empty or "gc_factors_offtarget" not in meta.columns:
         return (
-            "written before the GC-lookup fix (no gc_factors_offtarget in its metadata): its "
-            "panel WPS, TFBS, ATAC and gene FSC may not be GC-corrected; re-run run-all"
+            "written before the GC-lookup fix (no gc_factors_offtarget in its metadata), so it "
+            "does not say which GC factor tables its extraction wrote, and a run-all folder's "
+            "panel WPS, TFBS, ATAC and gene FSC may not be GC-corrected; re-run run-all on it "
+            "(a BED donor: re-extract it)"
         )
     # The same rule as the in-process build (`require_gc_for_pon`): a panel donor needs both
     # tables, since its on-target features (gene FSC, panel WPS) use the on-target one.
@@ -205,6 +218,124 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
                 f"({kind}); re-extract it"
             )
     return None
+
+
+BLACKLIST_COLUMN = "filters_blacklist_sha256"
+
+
+def record_beside_bed(bed: Path) -> Path:
+    """The record `extract` and run-all write beside a fragment BED: `{name}.metadata`, without
+    its extension, for `{name}.bed.gz`.
+
+    Beside the BED where extraction wrote it, placed as the build places it to read its fragments
+    and find its GC factor tables (`output_provenance.bed_as_extracted`): a link to another
+    extraction's BED is that extraction's, whatever record is beside the link.
+    """
+    bed = bed_as_extracted(bed)
+    name = bed.name.removesuffix(".gz").removesuffix(".bed")
+    return bed.parent / f"{name}.metadata"
+
+
+def recorded_blacklist(record: Path) -> Optional[str]:
+    """The blacklist an extraction applied, by `blacklist_digest` ("" for none), as the record at
+    ``record`` (a path without its extension) says; None when there is none or it does not say.
+    """
+    meta = _read(record)
+    if meta is None or meta.empty or BLACKLIST_COLUMN not in meta.columns:
+        return None
+    value = meta[BLACKLIST_COLUMN].iloc[0]
+    return "" if pd.isna(value) else str(value)
+
+
+def blacklist_reason(
+    recorded: Optional[str], wanted: Optional[str] = None, wanted_name: str = ""
+) -> Optional[str]:
+    """Why a donor whose extraction recorded ``recorded`` cannot enter the baseline, or None.
+
+    run-all scores every sample with a blacklist applied, and the in-process build extracts its
+    donors with the same one. A donor with none applied, or whose record does not say, is a
+    donor of another population, and so is one extracted with another blacklist than
+    ``wanted``, the PON's, when the PON's is known (`-x`, or the in-process build's). Without
+    it, whether the donors agree with each other is the cohort's question (`build_pon`).
+    """
+    if recorded is None:
+        return (
+            f"no record of its blacklist (no {BLACKLIST_COLUMN} in a metadata record beside "
+            "it): written before the blacklist was recorded, or not by an extraction; "
+            "re-extract it"
+        )
+    if recorded == "":
+        return "no blacklist applied at extraction; re-extract it with one"
+    if wanted is not None and recorded != wanted:
+        return (
+            f"extracted with another blacklist than {wanted_name} "
+            f"(sha256 {recorded[:12]}...)"
+        )
+    return None
+
+
+def recorded_filters(record: Path) -> Optional[Dict[str, Any]]:
+    """The read filters an extraction applied (`FILTER_FIELDS`), as the record at ``record`` (a
+    path without its extension) names them; None when there is none, or it does not name every
+    one (`filters_vouched`): a record written before they were recorded truthfully said 20/65/1000
+    whatever its run used.
+    """
+    meta = _read(record)
+    if meta is None or meta.empty or not filters_vouched(meta):
+        return None
+    return {f: meta[f].iloc[0] for f in FILTER_FIELDS}
+
+
+def filters_reason(
+    recorded: Optional[Mapping[str, Any]], wanted: Mapping[str, Any]
+) -> Optional[str]:
+    """Why a donor whose extraction recorded the read filters ``recorded`` cannot enter the
+    baseline, or None.
+
+    ``wanted`` are the PON's, by `FILTER_FIELDS` name (`filter_settings`): the filters the build
+    extracts its BAM donors with. Like the blacklist (`blacklist_reason`), they decide which
+    fragments a donor holds, so a donor read with others is a donor of another population, and one
+    whose record does not name them cannot be shown to be of this one. Asked of every donor the
+    build does not extract, a BED (by the record beside it) and a `--from-outputs` folder, so the
+    donors also agree with each other.
+
+    Proper pairs are the one read filter build-pon takes as an option, and `run-all` and `extract`
+    require them by default while build-pon does not: a donor that differs in nothing else is told
+    which setting of the build takes it as it was read, the remedy of minutes rather than hours.
+    """
+    if recorded is None:
+        return (
+            "no record of the read filters it was extracted with (no metadata record of it "
+            "names every filters_* field): written before they were recorded, or not by an "
+            "extraction; re-extract it"
+        )
+    differing = {
+        field: (
+            comparable_setting(field, recorded[field]),
+            comparable_setting(field, value),
+        )
+        for field, value in wanted.items()
+        if comparable_setting(field, recorded[field])
+        != comparable_setting(field, value)
+    }
+    if not differing:
+        return None
+    named = ", ".join(
+        f"{field} {theirs or '(none)'} (the PON's {ours or '(none)'})"
+        for field, (theirs, ours) in differing.items()
+    )
+    remedy = "re-extract it with the PON's"
+    if list(differing) == ["filters_require_proper_pair"]:
+        side = (
+            "with"
+            if differing["filters_require_proper_pair"][0] == "true"
+            else "without"
+        )
+        remedy = (
+            f"build the PON {side} --require-proper-pair to take it as it was read, or "
+            + remedy
+        )
+    return f"extracted with other read filters than the PON's: {named}; {remedy}"
 
 
 def _read(base: Path) -> Optional[pd.DataFrame]:
