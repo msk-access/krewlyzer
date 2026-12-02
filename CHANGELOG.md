@@ -331,6 +331,12 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **On Nextflow 26.04, `--queue_size` on the command line stopped the launch**, before any
+  task: "Unknown method invocation `intdiv` on String type". `scripts/run_krewlyzer_iris.sh`
+  passes `--queue_size 200`. FILTER_MAF caps itself at half of it, in a directive its module
+  evaluated when the module was included, where 26.04 still has a command-line value as text.
+  The cap is now set in `nextflow.config`, which reads the value as a number. 25.10 converted it
+  first and was not affected (`tests/unit/test_nextflow_directives.py`).
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals
