@@ -71,7 +71,13 @@ def bed_donor(
 ) -> Path:
     """A donor BED as `extract` leaves it: `{name}.bed.gz` beside its record, extracted with
     ``blacklist`` (None for none) and the read filters build-pon extracts with, or ``filters``.
+
+    Its record says extraction fitted an off-target GC factor table, as a fitted extraction's
+    does. The synthetic genome fits none, so none is beside it: the build judges a BED donor's
+    record before it reads any donor, and only the record is read then.
     """
+    from krewlyzer.core.gc_assets import GcFactorsChoice, factor_table_path
+    from krewlyzer.core.output_provenance import gc_fields
     from krewlyzer.core.sample_processor import extract_sample, write_extraction_outputs
 
     result = extract_sample(
@@ -85,10 +91,33 @@ def bed_donor(
         **{**BUILD_PON_FILTERS, **filters},
     )
     write_extraction_outputs(result, folder, compute_gc_factors=False)
+    fitted = GcFactorsChoice(factor_table_path(folder, "BEDDONOR", "off_target"), "tsv")
+    edit_record(
+        folder / "BEDDONOR.bed.gz",
+        gc_correction_computed=True,
+        **gc_fields(
+            {
+                "off_target": fitted,
+                "on_target": GcFactorsChoice(None, "none", "not panel mode"),
+            }
+        ),
+    )
     if not record:
         for written in folder.glob("BEDDONOR.metadata.*"):
             written.unlink()
     return folder / "BEDDONOR.bed.gz"
+
+
+def edit_record(bed: Path, drop: Sequence[str] = (), **columns) -> None:
+    """Remove ``drop`` from the record `bed_donor` wrote beside ``bed``, and set ``columns``."""
+    import pandas as pd
+
+    path = bed.parent / "BEDDONOR.metadata.tsv"
+    frame = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
+    frame = frame.drop(columns=list(drop))
+    for column, value in columns.items():
+        frame[column] = value
+    frame.to_csv(path, sep="\t", index=False)
 
 
 def build_with_a_bed_donor(

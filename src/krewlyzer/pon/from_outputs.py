@@ -184,12 +184,16 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
     Builds before the GC-lookup fix wrote `.tsv.gz`/`.parquet` factor tables that three consumers
     never found, so their panel WPS, TFBS, ATAC and gene FSC are uncorrected and their metadata
     does not say so. A baseline from such donors would be compared with corrected samples.
+
+    Asked of a `--from-outputs` folder, and of the record `{stem}.metadata` beside a BED donor in
+    ``sample_dir``, whose features the build corrects with the table beside it (`build_pon`).
     """
     meta = _read(sample_dir / f"{stem}.metadata")
     if meta is None or meta.empty or "gc_factors_offtarget" not in meta.columns:
         return (
-            "written before the GC-lookup fix (no gc_factors_offtarget in its metadata): its "
-            "panel WPS, TFBS, ATAC and gene FSC may not be GC-corrected; re-run run-all"
+            "written before the GC-lookup fix (no gc_factors_offtarget in its metadata), so it "
+            "does not say which GC factor tables its extraction wrote, and a run-all folder's "
+            "panel WPS, TFBS, ATAC and gene FSC may not be GC-corrected; re-extract it"
         )
     # The same rule as the in-process build (`require_gc_for_pon`): a panel donor needs both
     # tables, since its on-target features (gene FSC, panel WPS) use the on-target one.

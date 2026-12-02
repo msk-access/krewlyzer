@@ -387,6 +387,14 @@ All notable changes to this project will be documented in this file.
   kept cache prints now carries `--require-proper-pair` when the build used it; without it, that
   rebuild would refuse every donor. Held by `tests/invariants/test_pon_donor_filters.py` and
   `tests/unit/test_build_pon_from_outputs.py`.
+- **`build-pon` holds a BED donor to its GC record, as `--from-outputs` holds a donor folder.**
+  A BED donor was judged only by whether a GC factor table was found beside it once its features
+  were being computed, so a feature step's refit there (recorded as `recomputed`), beside a record
+  that did not say extraction wrote none, was taken for extraction's. The record beside each BED
+  is now judged by the function `--from-outputs` uses (`from_outputs.gc_reason`), before any
+  donor is read: a BED whose record says no table was fitted, names a table extraction did not
+  write, or was written before the record named them, is refused by name. Held by
+  `tests/invariants/test_pon_bed_donor_gc_record.py`.
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals

@@ -18,14 +18,18 @@ from __future__ import annotations
 
 import logging
 import shlex
-from pathlib import Path
 
-import pandas as pd
 import pytest
 
 from conftest import requires_data
 
-from .buildpon import bed_donor, build_with_a_bed_donor, kept_bed, synth_build_pon
+from .buildpon import (
+    bed_donor,
+    build_with_a_bed_donor,
+    edit_record,
+    kept_bed,
+    synth_build_pon,
+)
 from .pon_donor import dense_panel
 from .synth import BASELINE, make_sample
 
@@ -35,14 +39,6 @@ pytestmark = pytest.mark.invariant
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
     return make_sample(tmp_path_factory.mktemp("pon_donor_filters_in"), BASELINE)
-
-
-def _drop_from_record(bed: Path, *columns: str) -> None:
-    """Remove ``columns`` from the record beside ``bed``, as a record written before they existed
-    lacks them."""
-    record = bed.parent / "BEDDONOR.metadata.tsv"
-    frame = pd.read_csv(record, sep="\t", dtype=str, keep_default_na=False)
-    frame.drop(columns=list(columns)).to_csv(record, sep="\t", index=False)
 
 
 def test_a_bed_donor_extracted_with_another_length_range_is_refused(
@@ -69,7 +65,7 @@ def test_a_bed_donor_whose_record_names_no_read_filters_is_refused(
     whatever its run used (`output_provenance.filters_vouched`): it cannot say how the BED was
     read."""
     bed = bed_donor(sample, tmp_path / "bed", sample.assets.blacklist)
-    _drop_from_record(bed, "filters_skip_duplicates", "filters_require_proper_pair")
+    edit_record(bed, drop=("filters_skip_duplicates", "filters_require_proper_pair"))
 
     result, logged = build_with_a_bed_donor(sample, tmp_path, bed, caplog)
 

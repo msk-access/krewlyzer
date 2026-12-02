@@ -166,7 +166,10 @@ Both BAM/CRAM and BED.gz inputs are supported:
     Give each BED.gz beside the GC factor table `krewlyzer extract` wrote with it
     (`{sample}.correction_factors.*`, and `.ontarget.*` too for a panel). No step but extraction
     fits one, and a donor without them is refused: the build stops, or with `--allow-failures`
-    leaves that donor out.
+    leaves that donor out. Its record (`{sample}.metadata.*`) must say so too, as a
+    `--from-outputs` donor folder's must: a BED whose record says no table was fitted, names one
+    extraction did not write (a feature step's refit, `recomputed`), or was written before the
+    record named them, is refused before any donor is read.
 
 !!! warning "A BED.gz donor needs its record, naming the PON's blacklist and read filters"
     The build does not extract a BED, so neither its blacklist (`-x`, or the genome's bundled

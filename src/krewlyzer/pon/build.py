@@ -420,7 +420,8 @@ def build_pon(
 
     Every donor is read with the same filters. BAM/CRAM donors are extracted with the build's
     read filters and blacklist; a BED.gz or --from-outputs donor is refused, by name, unless the
-    record its extraction wrote names the same ones (--allow-failures builds without it).
+    record its extraction wrote names the same ones and the GC factor tables extraction fitted
+    (--allow-failures builds without it).
 
     Example:
         krewlyzer build-pon bams.txt --assay xs2 -r hg19.fa -o pon.parquet
@@ -627,7 +628,8 @@ def build_pon(
     # A donor given as a BED is not extracted here, so neither the blacklist above nor the read
     # filters reach it: it is held to the ones its extraction recorded beside it, by the rule
     # --from-outputs holds a donor folder to. A BED filtered with none, or with others, is a donor
-    # of another population.
+    # of another population. Its GC record is judged too, as a donor folder's is: its features are
+    # corrected with the table beside it, which must be one its extraction says it fitted.
     if from_outputs is None:
         from krewlyzer.pon import from_outputs as _from_outputs
 
@@ -640,22 +642,26 @@ def build_pon(
             if str(sample_path).endswith((".bam", ".cram")):
                 continue
             record = _from_outputs.record_beside_bed(sample_path)
-            reason = _from_outputs.blacklist_reason(
-                _from_outputs.recorded_blacklist(record),
-                wanted,
-                resolved_exclude_path.name,
-            ) or _from_outputs.filters_reason(
-                _from_outputs.recorded_filters(record), pon_filters
+            reason = (
+                _from_outputs.blacklist_reason(
+                    _from_outputs.recorded_blacklist(record),
+                    wanted,
+                    resolved_exclude_path.name,
+                )
+                or _from_outputs.filters_reason(
+                    _from_outputs.recorded_filters(record), pon_filters
+                )
+                or _from_outputs.gc_reason(record.parent, record.stem)
             )
             if reason is not None:
                 refused_beds.append(sample_path)
                 logger.warning(f"  skipping {sample_path.name}: {reason}")
         if refused_beds and not allow_failures:
             logger.error(
-                f"{len(refused_beds)} of {n_samples} donors are BEDs not extracted with "
-                f"this PON's blacklist ({resolved_exclude_path.name}) and read filters "
-                "(listed above). Their fragments were filtered another way than the BAM "
-                "donors'. Use --allow-failures to build without them."
+                f"{len(refused_beds)} of {n_samples} donors are BEDs whose records do not "
+                f"show them extracted with this PON's blacklist ({resolved_exclude_path.name}) "
+                "and read filters, and GC-corrected by extraction's tables (listed above). "
+                "Use --allow-failures to build without them."
             )
             raise typer.Exit(1)
         samples = [s for s in samples if s not in refused_beds]
