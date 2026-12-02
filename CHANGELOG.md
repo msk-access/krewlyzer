@@ -76,6 +76,22 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **The Nextflow pipeline requires Nextflow 26.04.0 or later** (it said 22.10.1; nothing below
+  25.10 was tested). Its typed params (see *Fixed*) need 26.04's parser: on 25.10 they refuse
+  every command-line param, or, under 25.10's strict parser, reach `main.nf` but not the
+  modules, which still read `--skip_pon false` as true. Nextflow 25.10 now stops at launch,
+  before any task: its default parser says the first param given "is not declared", its strict
+  parser that the version does not match. A site's `NXF_SYNTAX_PARSER=v1` stops 26.04 too
+  (`docs/nextflow/index.md` gives each message and the remedy). `scripts/run_krewlyzer_iris.sh`
+  pins `NXF_VER=26.04.6`, and the local Nextflow gate runs on 26.04 only.
+- **`nextflow_schema.json` states every boolean with the config's default.**
+  `require_proper_pair` was `true` there and `false` in the pipeline, and `silent`,
+  `strict_validation` and `compress_tsv` were missing; `--silent` is now documented too. The
+  config holds every default, and `tests/unit/test_nextflow_booleans.py` holds the schema, the
+  parameters page and the help text to it. `monochrome_logs`, which nothing read, is removed,
+  so passing it stops the run; `partition`, which `run-all`'s queue reads, is declared. The
+  docs and the run-all refusal of a row without a `bam` say `--use_runall false`, which now
+  works on the command line, in place of a `-params-file`.
 - **FSC bin counts are written exactly.** `fsc_counts.tsv` rounded each count to 2 decimals. With
   GC correction on the counts are weighted, so every bin moved by up to 0.005, and a whole-genome
   FSC row adds 50 bins: its channels missed its own `total` by far more than float error, which
@@ -331,6 +347,25 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **On Nextflow 26.04, a boolean given on the command line as `false` was read as true.**
+  26.04's parser, its default, passes a command-line value as text unless the script types the
+  param, and the text `"false"` is true and is not `== false`. Every boolean the pipeline reads
+  came out wrong, with exit 0: twelve turned on (`--skip_pon`, `--skip_target_regions`,
+  `--require_proper_pair`, `--no_tfbs`, `--no_atac`, `--disable_e1_aggregation`,
+  `--region_mds_e1_only`, `--verbose`, `--silent`, `--strict_validation`, `--compress_tsv`, and
+  `--help`, which printed the help and ran nothing) and five stayed on (`--use_runall`,
+  `--gc_correct`, `--skip_duplicates`, `--duplex`, `--generate_json`). `true`, the defaults and
+  a `-params-file` were right. `main.nf` now types every boolean, so `false` is false. Any other
+  value (`no`, `1`) stops the run at launch, on the command line or in a `-params-file`, except
+  an empty one, which Nextflow reads as true, as it does a bare `--skip_pon`; on 25.10 `no` was
+  read as true. A param the pipeline does not declare (a misspelling, or `--skip-pon`) stops the
+  run instead of being ignored. The institutional profile's `--isolated` and `--preemptable`
+  are typed as well: its queue closure read `--isolated false` as true and chose the isolated
+  queue. Runs made on Nextflow 26.04 with a boolean given as `false` on the command line used
+  the other value; `nextflow log` in the launch folder lists each run's command line. Rerun
+  those samples into a fresh `--outdir`: a rerun into the same one leaves whatever the first
+  run wrote and the rerun does not. Runs on 25.10 or earlier, and runs given their booleans in a
+  `-params-file`, are not affected (`tests/nextflow_stub/test_boolean_params.py`, local).
 - **On Nextflow 26.04, `--queue_size` on the command line stopped the launch**, before any
   task: "Unknown method invocation `intdiv` on String type". `scripts/run_krewlyzer_iris.sh`
   passes `--queue_size 200`. FILTER_MAF caps itself at half of it, in a directive its module

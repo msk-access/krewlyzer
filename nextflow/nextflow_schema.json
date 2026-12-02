@@ -35,6 +35,7 @@
     },
     "help": {
       "type": "boolean",
+      "default": false,
       "description": "Display help message"
     },
     "ref": {
@@ -88,7 +89,7 @@
     },
     "require_proper_pair": {
       "type": "boolean",
-      "default": true
+      "default": false
     },
     "exclude_regions": {
       "type": "string"
@@ -98,30 +99,47 @@
       "default": 8
     },
     "verbose": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
+    },
+    "silent": {
+      "type": "boolean",
+      "default": false,
+      "description": "Suppress progress bars (tool-level region-mds)"
     },
     "generate_json": {
       "type": "boolean",
       "default": true
     },
+    "strict_validation": {
+      "type": "boolean",
+      "default": false,
+      "description": "Fail a sample when its output violates the contract"
+    },
+    "compress_tsv": {
+      "type": "boolean",
+      "default": false,
+      "description": "Gzip TSV outputs (output_format tsv or both)"
+    },
     "skip_target_regions": {
       "type": "boolean",
+      "default": false,
       "description": "Force WGS mode (ignore bundled targets from --assay)"
     },
     "skip_pon": {
       "type": "boolean",
+      "default": false,
       "description": "Skip PON z-score normalization"
     },
     "no_tfbs": {
       "type": "boolean",
+      "default": false,
       "description": "Disable TFBS entropy analysis"
     },
     "no_atac": {
       "type": "boolean",
+      "default": false,
       "description": "Disable ATAC entropy analysis"
-    },
-    "monochrome_logs": {
-      "type": "boolean"
     },
     "test_data_base": {
       "type": "string"
@@ -139,10 +157,12 @@
       "default": true
     },
     "disable_e1_aggregation": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
     },
     "region_mds_e1_only": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
     },
     "custom_config_version": {
       "type": "string",

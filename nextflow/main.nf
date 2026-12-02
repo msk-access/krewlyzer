@@ -27,6 +27,46 @@ include { samplesheetRows } from './subworkflows/local/input_check/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    PARAMETER TYPES
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+*/
+
+// Nextflow 26.04's parser converts a command-line value only for a param typed here. Untyped,
+// `--skip_pon false` arrived as the String "false", which is true: every boolean below came out
+// wrong for `false`, with exit 0. Typed, a value of another kind, or a param that neither this
+// file nor a config declares, stops the run at launch.
+//
+// Types only. Every default is in nextflow.config, which a profile overrides; a Boolean with
+// none there is false. tests/unit/test_nextflow_booleans.py holds this block, the config, the
+// schema, the parameters page and the help text to one another.
+params {
+    help: Boolean
+    use_runall: Boolean
+    gc_correct: Boolean
+    skip_duplicates: Boolean
+    require_proper_pair: Boolean
+    duplex: Boolean
+    no_tfbs: Boolean
+    no_atac: Boolean
+    skip_pon: Boolean
+    skip_target_regions: Boolean
+    disable_e1_aggregation: Boolean
+    region_mds_e1_only: Boolean
+    verbose: Boolean
+    silent: Boolean
+    generate_json: Boolean
+    strict_validation: Boolean
+    compress_tsv: Boolean
+
+    // The institutional profile's (-profile iris), which reads them in its queue closure; the
+    // closure sees each value as typed here. Untyped, `--isolated false` chose the isolated
+    // queue for every task.
+    isolated: Boolean
+    preemptable: Boolean
+}
+
+/*
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     HELP MESSAGE
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */

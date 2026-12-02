@@ -389,11 +389,10 @@ def test_tool_level_refuses_a_sample_run_all_published():
 
 
 def test_the_refusal_uses_nothing_a_supported_nextflow_deprecates():
-    """The pipeline accepts Nextflow 22.10.1 and later. 26.04 deprecates `Path.listFiles()`, and
-    its replacement `listDirectory()` does not exist before 26.04, so the folder is walked with
-    `eachFile`, which every supported version has. 26.04's strict parser, now the default, also
-    deprecates the implicit closure parameter `it`: every closure names its parameter, and none
-    is called `it`, so none can lean on the implicit one."""
+    """The pipeline accepts Nextflow 26.04.0 and later, which deprecates `Path.listFiles()`, so
+    the folder is walked with `eachFile`. 26.04's strict parser, the default, also deprecates the
+    implicit closure parameter `it`: every closure names its parameter, and none is called `it`,
+    so none can lean on the implicit one."""
     check = _refusal()
     assert "listFiles" not in check and "listDirectory" not in check
     assert not re.search(r"\bit\b", check), "the refusal uses `it`"

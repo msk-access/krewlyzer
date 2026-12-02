@@ -12,15 +12,17 @@ name: Quick checks
 #   markdown -- and #78, which changed only CLAUDE.md, merged with no scan at
 #   all. Prose is where an identifier is most likely to be pasted by hand.
 #
-# * The tests that read markdown at runtime. Exactly four files do, measured by
+# * The tests that read markdown at runtime. Exactly five files do, measured by
 #   sweeping tests/ for path literals rather than by reading docstrings (one
 #   test names fsc.md in its docstring and never opens it):
 #       test_cli_documented       docs/cli/index.md, README.md, docs/**/*.md
 #       test_nextflow_params      docs/nextflow/parameters.md
+#       test_nextflow_booleans    docs/nextflow/*.md, nextflow/README.md
 #       test_nextflow_samplesheet the example samplesheets in docs/**/*.md
 #       test_all_docs_generated   docs/ against krewlyzer_all_docs.md
 #   None imports the Rust extension, so none needs a maturin build: with
-#   krewlyzer not installed at all they ran 89 tests (2 skipped) in 0.14 s.
+#   krewlyzer not installed at all the step below passed 105 and skipped 3,
+#   in 0.22 s.
 #   test_all_docs_generated is left to docs.yml, whose `paths` already cover
 #   every input it has. test_lint_script_matches_ci is here because it guards
 #   the workflow files themselves.
@@ -145,6 +147,7 @@ jobs:
         run: |
           python -m pytest -q -p no:cacheprovider \
             tests/unit/test_cli_documented.py \
+            tests/unit/test_nextflow_booleans.py \
             tests/unit/test_nextflow_params.py \
             tests/unit/test_nextflow_samplesheet.py \
             tests/unit/test_lint_script_matches_ci.py

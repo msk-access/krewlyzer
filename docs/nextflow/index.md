@@ -22,6 +22,39 @@ nextflow run msk-access/krewlyzer \
     tasks run. Nothing else is, run-all over an earlier tool-level or run-all folder included. `krewlyzer validate-output` on the published folder reports tables in two
     formats as `FORMAT.MIXED`; another assay or targets it cannot see.
 
+## Requirements
+
+Nextflow 26.04.0 or later. The pipeline types its parameters in `main.nf`, which needs 26.04's
+parser: without the types, that parser passes a command-line value as text, so
+`--skip_pon false` reached the pipeline as `"false"`, which reads as true (see
+[Parameters](parameters.md#values-on-the-command-line)).
+
+Nextflow 25.10 stops at launch, before any task. Its default parser cannot read the types, and
+refuses the first parameter given, whichever it is:
+
+```
+Parameter `samplesheet` was specified on the command line or params file but is not declared in the script or config
+```
+
+Under its strict parser (`NXF_SYNTAX_PARSER=v2`) the modules would not see the types, and the
+version floor stops it:
+
+```
+Nextflow version 25.10.4 does not match workflow required version: >=26.04.0
+```
+
+Run it with `NXF_VER=26.04.6 nextflow run ...`, or install 26.04 or later.
+
+A site that sets `NXF_SYNTAX_PARSER=v1`, which brings back the older parser, stops every launch
+too, since that parser cannot read the types:
+
+```
+Unknown method invocation `params`
+```
+
+Unset it for this pipeline (`unset NXF_SYNTAX_PARSER`); 26.04's default parser is the one the
+types need.
+
 ## Workflow Architecture
 
 The pipeline uses a Nextflow-native parallel pattern:
