@@ -9,6 +9,7 @@ build is refused before extraction.
 from __future__ import annotations
 
 import gzip
+import logging
 from pathlib import Path
 from typing import List, Sequence, Tuple
 
@@ -58,3 +59,50 @@ def fragments(bed: Path) -> List[Tuple[str, int, int]]:
     with gzip.open(bed, "rt") as fh:
         rows = [line.split("\t") for line in fh if line.strip()]
     return [(r[0], int(r[1]), int(r[2])) for r in rows]
+
+
+#: The read filters build-pon extracts its BAM donors with, where they differ from
+#: `extract_sample`'s defaults: it requires proper pairs only with `--require-proper-pair`.
+BUILD_PON_FILTERS = {"require_proper_pair": False}
+
+
+def bed_donor(
+    sample: SynthSample, folder: Path, blacklist, *, record: bool = True, **filters
+) -> Path:
+    """A donor BED as `extract` leaves it: `{name}.bed.gz` beside its record, extracted with
+    ``blacklist`` (None for none) and the read filters build-pon extracts with, or ``filters``.
+    """
+    from krewlyzer.core.sample_processor import extract_sample, write_extraction_outputs
+
+    result = extract_sample(
+        sample.bam,
+        sample.reference,
+        threads=1,
+        exclude_regions=blacklist,
+        write_bed=True,
+        output_dir=folder,
+        sample_name="BEDDONOR",
+        **{**BUILD_PON_FILTERS, **filters},
+    )
+    write_extraction_outputs(result, folder, compute_gc_factors=False)
+    if not record:
+        for written in folder.glob("BEDDONOR.metadata.*"):
+            written.unlink()
+    return folder / "BEDDONOR.bed.gz"
+
+
+def build_with_a_bed_donor(
+    sample: SynthSample, tmp_path: Path, bed: Path, caplog, *extra
+):
+    """`build-pon` in ``tmp_path / "build"`` on the sample's BAM and the donor ``bed``, with the
+    sample's blacklist. Returns the CLI result and the build's log."""
+    with caplog.at_level(logging.INFO, logger="build-pon"):
+        result = synth_build_pon(
+            sample,
+            tmp_path / "build",
+            "--exclude-regions",
+            sample.assets.blacklist,
+            *extra,
+            donors=[bed],
+        )
+    return result, caplog.text

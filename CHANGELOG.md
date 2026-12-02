@@ -373,6 +373,20 @@ All notable changes to this project will be documented in this file.
   not, since which one the PON is for is not the build's to guess. `-x`, which `--from-outputs`
   ignored, now names it: a donor extracted with another is refused. Held by
   `tests/unit/test_build_pon_from_outputs.py`.
+- **`build-pon` holds every donor it does not extract to its own read filters.** It extracts its
+  BAM donors with its mapq, length range, duplicate filter and `--require-proper-pair`, and
+  compared none of them with a donor read elsewhere: a BED.gz extracted with `--minlen 150`, or a
+  `--from-outputs` folder run with `--mapq 30`, entered a PON whose BAM donors were read with the
+  build's, and the build exited 0. A BED from `extract`'s defaults was one: `extract` and
+  `run-all` require proper pairs by default, `build-pon` does not. Each such donor is now held to
+  the build's filters by the record its extraction wrote (`filters_*`), as to its blacklist,
+  through one rule for both routes (`from_outputs.filters_reason`): a donor read with others, or
+  whose record does not name every one, is refused by name. The build stops, or with
+  `--allow-failures` builds without it, and the model's `n_samples` counts only the donors it was
+  built from. `--from-outputs` donors therefore also agree with each other. The rebuild command a
+  kept cache prints now carries `--require-proper-pair` when the build used it; without it, that
+  rebuild would refuse every donor. Held by `tests/invariants/test_pon_donor_filters.py` and
+  `tests/unit/test_build_pon_from_outputs.py`.
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals

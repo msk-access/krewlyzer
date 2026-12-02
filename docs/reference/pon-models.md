@@ -211,6 +211,14 @@ blacklist was recorded), is refused. The donors must agree: if they name more th
 blacklist the build stops, and `-x` names the one the PON is for, refusing the
 donors extracted with another.
 
+The record must name the read filters too (the `filters_*` fields), and they
+must be the build's own: the mapq, length range and duplicate filter it extracts
+BAM donors with, and `--require-proper-pair`. A donor read with others, or whose
+record does not name every one (one written before they were recorded), is
+refused by name, so the donors also agree with each other. `run-all` requires
+proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` read
+with its defaults with `--require-proper-pair`.
+
 > [!NOTE]
 > The cohort digest is computed from the sample list, so re-aggregating the same
 > cohort must leave it **unchanged**. A digest that moves means the inputs moved,
