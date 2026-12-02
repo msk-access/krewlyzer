@@ -113,9 +113,44 @@ def test_numeric_ranges_are_reported(sample_dir):
 
 
 def test_consumption_status_comes_from_the_contract(sample_dir):
-    """Not a hand-kept list: it follows `NOT_CONSUMED` automatically."""
+    """Not a hand-kept list: it follows `TableRule.consumed` automatically."""
     report = describe_sample(sample_dir)
     assert next(t for t in report.present if t.family == "FSD").consumed is True
+
+
+def test_a_table_with_rules_that_kreview_does_not_read_is_checked(sample_dir):
+    """UXM: its values are checked like any table's; only its absence is not a fault.
+
+    It used to be "inventory — never gates a run", which stopped being true once it had rules.
+    """
+    pd.DataFrame(
+        {
+            "region": ["chr1:100-700", "chr1:900-1500"],
+            "total": [2, 0],
+            "U": [0.5, float("nan")],
+            "X": [0.0, float("nan")],
+            "M": [0.5, float("nan")],
+        }
+    ).to_parquet(sample_dir / f"{SAMPLE}.UXM.parquet")
+
+    report = describe_sample(sample_dir)
+
+    uxm = next(t for t in report.present if t.family == "UXM")
+    assert (uxm.consumed, uxm.checked) == (False, True)
+    assert {c.name: c.declared_vary for c in uxm.columns} == {
+        "region": "never",
+        "total": "cross",
+        "U": "cross",
+        "X": "cross",
+        "M": "cross",
+    }
+    fsd = next(t for t in report.present if t.family == "FSD")
+    assert (fsd.consumed, fsd.checked) == (True, True)
+    contents = [
+        line for line in render_markdown(report).splitlines() if line.startswith("| [`")
+    ]
+    assert next(line for line in contents if "`UXM`" in line).endswith("| checked |")
+    assert next(line for line in contents if "`FSD`" in line).endswith("| gated |")
 
 
 # ---------------------------------------------------------------------------

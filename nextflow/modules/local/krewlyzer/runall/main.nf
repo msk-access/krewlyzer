@@ -25,7 +25,9 @@ process KREWLYZER_RUNALL {
     publishDir path: { "${params.outdir}/${meta.id}" }, mode: 'copy', saveAs: { filename -> filename == 'versions.yml' ? null : filename }
 
     input:
-    tuple val(meta), path(bam), path(bai), path(mfsd_bam), path(mfsd_bai), path(bisulfite_bam), path(variants), path(pon), path(targets), path(wps_anchors), path(wps_background)
+    // Each BAM with its index: htslib looks for the index beside the staged link, so an index
+    // not staged is not found. Without the meth_bam's, UXM counted nothing and exited 0.
+    tuple val(meta), path(bam), path(bai), path(mfsd_bam), path(mfsd_bai), path(bisulfite_bam), path(bisulfite_bai), path(variants), path(pon), path(targets), path(wps_anchors), path(wps_background)
     path fasta
 
     output:

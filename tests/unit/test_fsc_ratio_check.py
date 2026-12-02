@@ -27,10 +27,9 @@ from krewlyzer.validate.checks import (
 def _table(**overrides) -> pd.DataFrame:
     """A table whose six ratios sum to 1, before any override.
 
-    Values carry four decimals deliberately. The tolerance is derived from the
-    precision the column appears to have been written at, so a fixture using
-    one or two decimals would imply a tolerance wide enough to swallow the very
-    deviations these tests inject.
+    Values carry four decimals, as `fsc.rs` writes them. The overrides below
+    move a row by 0.1, far beyond the check's tolerance: the rounding of six
+    values written at `FSC_RATIO_DECIMALS` places.
     """
     base = {
         "ultra_short_ratio": [0.1001, 0.2001],

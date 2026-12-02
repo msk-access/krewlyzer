@@ -12,8 +12,15 @@ import pandas as pd
 import pytest
 
 from krewlyzer.validate import EXIT_PASS, EXIT_STRUCTURAL, EXIT_VIOLATION, run
-from krewlyzer.validate.contract import CONTRACT, ColumnRule, Kind, Vary
+from krewlyzer.validate.contract import (
+    CONTRACT,
+    NOT_CONSUMED,
+    ColumnRule,
+    Kind,
+    Vary,
+)
 from krewlyzer.validate.findings import Category, Severity
+from krewlyzer.validate.gate import check_sample
 
 from .synth_outputs import write_cohort
 
@@ -301,14 +308,32 @@ def test_run_all_validation_artifacts(tmp_path):
 
 
 def test_fingerprint_version_mismatch_is_rejected(tmp_path):
-    """A stale fingerprint must not be silently compared against a fresh one."""
+    """A stale fingerprint must not be silently compared against a fresh one.
+
+    Version 1 hashed only a column's first 2000 rows, so its signatures differ from version 2's
+    for the same table; compared, they would hide a degenerate column. The refusal says how to
+    regenerate one.
+    """
     from krewlyzer.validate.gate import Fingerprint
 
     path = tmp_path / "old.json"
-    path.write_text('{"fingerprint_version": "0", "sample": "S0", "observations": {}}')
+    path.write_text('{"fingerprint_version": "1", "sample": "S0", "observations": {}}')
 
-    with pytest.raises(ValueError, match="fingerprint version"):
+    with pytest.raises(ValueError, match="fingerprint version.*--fingerprint-out"):
         Fingerprint.load(path)
+
+
+def test_a_signature_covers_every_row():
+    """Two columns equal over their first 2000 rows had one signature: only the head was hashed."""
+    from krewlyzer.validate.degeneracy import column_signature
+
+    first = pd.Series([1.0] * 2500)
+    second = first.copy()
+    second.iloc[2400] = 2.0
+
+    assert column_signature(first, Kind.NUMERIC) != column_signature(
+        second, Kind.NUMERIC
+    )
 
 
 def test_declaring_a_column_constant_requires_a_reason():
@@ -333,3 +358,316 @@ def test_contract_covers_the_consumer_surface():
     ):
         assert required in suffixes, f"{required} dropped out of the contract"
     assert len(suffixes) == len(CONTRACT), "duplicate suffix in CONTRACT"
+
+
+def test_a_table_is_declared_once():
+    """A table with column rules says on its rule whether kreview reads it (`consumed`).
+
+    `NOT_CONSUMED` is the tables with no rules yet. `.OCF.parquet` was in both, so an absent one
+    was an ERROR and a WARN at once, and `describe-output` contradicted the gate.
+    """
+    assert not {r.suffix for r in CONTRACT} & set(NOT_CONSUMED)
+
+
+# -- Tables kreview does not read: values checked, absence not a fault ------------------------
+
+_UXM_REGIONS = [f"chr1:{start}-{start + 600}" for start in range(0, 600_000, 200)]
+
+
+def _uxm_table(**columns) -> pd.DataFrame:
+    return pd.DataFrame({"region": _UXM_REGIONS, **columns})
+
+
+def test_a_uxm_table_that_counted_nothing_is_degenerate(tmp_path):
+    """No marker with a classified read, in every sample: `total` 0 and the shares `NaN`, as UXM
+    writes a marker with none.
+
+    UXM now refuses such a run, but the gate must still catch the table. It passed, because only
+    the tables kreview reads had their values checked. kreview does not read UXM;
+    `features.json` does, and UXM ships in Parquet. (A table from before `total` existed, which
+    wrote 0 0 0, is `test_a_uxm_table_without_total_is_an_error`.)
+    """
+    nan = float("nan")
+    names = write_cohort(tmp_path, n_samples=3)
+    for name in names:
+        _uxm_table(total=0, U=nan, X=nan, M=nan).to_parquet(
+            tmp_path / name / f"{name}.UXM.parquet", index=False
+        )
+
+    result = run(tmp_path)
+
+    assert result.exit_code == EXIT_VIOLATION
+    errors = {f.id for f in result.findings if f.severity is Severity.ERROR}
+    wanted = {f"UXM.DEGENERACY.{column}" for column in ("total", "U", "X", "M")}
+    assert wanted <= errors, sorted(errors)
+
+
+def test_a_uxm_table_without_total_is_an_error(tmp_path):
+    """A table written before `total` existed. `features.json` reads whatever UXM table is there."""
+    (name,) = write_cohort(tmp_path, n_samples=1)
+    n = len(_UXM_REGIONS)
+    _uxm_table(U=[0.5] * n, X=[0.25] * n, M=[0.25] * n).to_parquet(
+        tmp_path / name / f"{name}.UXM.parquet", index=False
+    )
+
+    findings, _ = check_sample(name, tmp_path / name)
+
+    assert ("UXM.MISSING_COLUMN.total", Severity.ERROR) in {
+        (f.id, f.severity) for f in findings
+    }
+
+
+def test_an_absent_genome_wide_ocf_table_is_one_error(tmp_path):
+    """It was declared both read and unread, so its absence was an ERROR and a WARN at once.
+
+    kreview does not read it, but every run with OCF writes it, as it does the genome-wide `.sync`
+    table: an absent one is a table the run dropped.
+    """
+    (name,) = write_cohort(tmp_path, n_samples=1)
+    (tmp_path / name / f"{name}.OCF.parquet").unlink()
+
+    findings, _ = check_sample(name, tmp_path / name)
+
+    assert [(f.id, f.severity) for f in findings if f.table == ".OCF.parquet"] == [
+        ("OCF.ABSENT", Severity.ERROR)
+    ]
+
+
+def test_uxm_tables_alike_only_where_nothing_was_measured_are_not_degenerate(tmp_path):
+    """A capture panel covers few markers, so the first 2000 can be uncovered in every sample.
+
+    Those rows are `total` 0 and `NaN` everywhere; the samples differ only further down. Hashing
+    the first 2000 rows reported them as one table.
+    """
+    names = write_cohort(tmp_path, n_samples=3)
+    n = len(_UXM_REGIONS)
+    assert n > 2000
+    for i, name in enumerate(names):
+        covered = range(2100 + 10 * i, 2150 + 10 * i)
+        frame = _uxm_table(
+            total=[2 + i if row in covered else 0 for row in range(n)],
+            U=[0.5 if row in covered else float("nan") for row in range(n)],
+            X=[0.25 if row in covered else float("nan") for row in range(n)],
+            M=[0.25 if row in covered else float("nan") for row in range(n)],
+        )
+        frame.to_parquet(tmp_path / name / f"{name}.UXM.parquet", index=False)
+
+    result = run(tmp_path)
+
+    assert not [
+        f.id
+        for f in result.findings
+        if f.table == ".UXM.parquet" and f.severity is Severity.ERROR
+    ]
+
+
+_NAN = float("nan")
+_UXM_ERRORS = "UXM.UXM_SHARES_FOLLOW_TOTAL"
+
+
+def _one_uxm_sample(tmp_path, **columns) -> str:
+    """One sample whose UXM table holds only the markers given."""
+    (name,) = write_cohort(tmp_path, n_samples=1)
+    rows = len(columns["total"])
+    pd.DataFrame({"region": _UXM_REGIONS[:rows], **columns}).to_parquet(
+        tmp_path / name / f"{name}.UXM.parquet", index=False
+    )
+    return name
+
+
+def _uxm_errors(result) -> list:
+    return [
+        f.id
+        for f in result.findings
+        if f.table == ".UXM.parquet" and f.severity is Severity.ERROR
+    ]
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        pytest.param(
+            dict(total=[2, 2], U=[1.0, 0.0], X=[0.0, 0.5], M=[0.0, 0.5]),
+            id="equal-counts",
+        ),
+        pytest.param(
+            dict(total=[2, 3], U=[1.0, 1.0], X=[0.0, 0.0], M=[0.0, 0.0]),
+            id="equal-shares",
+        ),
+    ],
+)
+def test_uxm_markers_that_agree_are_not_flat(tmp_path, columns):
+    """A custom marker file of a few markers, every one covered: markers can share a count or a
+    share. That is biology, not a defect, and it was a `FLAT` ERROR."""
+    _one_uxm_sample(tmp_path, **columns)
+
+    assert not _uxm_errors(run(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "columns, problem",
+    [
+        pytest.param(
+            dict(total=[0], U=[_NAN], X=[_NAN], M=[_NAN]),
+            "no marker has a classified read",
+            id="counted-nothing",
+        ),
+        pytest.param(
+            dict(total=[0, 2], U=[0.0, 0.5], X=[0.0, 0.5], M=[0.0, 0.0]),
+            "where `total` is 0",
+            id="zero-for-nan",
+        ),
+        pytest.param(
+            dict(total=[2], U=[2.0], X=[0.0], M=[0.0]),
+            "do not sum to 1",
+            id="counts-as-shares",
+        ),
+        pytest.param(
+            dict(total=[3, 4], U=[0.0, 0.0], X=[0.0, 0.0], M=[0.0, 0.0]),
+            "do not sum to 1",
+            id="round-zeros",
+        ),
+        pytest.param(
+            dict(total=[3], U=[0.333334], X=[0.333334], M=[0.333334]),
+            "do not sum to 1",
+            id="near-miss",
+        ),
+        pytest.param(
+            dict(total=[2], U=[1.0], X=[_NAN], M=[_NAN]),
+            "do not sum to 1",
+            id="nan-where-counted",
+        ),
+    ],
+)
+def test_a_uxm_table_that_breaks_its_promise_is_an_error(tmp_path, columns, problem):
+    """`total` counts the classified reads; U, X and M are their shares, `NaN` where `total` is 0.
+
+    A one-marker table that counted nothing passed: `FLAT` does not judge a one-row table. The
+    check runs per sample, so run-all reports it too.
+    """
+    name = _one_uxm_sample(tmp_path, **columns)
+
+    findings, _ = check_sample(name, tmp_path / name)
+
+    found = [f for f in findings if f.id == _UXM_ERRORS]
+    assert [f.severity for f in found] == [Severity.ERROR], [f.message for f in found]
+    assert problem in found[0].message
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        pytest.param(
+            dict(
+                total=[25000, 3],
+                U=[0.99996, 0.333333],
+                X=[0.00004, 0.333333],
+                M=[0.0, 0.333333],
+            ),
+            id="deep-marker",
+        ),
+        pytest.param(
+            dict(total=[3], U=[0.333333], X=[0.333333], M=[0.333333]),
+            id="thirds",
+        ),
+    ],
+)
+def test_a_uxm_table_as_uxm_writes_it_keeps_its_promise(tmp_path, columns):
+    """Shares as UXM writes them, at six decimals: thirds sum to 0.999999. A share under 1e-4
+    reads back as `4e-05`, which once made the check assume full precision, and fail the thirds.
+    """
+    name = _one_uxm_sample(tmp_path, **columns)
+
+    findings, _ = check_sample(name, tmp_path / name)
+
+    assert _UXM_ERRORS not in {f.id for f in findings}
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        pytest.param(
+            dict(total=["2", "3"], U=[0.5, 1.0], X=[0.5, 0.0], M=[0.0, 0.0]),
+            id="total-as-text",
+        ),
+        pytest.param(
+            {
+                c: pd.Series([], dtype="int64" if c == "total" else "float64")
+                for c in ("total", "U", "X", "M")
+            },
+            id="no-rows",
+        ),
+    ],
+)
+def test_a_malformed_uxm_table_is_reported_by_its_rules_not_the_share_check(
+    tmp_path, columns
+):
+    """Text in `total` is `WRONG_KIND`, and no rows is `ROWS`. The share check must not raise
+    over either, or the whole sample is lost to a traceback."""
+    name = _one_uxm_sample(tmp_path, **columns)
+
+    findings, _ = check_sample(name, tmp_path / name)
+
+    assert findings and _UXM_ERRORS not in {f.id for f in findings}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="degeneracy is judged on too little data (#110): a few markers whose shares "
+    "saturate at 0 or 1 look alike in every sample",
+)
+def test_a_cohort_of_a_few_saturated_uxm_markers_is_not_degenerate(tmp_path):
+    names = write_cohort(tmp_path, n_samples=3)
+    for i, name in enumerate(names):
+        pd.DataFrame(
+            {
+                "region": _UXM_REGIONS[:2],
+                "total": [2 + i, 3 + i],
+                "U": [1.0, 1.0],
+                "X": [0.0, 0.0],
+                "M": [0.0, 0.0],
+            }
+        ).to_parquet(tmp_path / name / f"{name}.UXM.parquet", index=False)
+
+    assert not _uxm_errors(run(tmp_path))
+
+
+def test_the_nextflow_stub_writes_the_current_fingerprint_version():
+    """A `-stub` run writes a placeholder fingerprint, which `validate-cohort` refuses if its
+    version is not the gate's."""
+    from pathlib import Path
+
+    from krewlyzer.validate.gate import FINGERPRINT_VERSION
+
+    module = (
+        Path(__file__).parents[2] / "nextflow/modules/local/krewlyzer/validate_sample"
+    )
+    stub = (module / "main.nf").read_text()
+    assert f'"fingerprint_version": "{FINGERPRINT_VERSION}"' in stub
+
+
+def test_validate_cohort_refuses_a_version_1_fingerprint_and_says_how_to_regenerate(
+    tmp_path,
+):
+    """run-all has written a version-1 `{sample}.fingerprint.json` beside every Parquet sample."""
+    import json
+
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    folder = tmp_path / "fingerprints"
+    folder.mkdir()
+    (folder / "S0.fingerprint.json").write_text(
+        '{"fingerprint_version": "1", "sample": "S0", "observations": {}}'
+    )
+    report = tmp_path / "cohort.json"
+
+    outcome = CliRunner().invoke(
+        app, ["validate-cohort", str(folder), "--json-report", str(report)]
+    )
+
+    assert outcome.exit_code == EXIT_STRUCTURAL, outcome.output
+    findings = json.loads(report.read_text())["findings"]
+    (unreadable,) = [f for f in findings if f["id"] == "FINGERPRINT.UNREADABLE"]
+    assert "--fingerprint-out" in unreadable["message"]

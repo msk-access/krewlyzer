@@ -68,10 +68,6 @@ NO_DATA_ON_THE_SYNTHETIC_SAMPLE = {
     ("panel", "*.ATAC.ontarget.parquet"): (
         "the bundled xs1 ATAC regions: hg19, none on the synthetic contigs"
     ),
-    ("panel", "*.UXM.parquet"): (
-        "the bundled hg19 markers, and a BAM without bisulfite conversion: U, X and M are 0"
-    ),
-    ("wgs", "*.UXM.parquet"): "as in panel mode",
 }
 
 #: Where a row is rather than what was measured there: a table of 1725 exons with
@@ -109,7 +105,7 @@ def both(request, tmp_path_factory) -> Tuple[Path, Dict[str, Path]]:
         no_tfbs=False,
         no_atac=False,
         variants=vcf,
-        bisulfite_bam=s.bam,
+        bisulfite_bam=s.bisulfite_bam,
         **mode,
     )
     assert code in (None, 0), f"run-all exited {code}"

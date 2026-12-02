@@ -108,7 +108,7 @@ krewlyzer run-all -i sample.all_unique.bam --mfsd-bam sample.duplex.bam \
 
 ```csv
 sample,bam,mfsd_bam,meth_bam,vcf,bed,maf,single_sample_maf,assay,pon,targets
-ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,/path/to/variants.maf,true,XS2,,
+ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,,/path/to/variants.maf,true,XS2,,
 ```
 
 ---

@@ -14,8 +14,8 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--outdir` | `./results` | Output directory |
-| `--asset_dir` | | Base directory for PON/targets (enables assay resolution) |
-| `--targets` | | Global target BED (fallback if not in samplesheet) |
+| `--asset_dir` | | Base directory for PON/targets (enables assay resolution). One that does not exist stops the run at launch |
+| `--targets` | | Global target BED (fallback if not in samplesheet). One that does not exist stops the run at launch, unless `--skip_target_regions` |
 | `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
 | `--verbose` | `false` | Enable verbose logging |
@@ -39,8 +39,8 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--bait_padding` | `50` | Bait edge padding for WPS (bp) |
-| `--wps_anchors` | | Custom WPS anchors BED (auto-loaded from assay if not set) |
-| `--wps_background` | | Custom WPS background Alu BED (auto-loaded if not set) |
+| `--wps_anchors` | | Custom WPS anchors BED (auto-loaded from assay if not set). One that does not exist stops the run at launch |
+| `--wps_background` | | Custom WPS background Alu BED (auto-loaded if not set). One that does not exist stops the run at launch |
 
 ## Filter & Algorithm Parameters
 
@@ -54,6 +54,9 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--skip_duplicates` | `true` | Skip duplicate reads |
 | `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs). Extraction only: mFSD never applies it |
 | `--exclude_regions` | | BED file of regions to exclude |
+
+None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed filters
+(see [UXM](../features/methylation/uxm.md#what-krewlyzer-counts)).
 
 ## Feature Toggles
 
