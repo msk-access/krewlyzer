@@ -8622,7 +8622,7 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--min_baseq` | `20` | Minimum base quality for mFSD variant calling |
 | `--duplex` | `true` | Enable duplex weighting for mFSD (graceful fallback) |
 | `--skip_duplicates` | `true` | Skip duplicate reads |
-| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs). Applied to extraction, motif and mFSD |
+| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs). Applied to extraction, motif and mFSD, in run-all and tool-level mode alike (before this release, tool-level mFSD never applied it) |
 | `--exclude_regions` | | BED file of regions to exclude |
 
 None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed filters

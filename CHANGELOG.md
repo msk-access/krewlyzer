@@ -76,24 +76,28 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
-- **mFSD applies the run's proper-pair filter, as extraction does.** run-all ran mFSD without
-  the filter whatever `--require-proper-pair` said, while extraction applied it, so on a standard
-  BAM the two counted different reads for one sample (and the record's new
+- **mFSD applies the run's proper-pair filter, as extraction does.** run-all ran mFSD without the
+  filter whatever `--require-proper-pair` said, while extraction applied it, so on a standard BAM
+  the two counted different reads for one sample (and the record's new
   `filters_require_proper_pair` would have described extraction alone). run-all now passes its
-  setting to mFSD (`mfsd_stage(require_proper_pair=)`), for the
-  main BAM and `--mfsd-bam` alike, and samples a `--mfsd-bam` as it samples the main BAM: a
-  consensus BAM under the filter, which would count no fragment, is refused before any work,
-  naming `--no-require-proper-pair`. mFSD reads the flag as extraction does: an unpaired read is
-  no proper pair. `krewlyzer mfsd --require-proper-pair` is honoured and is now
-  the default, as in run-all; `mfsd` compares it with the record's `filters_require_proper_pair`,
-  and samples its BAM the same way. run-all, `extract`, `motif` and `mfsd` print that check's
-  warning through one function (`bam_utils.refuse_filters_the_bam_cannot_pass`); `motif` gains the
-  note the others printed when under half the sampled reads pass.
+  setting to mFSD (`mfsd_stage(require_proper_pair=)`), for the main BAM and `--mfsd-bam` alike,
+  and samples a `--mfsd-bam` as it samples the main BAM: a consensus BAM under the filter, which
+  would count no fragment, is refused before any work, naming `--no-require-proper-pair`. mFSD
+  reads the flag as extraction does: an unpaired read is no proper pair. `krewlyzer mfsd
+  --require-proper-pair` is honoured and is now the default, as in run-all; `mfsd` compares it
+  with the record's `filters_require_proper_pair`, and samples its BAM the same way. run-all,
+  `extract`, `motif` and `mfsd` print that check's warning through one function
+  (`bam_utils.refuse_filters_the_bam_cannot_pass`); `motif` gains the note the others printed when
+  under half the sampled reads pass.
 
   > **Output change:** mFSD values change for a standard (proper-pair-flagged) BAM run with the
   > default `--require-proper-pair`: improperly paired reads no longer count. Runs with
   > `--no-require-proper-pair` -- every consensus and duplex run, and the Nextflow default -- are
-  > unchanged. A standalone `mfsd` on a consensus BAM now needs `--no-require-proper-pair`, and a
+  > unchanged. The Nextflow modules pass `--no-require-proper-pair` for
+  > `--require_proper_pair false` and nothing for `true`, so a tool-level run with `true`, which
+  > left mFSD unfiltered on every Nextflow version, now applies the filter to mFSD
+  > (`tests/unit/test_nextflow_proper_pair.py` pins each tool's default against its module).
+  > A standalone `mfsd` on a consensus BAM now needs `--no-require-proper-pair`, and a
   > `run-all --mfsd-bam` with a consensus BAM needs it too (the documented example gains it).
   > mFSD tables from earlier releases of a standard BAM run with the filter on count reads
   > extraction dropped: rerun mFSD for them.
