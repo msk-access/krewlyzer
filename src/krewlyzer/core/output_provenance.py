@@ -705,17 +705,19 @@ def bed_as_extracted(bed_path: Path) -> Path:
     return stand
 
 
-def record_ran_without_gc(
+def extracted_without_gc(
     output_dir: Path, sample: str, *, output_format: str, compress: bool
 ) -> bool:
-    """Whether the sample's record says the run that last wrote it, extraction or run-all, ran
-    without GC correction: its off-target table is `none:` `gc_assets.GC_DISABLED`.
+    """Whether the sample's record says its BED was extracted without GC correction: extraction
+    wrote no off-target factor table (`extraction_wrote_no_factor_table`), and the run that last
+    wrote the record, extraction or run-all, had correction off (`none:` `gc_assets.GC_DISABLED`).
 
-    For run-all's cache: a BED extracted so has no factor table beside it, and reused by a run
-    that corrects, every stage ran uncorrected. Such a run extracts it again instead; the filters,
-    which the configuration guard has held to the record's, give the same fragments. (A record
-    run-all wrote with GC off over a BED extracted with it says the same, and that BED is
-    extracted again for nothing.)
+    For run-all's cache: such a BED has no table, and reused by a run that corrects, every stage
+    ran uncorrected. That run extracts it again instead; the filters, which the configuration
+    guard has held to the record's, give the same fragments. Both halves are needed. Extraction's
+    outcome alone would extract again, for nothing, a BED whose fragments fitted no table with
+    correction on; the setting alone, a BED run-all left with its tables when it ran with
+    correction off (`gc_correction_computed` is extraction's, and a stamp keeps it).
     """
     from .gc_assets import GC_DISABLED
 
@@ -724,7 +726,8 @@ def record_ran_without_gc(
     )
     if frame is None or frame.empty or "gc_factors_offtarget" not in frame.columns:
         return False
-    return _as_text(frame["gc_factors_offtarget"].iloc[0]) == f"none:{GC_DISABLED}"
+    disabled = _as_text(frame["gc_factors_offtarget"].iloc[0]) == f"none:{GC_DISABLED}"
+    return disabled and extraction_wrote_no_factor_table(frame)
 
 
 def extraction_wrote_no_factor_table(record: Any) -> bool:

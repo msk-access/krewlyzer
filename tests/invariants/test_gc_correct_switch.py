@@ -13,6 +13,7 @@ corrected tables are uncorrected either way, and this test would pass for nothin
 from __future__ import annotations
 
 import fnmatch
+import logging
 from pathlib import Path
 from typing import Dict
 
@@ -274,7 +275,7 @@ def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
     assert not still, f"still corrected after the switch: {still}"
 
 
-def test_run_all_switched_on_over_its_own_folder_corrects(sample, tmp_path):
+def test_run_all_switched_on_over_its_own_folder_corrects(sample, tmp_path, caplog):
     """The other way: run-all `--no-gc-correct`, then run-all into the same folder. The BED it
     reuses was extracted without a factor table, so reusing it ran uncorrected (with a warning)
     a run that asked for correction. It must equal a corrected run into a fresh folder.
@@ -283,8 +284,46 @@ def test_run_all_switched_on_over_its_own_folder_corrects(sample, tmp_path):
     out, fresh = tmp_path / "out", tmp_path / "fresh"
     assert synth_run_all(s, out, gc_correct=False) in (None, 0)
     assert not sorted(out.glob("*.correction_factors*"))
-    assert synth_run_all(s, out, gc_correct=True) in (None, 0)
+    extracted = _bed_written(out)
+    with caplog.at_level(logging.INFO):
+        assert synth_run_all(s, out, gc_correct=True) in (None, 0)
+    assert _bed_written(out) != extracted, "the BED without a factor table was reused"
+    assert "has no GC factor table to correct with; extracting it again" in caplog.text
     assert synth_run_all(s, fresh, gc_correct=True) in (None, 0)
+    _assert_corrected_as(out, fresh)
+
+
+def test_run_all_on_off_on_reuses_a_bed_that_has_its_tables(sample, tmp_path, caplog):
+    """run-all, run-all `--no-gc-correct`, run-all, into one folder. The second run leaves the
+    tables the first fitted beside the BED (and says so in the record: extraction wrote one), so
+    the third reuses the BED and corrects with them. Extracting it again cost a whole BAM pass,
+    hours for a genome, and was logged as a BED "extracted without GC correction"."""
+
+    s, _ = sample
+    out, fresh = tmp_path / "out", tmp_path / "fresh"
+    assert synth_run_all(s, out, gc_correct=True) in (None, 0)
+    assert synth_run_all(s, out, gc_correct=False) in (None, 0)
+    assert sorted(
+        out.glob("*.correction_factors*")
+    ), "the switch-off left no table: void"
+    extracted = _bed_written(out)
+    with caplog.at_level(logging.INFO):
+        assert synth_run_all(s, out, gc_correct=True) in (None, 0)
+    assert (
+        _bed_written(out) == extracted
+    ), "a BED with its factor tables was extracted again"
+    assert "extracting it again" not in caplog.text
+    assert synth_run_all(s, fresh, gc_correct=True) in (None, 0)
+    _assert_corrected_as(out, fresh)
+
+
+def _bed_written(out: Path) -> int:
+    """When the BED was last written: a fresh extraction rewrites it."""
+    return (out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns
+
+
+def _assert_corrected_as(out: Path, fresh: Path) -> None:
+    """``out`` is corrected, and holds the corrected tables a run into a fresh folder writes."""
     row = record(out)
     assert bool(row["gc_correction_applied_offtarget"]), row["gc_factors_offtarget"]
     rerun, expected = _corrected_tables(out), _corrected_tables(fresh)

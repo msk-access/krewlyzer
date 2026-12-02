@@ -77,8 +77,9 @@ correction on (the blacklist and the assay's targets still apply), so a tool run
 nothing to correct with. The sample's record names each population's table as
 `none:gc correction disabled` ([`gc_factors_*`](../reference/output-files.md)), and a later
 single tool that would correct with a table is refused. run-all rerun into the folder with
-correction on extracts the BED again, to fit its tables: reused, it had none, and every stage ran
-uncorrected.
+correction on extracts the BED again if it was extracted without it, to fit its tables: reused, it
+had none, and every stage ran uncorrected. A BED that keeps the tables an earlier corrected run
+fitted is reused, and corrects with them.
 
 Every PON's baselines are fitted to GC-corrected donors, so `--no-gc-correct` with a PON is
 refused before any work: uncorrected features z-scored against them would carry the sample's GC

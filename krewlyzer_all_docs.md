@@ -478,7 +478,7 @@ krewlyzer fsr -i motif_out/sample.bed.gz -b targets.bed -w 1 -c 1 --output out_d
 On by default. `--no-gc-correct` fits no factor table and corrects no stage -- FSC, FSR, FSD,
 WPS, OCF, TFBS, ATAC, gene FSC and mFSD alike -- and the sample's record names each table as
 `none:gc correction disabled`. With a PON it is refused unless `--skip-pon` is given: the PON's
-baselines are GC-corrected. A rerun with correction on extracts the BED again to fit its tables.
+baselines are GC-corrected. A rerun with correction on extracts the BED again only if it was extracted without it.
 See [GC Correction](../guides/gc-correction.md).
 
 ## PON and Z-Score Normalization
@@ -7359,8 +7359,9 @@ correction on (the blacklist and the assay's targets still apply), so a tool run
 nothing to correct with. The sample's record names each population's table as
 `none:gc correction disabled` ([`gc_factors_*`](../reference/output-files.md)), and a later
 single tool that would correct with a table is refused. run-all rerun into the folder with
-correction on extracts the BED again, to fit its tables: reused, it had none, and every stage ran
-uncorrected.
+correction on extracts the BED again if it was extracted without it, to fit its tables: reused, it
+had none, and every stage ran uncorrected. A BED that keeps the tables an earlier corrected run
+fitted is reused, and corrects with them.
 
 Every PON's baselines are fitted to GC-corrected donors, so `--no-gc-correct` with a PON is
 refused before any work: uncorrected features z-scored against them would carry the sample's GC
