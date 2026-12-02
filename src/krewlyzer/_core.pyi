@@ -27,6 +27,18 @@ def configure_threads(num_threads: int = 0) -> None:
     """
     ...
 
+def check_bam(path: str) -> None:
+    """Refuse a BAM htslib cannot read, before a command writes anything.
+
+    The check every BAM open in the Rust core makes (``rust/src/inputs.rs``): the file
+    exists and is not empty, htslib can read it, its index and its header, and it ends
+    with the end-of-file marker a BAM cut short lacks.
+
+    Raises:
+        OSError: naming the file and the reason.
+    """
+    ...
+
 def run_unified_pipeline(
     bed_path: str,
     correction_input_path: str | None,

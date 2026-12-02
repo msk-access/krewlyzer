@@ -812,6 +812,7 @@ lib.rs
 | `pipeline.rs` | Unified pipeline coordination |
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
+| `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
 | `extract_motif.rs` | BAM parsing, fragment + motif extraction |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS, GC utils |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
@@ -11893,6 +11894,32 @@ A comprehensive visual guide to Krewlyzer's fragmentomics features and analysis 
 **Error**: `FileNotFoundError: [Errno 2] No such file or directory`
 
 **Solution**: Ensure all input files (BAM, FASTA, BED) exist and paths are correct. Use absolute paths.
+
+---
+
+### BAM is empty, truncated or cannot be read
+**Error**: `BAM sample.bam is empty (0 bytes)`, `BAM sample.bam is truncated: it has no
+end-of-file marker ...`, or `BAM sample.bam has no index htslib can read ...`
+
+**Cause**: Every BAM is checked before it is read: the file is not empty, htslib can read it,
+its index and its header, and it ends with the BGZF end-of-file marker. extract, motif, run-all,
+mfsd, uxm and region-mds check their input BAM before they write anything. run-all's
+`--mfsd-bam` and `--bisulfite-bam` fail their own stage instead, which the sample's record shows
+as `failed`, and build-pon refuses the donor. A BAM without that marker was cut short, usually by
+an interrupted copy or write. Most commands used to read it up to the cut and featurise it as if
+it were whole.
+
+**Solution**: Copy or regenerate the BAM and its index again. `samtools quickcheck -v sample.bam`
+makes the same end-of-file check.
+
+---
+
+### Reference FASTA is empty or cannot be indexed
+**Error**: `reference FASTA hg19.fa is empty (0 bytes)` or `... cannot be indexed by htslib`
+
+**Solution**: Point `--reference` at the genome FASTA, and keep its `.fai` beside it (or let
+htslib write one: the folder must then be writable). This used to crash with a segmentation
+fault (exit 139).
 
 ---
 

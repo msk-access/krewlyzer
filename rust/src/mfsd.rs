@@ -34,6 +34,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use log::{info, warn, debug};
 use crate::contigs::ContigNames;
+use crate::inputs::{open_bam, open_reference};
 
 // ============================================================================
 // Module-level constants
@@ -1126,8 +1127,8 @@ pub fn calculate_mfsd(
     // only with factors; a reference that cannot serve them is an error, as a factor table that
     // cannot load is.
     let bam_contigs: Vec<(String, u64)> = {
-        let bam = bam::IndexedReader::from_path(&bam_path).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
-            format!("mfsd: cannot open BAM {:?}: {}", bam_path, e)))?;
+        let bam = open_bam(&bam_path).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
+            format!("mfsd: {}", e)))?;
         let header = bam.header();
         header.target_names().iter().enumerate()
             .map(|(tid, name)| (String::from_utf8_lossy(name).to_string(), header.target_len(tid as u32).unwrap_or(0)))
@@ -1140,8 +1141,8 @@ pub fn calculate_mfsd(
         (Some(_), None) => return Err(pyo3::exceptions::PyValueError::new_err(
             "mfsd: GC correction factors were given without a reference FASTA, so no fragment's GC can be computed")),
         (Some(_), Some(ref_path)) => {
-            let fa = faidx::Reader::from_path(ref_path).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
-                format!("mfsd: cannot open reference FASTA {:?}: {}", ref_path, e)))?;
+            let fa = open_reference(ref_path).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
+                format!("mfsd: {}", e)))?;
             info!("Loaded reference FASTA: {:?}", ref_path);
             Some(ContigNames::from_faidx(&fa).resolve_header(&bam_contigs)
                 .map_err(|e| pyo3::exceptions::PyValueError::new_err(
@@ -1299,7 +1300,7 @@ pub fn calculate_mfsd(
             // Thread-local BAM reader (with open timing)
             debug!("Variant {}:{} — opening BAM...", var.chrom, var.pos + 1);
             let bam_open_start = std::time::Instant::now();
-            let mut bam = match bam::IndexedReader::from_path(&bam_path) {
+            let mut bam = match open_bam(&bam_path) {
                 Ok(b) => {
                     let open_ms = bam_open_start.elapsed().as_millis();
                     if open_ms > 500 {
@@ -1318,7 +1319,7 @@ pub fn calculate_mfsd(
             // Thread-local FASTA reader (for GC correction)
             let thread_fasta: Option<faidx::Reader> = if factors.is_some() {
                 reference_path.as_ref().and_then(|p| {
-                    match faidx::Reader::from_path(p) {
+                    match open_reference(p) {
                         Ok(r) => Some(r),
                         Err(e) => {
                             warn!("Failed to open reference FASTA {:?} for variant {}:{}: {} — GC correction disabled for this variant",

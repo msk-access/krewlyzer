@@ -14,8 +14,8 @@ use std::fs::File;
 use std::io::Write;
 use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
-use rust_htslib::bam::{self, Read};
-use rust_htslib::faidx;
+use rust_htslib::bam::Read;
+use std::path::Path;
 use rayon::prelude::*;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::time::Duration;
@@ -25,6 +25,7 @@ use noodles::bgzf;
 // Use shared utilities to avoid code duplication
 use crate::motif_utils::{reverse_complement, calculate_gc};
 use crate::contigs::{norm_chrom, ContigNames};
+use crate::inputs::{open_bam, open_reference};
 
 struct Chunk {
     tid: u32,
@@ -179,10 +180,9 @@ pub fn process_bam_parallel(
 
     // The reference's contigs (names and lengths), for the one BAM-to-FASTA rule in contigs.rs.
     // A reference that cannot be opened is an error: it used to leave every fragment at GC 0.
-    let contig_names = faidx::Reader::from_path(&fasta_path)
+    let contig_names = open_reference(Path::new(&fasta_path))
         .map(|fa| ContigNames::from_faidx(&fa))
-        .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
-            format!("Failed to open reference FASTA {}: {}", fasta_path, e)))?;
+        .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
 
     let config = UnifiedConfig {
         mapq,
@@ -197,8 +197,8 @@ pub fn process_bam_parallel(
     
     // 2. Scan Header for Chunks
     // We need to read the BAM header once to define chunks
-    let bam_reader = bam::IndexedReader::from_path(&bam_path)
-        .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("Failed to open BAM: {}", e)))?;
+    let bam_reader = open_bam(Path::new(&bam_path))
+        .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
     
     let header = bam_reader.header();
     let bam_contigs: Vec<(String, u64)> = header.target_names().iter().enumerate()
@@ -258,14 +258,14 @@ pub fn process_bam_parallel(
         let mut result = ChunkResult::new();
         
         // Thread-local Readers
-        let mut local_bam = match bam::IndexedReader::from_path(&bam_path) {
+        let mut local_bam = match open_bam(Path::new(&bam_path)) {
             Ok(b) => b,
             Err(_) => return result, // Skip chunk on error
         };
-        
+
         // Only open FASTA if needed (for GC or Breakpoint Motif)
         let local_fasta = if config.output_bed || (config.count_motifs && kmer > 0) {
-            faidx::Reader::from_path(&fasta_path).ok()
+            open_reference(Path::new(&fasta_path)).ok()
         } else { None };
 
         // Fetch Region

@@ -331,6 +331,23 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **An empty reference FASTA is an error, not a segfault; an empty or truncated BAM is refused
+  before anything is written.** A zero-byte reference killed `extract_sample`, and with it
+  extract, motif and run-all, with exit 139: rust-htslib's `faidx::Reader::from_path` returns
+  `Ok` around the NULL htslib gives for a FASTA it cannot index, and the first call on it
+  dereferenced that. Its `bam::IndexedReader` does the same with a BAM header it cannot read,
+  which panicked. And a BAM cut short (no BGZF end-of-file marker, which htslib only warns about)
+  was read up to the cut by extract, motif, run-all, mfsd and region-mds, which exited 0 with part
+  of the sample featurised as the whole; uxm failed only on a marker past the cut. Every BAM and
+  FASTA open in the Rust core now goes through `rust/src/inputs.rs`, which refuses a file that is
+  empty, that htslib cannot read or index, whose header cannot be read, or a BAM with no
+  end-of-file marker, naming the file and the reason (a test there fails on a raw `from_path`
+  anywhere else). extract, motif, run-all, mfsd, uxm and region-mds, and `extract_sample`, run
+  the same check through `_core.check_bam` before they write anything; an empty BAM was an error
+  before, but only "unable to open", after the output folder was made. run-all's `--mfsd-bam` and
+  `--bisulfite-bam` fail their own stage, recorded as `failed`, and build-pon fails the donor
+  (`tests/integration/test_unreadable_inputs.py`).
+
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals

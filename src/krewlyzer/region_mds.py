@@ -158,6 +158,9 @@ def region_mds_stage(
     # Validate inputs
     if not bam_input.exists():
         raise _usage(FileNotFoundError(f"BAM file not found: {bam_input}"))
+    # Before anything is written: a BAM htslib cannot read (empty, cut short, no index) raises
+    # OSError here, from the check every BAM open in the Rust core makes.
+    _core.check_bam(str(bam_input))
     if not reference.exists():
         raise _usage(FileNotFoundError(f"Reference FASTA not found: {reference}"))
 

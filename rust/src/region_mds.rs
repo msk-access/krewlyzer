@@ -21,7 +21,7 @@ use std::io::{BufRead, Write};
 use std::collections::HashMap;
 use std::sync::Arc;
 use anyhow::Result;
-use rust_htslib::bam::{self, Read};
+use rust_htslib::bam::Read;
 use rayon::prelude::*;
 use coitrees::{COITree, IntervalNode, IntervalTree};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -29,6 +29,7 @@ use std::time::Duration;
 use log::{info, debug, warn};
 
 use crate::motif_utils::{reverse_complement, kmer4_to_index, calculate_mds};
+use crate::inputs::open_bam;
 
 // =============================================================================
 // DATA STRUCTURES
@@ -426,8 +427,8 @@ pub fn run_region_mds(
     let regions_arc = Arc::new(regions);
 
     // Open BAM and get header info
-    let bam_reader = bam::IndexedReader::from_path(&bam_path)
-        .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("Failed to open BAM: {}", e)))?;
+    let bam_reader = open_bam(Path::new(&bam_path))
+        .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
 
     let header = bam_reader.header();
 
@@ -489,7 +490,7 @@ pub fn run_region_mds(
         let mut result = ChunkResult::new(n_regions);
 
         // Thread-local BAM reader
-        let mut local_bam = match bam::IndexedReader::from_path(&bam_path) {
+        let mut local_bam = match open_bam(Path::new(&bam_path)) {
             Ok(b) => b,
             Err(_) => return result,
         };
