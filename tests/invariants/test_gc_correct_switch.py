@@ -348,6 +348,29 @@ def _pon(path: Path) -> Path:
     return path
 
 
+def _mds_pon(path: Path) -> Path:
+    """`_pon` with what `motif` and `region-mds` z-score against: the sample's MDS baseline,
+    and a region-MDS baseline for each synthetic gene (`GENE0` on chr1, `GENE1` on chr2).
+    """
+    _pon(path)
+    rows = pd.read_parquet(path).to_dict("records")
+    rows.append({"table": "mds_baseline", "mds_mean": 0.9, "mds_std": 0.05})
+    rows += [
+        {
+            "table": "region_mds",
+            "gene": f"GENE{i}",
+            "mds_mean": 0.9,
+            "mds_std": 0.05,
+            "mds_e1_mean": 0.9,
+            "mds_e1_std": 0.05,
+            "n_samples": 21,
+        }
+        for i in range(2)
+    ]
+    pd.DataFrame(rows).to_parquet(path)
+    return path
+
+
 def test_run_all_refuses_to_score_uncorrected_features_against_a_pon(sample, tmp_path):
     """Uncorrected FSC, FSD, WPS... z-scored against corrected baselines read as signal under
     `pon_applied=True`. Run-all ignored `--gc_correct false` before, so it never got here.
@@ -398,17 +421,16 @@ def test_motif_and_region_mds_score_against_a_pon_after_an_uncorrected_extract(
     """What the GC guide says of the two tools that take no GC option: nothing they write is
     GC-weighted, so over a folder `extract --no-gc-correct` wrote they still z-score against a PON.
     run-all with `--no-gc-correct` and a PON scores nothing: it is refused before any work.
-    """
-    import krewlyzer
 
+    The PON is synthetic, with the two baselines these tools read. The bundled one is an LFS
+    asset CI does not have, so the test failed there; and it holds no baseline for the synthetic
+    genes, so every gene z-score was NaN.
+    """
     from .tool_level import run
 
     s, _ = sample
     out = tmp_path / "out"
-    pon = (
-        Path(krewlyzer.__file__).parent
-        / "data/pon/GRCh37/all_unique/xs1.all_unique.pon.parquet"
-    )
+    pon = _mds_pon(tmp_path / "mds.pon.parquet")
     common = ["-s", SAMPLE, "-F", "parquet"]
     run(
         "extract",
@@ -428,8 +450,8 @@ def test_motif_and_region_mds_score_against_a_pon_after_an_uncorrected_extract(
         "-P",
         pon,
     )
-    assert "mds_z" in pd.read_parquet(out / f"{SAMPLE}.MDS.parquet").columns
+    assert pd.read_parquet(out / f"{SAMPLE}.MDS.parquet")["mds_z"].notna().all()
     run("region-mds", s.bam, s.reference, out, *common, "-P", pon, "-g", s.assets.genes)
-    # Ran, not refused: the synthetic genes have no baseline in the bundled PON, so each z is NaN.
-    assert "mds_z" in pd.read_parquet(out / f"{SAMPLE}.MDS.gene.parquet").columns
+    genes = pd.read_parquet(out / f"{SAMPLE}.MDS.gene.parquet")
+    assert len(genes) == 2 and genes["mds_z"].notna().all(), genes
     assert record(out)["region_mds_z_status"] == "ran"
