@@ -193,7 +193,8 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
         return (
             "written before the GC-lookup fix (no gc_factors_offtarget in its metadata), so it "
             "does not say which GC factor tables its extraction wrote, and a run-all folder's "
-            "panel WPS, TFBS, ATAC and gene FSC may not be GC-corrected; re-extract it"
+            "panel WPS, TFBS, ATAC and gene FSC may not be GC-corrected; re-run run-all on it "
+            "(a BED donor: re-extract it)"
         )
     # The same rule as the in-process build (`require_gc_for_pon`): a panel donor needs both
     # tables, since its on-target features (gene FSC, panel WPS) use the on-target one.
@@ -290,6 +291,10 @@ def filters_reason(
     whose record does not name them cannot be shown to be of this one. Asked of every donor the
     build does not extract, a BED (by the record beside it) and a `--from-outputs` folder, so the
     donors also agree with each other.
+
+    Proper pairs are the one read filter build-pon takes as an option, and `run-all` and `extract`
+    require them by default while build-pon does not: a donor that differs in nothing else is told
+    which setting of the build takes it as it was read, the remedy of minutes rather than hours.
     """
     if recorded is None:
         return (
@@ -297,20 +302,33 @@ def filters_reason(
             "names every filters_* field): written before they were recorded, or not by an "
             "extraction; re-extract it"
         )
-    differing = [
-        f"{field} {comparable_setting(field, recorded[field])} "
-        f"(the PON's {comparable_setting(field, value)})"
+    differing = {
+        field: (
+            comparable_setting(field, recorded[field]),
+            comparable_setting(field, value),
+        )
         for field, value in wanted.items()
         if comparable_setting(field, recorded[field])
         != comparable_setting(field, value)
-    ]
-    if differing:
-        return (
-            "extracted with other read filters than the PON's: "
-            + ", ".join(differing)
-            + "; re-extract it with the PON's"
+    }
+    if not differing:
+        return None
+    named = ", ".join(
+        f"{field} {theirs or '(none)'} (the PON's {ours or '(none)'})"
+        for field, (theirs, ours) in differing.items()
+    )
+    remedy = "re-extract it with the PON's"
+    if list(differing) == ["filters_require_proper_pair"]:
+        side = (
+            "with"
+            if differing["filters_require_proper_pair"][0] == "true"
+            else "without"
         )
-    return None
+        remedy = (
+            f"build the PON {side} --require-proper-pair to take it as it was read, or "
+            + remedy
+        )
+    return f"extracted with other read filters than the PON's: {named}; {remedy}"
 
 
 def _read(base: Path) -> Optional[pd.DataFrame]:

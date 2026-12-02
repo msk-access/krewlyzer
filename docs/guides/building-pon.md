@@ -52,7 +52,7 @@ This model is used for bias correction and z-score normalization during sample p
 | `--memory-per-sample` | 12 | Expected memory per sample in GB (panel: 12-20, WGS: 4-8) |
 | `--sample-timeout` | 3600 | Max seconds per sample (0=no timeout) |
 | `--allow-failures` | False | Continue if a sample fails |
-| `--require-proper-pair` | False | Only properly paired reads. Off by default, as in the Nextflow pipeline; `run-all` and `extract` default to on. A BED.gz or `--from-outputs` donor must have been extracted with the same setting |
+| `--require-proper-pair` | False | Only properly paired reads. Off by default; `run-all` and `extract` default to on. A BED.gz or `--from-outputs` donor must have been extracted with the same setting, and one that differs in nothing else is told this setting takes it |
 | `-v, --verbose` | False | Verbose output |
 
 ## Pipeline Flow

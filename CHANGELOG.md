@@ -383,10 +383,15 @@ All notable changes to this project will be documented in this file.
   through one rule for both routes (`from_outputs.filters_reason`): a donor read with others, or
   whose record does not name every one, is refused by name. The build stops, or with
   `--allow-failures` builds without it, and the model's `n_samples` counts only the donors it was
-  built from. `--from-outputs` donors therefore also agree with each other. The rebuild command a
-  kept cache prints now carries `--require-proper-pair` when the build used it; without it, that
-  rebuild would refuse every donor. Held by `tests/invariants/test_pon_donor_filters.py` and
-  `tests/unit/test_build_pon_from_outputs.py`.
+  built from. `--from-outputs` donors therefore also agree with each other. A donor that differs in
+  proper pairs alone is told the setting of the build that takes it as it was read (re-extracting
+  takes hours, and for a cohort `run-all` read with its defaults points the wrong way); the
+  `--from-outputs` example in the README, `docs/reference/pon-models.md` and
+  `scripts/build_pon_array.sh` now pass `--require-proper-pair` for such a cohort. A
+  `--from-outputs` build with `--allow-failures` that refuses every donor says none is left, not
+  that none was found. The rebuild command a kept cache prints now carries `--require-proper-pair`
+  when the build used it; without it, that rebuild would refuse every donor. Held by
+  `tests/invariants/test_pon_donor_filters.py` and `tests/unit/test_build_pon_from_outputs.py`.
 - **`build-pon` holds a BED donor to its GC record, as `--from-outputs` holds a donor folder.**
   A BED donor was judged only by whether a GC factor table was found beside it once its features
   were being computed, so a feature step's refit there (recorded as `recomputed`), beside a record

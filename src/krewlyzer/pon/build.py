@@ -566,6 +566,9 @@ def build_pon(
                 "donors are. Use --allow-failures to build without them."
             )
             raise typer.Exit(1)
+        if refused and not from_output_dirs:
+            logger.error("No donors left to build from")
+            raise typer.Exit(1)
         samples = [Path(d) for d in from_output_dirs]
     else:
         assert sample_list is not None  # guarded above

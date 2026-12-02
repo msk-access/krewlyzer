@@ -838,6 +838,62 @@ def test_require_proper_pair_names_the_setting_every_donor_must_carry(corpus, tm
     assert built.exit_code == 0, built.output
 
 
+@pytest.mark.parametrize(
+    "recorded, flag", [(True, ()), (False, ("--require-proper-pair",))]
+)
+def test_a_donor_differing_only_in_proper_pairs_is_told_the_build_setting_that_takes_it(
+    corpus, tmp_path, caplog, recorded, flag
+):
+    """Re-extracting a cohort takes hours, and for one run-all read with its defaults it is the
+    wrong way round: run-all scores samples with proper pairs only, as those donors were read. The
+    build's own setting is the other remedy, so a donor that differs from the PON in proper pairs
+    alone is told which setting takes it as it was read, either way round."""
+    for donor in corpus.iterdir():
+        _set_record(donor, filters_require_proper_pair=recorded)
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, tmp_path / "a.pon.parquet", *flag)
+
+    assert result.exit_code == 1, result.output
+    reasons = [r.getMessage() for r in caplog.records if "skipping " in r.getMessage()]
+    assert len(reasons) == N_SAMPLES, caplog.text
+    side = "with" if recorded else "without"
+    assert all(
+        f"build the PON {side} --require-proper-pair" in r for r in reasons
+    ), reasons
+
+
+def test_a_donor_differing_in_more_than_proper_pairs_is_told_to_re_extract_and_none_reads_none():
+    """No setting of the build takes a donor read at another mapq, so none is offered; a filter its
+    record holds empty is named as none, as the configuration checks name it."""
+    from krewlyzer.pon.from_outputs import filters_reason
+
+    wanted = {"filters_mapq": 20, "filters_require_proper_pair": False}
+    reason = filters_reason(
+        {"filters_mapq": float("nan"), "filters_require_proper_pair": True}, wanted
+    )
+
+    assert reason is not None
+    assert "filters_mapq (none) (the PON's 20)" in reason, reason
+    assert "--require-proper-pair" not in reason and "re-extract it" in reason, reason
+
+
+def test_with_allow_failures_a_cohort_refused_whole_is_said_to_leave_no_donor(
+    corpus, tmp_path, caplog
+):
+    """The folders were found, and refused: "No samples found" sent the reader looking for a wrong
+    path."""
+    for donor in corpus.iterdir():
+        _set_record(donor, filters_mapq=30)
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, tmp_path / "a.pon.parquet", "--allow-failures")
+
+    assert result.exit_code == 1, result.output
+    assert len(_refused(caplog)) == N_SAMPLES, caplog.text
+    assert "No donors left to build from" in caplog.text, caplog.text
+
+
 # The command a kept cache (`--keep-sample-outputs`) is rebuilt with, judged by what its folders
 # hold, as `--from-outputs` judges them: a donor given as a BED, or one whose motif or region-mds
 # tables were not written, is refused by that rebuild.

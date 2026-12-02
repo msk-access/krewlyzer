@@ -15,10 +15,12 @@
 #   SAMPLE_LIST=/path/to/list.txt sbatch --array=1-47%12 \
 #       scripts/build_pon_array.sh xs1 duplex
 #
-# Then aggregate them -- minutes, on a login node, no BAM re-read:
+# Then aggregate them -- minutes, on a login node, no BAM re-read. run-all below
+# reads with proper pairs only, its default, and build-pon must be told so:
 #
 #   krewlyzer build-pon --from-outputs <OUTPUT_DIR>/<variant>.sample_outputs \
-#       --assay xs1 -r <REFERENCE> -o <OUTPUT_DIR>/xs1.duplex.pon.parquet
+#       --assay xs1 -r <REFERENCE> --require-proper-pair \
+#       -o <OUTPUT_DIR>/xs1.duplex.pon.parquet
 #   krewlyzer validate-pon <OUTPUT_DIR>/xs1.duplex.pon.parquet
 #
 # Why this exists
