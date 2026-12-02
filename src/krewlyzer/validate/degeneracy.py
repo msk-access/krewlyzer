@@ -123,14 +123,13 @@ class Observation:
 
 
 def _has_value(series: pd.Series, kind: Kind) -> bool:
-    """Whether the sampled rows hold any finite value."""
-    head = series.iloc[:_SIGNATURE_ROWS]
+    """Whether the rows the gate read hold any finite value."""
     if kind is Kind.STRING:
-        return bool(head.notna().any())
+        return bool(series.notna().any())
     reduced = (
-        _reduce_lists(head)
+        _reduce_lists(series)
         if kind is Kind.LIST
-        else pd.to_numeric(head, errors="coerce")
+        else pd.to_numeric(series, errors="coerce")
     )
     return bool(reduced.notna().any())
 
