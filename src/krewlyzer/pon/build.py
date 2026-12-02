@@ -5,6 +5,7 @@ This module provides the CLI and logic for building unified PON models.
 """
 
 import typer
+from collections import Counter
 from pathlib import Path
 from typing import Optional, List, Dict, Tuple
 from datetime import datetime
@@ -103,7 +104,12 @@ from krewlyzer import __version__
 from krewlyzer.core.sample_processor import process_sample, SampleParams, SampleOutputs
 
 # Import asset resolution functions
-from krewlyzer.core.asset_resolution import resolve_target_regions
+from krewlyzer.core.asset_resolution import (
+    require_blacklist_file,
+    resolve_exclude_regions,
+    resolve_target_regions,
+)
+from krewlyzer.core.output_provenance import blacklist_digest, filter_settings
 
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
@@ -318,6 +324,17 @@ def build_pon(
         "-T",
         help="BED file with target regions (panel mode - builds dual on/off-target baselines)",
     ),
+    exclude_regions: Optional[Path] = typer.Option(
+        None,
+        "--exclude-regions",
+        "-x",
+        help="Blacklist BED applied when extracting donors (default: the genome's bundled "
+        "blacklist, as run-all applies to the samples scored against the PON; if it is "
+        "missing, that is an error), and the one a BED donor's record must name. To "
+        "exclude nothing, pass an empty file. With "
+        "--from-outputs, the blacklist every donor's record must name; without it, the "
+        "donors' must agree",
+    ),
     cohort_label: str = typer.Option(
         "",
         "--cohort-label",
@@ -367,7 +384,9 @@ def build_pon(
     require_proper_pair: bool = typer.Option(
         False,
         "--require-proper-pair",
-        help="Only extract properly paired reads (default: False for v1 ACCESS compatibility)",
+        help="Only extract properly paired reads (default: False for v1 ACCESS compatibility; "
+        "run-all and extract default to True). A BED or --from-outputs donor must have been "
+        "extracted with the same setting, as with every read filter the build applies",
     ),
     skip_target_regions: bool = typer.Option(
         False,
@@ -398,6 +417,11 @@ def build_pon(
     - Builds DUAL baselines for on-target and off-target regions
     - GC model trained on off-target only (unbiased by capture)
     - FSD/WPS include separate on-target stats
+
+    Every donor is read with the same filters. BAM/CRAM donors are extracted with the build's
+    read filters and blacklist; a BED.gz or --from-outputs donor is refused, by name, unless the
+    record its extraction wrote names the same ones and the GC factor tables extraction fitted
+    (--allow-failures builds without it).
 
     Example:
         krewlyzer build-pon bams.txt --assay xs2 -r hg19.fa -o pon.parquet
@@ -470,6 +494,19 @@ def build_pon(
         logger.debug(f"Validating user-provided target regions: {target_regions}")
         validate_file(target_regions, FileSchema.BED3)
 
+    # The read filters this PON's donors are read with. BAM donors are extracted with them below
+    # (`SampleParams`); a donor read elsewhere, a BED or a --from-outputs folder, is held to them
+    # by the record its extraction wrote (`from_outputs.filters_reason`), as to the blacklist. A
+    # donor read at another mapq or length range holds fragments the others do not.
+    mapq, minlen, maxlen, skip_duplicates = 20, 65, 1000, True
+    pon_filters = filter_settings(
+        mapq=mapq,
+        minlen=minlen,
+        maxlen=maxlen,
+        skip_duplicates=skip_duplicates,
+        require_proper_pair=require_proper_pair,
+    )
+
     # Read the cohort, from whichever source was given.
     #
     # `from_output_dirs` is resolved here rather than later so an incomplete
@@ -479,23 +516,58 @@ def build_pon(
         from krewlyzer.pon import from_outputs as _from_outputs
 
         candidates = _from_outputs.discover_samples(from_outputs)
-        from_output_dirs = [
-            d for d in candidates if _from_outputs.incomplete_reason(d) is None
-        ]
-        refused = [
-            (d, _from_outputs.incomplete_reason(d))
-            for d in candidates
-            if _from_outputs.incomplete_reason(d) is not None
-        ]
+        reasons = {d: _from_outputs.incomplete_reason(d) for d in candidates}
+        # The blacklist the donors were extracted with, as run-all scores samples with one: `-x`
+        # names it, and a donor extracted with another is refused. Without `-x` they must agree:
+        # which of two blacklists the PON is for is not the build's to guess, so --allow-failures
+        # does not choose one.
+        blacklists: Dict[Path, str] = {}
+        for d, reason in reasons.items():
+            if reason is not None:
+                continue
+            record = d / f"{_from_outputs.sample_stem(d)}.metadata"
+            # Read with the build's filters, as a BED donor is held to them below; so with each
+            # other's too.
+            reasons[d] = _from_outputs.filters_reason(
+                _from_outputs.recorded_filters(record), pon_filters
+            )
+            digest = _from_outputs.recorded_blacklist(record)
+            if reasons[d] is None and digest:
+                blacklists[d] = digest
+        if exclude_regions is not None:
+            try:
+                require_blacklist_file(exclude_regions)
+            except ValueError as e:
+                console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+                raise typer.Exit(1)
+            wanted = blacklist_digest(exclude_regions)
+            for d, digest in blacklists.items():
+                reasons[d] = _from_outputs.blacklist_reason(
+                    digest, wanted, exclude_regions.name
+                )
+        elif len(set(blacklists.values())) > 1:
+            seen = Counter(blacklists.values())
+            console.print(
+                "[bold red]❌ ERROR:[/bold red] the donors were extracted with "
+                f"{len(seen)} different blacklists ("
+                + ", ".join(f"sha256 {k[:12]}...: {n}" for k, n in seen.most_common())
+                + "). Pass the one the PON is for with -x; donors extracted with another "
+                "are then refused."
+            )
+            raise typer.Exit(1)
+        from_output_dirs = [d for d, reason in reasons.items() if reason is None]
+        refused = [(d, reason) for d, reason in reasons.items() if reason is not None]
         for directory, reason in refused:
             logger.warning(f"  skipping {directory.name}: {reason}")
         if refused and not allow_failures:
             logger.error(
-                f"{len(refused)} of {len(candidates)} sample directories are "
-                "incomplete (listed above). A half-written directory "
-                "aggregates into a cohort quietly smaller than its own "
-                "metadata claims. Use --allow-failures to build anyway."
+                f"{len(refused)} of {len(candidates)} sample directories cannot be "
+                "built from (listed above): incomplete, or not read as this PON's "
+                "donors are. Use --allow-failures to build without them."
             )
+            raise typer.Exit(1)
+        if refused and not from_output_dirs:
+            logger.error("No donors left to build from")
             raise typer.Exit(1)
         samples = [Path(d) for d in from_output_dirs]
     else:
@@ -512,18 +584,6 @@ def build_pon(
         source = "output directory" if from_outputs is not None else "sample list"
         logger.error(f"No samples found in {source}")
         raise typer.Exit(1)
-
-    # What the cohort was made of, recorded in the model.
-    #
-    # Derived here, before `samples` is rewritten to the aggregated sample ids
-    # further down. The gate uses it to decide whether a missing `mds_baseline`
-    # or `region_mds` is legitimate: those need a BAM, so their absence is
-    # expected for a fragment-BED cohort and a defect for a BAM one.
-    if from_outputs is not None:
-        input_kind = "outputs"
-    else:
-        n_bam = sum(1 for s in samples if str(s).endswith((".bam", ".cram")))
-        input_kind = "bam" if n_bam == n_samples else ("bed" if n_bam == 0 else "mixed")
 
     # Initialize AssetManager for bundled asset access
     from krewlyzer.assets import AssetManager
@@ -549,6 +609,81 @@ def build_pon(
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
+
+    # The blacklist, by run-all's rule: a PON fitted on donors with blacklisted fragments kept is a
+    # baseline for a population no scored sample belongs to, since run-all drops them. Only
+    # extraction applies it: --from-outputs (which reads tables already made) checked each
+    # donor's record of it above instead.
+    resolved_exclude_path: Optional[Path] = None
+    exclude_source = "the donors' records, which agree (--from-outputs)"
+    if from_outputs is not None and exclude_regions is not None:
+        resolved_exclude_path = exclude_regions
+        exclude_source = "explicit, every donor's record checked (--from-outputs)"
+    elif from_outputs is None:
+        try:
+            resolved_exclude_path, exclude_source = resolve_exclude_regions(
+                exclude_regions, assets, logger
+            )
+        except ValueError as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+            raise typer.Exit(1)
+
+    # A donor given as a BED is not extracted here, so neither the blacklist above nor the read
+    # filters reach it: it is held to the ones its extraction recorded beside it, by the rule
+    # --from-outputs holds a donor folder to. A BED filtered with none, or with others, is a donor
+    # of another population. Its GC record is judged too, as a donor folder's is: its features are
+    # corrected with the table beside it, which must be one its extraction says it fitted.
+    if from_outputs is None:
+        from krewlyzer.pon import from_outputs as _from_outputs
+
+        assert (
+            resolved_exclude_path is not None
+        )  # resolve_exclude_regions returns or raises
+        wanted = blacklist_digest(resolved_exclude_path)
+        refused_beds = []
+        for sample_path in samples:
+            if str(sample_path).endswith((".bam", ".cram")):
+                continue
+            record = _from_outputs.record_beside_bed(sample_path)
+            reason = (
+                _from_outputs.blacklist_reason(
+                    _from_outputs.recorded_blacklist(record),
+                    wanted,
+                    resolved_exclude_path.name,
+                )
+                or _from_outputs.filters_reason(
+                    _from_outputs.recorded_filters(record), pon_filters
+                )
+                or _from_outputs.gc_reason(record.parent, record.stem)
+            )
+            if reason is not None:
+                refused_beds.append(sample_path)
+                logger.warning(f"  skipping {sample_path.name}: {reason}")
+        if refused_beds and not allow_failures:
+            logger.error(
+                f"{len(refused_beds)} of {n_samples} donors are BEDs whose records do not "
+                f"show them extracted with this PON's blacklist ({resolved_exclude_path.name}) "
+                "and read filters, and GC-corrected by extraction's tables (listed above). "
+                "Use --allow-failures to build without them."
+            )
+            raise typer.Exit(1)
+        samples = [s for s in samples if s not in refused_beds]
+        n_samples = len(samples)
+        if n_samples < 1:
+            logger.error("No donors left to build from")
+            raise typer.Exit(1)
+
+    # What the cohort was made of, recorded in the model.
+    #
+    # Derived here, before `samples` is rewritten to the aggregated sample ids
+    # further down. The gate uses it to decide whether a missing `mds_baseline`
+    # or `region_mds` is legitimate: those need a BAM, so their absence is
+    # expected for a fragment-BED cohort and a defect for a BAM one.
+    if from_outputs is not None:
+        input_kind = "outputs"
+    else:
+        n_bam = sum(1 for s in samples if str(s).endswith((".bam", ".cram")))
+        input_kind = "bam" if n_bam == n_samples else ("bed" if n_bam == 0 else "mixed")
 
     # Panel mode detection (based on resolved targets)
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
@@ -584,6 +719,7 @@ def build_pon(
             ResolvedAsset(
                 "Targets", resolved_target_path, target_source, target_count_detail
             ),
+            ResolvedAsset("Blacklist", resolved_exclude_path, exclude_source),
         ],
         logger=logger,
     )
@@ -689,16 +825,17 @@ def build_pon(
     # Setup parameters for sample processing
     sample_params = SampleParams(
         genome=genome,
-        mapq=20,
-        minlen=65,
-        maxlen=1000,
-        skip_duplicates=True,
+        mapq=mapq,
+        minlen=minlen,
+        maxlen=maxlen,
+        skip_duplicates=skip_duplicates,
         require_proper_pair=require_proper_pair,
         kmer=4,
         threads=threads_per_sample,
         bin_file=bin_file,
         wps_anchors=wps_regions,  # Use resolved WPS anchors (modern) or transcript file (legacy)
         wps_background=wps_bg_file,  # Bundled Alu regions for NRL baseline
+        exclude_regions=resolved_exclude_path,
     )
 
     # Where each sample's features land. Kept when asked for: extraction is
@@ -1748,17 +1885,20 @@ def build_pon(
         # cache could not in fact be reused until it started carrying the
         # motif tables. Re-aggregating is minutes; re-extracting is hours.
         logger.info(f"Kept per-sample outputs in {temp_output_dir}")
-        # With the targets and the genome this build used: without them the rebuild
-        # resolves its own, a named assay's bundled set or an error, and hg19.
+        # With the targets, the genome and the read filters this build used: without them the
+        # rebuild resolves its own, a named assay's bundled set or an error, and hg19, and refuses
+        # every donor this build read with proper pairs only.
         if target_source == "explicit":
             target_arg = f" -T {resolved_target_path}"
         elif target_source == "skipped":
             target_arg = " --skip-target-regions"
         else:
             target_arg = ""
+        pair_arg = " --require-proper-pair" if require_proper_pair else ""
         _log_rebuild_command(
             f"krewlyzer build-pon --from-outputs {temp_output_dir} "
-            f"--assay {assay} -G {genome}{target_arg} -r {reference} -o {output}",
+            f"--assay {assay} -G {genome}{target_arg}{pair_arg} -r {reference} "
+            f"-o {output}",
             Path(temp_output_dir),
         )
     elif temp_output_dir and Path(temp_output_dir).exists():
@@ -1769,11 +1909,13 @@ def build_pon(
 def _log_rebuild_command(command: str, cache: Path) -> None:
     """Name the command that rebuilds this PON from the kept cache, and the donors it would refuse.
 
-    Judged by what the folders hold, as `--from-outputs` judges them (`incomplete_reason`), not by
-    what the build was given: a donor given as a BED is not extracted, so its folder holds no record
-    and no motif tables, and a BAM donor whose motif or region-mds tables were not written lacks
-    them too. Each refused folder is named with its reason, and with none to rebuild from, no
-    command is offered.
+    Judged by what the folders hold, as `--from-outputs` judges whether they are complete
+    (`incomplete_reason`), not by what the build was given. Their read filters and blacklist are
+    this build's, and the command carries its proper-pair setting, so the rebuild's filter and
+    blacklist checks pass them. A donor given as a BED is not extracted, so its folder holds no
+    record and no motif tables, and a BAM donor whose motif or region-mds tables were not written
+    lacks them too. Each refused folder is named with its reason, and with none to rebuild from,
+    no command is offered.
     """
     from krewlyzer.pon import from_outputs as _from_outputs
 

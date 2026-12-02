@@ -475,6 +475,30 @@ class TestResolveExcludeRegions:
         for way_out in ("--exclude-regions", "KREWLYZER_DATA_DIR"):
             assert way_out in message
 
+    def test_a_bundled_blacklist_is_held_to_the_explicit_files_rule(
+        self, mock_assets, mock_logger, tmp_path
+    ):
+        """The bundled branch checked only that the file existed and was not an LFS pointer, so a
+        directory there passed and crashed later: one rule for a blacklist, whichever way it came.
+        """
+        bundled = tmp_path / "hg19-blacklist.v2.bed.gz"
+        bundled.mkdir()
+        mock_assets.exclude_regions = bundled
+        with pytest.raises(ValueError, match="is a directory") as exc:
+            resolve_exclude_regions(None, mock_assets, mock_logger)
+        assert "--exclude-regions" in str(exc.value), "no way out named"
+
+    def test_a_bundled_lfs_pointer_names_the_remedy(
+        self, mock_assets, mock_logger, tmp_path
+    ):
+        mock_assets.exclude_regions = _lfs_pointer(
+            tmp_path / "hg19-blacklist.v2.bed.gz"
+        )
+        with pytest.raises(ValueError, match="git lfs pull") as exc:
+            resolve_exclude_regions(None, mock_assets, mock_logger)
+        message = str(exc.value)
+        assert "bundled" in message and "KREWLYZER_DATA_DIR" in message, message
+
     def test_an_explicit_file_that_is_an_lfs_pointer_is_an_error(
         self, mock_assets, mock_logger, tmp_path
     ):
