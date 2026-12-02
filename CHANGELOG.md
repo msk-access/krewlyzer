@@ -340,7 +340,8 @@ All notable changes to this project will be documented in this file.
   `asset_resolution.require_blacklist_file` (the path must be a regular file, or `/dev/null` to
   exclude nothing, and not a Git LFS pointer: a directory crashed with `IsADirectoryError`, a
   pipe was drained by the record's digest before the filter read it, and `/dev/zero` read
-  without end), applied by the resolver and again by `extract_sample` before it writes anything;
+  without end), applied by the resolver, to the file given and to the genome's bundled one (whose
+  own checks passed a directory), and again by `extract_sample` before it writes anything;
   `None` is still a run with no blacklist, recorded as such, so what is recorded is what was
   applied. Held by
   `tests/invariants/test_missing_blacklist.py`.
