@@ -7031,9 +7031,10 @@ Both BAM/CRAM and BED.gz inputs are supported:
     another blacklist than the build's, does not name every read filter (a record written
     before they were recorded), or names other read filters than the build's. The build stops,
     or with `--allow-failures` builds without it. This is the rule `--from-outputs` holds a
-    donor folder to. Extract BED donors with the blacklist and read filters the PON is built
-    with: `krewlyzer extract` requires proper pairs by default and `build-pon` does not, so
-    give one of them the other's setting.
+    donor folder to. A BED.gz given as a link is judged by the record beside the BED it reaches,
+    where its GC factor tables are found too. Extract BED donors with the blacklist and read
+    filters the PON is built with: `krewlyzer extract` requires proper pairs by default and
+    `build-pon` does not, so give one of them the other's setting.
 
 ## Output
 

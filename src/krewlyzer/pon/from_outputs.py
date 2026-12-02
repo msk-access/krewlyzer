@@ -48,6 +48,7 @@ import pandas as pd
 from krewlyzer.core.gc_assets import FACTOR_KINDS, gc_populations_needed
 from krewlyzer.core.output_provenance import (
     FILTER_FIELDS,
+    bed_as_extracted,
     comparable_setting,
     extraction_wrote_no_factor_table,
     filters_vouched,
@@ -224,7 +225,13 @@ BLACKLIST_COLUMN = "filters_blacklist_sha256"
 
 def record_beside_bed(bed: Path) -> Path:
     """The record `extract` and run-all write beside a fragment BED: `{name}.metadata`, without
-    its extension, for `{name}.bed.gz`."""
+    its extension, for `{name}.bed.gz`.
+
+    Beside the BED where extraction wrote it, placed as the build places it to read its fragments
+    and find its GC factor tables (`output_provenance.bed_as_extracted`): a link to another
+    extraction's BED is that extraction's, whatever record is beside the link.
+    """
+    bed = bed_as_extracted(bed)
     name = bed.name.removesuffix(".gz").removesuffix(".bed")
     return bed.parent / f"{name}.metadata"
 

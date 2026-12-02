@@ -400,6 +400,13 @@ All notable changes to this project will be documented in this file.
   donor is read: a BED whose record says no table was fitted, names a table extraction did not
   write, or was written before the record named them, is refused by name. Held by
   `tests/invariants/test_pon_bed_donor_gc_record.py`.
+- **`build-pon` reads a linked BED donor's record where it reads its fragments.** The record a BED
+  donor is judged by was looked for beside the path given, while the build reads the BED, and finds
+  its GC factor tables, at the end of a link (`output_provenance.bed_as_extracted`). A link to a
+  BED beside its record was refused as having no record of its blacklist, and a link from a
+  folder whose own record names the build's filters to another extraction's BED, read with
+  `--minlen 150`, was taken. The record is now read beside the BED as the build places it. Held by
+  `tests/invariants/test_pon_donor_filters.py`.
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals

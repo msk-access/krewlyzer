@@ -113,6 +113,46 @@ def test_with_allow_failures_the_build_goes_on_without_the_refused_bed(
     ).exists(), "the BAM donor was not extracted"
 
 
+def test_a_linked_bed_donor_is_judged_by_the_record_beside_the_bed_it_reaches(
+    sample, tmp_path, caplog
+):
+    """The build reads a linked BED's fragments, and finds its GC factor tables, where extraction
+    wrote it (`output_provenance.bed_as_extracted`). A record in the link's folder, naming the
+    build's filters, does not describe another extraction's fragments read through the link.
+    """
+    elsewhere = bed_donor(
+        sample, tmp_path / "a", sample.assets.blacklist, minlen=150, maxlen=400
+    )
+    here = bed_donor(sample, tmp_path / "b", sample.assets.blacklist)
+    here.unlink()
+    here.symlink_to(elsewhere)
+
+    result, logged = build_with_a_bed_donor(sample, tmp_path, here, caplog)
+
+    assert result.exit_code == 1, result.output
+    assert "skipping BEDDONOR.bed.gz" in logged, logged
+    assert "filters_min_length" in logged, logged
+    assert not kept_bed(
+        sample, tmp_path / "build"
+    ).exists(), "a refused build extracted a donor"
+
+
+def test_a_linked_bed_donor_with_its_record_beside_the_bed_it_reaches_goes_on(
+    sample, tmp_path, caplog
+):
+    """The contrast: a link alone in its folder, to a BED beside its record. It was refused as
+    having no record of its blacklist."""
+    source = bed_donor(sample, tmp_path / "a", sample.assets.blacklist)
+    link = tmp_path / "b" / source.name
+    link.parent.mkdir()
+    link.symlink_to(source)
+
+    _, logged = build_with_a_bed_donor(sample, tmp_path, link, caplog)
+
+    assert "skipping BEDDONOR.bed.gz" not in logged, logged
+    assert "SAMPLE PROCESSING (2 samples)" in logged, logged
+
+
 @requires_data
 def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
     tmp_path, caplog
