@@ -994,10 +994,11 @@ def test_mfsd_checks_the_bam_against_the_proper_pair_filter_as_run_all_does(tmp_
     result, output_dir = _run_mfsd(
         tmp_path, "consensus", reads, "--require-proper-pair"
     )
-    message = Text.from_ansi(result.output).plain  # Rich may style it under CI
+    # Rich may style it under CI, and wraps it at the terminal's width
+    message = " ".join(Text.from_ansi(result.output).plain.split())
     assert result.exit_code == 1, message
-    assert "FILTER COMPATIBILITY WARNING" in message
-    assert "krewlyzer mfsd" in message and "--no-require-proper-pair" in message
+    assert "FILTER COMPATIBILITY WARNING: consensus.bam" in message
+    assert "Rerun the same command with: --no-require-proper-pair" in message
     assert not output_dir.exists(), "a refused run wrote its output folder"
 
     result, output_dir = _run_mfsd(

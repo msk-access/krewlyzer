@@ -172,16 +172,17 @@ def refuse_filters_the_bam_cannot_pass(
     skip_duplicates: bool,
     mapq_threshold: int,
     *,
-    rerun: str,
     console: Any,
 ) -> None:
     """Sample the BAM under the run's filters; refuse a run almost no read would pass.
 
     Exits 1 (`typer.Exit`) when under 1% of more than 100 sampled reads pass and a flag would fix
-    it, printing ``rerun`` (the command line to repeat, without flags) with that flag; a consensus
-    BAM run with the proper-pair filter on is the usual case. Under 50% with an issue found, it
-    prints a note and returns. One function for every tool that reads the BAM with these filters,
-    so each says the same thing.
+    it, naming the BAM and telling the user to rerun the same command with that flag; a consensus
+    BAM run with the proper-pair filter on is the usual case. It rebuilds no command line: one
+    rebuilt here lost every option it did not know of (run-all's `--mfsd-bam` and `--variants`
+    among them), so pasting it ran something else. Under 1% with no flag to name, it prints the
+    warning and returns; under 50% with an issue found, it prints a note and returns. One function for every tool
+    that reads a BAM with these filters, so each says the same thing.
     """
     import typer
 
@@ -190,9 +191,12 @@ def refuse_filters_the_bam_cannot_pass(
     )
 
     if compat["pass_rate"] < 0.01 and compat["total_sampled"] > 100:
-        console.print("\n[bold red]⚠️  FILTER COMPATIBILITY WARNING[/bold red]\n")
         console.print(
-            f"Only [bold]{compat['pass_rate']:.2%}[/bold] of sampled reads would pass current filters.\n"
+            f"\n[bold red]⚠️  FILTER COMPATIBILITY WARNING: {bam_path.name}[/bold red]\n"
+        )
+        console.print(
+            f"Only [bold]{compat['pass_rate']:.2%}[/bold] of the reads sampled from "
+            f"{bam_path.name} would pass current filters.\n"
         )
 
         for issue in compat["issues"]:
@@ -200,10 +204,13 @@ def refuse_filters_the_bam_cannot_pass(
 
         if compat["suggested_flags"]:
             suggested = " ".join(compat["suggested_flags"])
-            console.print("\n[bold yellow]Suggested command:[/bold yellow]")
-            console.print(f"  {rerun} [bold]{suggested}[/bold]\n")
+            console.print(
+                f"\n[bold yellow]Rerun the same command with:[/bold yellow] [bold]{suggested}[/bold]\n"
+            )
 
-            logger.error(f"Filter mismatch detected. Re-run with: {suggested}")
+            logger.error(
+                f"Filter mismatch in {bam_path.name}. Rerun the same command with: {suggested}"
+            )
             raise typer.Exit(1)
     elif compat["pass_rate"] < 0.5 and compat["issues"]:
         # Warning but continue

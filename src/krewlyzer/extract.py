@@ -266,7 +266,6 @@ def extract(
             require_proper_pair,
             skip_duplicates,
             mapq,
-            rerun=f"krewlyzer extract {bam_input.name} -r {genome_reference.name} -o {output}",
             console=console,
         )
 

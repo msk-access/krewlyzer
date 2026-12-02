@@ -495,9 +495,11 @@ def test_run_all_gives_mfsd_its_proper_pair_filter(
     assert bool(record(out)["filters_require_proper_pair"]) is require_proper_pair
 
 
-def test_run_all_checks_the_mfsd_bam_against_its_filters(sample, tmp_path):
+def test_run_all_checks_the_mfsd_bam_against_its_filters(sample, tmp_path, capsys):
     """mFSD reads `--mfsd-bam` with the run's filters, so run-all samples it as it samples the
     main BAM: a consensus BAM (no proper-pair flag) under the filter would count no fragment.
+    The refusal names the BAM and the flag, and suggests no rebuilt command line: one rebuilt
+    from the main BAM dropped `--mfsd-bam` and `--variants`, so pasting it ran without mFSD.
     """
     mfsd_bam = _bam_of_pairs(
         tmp_path / "consensus.bam",
@@ -506,8 +508,13 @@ def test_run_all_checks_the_mfsd_bam_against_its_filters(sample, tmp_path):
     vcf = write_vcf(tmp_path / "variants.vcf")
 
     refused = tmp_path / "refused"
+    capsys.readouterr()
     assert synth_run_all(sample, refused, variants=vcf, mfsd_bam=mfsd_bam) == 1
     assert not (refused / f"{SAMPLE}.metadata.parquet").exists()
+    said = " ".join(capsys.readouterr().err.split())
+    assert "consensus.bam" in said, said
+    assert "--no-require-proper-pair" in said, said
+    assert "krewlyzer run-all" not in said, said
 
     lenient = tmp_path / "lenient"
     assert (

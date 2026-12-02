@@ -607,7 +607,6 @@ def run_all(
         require_proper_pair,
         skip_duplicates,
         mapq,
-        rerun=f"krewlyzer run-all -i {bam_input.name} -r {reference.name} -o {output}",
         console=console,
     )
 
@@ -660,7 +659,6 @@ def run_all(
             require_proper_pair,
             skip_duplicates,
             mapq,
-            rerun=f"krewlyzer run-all -i {bam_input.name} -r {reference.name} -o {output}",
             console=console,
         )
 

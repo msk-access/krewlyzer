@@ -317,7 +317,6 @@ def mfsd(
         require_proper_pair,
         skip_duplicates,
         mapq,
-        rerun=f"krewlyzer mfsd -i {bam_input.name} -V {input_file.name} -o {output}",
         console=console,
     )
 
