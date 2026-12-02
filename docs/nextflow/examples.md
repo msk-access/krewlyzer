@@ -103,6 +103,11 @@ export KREWLYZER_PIPELINE=/path/to/krewlyzer/nextflow/main.nf
 export KREWLYZER_REF=/path/to/hg19.fa
 cd /path/to/run
 sbatch /path/to/krewlyzer/scripts/run_krewlyzer_iris.sh
+```
+
+To resume a stopped run, submit again from the same folder with `--resume`:
+
+```bash
 sbatch /path/to/krewlyzer/scripts/run_krewlyzer_iris.sh --resume
 ```
 
