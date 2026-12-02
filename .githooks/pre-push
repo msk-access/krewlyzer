@@ -105,9 +105,11 @@ rm -f /tmp/.krewlyzer-gitleaks.$$
 # 4) Commit messages. `gitleaks detect` scans diffs, never messages, so this is
 #    a separate pass -- and it is the one gap both sibling repos still have in
 #    CI. The temp file must not be named .gitleaks.toml: gitleaks skips its own
-#    config, so a message written there would be invisible.
+#    config, so a message written there would be invisible. A full template,
+#    not `mktemp -t NAME`: GNU mktemp refuses a name without X's, which BSD
+#    takes as a prefix, so on Linux the hook stopped here and refused every push.
 # ---------------------------------------------------------------------------
-msgfile="$(mktemp -t krewlyzer-commit-msgs)"
+msgfile="$(mktemp "${TMPDIR:-/tmp}/krewlyzer-commit-msgs.XXXXXX")"
 trap 'rm -f "$msgfile"' EXIT
 git log "$range" --format='%B%n%an %ae' > "$msgfile"
 

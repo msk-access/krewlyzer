@@ -331,6 +331,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`pre-push` no longer refuses every push from Linux.** The commit-message scan made its
+  temp file with `mktemp -t krewlyzer-commit-msgs`, which BSD `mktemp` (macOS) takes as a
+  prefix and GNU `mktemp` refuses for having no X's. Under `set -e` the hook stopped there,
+  after the diff scan and before the message scan and the hand-off to git-lfs, and refused the
+  push with only `mktemp: too few X's in template`. It failed closed, so nothing went out
+  unscanned, but a hook that refuses every push is one people skip with `--no-verify`, which
+  skips the PHI scan as well. The template is now
+  `${TMPDIR:-/tmp}/krewlyzer-commit-msgs.XXXXXX`, which both accept. Held by
+  `tests/unit/test_pre_push_hook.py`, which pushes through the hook with stubbed `gitleaks`
+  and `git-lfs`, under the system `mktemp` and under one that applies GNU's rule, and checks
+  that the message scan runs and that a flagged message still blocks the push.
 - **A blacklist that was asked for and is not there is an error on every path, not "none
   applied".** `extract_sample` applied `exclude_regions` only when the file existed: a path that
   did not was run as no blacklist -- every blacklisted fragment kept, `filters_blacklist_sha256`
