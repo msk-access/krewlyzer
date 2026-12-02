@@ -352,7 +352,9 @@ All notable changes to this project will be documented in this file.
   now. Run-all, the `run_features` tools and `region-entropy` refuse it
   (`pon_integration.refuse_uncorrected_scoring`) and name `--skip-pon`, which writes the features
   unscored. Motif and region-MDS z-score tables nothing GC-weights and are not refused. In
-  Nextflow, `--gc_correct false` therefore needs `--skip_pon` for a sample with a PON.
+  Nextflow, `--gc_correct false` without `--skip_pon` stops the pipeline at launch (`main.nf`),
+  for a run with no PON too: an assay loads its bundled PON unasked, and refused per sample, the
+  retry-then-ignore strategy turned it into a run that finished with no samples.
 - **The flag-parity check between the tool-level modules and run-all's runs both ways.**
   `tests/unit/test_tool_level_modules.py` held only that each flag run-all's module passes, a tool
   module passes too; a flag only tool modules passed, as `--no-gc-correct` was, went unseen. Every

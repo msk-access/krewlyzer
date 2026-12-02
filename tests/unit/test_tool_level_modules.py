@@ -510,3 +510,22 @@ def test_every_sample_entering_tool_level_is_checked_first(channel):
     assert re.search(
         rf"^\s*{channel}\s*=\s*{raw}\.map\(refuse_a_published_record\)", main, re.M
     )
+
+
+def test_main_refuses_gc_correct_false_without_skip_pon_before_any_task():
+    """Every PON's baselines are GC-corrected, so the CLI refuses `--no-gc-correct` with a PON, and
+    `-A xs1` loads the bundled one without `-P`. In the pipeline that refusal came per sample, which
+    the retry-then-ignore strategy dropped: a run that "finished" with no samples, or, tool-level,
+    with every corrected table missing. `main.nf` stops it at launch, under the modules' condition,
+    as it does an unknown genome."""
+    text = (nf.TOOL_LEVEL.parents[3] / "main.nf").read_text()
+    entry = text[text.index("workflow NFCORE_KREWLYZER") :]
+    check = entry[: entry.index("KREWLYZER(")]
+    rule = _conditions("fsc").get("--no-gc-correct")
+    found = re.search(
+        r"if \(" + re.escape(rule) + r" && !params\.skip_pon\) \{(.*?)\n    \}",
+        check,
+        re.S,
+    )
+    assert found, f"main.nf does not refuse `{rule}` without params.skip_pon at launch"
+    assert "System.exit(1)" in found.group(1) and "--skip_pon" in found.group(1)

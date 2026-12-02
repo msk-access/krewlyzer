@@ -86,7 +86,8 @@ bias as signal. Add `--skip-pon` to write them unscored. Motif and region-MDS ta
 nothing GC-weights, are scored as before.
 
 In Nextflow, `--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every
-tool that takes it in tool-level mode.
+tool that takes it in tool-level mode, and needs `--skip_pon`: without it the pipeline stops at
+launch, since an assay loads its bundled PON unasked.
 
 ### Using Pre-computed Factors
 
