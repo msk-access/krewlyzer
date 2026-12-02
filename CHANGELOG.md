@@ -351,17 +351,19 @@ All notable changes to this project will be documented in this file.
   refused home folders.** Assertion 5 failed on a tracked file that named a folder below `/Users`
   or `/home` and looked nowhere else, so the IRIS launch script published an install folder below
   the cluster's software folder, with a username in it, while CI stayed green. It now refuses a
-  name directly below any of the five, in any tracked file: scripts, docs, tests, workflows and
-  the generated `krewlyzer_all_docs.md`. A bare folder, a variable below it (`$USER`) and
+  name directly below any of the five folders it lists, in every tracked file: scripts, docs,
+  tests, workflows and the generated `krewlyzer_all_docs.md`. A bare folder, a variable below it (`$USER`) and
   `/path/to/<name>` pass, since none of them names anyone. It reports the file and line and never
   the path, because the CI log is public; it reads binary files as text, and the target of a
   tracked symlink. Like assertions 2 and 3 it now probes itself: a throwaway repository with a
   synthetic path under each folder, in the shapes a pasted command takes (after a space, `=`, `:`
   or `-B`, in backticks, in a `${VAR:-...}` default, in a `file://` URL; in a script, a doc page,
   a binary file and a symlink), must be flagged, and the forms the docs use must not be. A folder
-  misspelt in, dropped from or added to its list without a probe fails the probe. It reads the
-  index, so it cannot see inside a compressed file, nor a path added in one commit and removed in
-  a later one; and it runs in CI and by hand, not in the hooks.
+  misspelt in, dropped from or added to its list without a probe fails the probe. It greps the
+  bytes the index holds for each file, so it does not read an LFS payload (plain-text BEDs among
+  them) or what is inside a compressed file. Nor does it see a path added in one commit and
+  removed in a later one, or a path in a commit message; and it runs in CI and by hand, not in
+  the hooks.
   `tests/unit/test_output_provenance.py`, which used an invented path below a scratch folder, now
   uses `/path/to/`. The guard replaces `tests/unit/test_no_site_paths.py`, which checked three
   files and was a second list of the same folders. That test also refused a bare cluster folder

@@ -76,7 +76,7 @@ demand, so a rule nobody opens is a rule that does not exist.
 | Nextflow change | `KREWLYZER_NEXTFLOW=<nextflow> pytest tests/nextflow_stub`, with `NXF_VER` 25.10 and 26.04 (local only) | `rules/validation-gates.md` — what a stub run cannot see |
 | Before pushing a branch | A fresh review of the whole branch | `rules/validation-gates.md` — the five questions every review asks |
 | Before calling a PR ready | Read the PR's automated review and say what it found | `rules/validation-gates.md` |
-| PHI rules touched, or a path written into docs or scripts | `bash scripts/check_phi_guard.sh` | invariant #4 below |
+| PHI rules touched, or a path written into docs or scripts | `bash scripts/check_phi_guard.sh` | invariant #4 above |
 | Build or QC tooling | — | `rules/development.md` |
 | After a release | `python scripts/check_release_artifacts.py` | — |
 

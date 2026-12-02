@@ -22,14 +22,15 @@
 #      invisible to the scanner and would be published unnoticed. Only this
 #      assertion catches it. (It has already caught one.)
 #   5. HOME AND CLUSTER PATHS -- no tracked file names a folder below a home
-#      folder or below a cluster's data, software or scratch folder. gitleaks
-#      has no rule for these and they identify a person as surely as a sample
-#      id does. A bare folder, a variable below it and /path/to/<name> pass.
-#      Probed like 2 and 3: a synthetic path under each folder, in each shape
-#      a pasted command takes, must be flagged, and the forms the docs use must
-#      not be. It reads the index as text, so what is inside a compressed file
-#      (a BAM, a gzip) is not seen; and it runs in CI and by hand, not in the
-#      hooks.
+#      folder or below one of the cluster folders PATH_ROOTS lists (data,
+#      software, scratch). gitleaks has no rule for these and they identify a
+#      person as surely as a sample id does. A bare folder, a variable below it
+#      and /path/to/<name> pass. Probed like 2 and 3: a synthetic path under
+#      each folder, in the shapes a pasted command most often takes, must be
+#      flagged, and the forms the docs use must not be. It greps the bytes the
+#      index holds for each file, so an LFS payload and what is inside a
+#      compressed file (a BAM, a gzip) are not read; and it runs in CI and by
+#      hand, not in the hooks.
 #
 # Exit: 0 = guard healthy, 1 = guard broken (the message says which assertion).
 set -euo pipefail
@@ -38,6 +39,12 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="$REPO_ROOT/.gitleaks.toml"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# The guard reads the repository it lives in, and assertion 5 builds a probe
+# repository of its own. A GIT_DIR, GIT_INDEX_FILE or GIT_WORK_TREE inherited
+# from a hook would point both somewhere else, and the probe's `git add` would
+# write into the caller's index.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 
 command -v gitleaks >/dev/null 2>&1 \
     || fail "gitleaks is not installed (brew install gitleaks)."
@@ -150,8 +157,8 @@ echo "        OK -- no identifiers in the config"
 
 # ---------------------------------------------------------------------------
 echo "  [5/6] no home or cluster paths in tracked files ..."
-# A path that names a folder below a person's home, or below a cluster's data,
-# software or scratch folder, can name a person and works on one machine.
+# A path that names a folder below a person's home, or below one of a
+# cluster's folders listed here, can name a person and works on one machine.
 # gitleaks has no rule for it. The folders are bare words joined at runtime, so
 # a search of the repository for such a path finds the file that leaks it, not
 # this guard. A bare folder, a variable below it ($USER) and /path/to/<name>
@@ -180,13 +187,16 @@ paths_in_tracked_files() {
     cut -d: -f1,2 < "$TMP/paths.out"
     # git grep skips symlinks, but git stores a link's target as its content,
     # so an absolute target is published like any line.
+    (cd "$1" && git ls-files -s) > "$TMP/paths.ls" 2> "$TMP/paths.err" \
+        || fail "assertion 5: could not list the tracked files of $1: $(head -c 300 "$TMP/paths.err")"
     while read -r mode sha _stage path; do
         [ "$mode" = 120000 ] || continue
-        target="$(cd "$1" && git cat-file blob "$sha")"
+        target="$(cd "$1" && git cat-file blob "$sha" 2> "$TMP/paths.err")" \
+            || fail "assertion 5: could not read the symlink $path in $1: $(head -c 300 "$TMP/paths.err")"
         if [[ $target =~ $PATH_RE ]]; then
             printf '%s (symlink target)\n' "$path"
         fi
-    done < <(cd "$1" && git ls-files -s)
+    done < "$TMP/paths.ls"
 }
 
 # Probe, as assertions 2 and 3 probe gitleaks: the same function, run on a
@@ -224,8 +234,8 @@ done
 } > "$PROBE/docs/allowed.md"
 # -f: a global excludes file must not leave a probe untracked, which would make
 # the allowed forms pass without being read.
-(cd "$PROBE" && git init -q . && git add -f -- scripts docs bin links) >/dev/null 2>&1 \
-    || fail "assertion 5: could not build the probe repository in $PROBE"
+(cd "$PROBE" && git init -q . && git add -f -- scripts docs bin links) > "$TMP/probe.err" 2>&1 \
+    || fail "assertion 5: could not build the probe repository in $PROBE: $(head -c 300 "$TMP/probe.err")"
 probe_files="$(cd "$PROBE" && git ls-files | wc -l | tr -d ' ')"
 probe_roots="$(printf '%s\n' $PROBE_ROOTS | wc -l | tr -d ' ')"
 [ "$probe_files" -eq $((probe_roots * 4 + 1)) ] \
@@ -253,19 +263,21 @@ if grep -q '^docs/allowed.md:' "$TMP/probe-flagged"; then
 fi
 
 paths_in_tracked_files "$REPO_ROOT" > "$TMP/leaked"
-SCANNED="$(cd "$REPO_ROOT" && git ls-files | wc -l | tr -d ' ')"
+TRACKED="$(cd "$REPO_ROOT" && git ls-files | wc -l | tr -d ' ')"
+SCANNED="$(cd "$REPO_ROOT" && git ls-files -- . ':(exclude,attr:filter=lfs)' | wc -l | tr -d ' ')"
 [ "$SCANNED" -gt 0 ] || fail "assertion 5: $REPO_ROOT tracks no files to scan"
 if [ -s "$TMP/leaked" ]; then
     echo "        offending lines:" >&2
     sed 's/^/        /' "$TMP/leaked" >&2
     fail "assertion 5: a tracked file names a folder below a home folder or
-      below a cluster's data, software or scratch folder. That can name a
-      person, and it works on one machine. Use /path/to/<name> (a name other
+      below one of the cluster folders this guard lists (data, software,
+      scratch). That can name a person, and it works on one machine. Use /path/to/<name> (a name other
       than those folders), a variable such as \$USER, or a CLI argument. The
       match can sit anywhere in the line, inside a URL or a relative path too."
 fi
-echo "        OK -- every probe flagged; no home or cluster path in the text of
-        $SCANNED tracked files (the content of a compressed file is not read)"
+echo "        OK -- every probe flagged; no home or cluster path in $SCANNED tracked
+        files (not read: $((TRACKED - SCANNED)) LFS payloads, and what is inside a
+        compressed file)"
 
 # ---------------------------------------------------------------------------
 echo "  [6/6] the hooks on disk are the hooks in the repo ..."
