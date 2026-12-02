@@ -1526,6 +1526,11 @@
 <td>Force WGS mode (ignore bundled targets from --assay)</td>
 </tr>
 <tr>
+<td><code>-x, --exclude-regions</code></td>
+<td>Bundled blacklist</td>
+<td>Blacklist <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> applied when extracting <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donors: the genome's bundled one by default, as <code>run-all</code> applies to every sample scored against the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>, and an error if it is missing. A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz donor is not extracted: the record beside it must name this blacklist. To exclude nothing, pass an empty file. With <code>--from-outputs</code>, nothing is extracted: <code>-x</code> names the blacklist every donor's record must carry, and without it the donors' records must agree</td>
+</tr>
+<tr>
 <td><code>-W, --wps-anchors</code></td>
 <td>Built-in</td>
 <td><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> anchors <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz (merged <abbr title="Transcription Start Site - Gene transcription initiation position">TSS</abbr>+<abbr title="CCCTC-binding factor - Chromatin architecture protein">CTCF</abbr>)</td>
@@ -1719,6 +1724,15 @@ Use mouse to pan and zoom
 (<code>{sample}.correction_factors.*</code>, and <code>.ontarget.*</code> too for a panel). No step but extraction
 fits one, and a donor without them is refused: the build stops, or with <code>--allow-failures</code>
 leaves that donor out.</p>
+</div>
+<div class="admonition warning">
+<p class="admonition-title">A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz donor needs its record, naming the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s blacklist</p>
+<p>The build does not extract a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, so its blacklist (<code>-x</code>, or the genome's bundled one)
+never reaches one. Each <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz is held instead to the record its extraction wrote beside it
+(<code>{sample}.metadata.*</code>): a donor whose record is missing, says no blacklist was applied, or
+names another blacklist than the build's is refused, before any donor is read. The build
+stops, or with <code>--allow-failures</code> builds without it. This is the rule <code>--from-outputs</code>
+holds a donor folder to. Extract <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donors with the blacklist the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is built with.</p>
 </div>
 <h2 id="output">Output</h2>
 <div class="admonition note">
@@ -2064,6 +2078,7 @@ models as arguments:</p>
 <p class="admonition-title">Check the environment first — and don't use the version string</p>
 <div class="highlight"><pre><span></span><code><a href="#__codelineno-8-1" id="__codelineno-8-1" name="__codelineno-8-1"></a>micromamba<span class="w"> </span>activate<span class="w"> </span>krewlyzer
 <a href="#__codelineno-8-2" id="__codelineno-8-2" name="__codelineno-8-2"></a>krewlyzer<span class="w"> </span>validate-pon<span class="w"> </span>--help<span class="w"> </span>&gt;/dev/null<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"has the PON work"</span>
+<a href="#__codelineno-8-3" id="__codelineno-8-3" name="__codelineno-8-3"></a>python<span class="w"> </span>scripts/check_pon_env.py
 </code></pre></div>
 <p><strong><code>krewlyzer --version</code> will not tell you.</strong> It reports <code>0.8.3</code> on current
 <code>develop</code> and will keep doing so until the release bump, so a version
@@ -2074,7 +2089,16 @@ fixes", which is the actual question.</p>
 exits 0 on a model whose <code>wps_background</code> is a hardcoded <code>167.0/5.0</code> —
 which is how four of them shipped. The first attempt at this rebuild ran 18
 minutes on such a build before the banner was noticed.</p>
-<p>The script refuses in that case, but check anyway.</p>
+<p><code>validate-pon</code> only says the install has the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> rebuild work, not the
+fixes since. <code>scripts/check_pon_env.py</code> asks the code itself, running each
+fix on input whose answer is known, and exits 1 naming the one missing:
+among them, that extraction refuses a blacklist that is not there and that
+<code>build-pon</code> applies one to its donors. An install without those extracts
+every donor with no blacklist, while <code>run-all</code> scores samples with one, and
+still exits 0.</p>
+<p>The script runs both checks and refuses in either case, but check anyway.
+It finds <code>check_pon_env.py</code> in the checkout it was submitted from
+(<code>$SLURM_SUBMIT_DIR</code>), or in <code>KREWLYZER_REPO</code>.</p>
 </div>
 <div class="highlight"><pre><span></span><code><a href="#__codelineno-9-1" id="__codelineno-9-1" name="__codelineno-9-1"></a><span class="nv">SAMPLE_LIST</span><span class="o">=</span>&lt;list&gt;<span class="w"> </span><span class="nv">OUTPUT_DIR</span><span class="o">=</span>&lt;dir&gt;<span class="w"> </span>sbatch<span class="w"> </span>scripts/build_pon.sh<span class="w"> </span>&lt;assay&gt;<span class="w"> </span>&lt;variant&gt;
 </code></pre></div>
@@ -2084,7 +2108,7 @@ differ only in which BAMs the list points at. So each variant needs its own
 list, and only you know which is which; a script that guessed the filename
 would build the wrong variant under the right name.</p>
 <p>Overridable by environment variable: <code>SAMPLE_LIST</code>, <code>REFERENCE</code>, <code>OUTPUT_DIR</code>,
-<code>KEEP_DIR</code>, <code>COHORT_LABEL</code>, <code>KREWLYZER_ENV</code>.</p>
+<code>KEEP_DIR</code>, <code>COHORT_LABEL</code>, <code>KREWLYZER_ENV</code>, <code>KREWLYZER_REPO</code>.</p>
 <p>Each run ends by calling <code>krewlyzer validate-pon</code> on what it produced. <strong>A
 build that produces a model the gate rejects has not succeeded</strong>, whatever
 <code>build-pon</code>'s exit code said — that check is why four models carrying a
@@ -2151,7 +2175,7 @@ were measuring something else.</p>
 <span class="md-icon" title="Last update">
 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
 </span>
-<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 27, 2026 12:43:31 UTC"><span class="timeago" datetime="2026-11-27T12:43:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 27, 2026 12:43:31 UTC">2026-11-27</span>
+<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 2, 2026 20:17:54 UTC"><span class="timeago" datetime="2026-12-02T20:17:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 2, 2026 20:17:54 UTC">2026-12-02</span>
 </span>
 <span class="md-source-file__fact">
 <span class="md-icon" title="Created">

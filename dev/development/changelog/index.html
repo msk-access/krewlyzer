@@ -3585,6 +3585,48 @@ this release has none, and no later tool adds them: re-extract it before
   the base since, and the result is a tree nobody has tested.</p>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>A blacklist that was asked for and is not there is an error on every path, not "none
+  applied".</strong> <code>extract_sample</code> applied <code>exclude_regions</code> only when the file existed: a path that
+  did not was run as no blacklist -- every blacklisted fragment kept, <code>filters_blacklist_sha256</code>
+  recorded empty, exit 0. <code>extract</code>, <code>run-all</code> and <code>motif</code> refuse a missing file before they get
+  there (<code>resolve_exclude_regions</code>), but <code>process_sample</code>, the path <code>build-pon</code> takes, and any
+  direct caller passed the path straight through. The rule now lives in one place,
+  <code>asset_resolution.require_blacklist_file</code> (the path must be a regular file, or <code>/dev/null</code> to
+  exclude nothing, and not a Git LFS pointer: a directory crashed with <code>IsADirectoryError</code>, a
+  pipe was drained by the record's digest before the filter read it, and <code>/dev/zero</code> read
+  without end), applied by the resolver, to the file given and to the genome's bundled one (whose
+  own checks passed a directory), and again by <code>extract_sample</code> before it writes anything;
+  <code>None</code> is still a run with no blacklist, recorded as such, so what is recorded is what was
+  applied. Held by
+  <code>tests/invariants/test_missing_blacklist.py</code>.</li>
+<li><strong><code>build-pon</code> extracts its donors with the blacklist <code>run-all</code> scores samples with.</strong> It never
+  set one: every <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built from BAMs was fitted on donors with blacklisted fragments kept, while
+  <code>run-all</code> drops them from every sample it scores against that <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>. <code>build-pon</code> now takes
+  <code>-x/--exclude-regions</code> and resolves the blacklist by run-all's rule -- the file given, else the
+  genome's bundled one, else an error; an empty file excludes nothing. A donor given as a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz
+  is not extracted, so that blacklist never reaches it: it is held instead to the record its
+  extraction wrote beside it (<code>{sample}.metadata.*</code>), and refused if the record is missing, says
+  no blacklist was applied, or names another, as <code>--from-outputs</code> refuses a donor folder. A
+  cohort of <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donors and BEDs extracted without a blacklist made one <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> and exited 0.
+  <strong>Rebuild a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> to get this:</strong> one built before it measures donors with blacklisted regions
+  included. Held by <code>tests/invariants/test_missing_blacklist.py</code> and
+  <code>test_missing_bundled_assets.py</code>.</li>
+<li><strong><code>scripts/build_pon.sh</code> refuses an install without the blacklist fixes.</strong> Its only check was
+  that <code>validate-pon</code> exists, which an install from before them passes: it then extracts every
+  donor with no blacklist and exits 0. The script now also runs <code>scripts/check_pon_env.py</code>,
+  which gains two probes: extraction refuses a blacklist that is not there, and <code>build-pon</code>
+  resolves one for its donors. On code from before this release both fail and the build stops
+  (exit 3) before reading a donor. The script finds the probes in the checkout it was submitted
+  from, or in <code>KREWLYZER_REPO</code>.</li>
+<li><strong><code>build-pon --from-outputs</code> refuses donors whose blacklist is not the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s.</strong> It read no
+  record of the blacklist, so donors run with none applied, or with different ones, made a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>
+  and exited 0 -- the cheap rebuild of a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> fitted with blacklisted fragments kept. Each donor's
+  record must now name the blacklist its extraction applied (<code>filters_blacklist_sha256</code>): a donor
+  with none applied, or whose record does not say, is refused like an incomplete one. The donors
+  must agree, and if they name more than one blacklist the build stops, <code>--allow-failures</code> or
+  not, since which one the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is for is not the build's to guess. <code>-x</code>, which <code>--from-outputs</code>
+  ignored, now names it: a donor extracted with another is refused. Held by
+  <code>tests/unit/test_build_pon_from_outputs.py</code>.</li>
 <li>
 <p><strong><code>validate-output</code>'s sum checks judge each table at its writer's precision, plus float
   error.</strong> Each check took the precision from the values it was judging, which failed both ways.
