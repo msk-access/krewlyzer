@@ -7197,6 +7197,7 @@ models as arguments:
     ```bash
     micromamba activate krewlyzer
     krewlyzer validate-pon --help >/dev/null && echo "has the PON work"
+    python scripts/check_pon_env.py
     ```
 
     **`krewlyzer --version` will not tell you.** It reports `0.8.3` on current
@@ -7210,7 +7211,17 @@ models as arguments:
     which is how four of them shipped. The first attempt at this rebuild ran 18
     minutes on such a build before the banner was noticed.
 
-    The script refuses in that case, but check anyway.
+    `validate-pon` only says the install has the PON rebuild work, not the
+    fixes since. `scripts/check_pon_env.py` asks the code itself, running each
+    fix on input whose answer is known, and exits 1 naming the one missing:
+    among them, that extraction refuses a blacklist that is not there and that
+    `build-pon` applies one to its donors. An install without those extracts
+    every donor with no blacklist, while `run-all` scores samples with one, and
+    still exits 0.
+
+    The script runs both checks and refuses in either case, but check anyway.
+    It finds `check_pon_env.py` in the checkout it was submitted from
+    (`$SLURM_SUBMIT_DIR`), or in `KREWLYZER_REPO`.
 
 ```bash
 SAMPLE_LIST=<list> OUTPUT_DIR=<dir> sbatch scripts/build_pon.sh <assay> <variant>
@@ -7223,7 +7234,7 @@ list, and only you know which is which; a script that guessed the filename
 would build the wrong variant under the right name.
 
 Overridable by environment variable: `SAMPLE_LIST`, `REFERENCE`, `OUTPUT_DIR`,
-`KEEP_DIR`, `COHORT_LABEL`, `KREWLYZER_ENV`.
+`KEEP_DIR`, `COHORT_LABEL`, `KREWLYZER_ENV`, `KREWLYZER_REPO`.
 
 Each run ends by calling `krewlyzer validate-pon` on what it produced. **A
 build that produces a model the gate rejects has not succeeded**, whatever

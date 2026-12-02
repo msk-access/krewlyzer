@@ -352,6 +352,13 @@ All notable changes to this project will be documented in this file.
   genome's bundled one, else an error; an empty file excludes nothing. **Rebuild a PON to get
   this:** one built before it measures donors with blacklisted regions included. Held by
   `tests/invariants/test_missing_blacklist.py` and `test_missing_bundled_assets.py`.
+- **`scripts/build_pon.sh` refuses an install without the blacklist fixes.** Its only check was
+  that `validate-pon` exists, which an install from before them passes: it then extracts every
+  donor with no blacklist and exits 0. The script now also runs `scripts/check_pon_env.py`,
+  which gains two probes: extraction refuses a blacklist that is not there, and `build-pon`
+  resolves one for its donors. On code from before this release both fail and the build stops
+  (exit 3) before reading a donor. The script finds the probes in the checkout it was submitted
+  from, or in `KREWLYZER_REPO`.
 - **`build-pon --from-outputs` refuses donors whose blacklist is not the PON's.** It read no
   record of the blacklist, so donors run with none applied, or with different ones, made a PON
   and exited 0 -- the cheap rebuild of a PON fitted with blacklisted fragments kept. Each donor's
