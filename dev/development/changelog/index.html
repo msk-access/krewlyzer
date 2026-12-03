@@ -3653,6 +3653,31 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>An empty or cut-short reference FASTA is an error, not a segfault; an empty or truncated
+  <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> is refused before anything is written, and a damaged one fails instead of losing reads.</strong>
+  A zero-byte reference killed <code>extract_sample</code>, and with it extract, motif and run-all, with
+  exit 139: rust-htslib's <code>faidx::Reader::from_path</code> returns <code>Ok</code> around the NULL htslib gives
+  for a FASTA it cannot index, and the first call on it dereferenced that. Its <code>fetch_seq</code> wraps
+  htslib's NULL the same way, so a FASTA cut short beside the <code>.fai</code> made when it was whole
+  crashed at the first fetch past the cut. Its <code>bam::IndexedReader</code> opens a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> whose header
+  htslib cannot read with a NULL header, which panicked. And a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> cut short (no BGZF
+  end-of-file marker, which htslib only warns about) was read up to the cut by extract, motif,
+  run-all, mfsd and region-mds, which exited 0 with part of the sample featurised as the whole;
+  uxm failed only on a marker past the cut. Every <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> and FASTA open in the Rust core now goes
+  through <code>rust/src/inputs.rs</code>, which refuses a file that is empty, that htslib cannot read or
+  index, whose header cannot be read, a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> with no end-of-file marker, or a FASTA whose last
+  indexed base cannot be read, naming the file and the reason. Its <code>Reference</code> replaces
+  rust-htslib's FASTA reader, and its fetch returns htslib's NULL as an error (a test there
+  fails on a raw <code>from_path</code>, or on rust-htslib's <code>faidx</code>, anywhere else). extract, motif,
+  run-all, mfsd, uxm and region-mds, and <code>extract_sample</code>, run the same check through
+  <code>_core.check_bam</code> before they write their outputs; an empty <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> was an error before, but only
+  "unable to open", after the output folder was made. run-all's <code>--mfsd-bam</code> and
+  <code>--bisulfite-bam</code> fail their own stage, recorded as <code>failed</code>, and build-pon fails the donor.
+  A <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> that is whole but has a block htslib cannot decode passes that check; extract, motif,
+  run-all, <code>extract_sample</code> and region-mds skipped the reads they could not decode and exited 0,
+  and now fail naming the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> and the region (<code>tests/integration/test_unreadable_inputs.py</code>).
+  Outputs an earlier version wrote from a cut-short or damaged <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> hold part of the sample, and
+  run-all reuses its cached <code>.bed.gz</code> in the same folder: rerun such a sample into a new folder.</li>
 <li><strong><code>krewlyzer mfsd --no-skip-duplicates</code> keeps duplicates.</strong>
   The Rust <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> reader dropped reads flagged duplicate (0x400) whatever <code>--skip-duplicates</code> said,
   and <code>mfsd_stage</code> never passed the flag on, so <code>--no-skip-duplicates</code> changed nothing, in <code>mfsd</code>
