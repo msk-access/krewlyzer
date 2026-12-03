@@ -94,9 +94,10 @@ REQUIRED_SUFFIXES = (
 )
 
 #: Every table this route reads from a donor folder: what `collect` asks for, and the metadata
-#: table the GC, blacklist and read-filter checks read. `names_reason` judges these and no
-#: others, since a table no baseline reads cannot spoil one. A test holds the list equal to what
-#: `collect` asks for, so a table cannot be read without being screened, or screened unread.
+#: table the GC, blacklist and read-filter checks read. `names_reason` judges the Parquet of each
+#: of these, where one exists, and no other table, since a table no baseline reads cannot spoil
+#: one. A folder that also holds a table's `.tsv.gz` is read from the TSV, and that TSV is not
+#: judged. A test holds the list equal to what `collect` asks for.
 SCREENED_SUFFIXES = (
     # Rust reads these by path.
     ".FSD",

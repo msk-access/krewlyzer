@@ -416,20 +416,20 @@ All notable changes to this project will be documented in this file.
     one column held both forms (`Could not convert '7157' with type str`).
 
   `read_exact_table` and `read_table` now return the columns in `output_utils.LABEL_COLUMNS`
-  (`chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, `strand` and the other names) from a TSV
-  as text. A Parquet an earlier version wrote with names as numbers is refused
-  (`NamesStoredAsNumbersError`), with a message to re-run run-all for that sample: its leading
-  zeros are already gone, so `01017` would come back as `1017`. `build-pon --from-outputs` checks
-  the Parquet of every table it reads from a donor folder for this before it reads any table,
-  lists each folder holding one, or a Parquet it cannot read, by file, and stops unless
-  `--allow-failures` is given; before, one such table dropped the whole region-MDS baseline from
-  the PON and the build still succeeded. A table no baseline reads (mFSD, UXM) is not checked. `stamp-pon` refuses such a PON. Every TSV
-  read goes through them: FSC counts,
-  genes and regions, mFSD distributions, MDS, OCF, TFBS/ATAC and region entropy, Region-MDS,
-  and the PON build, whose aggregation loop read nine tables with bare `pd.read_csv` and now
-  uses `read_exact_table`. Parquet that Rust writes directly (WPS) is read as it is; its name
-  columns are text already. `tests/unit/test_label_columns_read_as_text.py` fails on any new
-  `read_csv` or `pd.read_table` outside `output_utils`.
+  (`chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, `strand` and the other names) from a TSV as
+  text. A Parquet an earlier version wrote with names as numbers is refused
+  (`NamesStoredAsNumbersError`), with a message to re-run run-all for that sample: its leading zeros
+  are already gone, so `01017` would come back as `1017`. `build-pon --from-outputs` checks the
+  Parquet of every table it reads from a donor folder for this before it reads any table, lists each
+  folder holding one, or a Parquet it cannot read, by file, and stops unless `--allow-failures` is
+  given; before, one such table dropped the whole region-MDS baseline from the PON and the build
+  still succeeded. A table no baseline reads (mFSD, UXM) is not checked, nor is the `.tsv.gz` the
+  build reads in place of a Parquet in a run-all folder. `stamp-pon` refuses such a PON. Every TSV
+  read goes through them: FSC counts, genes and regions, mFSD distributions, MDS, OCF, TFBS/ATAC and
+  region entropy, Region-MDS, and the PON build, whose aggregation loop read nine tables with bare
+  `pd.read_csv` and now uses `read_exact_table`. Parquet that Rust writes directly (WPS) is read as
+  it is; its name columns are text already. `tests/unit/test_label_columns_read_as_text.py` fails on
+  any new `read_csv` or `pd.read_table` outside `output_utils`.
   Every table is now written with its name columns as text, an empty one included, which
   pyarrow stored as an untyped or numeric column; an empty one of a nullable type (`Int64`,
   `boolean`, `Float64`) reads back too. A name column holding numbers stops the

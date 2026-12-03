@@ -553,6 +553,13 @@ def test_gene_names_that_look_like_numbers_are_kept_as_written(tmp_path, monkeyp
         assert sorted(keys.unique()) == sorted(genes), table
 
 
+def _parquet_only(corpus: Path) -> None:
+    """Drop each ``.tsv.gz`` that has a Parquet beside it, so the build reads the Parquet."""
+    for tsv in corpus.rglob("*.tsv.gz"):
+        if Path(str(tsv)[: -len(".tsv.gz")] + ".parquet").exists():
+            tsv.unlink()
+
+
 def _corpus_with_a_numeric_gene(tmp_path, monkeypatch, suffix, layout):
     """Donor 0's ``{suffix}`` Parquet as an older krewlyzer left gene 01017: the integer 1017."""
     monkeypatch.setitem(globals(), "GENES", ("01017", "1018", "7157"))
@@ -560,9 +567,7 @@ def _corpus_with_a_numeric_gene(tmp_path, monkeypatch, suffix, layout):
     for i in range(N_SAMPLES):
         _sample_dir(corpus, i, band_limited=True)
     if layout == "parquet-only":
-        for tsv in corpus.rglob("*.tsv.gz"):
-            if Path(str(tsv)[: -len(".tsv.gz")] + ".parquet").exists():
-                tsv.unlink()
+        _parquet_only(corpus)
     old = corpus / "DONOR0-T" / f"DONOR0-T{suffix}.parquet"
     frame = pd.read_parquet(old)
     frame["gene"] = frame["gene"].astype("int64")
@@ -612,12 +617,19 @@ def _zero_bytes(corpus: Path, suffix: str) -> None:
     (corpus / "DONOR0-T" / f"DONOR0-T{suffix}.parquet").write_bytes(b"")
 
 
-def test_an_unreadable_table_the_build_reads_stops_the_build_by_name(
-    corpus, tmp_path, caplog
+@pytest.mark.parametrize("layout", ["parquet-only", "both"])
+def test_an_unreadable_parquet_of_a_table_the_build_reads_stops_the_build_by_name(
+    corpus, tmp_path, caplog, layout
 ):
     """The screen read every Parquet's schema and caught nothing: one zero-byte file stopped the
     build with ``ArrowInvalid`` and no file named, and --allow-failures could not skip it.
+
+    In `parquet-only` the emptied Parquet is the file the build reads. In `both` the build reads
+    the `.tsv.gz` beside it, and the Parquet is judged all the same: it is the only record of how
+    that table's names were stored.
     """
+    if layout == "parquet-only":
+        _parquet_only(corpus)
     _zero_bytes(corpus, ".FSC.gene")
     output = tmp_path / "a.pon.parquet"
     with caplog.at_level(logging.WARNING):
