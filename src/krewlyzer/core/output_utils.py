@@ -154,8 +154,12 @@ def write_parquet(frame: "pd.DataFrame", path: Path) -> None:
 
     Stops with :class:`NamesStoredAsNumbersError` when a name column holds numbers. A name
     column with no values is stored as ``string``: pyarrow would store it as ``null``, or as the
-    numeric type pandas gave it, and a reader would then see a number column.
+    numeric type pandas gave it, and a reader would then see a number column. It goes in as
+    plain ``None`` first, so the file's pandas metadata does not record a nullable type
+    (``Int64``, ``boolean``, ``Float64``, Arrow ``null``) that the stored text contradicts: every
+    reader fails on that mismatch. The caller's frame is not changed.
     """
+    import pandas as pd  # local import, as elsewhere in this module
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -166,6 +170,11 @@ def write_parquet(frame: "pd.DataFrame", path: Path) -> None:
         len(frame.columns),
         path,
     )
+    empty = [c for c in frame.columns if c in LABEL_COLUMNS and frame[c].isna().all()]
+    if empty:
+        frame = frame.assign(
+            **{c: pd.Series(None, index=frame.index, dtype=object) for c in empty}
+        )
     table = pa.Table.from_pandas(frame, preserve_index=False)
     for i, field in enumerate(table.schema):
         if field.name in LABEL_COLUMNS and not arrow_type_is_text(field.type):

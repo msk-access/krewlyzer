@@ -30,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -214,12 +215,50 @@ def test_flags_and_coordinates_are_not_labels(tmp_path):
             ),
             "gene",
         ),
+        (
+            pd.DataFrame(
+                {"gene": pd.array([None, None], dtype="boolean"), "depth": [1.0, 2.0]}
+            ),
+            "gene",
+        ),
+        (
+            pd.DataFrame(
+                {"gene": pd.array([None, None], dtype="Float64"), "depth": [1.0, 2.0]}
+            ),
+            "gene",
+        ),
+        (
+            pd.DataFrame(
+                {
+                    "gene": pd.Series([None, None], dtype=pd.ArrowDtype(pa.null())),
+                    "depth": [1.0, 2.0],
+                }
+            ),
+            "gene",
+        ),
     ],
-    ids=["no-rows", "all-nan-float", "all-na-Int64"],
+    ids=[
+        "no-rows",
+        "all-nan-float",
+        "all-na-Int64",
+        "all-na-boolean",
+        "all-na-Float64",
+        "arrow-null",
+    ],
 )
 def test_a_name_column_without_values_is_stored_as_text(tmp_path, frame, column):
+    """Stored as text, and readable back: a nullable type recorded in the file's pandas metadata
+    made every reader fail on the string column it describes."""
+    before = frame.copy()
     write_table(frame, tmp_path / "t", output_format="parquet")
     assert _arrow_type(tmp_path / "t.parquet", column) == "string"
+    for back in (
+        read_exact_table(tmp_path / "t.parquet"),
+        pd.read_parquet(tmp_path / "t.parquet"),
+    ):
+        assert len(back) == len(frame)
+        assert back[column].isna().all()
+    pd.testing.assert_frame_equal(frame, before)  # the caller's frame is untouched
 
 
 def test_a_header_only_table_converts_with_text_names(tmp_path):

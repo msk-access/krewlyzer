@@ -385,7 +385,8 @@ All notable changes to this project will be documented in this file.
   columns are text already. `tests/unit/test_label_columns_read_as_text.py` fails on any new
   `read_csv` or `pd.read_table` outside `output_utils`.
   Every table is now written with its name columns as text, an empty one included, which
-  pyarrow stored as an untyped or numeric column. A name column holding numbers stops the
+  pyarrow stored as an untyped or numeric column; an empty one of a nullable type (`Int64`,
+  `boolean`, `Float64`) reads back too. A name column holding numbers stops the
   write with `NamesStoredAsNumbersError`, and nothing is written.
   A name spelled `NA`, `None`, `null` or `nan` was read as a missing value, so a gene or TF of
   that name lost its name; in a name column only an empty field is missing now, and every other
