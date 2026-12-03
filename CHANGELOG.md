@@ -392,7 +392,9 @@ All notable changes to this project will be documented in this file.
   column keeps pandas' default list.
   The PON's `arm` (its FSD region key) is now a name column; `gene_id` is not, since no table
   krewlyzer writes has it. A test holds the list to the output contract: every column the
-  contract declares as text is a name column.
+  contract declares as text is a name column. `validate-output` checks every name column a table
+  has, not only the ones the contract declares (an undeclared `chrom` stored as numbers passed),
+  and its `WRONG_KIND` finding for one now says to re-run run-all for that sample.
 - **`--gc_correct false` turns GC correction off for the whole sample, in both Nextflow modes.**
   In tool-level mode (`--use_runall false`) only `fsc`, `fsr`, `ocf` and `wps` were passed
   `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed

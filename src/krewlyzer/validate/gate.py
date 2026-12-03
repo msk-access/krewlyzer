@@ -39,7 +39,7 @@ from .contract import (
     TableRule,
 )
 from ..core.output_provenance import TABLE_FORMATS
-from ..core.output_utils import TABLE_EXTENSIONS
+from ..core.output_utils import LABEL_COLUMNS, TABLE_EXTENSIONS, number_names
 from .degeneracy import Observation
 from .findings import Category, Finding, Severity
 
@@ -169,6 +169,9 @@ def _read_table(path: Path, rule: TableRule) -> Tuple[pd.DataFrame, int]:
             wanted + [c for c in available if c.endswith("_z") or c == "z_score"]
         )
     )
+    # Every name column the table has, declared or not: downstream keys on them, and one stored
+    # as numbers has lost its leading zeros.
+    wanted = list(dict.fromkeys(wanted + [c for c in available if c in LABEL_COLUMNS]))
 
     # Domain checks may read columns the contract does not declare (FSD size
     # bins, FSC channels, *_log2), so they get the whole row instead.
@@ -202,6 +205,24 @@ def _check_table(
     family = rule.family.replace(".parquet", "")
     findings: List[Finding] = []
     observations: Dict[str, Observation] = {}
+    # Name columns are judged by their values, declared or not; the contract's kind check would
+    # report a declared one a second time.
+    names_as_numbers = dict(number_names(df))
+
+    def names_finding(column: str) -> Finding:
+        return Finding(
+            id=f"{family}.WRONG_KIND.{column}",
+            severity=Severity.ERROR,
+            category=Category.SCHEMA,
+            message=(
+                f"column '{column}' holds {names_as_numbers[column]} values, not text; names "
+                "stored as numbers lose leading zeros. Regenerate it: re-run run-all for this "
+                "sample with this version of krewlyzer."
+            ),
+            table=rule.suffix,
+            column=column,
+            samples=[sample],
+        )
 
     row_problem = rule.rows.check(n_rows)
     if row_problem:
@@ -265,7 +286,11 @@ def _check_table(
                     )
                 )
             continue
-        if not _kind_matches(df[col.name], col.kind):
+        if col.name in LABEL_COLUMNS:
+            if col.name in names_as_numbers:
+                findings.append(names_finding(col.name))
+                continue
+        elif not _kind_matches(df[col.name], col.kind):
             findings.append(
                 Finding(
                     id=f"{family}.WRONG_KIND.{col.name}",
@@ -282,6 +307,11 @@ def _check_table(
             )
             continue
         observations[col.name] = degeneracy.observe(sample, df[col.name], col.kind)
+
+    declared = {col.name for col in rule.columns}
+    for column in names_as_numbers:
+        if column not in declared:
+            findings.append(names_finding(column))
 
     # `plausible_z_scores` runs on every table, not per rule.
     #

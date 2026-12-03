@@ -177,6 +177,12 @@ and `correction_factors`. Five more that run-all writes are declared nowhere, so
 `validate-output` does not look at them: the TFBS and ATAC `.sync` tables, their
 on-target copies, and `fsc_counts.ontarget`.
 
+Every name column a table has (`chrom`, `gene`, `tissue` and the rest of
+`LABEL_COLUMNS` in `krewlyzer/core/output_utils.py`), whether the contract declares
+it or not, must hold text. One stored as numbers, as an older krewlyzer wrote a
+numeric-looking name, has lost its leading zeros: it is `{table}.WRONG_KIND.{column}`,
+an ERROR, and the message says to re-run run-all for that sample.
+
 It also reads what each optional stage did, from the `{stage}_status` columns
 of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 
