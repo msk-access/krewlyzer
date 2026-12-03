@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3156,6 +3156,11 @@ who skipped the <code>git config</code> line above.</p>
 <p>Use the <code>P-0000000</code> and <code>C-000000-L000</code> placeholders in docs and tests. Never a
 real identifier, and never inside <code>.gitleaks.toml</code> itself — gitleaks skips its
 own config, so only <code>scripts/check_phi_guard.sh</code> would catch it.</p>
+<p>Write paths in docs and scripts as <code>/path/to/&lt;name&gt;</code>, or with a variable such as
+<code>$USER</code>. <code>scripts/check_phi_guard.sh</code> fails CI on a name below a home folder or
+below one of the cluster folders it lists (data, software, scratch), in any
+tracked file. The hooks do not check paths, so after committing a change that
+writes one, run it before you push: it reads what is staged.</p>
 <p>To check the guard is healthy:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bash<span class="w"> </span>scripts/check_phi_guard.sh
 </code></pre></div>

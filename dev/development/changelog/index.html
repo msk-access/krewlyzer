@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3620,10 +3620,9 @@ this release has none, and no later tool adds them: re-extract it before
   there is no default to fall back to. The script's usage comment and
   <code>docs/nextflow/examples.md</code> show both, and that page's other IRIS examples now use <code>/path/to/</code>
   placeholders in place of the cluster's folders. Held by <code>tests/unit/test_iris_launch_script.py</code>,
-  which submits the script through stubs of <code>sbatch</code>, <code>micromamba</code> and <code>nextflow</code>, and by
-  <code>tests/unit/test_no_site_paths.py</code>, which checks that this script, <code>scripts/build_pon.sh</code> and
-  <code>docs/nextflow/examples.md</code> hold no path under the cluster's data, software, scratch or home
-  folders; <code>quick-checks.yml</code> runs it, so a change to the docs alone is checked too.</li>
+  which submits the script through stubs of <code>sbatch</code>, <code>micromamba</code> and <code>nextflow</code>. That no
+  tracked file names a folder below the cluster's data, software, scratch or home folders is
+  held by <code>scripts/check_phi_guard.sh</code> (below).</li>
 <li><strong><code>scripts/build_pon.sh</code> requires <code>REFERENCE</code>.</strong> It fell back to one cluster's reference FASTA,
   so a build submitted without <code>REFERENCE</code> used that file without a word, and a public repository
   named the path. An unset or empty <code>REFERENCE</code> now stops the script before <code>krewlyzer</code> runs, with
@@ -3631,6 +3630,26 @@ this release has none, and no later tool adds them: re-extract it before
   usage text and <code>docs/guides/building-pon.md</code>, which had listed it as overridable, say so. Held
   by <code>tests/unit/test_build_pon_script.py</code>, which submits the script through stubs of <code>sbatch</code>,
   <code>micromamba</code> and <code>krewlyzer</code>.</li>
+<li><strong><code>scripts/check_phi_guard.sh</code> refuses a cluster's data, software and scratch folders, as it
+  refused home folders.</strong> Assertion 5 failed only on a tracked file that named a folder below
+  <code>/Users</code> or <code>/home</code>, and looked nowhere else. It now refuses a name directly below any of the
+  five folders it lists, in every tracked file: scripts, docs,
+  tests, workflows and the generated <code>krewlyzer_all_docs.md</code>. A bare folder, a variable below it (<code>$USER</code>) and
+  <code>/path/to/&lt;name&gt;</code> pass, since none of them names anyone. It reports the file and line and never
+  the path, because the CI log is public; it reads binary files as text, and the target of a
+  tracked symlink. Like assertions 2 and 3 it now probes itself: a throwaway repository with a
+  synthetic path under each folder, in the shapes a pasted command takes (after a space, <code>=</code>, <code>:</code>
+  or <code>-B</code>, in backticks, in a <code>${VAR:-...}</code> default, in a <code>file://</code> URL; in a script, a doc page,
+  a binary file and a symlink), must be flagged, and the forms the docs use must not be. A folder
+  misspelt in, dropped from or added to its list without a probe fails the probe. It greps the
+  bytes the index holds for each file, so it does not read an LFS payload (plain-text BEDs among
+  them) or what is inside a compressed file. Nor does it see a path added in one commit and
+  removed in a later one, or a path in a commit message; and it runs in CI and by hand, not in
+  the hooks.
+  <code>tests/unit/test_output_provenance.py</code>, which used an invented path below a scratch folder, now
+  uses <code>/path/to/</code>. The guard replaces <code>tests/unit/test_no_site_paths.py</code>, which checked three
+  files and was a second list of the same folders. That test also refused a bare cluster folder
+  and a variable directly below one; the guard allows both, since neither names anyone.</li>
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
