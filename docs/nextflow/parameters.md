@@ -74,7 +74,7 @@ or `false` too.
 | `--min_baseq` | `20` | Minimum base quality for mFSD variant calling |
 | `--duplex` | `true` | Enable duplex weighting for mFSD (graceful fallback) |
 | `--skip_duplicates` | `true` | Skip duplicate reads |
-| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs). `false` passes `--no-require-proper-pair` to run-all and to tool-level `extract`, `motif` and `mfsd`; `true` passes nothing, so each tool keeps its own default, which for `mfsd` is not to require them |
+| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs). `false` passes `--no-require-proper-pair` to run-all and to tool-level `extract`, `motif` and `mfsd`; `true` passes nothing, so each tool keeps its own default, which is to require them (before this release, tool-level mFSD never applied it) |
 | `--exclude_regions` | | BED file of regions to exclude |
 
 None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed filters
