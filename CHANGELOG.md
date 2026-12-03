@@ -398,8 +398,10 @@ All notable changes to this project will be documented in this file.
   has, not only the ones the contract declares (an undeclared `chrom` stored as numbers passed),
   and its `WRONG_KIND` finding for one now says to re-run run-all for that sample.
   `describe-output` and `report` no longer stop with a traceback on an older table that stores
-  names as numbers: `describe-output` lists it under Absent with the reason, `report` leaves it
-  out, and the verdict marks the axis that needs it not assessable, with the same reason.
+  names as numbers: both list it under Absent with the reason, not as a table that was not
+  produced, `report` draws no chart from it, and the verdict marks the axis that needs it not
+  assessable, with the same reason. A `.metadata.parquet` refused this way is still the
+  completion marker, as it is downstream, so neither says the sample has none.
 - **`--gc_correct false` turns GC correction off for the whole sample, in both Nextflow modes.**
   In tool-level mode (`--use_runall false`) only `fsc`, `fsr`, `ocf` and `wps` were passed
   `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed

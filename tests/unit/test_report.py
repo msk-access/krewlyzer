@@ -14,6 +14,7 @@ that zero puts a fabricated point at the most tumour-like end.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -138,17 +139,49 @@ def test_an_axis_whose_table_stores_names_as_numbers_is_not_assessable(sample_di
         assert after[name] == before[name], name  # the control
 
 
-def test_the_report_command_writes_a_report_past_an_old_table(sample_dir, tmp_path):
-    """`report` read every described table again, the refused one included."""
+def _report_html(sample_dir: Path, output: Path) -> str:
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
 
-    _old_atac(sample_dir)
-    output = tmp_path / "report.html"
     result = CliRunner().invoke(app, ["report", str(sample_dir), "-o", str(output)])
     assert result.exit_code == 0, (result.output, result.exception)
-    assert output.exists()
+    return output.read_text()
+
+
+def _section(html: str, section_id: str) -> str:
+    """The text of one ``<section id=...>`` of the page, or "" when the page has none."""
+    found = re.search(rf'<section id="{section_id}">(.*?)</section>', html, re.S)
+    return found.group(1) if found else ""
+
+
+def test_the_report_command_writes_a_report_past_an_old_table(sample_dir, tmp_path):
+    """`report` read every described table again, the refused one included, and stopped. The
+    page then said the table "was not produced" and filed its chart under charts without data,
+    though the file is on disk: the reason belongs where the table is listed."""
+    _old_atac(sample_dir)
+    html = _report_html(sample_dir, tmp_path / "report.html")
+    absent = _section(html, "t-missing")
+    assert "ATAC" in absent
+    assert "stored as numbers" in absent and "re-run run-all" in absent
+    assert "could not be read" in absent
+    assert "Accessibility by cancer type" not in _section(html, "t-absent")
+
+
+def test_the_report_does_not_call_a_refused_completion_marker_missing(
+    sample_dir, tmp_path
+):
+    """Downstream counts a sample complete when its metadata file exists, so a refused one is
+    not "no .metadata.parquet", and the sample is not dropped."""
+    note = "No <code>.metadata.parquet</code>"
+    assert note in _report_html(sample_dir, tmp_path / "without.html")  # control
+
+    pd.DataFrame({"sample_id": [123]}).to_parquet(
+        sample_dir / f"{SAMPLE}.metadata.parquet"
+    )
+    html = _report_html(sample_dir, tmp_path / "refused.html")
+    assert note not in html
+    assert "stored as numbers" in _section(html, "t-missing")
 
 
 def test_not_assessable_axes_are_excluded_from_the_denominator(sample_dir):

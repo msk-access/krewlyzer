@@ -129,7 +129,10 @@ class SampleReport:
 
     @property
     def has_completion_marker(self) -> bool:
-        return any(t.is_completion_marker and t.present for t in self.tables)
+        # Found on disk, as downstream judges it, not read: one this report cannot read (a name
+        # stored as a number) still marks the sample complete there, and is listed as absent here
+        # with its reason.
+        return any(t.is_completion_marker and t.path is not None for t in self.tables)
 
     @property
     def total_bytes(self) -> int:

@@ -111,6 +111,20 @@ def test_a_table_with_names_stored_as_numbers_is_reported_not_raised(sample_dir)
     assert "stored as numbers" in render_markdown(report)
 
 
+def test_a_completion_marker_that_cannot_be_read_is_still_the_marker(sample_dir):
+    """Downstream counts a sample complete when its metadata file exists. One that stores a name
+    as a number is refused here and named under Absent; the report said the file was missing
+    and the sample dropped, which is false on both counts."""
+    pd.DataFrame({"sample_id": [123], "total_fragments": [8_200_000]}).to_parquet(
+        sample_dir / f"{SAMPLE}.metadata.parquet"
+    )
+    report = describe_sample(sample_dir)
+    assert report.has_completion_marker
+    text = render_markdown(report)
+    assert "This sample has no" not in text
+    assert "`metadata`: not read." in text and "stored as numbers" in text
+
+
 def test_shape_is_measured_from_the_file(sample_dir):
     report = describe_sample(sample_dir)
     fsd = next(t for t in report.present if t.family == "FSD")

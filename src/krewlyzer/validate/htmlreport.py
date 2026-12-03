@@ -520,8 +520,10 @@ def render_html(
         for k, v in run_facts(report, tables)
     )
 
-    # Charts whose table is absent still need somewhere to say so.
-    orphan = [c for c in charts if c.suffix not in {t.suffix for t in present}]
+    # Charts whose table was not produced still need somewhere to say so. A table found but not
+    # read is not one of them: it is listed under Absent tables, with the reason.
+    unread = {t.suffix for t in report.tables if t.error}
+    orphan = [c for c in charts if c.suffix not in {t.suffix for t in present} | unread]
 
     nav_tables = []
     index = 0
@@ -564,11 +566,19 @@ def render_html(
 
     missing_html = ""
     if report.missing:
-        items = "".join(f"<div>{escape(t.family)}</div>" for t in report.missing)
+        items = "".join(
+            (
+                f"<div>{escape(t.family)}: not read. {escape(t.error)}</div>"
+                if t.error
+                else f"<div>{escape(t.family)}</div>"
+            )
+            for t in report.missing
+        )
+        why = " or could not be read" if unread else ""
         missing_html = (
             '<section id="t-missing"><h2>Absent tables</h2>'
             f'<p class="lede">{len(report.missing)} of {len(report.tables)} '
-            "contracted tables were not produced.</p>"
+            f"contracted tables were not produced{why}.</p>"
             f'<div class="grid2">{items}</div></section>'
         )
 
