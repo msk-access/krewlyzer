@@ -3653,7 +3653,81 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
-<li><strong><code>pre-push</code> no longer refuses every push from Linux.</strong> The commit-message scan made its
+<li><strong>Label columns are read back as text, so no table fails to write for what its names look
+  like.</strong> Every table krewlyzer converts or aggregates was read back with pandas' type inference,
+  which types a column by its contents and, in its C parser, separately for each chunk of tens of
+  thousands of rows. A column of names that looked like numbers went wrong three ways:</li>
+<li><em>A crash.</em> Numbered chromosomes filling one chunk and <code>X</code> in the next came back as a mix of int
+    and str, and pyarrow refused it (<code>Could not convert '21' with type str</code>). This hit <code>region-mds</code>
+    on the default WGS gene <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (210k exons; Rust strips <code>chr</code>, so it happened with either naming)
+    or any <code>--gene-bed</code> past one chunk; <code>FSC.regions</code> on a gene <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> of bare chromosome names past
+    one chunk (<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> keeps the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s names; the bundled WGS gene <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is <code>chr</code>-prefixed, and the panel
+    gene BEDs, on bare names, fit in one chunk); and <code>mfsd --output-distributions</code> for a MAF on bare
+    chromosome names. run-all runs Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> only with an assay, whose tables fit in one chunk, so
+    no run-all sample recorded <code>region_mds_status=failed</code> from this.</li>
+<li><em>A schema that followed the data.</em> A smaller table on numbered chromosomes wrote <code>chrom</code> as
+    <code>int64</code>, beside a string wherever an X row was present; the same for numeric gene
+    identifiers, tissue or TF labels, and sample names.</li>
+<li><em>Changed values.</em> A gene called <code>01017</code> was read as 1017. Its gene z-score, keyed on text,
+    then matched no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> baseline, and <code>build-pon --from-outputs</code> failed to save the model once
+    one column held both forms (<code>Could not convert '7157' with type str</code>).</li>
+</ul>
+<p><code>read_exact_table</code> and <code>read_table</code> now return the columns in <code>output_utils.LABEL_COLUMNS</code>
+  (<code>chrom</code>, <code>gene</code>, <code>name</code>, <code>label</code>, <code>tissue</code>, <code>Sample</code>, <code>strand</code> and the other names) from a <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> as
+  text. A Parquet an earlier version wrote with names as numbers is refused
+  (<code>NamesStoredAsNumbersError</code>), with a message to re-run run-all for that sample: its leading zeros
+  are already gone, so <code>01017</code> would come back as <code>1017</code>. <code>build-pon --from-outputs</code> checks the
+  Parquet of every table it reads from a donor folder for this before it reads any table, lists each
+  folder holding one, or a Parquet whose schema or name columns it cannot read, by file, and stops
+  unless <code>--allow-failures</code> is given; before, one such table dropped the whole region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> baseline
+  from the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> and the build still succeeded. A table no baseline reads (<abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>, <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>) is not checked,
+  nor is the <code>.tsv.gz</code> the build reads in place of a Parquet in a run-all folder. A Parquet damaged
+  only in columns the check does not read passes it, and the build drops that table with a warning,
+  as it did every unreadable table before. A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> an older krewlyzer wrote with names as numbers is
+  refused by every reader, with "rebuild it with <code>build-pon</code>": the run's <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> loader, so the run
+  stops before any work, <code>validate-pon</code> (<code>PON.NAMES_AS_NUMBERS</code>) and <code>stamp-pon</code>. A sample's names,
+  read as text, would match none of its keys, and its <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> gene z-scores would come
+  out missing. Every <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> read goes through them: <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> counts, genes and regions, <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> distributions,
+  <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>/<abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> and region entropy, Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>, and the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> build, whose aggregation loop read
+  nine tables with bare <code>pd.read_csv</code> and now uses <code>read_exact_table</code>. Parquet that Rust writes
+  directly (<abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>) is read as it is; its name columns are text already.
+  <code>tests/unit/test_label_columns_read_as_text.py</code> fails on any new <code>read_csv</code>, or pandas'
+  <code>read_table</code>, outside <code>output_utils</code>, however it is imported.
+  Every table is now written with its name columns as text, an empty one included, which
+  pyarrow stored as an untyped or numeric column; an empty one of a nullable type (<code>Int64</code>,
+  <code>boolean</code>, <code>Float64</code>) reads back too. A name column holding numbers stops the
+  write with <code>NamesStoredAsNumbersError</code>, and nothing is written.
+  A name spelled <code>NA</code>, <code>None</code>, <code>null</code> or <code>nan</code> was read as a missing value, so a gene or TF of
+  that name lost its name; in a name column only an empty field is missing now, and every other
+  column keeps pandas' default list.
+  The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s <code>arm</code> (its <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> region key) is now a name column; <code>gene_id</code> is not, since no table
+  krewlyzer writes has it. A test holds the list to the output contract: every column the
+  contract declares as text is a name column. <code>validate-output</code> checks every name column a table
+  has, not only the ones the contract declares (an undeclared <code>chrom</code> stored as numbers passed),
+  and its <code>WRONG_KIND</code> finding for one now says to re-run run-all for that sample.
+  <code>describe-output</code> and <code>report</code> no longer stop with a traceback on an older table that stores names
+  as numbers: both list it under Absent with the reason, not as a table that was not produced,
+  <code>report</code> draws no chart from it, and the verdict marks the axis that needs it not assessable, with
+  the same reason. No other table stands in for it: an off-target <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> table that cannot be read
+  leaves Tissue shedding not assessable, where the on-target table was read in its place under the
+  same label, and with the sample's record unreadable the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> curve is not drawn as the weight
+  applied. Nor is it reported as an input the run lacked: <code>report</code>'s console and run facts say an
+  <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> or <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> table could not be read, where they said it "needs a variant list". Whether a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> was
+  used now comes from the sample's record (<code>pon_applied</code>), as <code>validate-output</code> reads it. The page
+  guessed from columns, so one unreadable table made it "unknown" for a sample recorded as unscored,
+  and a table <code>motif --skip-pon</code> rewrote without <code>mds_z</code> made it "none", with a remedy of re-running
+  with <code>--pon-model</code>, in a sample recorded as scored. That table is now named, with the column it
+  lacks, by <code>validate-output</code>'s own rule, and the page points to <code>validate-output</code>, which fails the
+  sample for it. Without a record it can read, the page still goes by columns: when no table read
+  shows a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> column but one that would could not be read, it says whether one was used cannot be
+  told, where it said none was. A reason carrying an exception's own text is printed as written. A
+  <code>.metadata.parquet</code> refused this way is still the completion marker, as it is downstream, so
+  neither says the sample has none. A table that cannot be read at all (a zero-byte or truncated
+  Parquet) is named the same way, with the error; before, it stopped <code>describe-output</code>, <code>report</code> and
+  the verdict with a traceback that named no file. That error reaches the HTML page of
+  <code>describe-output -o page.html</code> as written: pyarrow names a zero-byte file's source <code>'&lt;Buffer&gt;'</code>,
+  which the page passed through as a tag, so the browser dropped it.
+- <strong><code>pre-push</code> no longer refuses every push from Linux.</strong> The commit-message scan made its
   temp file with <code>mktemp -t krewlyzer-commit-msgs</code>, which BSD <code>mktemp</code> (macOS) takes as a
   prefix and GNU <code>mktemp</code> refuses for having no X's. Under <code>set -e</code> the hook stopped there,
   after the diff scan and before the message scan and the hand-off to git-lfs, and refused the
@@ -3663,8 +3737,8 @@ this release has none, and no later tool adds them: re-extract it before
   <code>${TMPDIR:-/tmp}/krewlyzer-commit-msgs.XXXXXX</code>, which both accept. Held by
   <code>tests/unit/test_pre_push_hook.py</code>, which pushes through the hook with stubbed <code>gitleaks</code>
   and <code>git-lfs</code>, under the system <code>mktemp</code> and under one that applies GNU's rule, and checks
-  that the message scan runs and that a flagged message still blocks the push.</li>
-<li><strong><code>pre-push</code> keeps its diff-scan report private, and removes it when the hook ends.</strong> The
+  that the message scan runs and that a flagged message still blocks the push.
+- <strong><code>pre-push</code> keeps its diff-scan report private, and removes it when the hook ends.</strong> The
   report went to <code>/tmp/.krewlyzer-gitleaks.&lt;pid&gt;</code>, a name another user on a shared machine could
   create first, and a push interrupted during the scan left it behind. It is now made by
   <code>mktemp</code> under <code>$TMPDIR</code> (<code>/tmp</code> when that is unset), readable by its owner only. One exit
@@ -3673,8 +3747,8 @@ this release has none, and no later tool adds them: re-extract it before
   trapped and leaves them behind. The same test checks that during the scan the report is under
   <code>$TMPDIR</code> and readable by its owner only, and that nothing is left there after a push that
   goes through, one refused by either scan, one where the scanner fails, and one killed during
-  the scan. Each case also checks how the hook ended, so a hook that stops early cannot pass.</li>
-<li><strong>An empty or cut-short reference FASTA is an error, not a segfault; an empty or truncated
+  the scan. Each case also checks how the hook ended, so a hook that stops early cannot pass.
+- <strong>An empty or cut-short reference FASTA is an error, not a segfault; an empty or truncated
   <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> is refused before anything is written, and a damaged one fails instead of losing reads.</strong>
   A zero-byte reference killed <code>extract_sample</code>, and with it extract, motif and run-all, with
   exit 139: rust-htslib's <code>faidx::Reader::from_path</code> returns <code>Ok</code> around the NULL htslib gives
@@ -3698,8 +3772,8 @@ this release has none, and no later tool adds them: re-extract it before
   run-all, <code>extract_sample</code> and region-mds skipped the reads they could not decode and exited 0,
   and now fail naming the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> and the region (<code>tests/integration/test_unreadable_inputs.py</code>).
   Outputs an earlier version wrote from a cut-short or damaged <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> hold part of the sample, and
-  run-all reuses its cached <code>.bed.gz</code> in the same folder: rerun such a sample into a new folder.</li>
-<li><strong><code>krewlyzer mfsd --no-skip-duplicates</code> keeps duplicates.</strong>
+  run-all reuses its cached <code>.bed.gz</code> in the same folder: rerun such a sample into a new folder.
+- <strong><code>krewlyzer mfsd --no-skip-duplicates</code> keeps duplicates.</strong>
   The Rust <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> reader dropped reads flagged duplicate (0x400) whatever <code>--skip-duplicates</code> said,
   and <code>mfsd_stage</code> never passed the flag on, so <code>--no-skip-duplicates</code> changed nothing, in <code>mfsd</code>
   and in run-all, whose extraction kept them. The flag now reaches the reader
@@ -3708,8 +3782,8 @@ this release has none, and no later tool adds them: re-extract it before
   Consensus BAMs (duplex ACCESS) are not marked by MarkDuplicates, so for them nothing changes;
   a MarkDuplicates-marked <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> run with <code>--no-skip-duplicates</code> now counts its duplicates in <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>.
   Outputs made that way before this release hold <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> tables that dropped the duplicates
-  extraction kept, and nothing marks them: rerun <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> for them.</li>
-<li><strong><code>--gc_correct false</code> turns <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction off for the whole sample, in both Nextflow modes.</strong>
+  extraction kept, and nothing marks them: rerun <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> for them.
+- <strong><code>--gc_correct false</code> turns <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction off for the whole sample, in both Nextflow modes.</strong>
   In tool-level mode (<code>--use_runall false</code>) only <code>fsc</code>, <code>fsr</code>, <code>ocf</code> and <code>wps</code> were passed
   <code>--no-gc-correct</code>: <code>extract</code> still fitted its factor tables, so <code>fsd</code> and <code>region-entropy</code> stayed
   corrected and one sample's tables mixed the two. In run-all mode the parameter was ignored:
@@ -3723,8 +3797,8 @@ this release has none, and no later tool adds them: re-extract it before
   option pass it, under one condition. Measured on a synthetic sample large enough to fit factors
   (<code>GC_FIT</code>), the switch now changes every <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-weighted table in both modes, and with it off
   tool-level tables equal run-all's. The <code>WPS_background</code> table does not move: its consumer takes
-  no factor table.</li>
-<li><strong><code>--no-gc-correct</code> with a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is refused before any work.</strong> Every <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> baseline is fitted to
+  no factor table.
+- <strong><code>--no-gc-correct</code> with a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is refused before any work.</strong> Every <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> baseline is fitted to
   <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-corrected donors (<code>require_gc_for_pon</code>), so uncorrected <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> or <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr>
   z-scored against one carried the sample's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias as signal, under <code>pon_applied=True</code>. The
   single tools allowed it before; run-all, by ignoring the setting, never reached it, and would
@@ -3735,15 +3809,15 @@ this release has none, and no later tool adds them: re-extract it before
   against a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>. In
   Nextflow, <code>--gc_correct false</code> without <code>--skip_pon</code> stops the pipeline at launch (<code>main.nf</code>),
   for a run with no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> too: an assay loads its bundled <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> unasked, and refused per sample, the
-  retry-then-ignore strategy turned it into a run that finished with no samples.</li>
-<li><strong>The flag-parity check between the tool-level modules and run-all's runs both ways.</strong>
+  retry-then-ignore strategy turned it into a run that finished with no samples.
+- <strong>The flag-parity check between the tool-level modules and run-all's runs both ways.</strong>
 <code>tests/unit/test_tool_level_modules.py</code> held only that each flag run-all's module passes, a tool
   module passes too; a flag only tool modules passed, as <code>--no-gc-correct</code> was, went unseen. Every
   flag a tool module passes must now be passed by run-all's module under the same condition (under
   run-all's spelling where it differs: <code>--debug</code> for <code>--verbose</code>, <code>--wps-background</code> for
   <code>--background</code>), or be listed with its reason, and every flag a module passes must be an option
-  of its tool.</li>
-<li><strong>A blacklist that was asked for and is not there is an error on every path, not "none
+  of its tool.
+- <strong>A blacklist that was asked for and is not there is an error on every path, not "none
   applied".</strong> <code>extract_sample</code> applied <code>exclude_regions</code> only when the file existed: a path that
   did not was run as no blacklist -- every blacklisted fragment kept, <code>filters_blacklist_sha256</code>
   recorded empty, exit 0. <code>extract</code>, <code>run-all</code> and <code>motif</code> refuse a missing file before they get
@@ -3756,8 +3830,8 @@ this release has none, and no later tool adds them: re-extract it before
   own checks passed a directory), and again by <code>extract_sample</code> before it writes anything;
   <code>None</code> is still a run with no blacklist, recorded as such, so what is recorded is what was
   applied. Held by
-  <code>tests/invariants/test_missing_blacklist.py</code>.</li>
-<li><strong><code>build-pon</code> extracts its donors with the blacklist <code>run-all</code> scores samples with.</strong> It never
+  <code>tests/invariants/test_missing_blacklist.py</code>.
+- <strong><code>build-pon</code> extracts its donors with the blacklist <code>run-all</code> scores samples with.</strong> It never
   set one: every <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built from BAMs was fitted on donors with blacklisted fragments kept, while
   <code>run-all</code> drops them from every sample it scores against that <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>. <code>build-pon</code> now takes
   <code>-x/--exclude-regions</code> and resolves the blacklist by run-all's rule -- the file given, else the
@@ -3768,15 +3842,15 @@ this release has none, and no later tool adds them: re-extract it before
   cohort of <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donors and BEDs extracted without a blacklist made one <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> and exited 0.
   <strong>Rebuild a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> to get this:</strong> one built before it measures donors with blacklisted regions
   included. Held by <code>tests/invariants/test_missing_blacklist.py</code> and
-  <code>test_missing_bundled_assets.py</code>.</li>
-<li><strong><code>scripts/build_pon.sh</code> refuses an install without the blacklist fixes.</strong> Its only check was
+  <code>test_missing_bundled_assets.py</code>.
+- <strong><code>scripts/build_pon.sh</code> refuses an install without the blacklist fixes.</strong> Its only check was
   that <code>validate-pon</code> exists, which an install from before them passes: it then extracts every
   donor with no blacklist and exits 0. The script now also runs <code>scripts/check_pon_env.py</code>,
   which gains two probes: extraction refuses a blacklist that is not there, and <code>build-pon</code>
   resolves one for its donors. On code from before this release both fail and the build stops
   (exit 3) before reading a donor. The script finds the probes in the checkout it was submitted
-  from, or in <code>KREWLYZER_REPO</code>.</li>
-<li><strong><code>build-pon --from-outputs</code> refuses donors whose blacklist is not the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s.</strong> It read no
+  from, or in <code>KREWLYZER_REPO</code>.
+- <strong><code>build-pon --from-outputs</code> refuses donors whose blacklist is not the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s.</strong> It read no
   record of the blacklist, so donors run with none applied, or with different ones, made a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>
   and exited 0 -- the cheap rebuild of a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> fitted with blacklisted fragments kept. Each donor's
   record must now name the blacklist its extraction applied (<code>filters_blacklist_sha256</code>): a donor
@@ -3784,8 +3858,8 @@ this release has none, and no later tool adds them: re-extract it before
   must agree, and if they name more than one blacklist the build stops, <code>--allow-failures</code> or
   not, since which one the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is for is not the build's to guess. <code>-x</code>, which <code>--from-outputs</code>
   ignored, now names it: a donor extracted with another is refused. Held by
-  <code>tests/unit/test_build_pon_from_outputs.py</code>.</li>
-<li><strong><code>build-pon</code> holds every donor it does not extract to its own read filters.</strong> It extracts its
+  <code>tests/unit/test_build_pon_from_outputs.py</code>.
+- <strong><code>build-pon</code> holds every donor it does not extract to its own read filters.</strong> It extracts its
   <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donors with its mapq, length range, duplicate filter and <code>--require-proper-pair</code>, and
   compared none of them with a donor read elsewhere: a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz extracted with <code>--minlen 150</code>, or a
   <code>--from-outputs</code> folder run with <code>--mapq 30</code>, entered a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> whose <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donors were read with the
@@ -3803,24 +3877,23 @@ this release has none, and no later tool adds them: re-extract it before
   <code>--from-outputs</code> build with <code>--allow-failures</code> that refuses every donor says none is left, not
   that none was found. The rebuild command a kept cache prints now carries <code>--require-proper-pair</code>
   when the build used it; without it, that rebuild would refuse every donor. Held by
-  <code>tests/invariants/test_pon_donor_filters.py</code> and <code>tests/unit/test_build_pon_from_outputs.py</code>.</li>
-<li><strong><code>build-pon</code> holds a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor to its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> record, as <code>--from-outputs</code> holds a donor folder.</strong>
+  <code>tests/invariants/test_pon_donor_filters.py</code> and <code>tests/unit/test_build_pon_from_outputs.py</code>.
+- <strong><code>build-pon</code> holds a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor to its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> record, as <code>--from-outputs</code> holds a donor folder.</strong>
   A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor was judged only by whether a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table was found beside it once its features
   were being computed, so a feature step's refit there (recorded as <code>recomputed</code>), beside a record
   that did not say extraction wrote none, was taken for extraction's. The record beside each <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
   is now judged by the function <code>--from-outputs</code> uses (<code>from_outputs.gc_reason</code>), before any
   donor is read: a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> whose record says no table was fitted, names a table extraction did not
   write, or was written before the record named them, is refused by name. Held by
-  <code>tests/invariants/test_pon_bed_donor_gc_record.py</code>.</li>
-<li><strong><code>build-pon</code> reads a linked <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor's record where it reads its fragments.</strong> The record a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
+  <code>tests/invariants/test_pon_bed_donor_gc_record.py</code>.
+- <strong><code>build-pon</code> reads a linked <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor's record where it reads its fragments.</strong> The record a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
   donor is judged by was looked for beside the path given, while the build reads the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and finds
   its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables, at the end of a link (<code>output_provenance.bed_as_extracted</code>). A link to a
   <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> beside its record was refused as having no record of its blacklist, and a link from a
   folder whose own record names the build's filters to another extraction's <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, read with
   <code>--minlen 150</code>, was taken. The record is now read beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> as the build places it. Held by
-  <code>tests/invariants/test_pon_donor_filters.py</code>.</li>
-<li>
-<p><strong><code>validate-output</code>'s sum checks judge each table at its writer's precision, plus float
+  <code>tests/invariants/test_pon_donor_filters.py</code>.
+- <strong><code>validate-output</code>'s sum checks judge each table at its writer's precision, plus float
   error.</strong> Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as <code>4e-05</code>, so an EndMotif table was held to 8 decimals
   rather than the 6 it is written at, and a correct one could fail. Round values gave 0 decimals,
@@ -3833,15 +3906,13 @@ this release has none, and no later tool adds them: re-extract it before
   (see <em>Changed</em>), must match its <code>total</code> to float error. An <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> table written with <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction
   before that change, panel or whole-genome, fails this, because its counts were rounded per bin:
   rerun <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> before validating it. The finding says so, naming krewlyzer 0.9.2 or earlier.</p>
-</li>
-<li>
-<p><strong><code>features.json</code> writes a value that was not measured as <code>null</code>.</strong> Python's <code>json</code> wrote a
+<ul>
+<li><strong><code>features.json</code> writes a value that was not measured as <code>null</code>.</strong> Python's <code>json</code> wrote a
   NaN or infinite value as the bare token <code>NaN</code> or <code>Infinity</code>, which is not JSON: a strict parser
   (JavaScript's, Go's, jq) rejects the whole file. <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> writes NaN for every marker no read covers,
   so a run with a bisulfite <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> put thousands of them in the file. Every value is now converted
   before the text is built, and a value JSON cannot hold stops the write before the file is opened
-  (<code>tests/invariants/test_features_json.py</code>).</p>
-</li>
+  (<code>tests/invariants/test_features_json.py</code>).</li>
 <li><strong><abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> fails instead of writing a table that counts nothing.</strong> It opened the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> once per
   marker, and when that failed (no index, or not a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>) it wrote every row as <code>0 0 0</code> with the
   error as a fifth field and exited 0. A marker contig spelt differently from the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>'s (<code>chr1</code>

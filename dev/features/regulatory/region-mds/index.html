@@ -1752,7 +1752,7 @@ Use mouse to pan and zoom
 </tr>
 <tr>
 <td><code>chrom</code></td>
-<td>Chromosome</td>
+<td>Chromosome, without <code>chr</code> (<code>1</code>..<code>22</code>, <code>X</code>, <code>Y</code>, <code>M</code>) whatever the gene <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s naming</td>
 </tr>
 <tr>
 <td><code>start</code></td>
@@ -1780,6 +1780,14 @@ Use mouse to pan and zoom
 </tr>
 </tbody>
 </table>
+<div class="admonition note">
+<p class="admonition-title">Label columns are text</p>
+<p><code>gene</code>, <code>name</code>, <code>chrom</code> and <code>strand</code> are strings in Parquet, in each table
+that has them, even when every value is a number (<code>chrom</code> of <code>1</code>, a numeric
+gene identifier).
+Before this, their type followed their contents, and a table as large as the
+WGS gene <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s failed to write at all.</p>
+</div>
 <div class="admonition note">
 <p class="admonition-title"><code>mds_z</code> needs a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built by 0.9.0 or later</p>
 <p>The per-exon baseline (<code>region_mds_exon</code>) is new in 0.9.0. Against an
@@ -2099,7 +2107,7 @@ rare: 88 of 128 <code>xs1</code> genes have no tile on any annotated first exon.
 <span class="md-icon" title="Last update">
 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
 </span>
-<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="August 1, 2026 05:24:29 UTC"><span class="timeago" datetime="2026-08-01T05:24:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="August 1, 2026 05:24:29 UTC">2026-08-01</span>
+<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 18:09:56 UTC"><span class="timeago" datetime="2026-12-03T18:09:56+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 18:09:56 UTC">2026-12-03</span>
 </span>
 <span class="md-source-file__fact">
 <span class="md-icon" title="Created">
