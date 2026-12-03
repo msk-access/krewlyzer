@@ -3606,6 +3606,40 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong><code>--gc_correct false</code> turns <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction off for the whole sample, in both Nextflow modes.</strong>
+  In tool-level mode (<code>--use_runall false</code>) only <code>fsc</code>, <code>fsr</code>, <code>ocf</code> and <code>wps</code> were passed
+  <code>--no-gc-correct</code>: <code>extract</code> still fitted its factor tables, so <code>fsd</code> and <code>region-entropy</code> stayed
+  corrected and one sample's tables mixed the two. In run-all mode the parameter was ignored:
+  <code>krewlyzer run-all</code> had no such option. <code>run-all</code> now takes <code>--gc-correct/--no-gc-correct</code>,
+  threaded to extraction (no factor table is fitted) and to every stage of <code>run_features</code>, whose
+  tables <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> takes; a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> run-all reuses keeps the factor tables an earlier run fitted beside it,
+  and none of them is used. The other way, run-all with correction on extracts the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> again when
+  it was extracted without correction (the record says extraction wrote no factor table, and its
+  last run had correction off): reused, it had no table, and every stage ran uncorrected. A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
+  that keeps an earlier corrected run's tables is reused. The run-all module and every tool-level module whose tool takes the
+  option pass it, under one condition. Measured on a synthetic sample large enough to fit factors
+  (<code>GC_FIT</code>), the switch now changes every <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-weighted table in both modes, and with it off
+  tool-level tables equal run-all's. The <code>WPS_background</code> table does not move: its consumer takes
+  no factor table.</li>
+<li><strong><code>--no-gc-correct</code> with a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is refused before any work.</strong> Every <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> baseline is fitted to
+  <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-corrected donors (<code>require_gc_for_pon</code>), so uncorrected <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> or <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr>
+  z-scored against one carried the sample's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias as signal, under <code>pon_applied=True</code>. The
+  single tools allowed it before; run-all, by ignoring the setting, never reached it, and would
+  now. Run-all, the <code>run_features</code> tools and <code>region-entropy</code> refuse it
+  (<code>pon_integration.refuse_uncorrected_scoring</code>) and name <code>--skip-pon</code>, which writes the features
+  unscored; under run-all nothing is scored then. The single <code>motif</code> and <code>region-mds</code> tools take
+  no <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> option and write nothing <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-weighted, so over an uncorrected folder they still z-score
+  against a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>. In
+  Nextflow, <code>--gc_correct false</code> without <code>--skip_pon</code> stops the pipeline at launch (<code>main.nf</code>),
+  for a run with no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> too: an assay loads its bundled <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> unasked, and refused per sample, the
+  retry-then-ignore strategy turned it into a run that finished with no samples.</li>
+<li><strong>The flag-parity check between the tool-level modules and run-all's runs both ways.</strong>
+<code>tests/unit/test_tool_level_modules.py</code> held only that each flag run-all's module passes, a tool
+  module passes too; a flag only tool modules passed, as <code>--no-gc-correct</code> was, went unseen. Every
+  flag a tool module passes must now be passed by run-all's module under the same condition (under
+  run-all's spelling where it differs: <code>--debug</code> for <code>--verbose</code>, <code>--wps-background</code> for
+  <code>--background</code>), or be listed with its reason, and every flag a module passes must be an option
+  of its tool.</li>
 <li><strong>A blacklist that was asked for and is not there is an error on every path, not "none
   applied".</strong> <code>extract_sample</code> applied <code>exclude_regions</code> only when the file existed: a path that
   did not was run as no blacklist -- every blacklisted fragment kept, <code>filters_blacklist_sha256</code>
@@ -4050,9 +4084,8 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
     <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-corrected (run-all passes extract's factors; the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> redesign decides how a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>-only tool
     chooses its table); <code>--region_mds_e1_only</code> is not applied, as <code>region-mds</code> has no such
     option; a sample with no variants gets a 0-row <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> table, where run-all records
-    <code>no_variants</code> and writes none; <code>--gc_correct false</code> turns correction off in <code>fsc</code>, <code>fsr</code>,
-    <code>ocf</code> and <code>wps</code> only, while run-all ignores it; and on a genome with no bundled <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> regions
-    (hg38) the <code>ocf</code> task fails for want of its tables, where run-all skips <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>.
+    <code>no_variants</code> and writes none; and on a genome with no bundled <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> regions (hg38) the <code>ocf</code>
+    task fails for want of its tables, where run-all skips <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>.
   - <strong>No completion marker yet.</strong> Extraction's record is deliberately not published: it has no
     <code>krewlyzer_version</code> or <code>pon_applied</code> and would appear before any feature table. So a
     tool-level sample is not yet read downstream, and <code>validate-output</code> reports
