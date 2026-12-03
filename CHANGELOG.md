@@ -390,6 +390,9 @@ All notable changes to this project will be documented in this file.
   A name spelled `NA`, `None`, `null` or `nan` was read as a missing value, so a gene or TF of
   that name lost its name; in a name column only an empty field is missing now, and every other
   column keeps pandas' default list.
+  The PON's `arm` (its FSD region key) is now a name column; `gene_id` is not, since no table
+  krewlyzer writes has it. A test holds the list to the output contract: every column the
+  contract declares as text is a name column.
 - **`--gc_correct false` turns GC correction off for the whole sample, in both Nextflow modes.**
   In tool-level mode (`--use_runall false`) only `fsc`, `fsr`, `ocf` and `wps` were passed
   `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed

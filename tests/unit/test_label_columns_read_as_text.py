@@ -34,9 +34,11 @@ import pyarrow.parquet as pq
 import pytest
 
 from krewlyzer.core.output_utils import (
+    LABEL_COLUMNS,
     NamesStoredAsNumbersError,
     read_exact_table,
     read_table,
+    write_parquet,
     write_table,
 )
 
@@ -257,6 +259,31 @@ def test_text_names_are_written_as_given(tmp_path, values):
     write_table(pd.DataFrame({"gene": values}), tmp_path / "t", output_format="parquet")
     back = pq.read_table(tmp_path / "t.parquet").column("gene").to_pylist()
     assert back[0] == "01017" and back[-1] is None
+
+
+# ---------------------------------------------------------------------------
+# The list of name columns
+# ---------------------------------------------------------------------------
+
+
+def test_every_text_column_in_the_output_contract_is_a_name_column():
+    """A name column missing from the list is read with pandas' guessing and written as numbers."""
+    from krewlyzer.validate.contract import COMPLETION_MARKER, CONTRACT, Kind
+
+    missing = sorted(
+        (rule.suffix, column.name)
+        for rule in CONTRACT
+        if rule.suffix != COMPLETION_MARKER  # provenance, not names
+        for column in rule.columns
+        if column.kind is Kind.STRING and column.name not in LABEL_COLUMNS
+    )
+    assert missing == []
+
+
+def test_the_pon_arm_is_a_name_column(tmp_path):
+    """The PON's FSD region key: `1p`, `13q`, never a quantity."""
+    with pytest.raises(NamesStoredAsNumbersError, match=r"name column 'arm'"):
+        write_parquet(pd.DataFrame({"arm": [11, 12]}), tmp_path / "p.parquet")
 
 
 # ---------------------------------------------------------------------------
