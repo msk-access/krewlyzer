@@ -80,12 +80,19 @@ if ! command -v gitleaks >/dev/null 2>&1; then
     exit 1
 fi
 
-# The report goes to a file mktemp makes under $TMPDIR, readable by this user
-# only, and the EXIT trap removes it however the hook ends. A fixed name in a
-# shared /tmp could be created first by another user, and an interrupted push
-# left it behind.
+# The report goes to a file mktemp makes under $TMPDIR (/tmp when that is unset),
+# readable by this user only. A fixed name in a shared /tmp could be created
+# first by another user, and an interrupted push left it behind.
+#
+# One EXIT trap, set before either temp file is made, removes whichever has been
+# made when the hook exits: pushed, refused, failed, or interrupted (INT, HUP,
+# TERM). Both names start empty, and the trap passes only the ones set: under
+# `set -u` a name not yet assigned would stop the trap before `rm` ran. A
+# SIGKILL cannot be trapped and leaves them behind.
+report=""
+msgfile=""
+trap 'rm -f ${report:+"$report"} ${msgfile:+"$msgfile"}' EXIT
 report="$(mktemp "${TMPDIR:-/tmp}/krewlyzer-gitleaks.XXXXXX")"
-trap 'rm -f "$report"' EXIT
 
 set +e
 gitleaks detect --source "$REPO_ROOT" --config "$CONFIG" \
@@ -114,7 +121,6 @@ fi
 #    takes as a prefix, so on Linux the hook stopped here and refused every push.
 # ---------------------------------------------------------------------------
 msgfile="$(mktemp "${TMPDIR:-/tmp}/krewlyzer-commit-msgs.XXXXXX")"
-trap 'rm -f "$report" "$msgfile"' EXIT
 git log "$range" --format='%B%n%an %ae' > "$msgfile"
 
 if [ -s "$msgfile" ]; then
