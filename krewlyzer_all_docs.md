@@ -473,6 +473,14 @@ krewlyzer fsr -i motif_out/sample.bed.gz -b targets.bed -w 1 -c 1 --output out_d
 !!! note
     Without `--bin-input`, FSC/FSR will produce zeros for targeted panels since data only covers specific gene regions, not genome-wide bins. The `--output` argument for individual tools specifies the **output directory**, not a filename.
 
+## GC Correction (`--no-gc-correct`)
+
+On by default. `--no-gc-correct` fits no factor table and corrects no stage -- FSC, FSR, FSD,
+WPS, OCF, TFBS, ATAC, gene FSC and mFSD alike -- and the sample's record names each table as
+`none:gc correction disabled`. With a PON it is refused unless `--skip-pon` is given: the PON's
+baselines are GC-corrected. A rerun with correction on extracts the BED again only if it was extracted without it.
+See [GC Correction](../guides/gc-correction.md).
+
 ## PON and Z-Score Normalization
 
 ### Auto-PON with Assay Flag
@@ -7245,17 +7253,18 @@ models as arguments:
     (`$SLURM_SUBMIT_DIR`), or in `KREWLYZER_REPO`.
 
 ```bash
-SAMPLE_LIST=<list> OUTPUT_DIR=<dir> sbatch scripts/build_pon.sh <assay> <variant>
+SAMPLE_LIST=<list> REFERENCE=<fasta> OUTPUT_DIR=<dir> sbatch scripts/build_pon.sh <assay> <variant>
 ```
 
-`SAMPLE_LIST` is required and never derived. **The variant comes from the
+`SAMPLE_LIST` and `REFERENCE` (the genome FASTA) are required, and neither is derived or
+defaulted: a missing one stops the script before `krewlyzer` runs. **The variant comes from the
 sample list, not a flag** — `build-pon` has none, and `all_unique` and `duplex`
 differ only in which BAMs the list points at. So each variant needs its own
 list, and only you know which is which; a script that guessed the filename
 would build the wrong variant under the right name.
 
-Overridable by environment variable: `SAMPLE_LIST`, `REFERENCE`, `OUTPUT_DIR`,
-`KEEP_DIR`, `COHORT_LABEL`, `KREWLYZER_ENV`, `KREWLYZER_REPO`.
+Overridable by environment variable: `OUTPUT_DIR`, `KEEP_DIR`, `COHORT_LABEL`,
+`KREWLYZER_ENV`, `KREWLYZER_REPO`.
 
 Each run ends by calling `krewlyzer validate-pon` on what it produced. **A
 build that produces a model the gate rejects has not succeeded**, whatever
@@ -7373,8 +7382,30 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output/
 ### Disable GC Correction
 
 ```bash
+krewlyzer run-all -i sample.bam -r hg19.fa -o output/ --no-gc-correct
 krewlyzer fsc -i sample.bed.gz --no-gc-correct -o output/
 ```
+
+`run-all --no-gc-correct` fits no factor table and corrects no stage, mFSD included, which
+takes the feature pass's tables. A BED it reuses keeps the tables an earlier run fitted beside
+it, and none is used. `extract --no-gc-correct` writes no factor table and the same BED as with
+correction on (the blacklist and the assay's targets still apply), so a tool run on it has
+nothing to correct with. The sample's record names each population's table as
+`none:gc correction disabled` ([`gc_factors_*`](../reference/output-files.md)), and a later
+single tool that would correct with a table is refused. run-all rerun into the folder with
+correction on extracts the BED again if it was extracted without it, to fit its tables: reused, it
+had none, and every stage ran uncorrected. A BED that keeps the tables an earlier corrected run
+fitted is reused, and corrects with them.
+
+Every PON's baselines are fitted to GC-corrected donors, so `--no-gc-correct` with a PON is
+refused before any work: uncorrected features z-scored against them would carry the sample's GC
+bias as signal. Add `--skip-pon` to write them unscored. Under run-all that leaves nothing
+scored. The single `motif` and `region-mds` tools take no GC option, and what they write nothing
+GC-weights, so over a folder `extract --no-gc-correct` wrote they still z-score against a PON.
+
+In Nextflow, `--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every
+tool that takes it in tool-level mode, and needs `--skip_pon`: without it the pipeline stops at
+launch, since an assay loads its bundled PON unasked.
 
 ### Using Pre-computed Factors
 
@@ -7392,6 +7423,7 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 
 | Tool | GC Option | Source | Notes |
 |------|-----------|--------|-------|
+| **run-all** | `--gc-correct` | Computes factors | Every stage below follows it, mFSD included |
 | **extract** | `--gc-correct` | Computes factors | Generates `.correction_factors.tsv` |
 | **FSC** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
 | **FSR** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
@@ -8276,14 +8308,14 @@ For running on MSKCC's IRIS cluster, use the [nf-core/configs](https://github.co
 nextflow run msk-access/krewlyzer \
     -profile iris \
     --samplesheet samples.csv \
-    --ref /data1/ref/hg19/hg19.fa \
-    --outdir /scratch/$GROUP/results/
+    --ref /path/to/hg19.fa \
+    --outdir /path/to/results/
 ```
 
 !!! tip
     The `iris` profile automatically configures:
     - SLURM executor with proper queue settings
-    - Singularity with pre-cached images at `/data1/core006/resources/singularity_image_library`
+    - Singularity with pre-cached images at `/path/to/singularity_image_library` (the site's image library)
     - Scratch paths and work directories
 
 For preemptable (faster) queue:
@@ -8293,9 +8325,29 @@ nextflow run msk-access/krewlyzer \
     -profile iris \
     --preemptable true \
     --samplesheet samples.csv \
-    --ref /data1/ref/hg19/hg19.fa \
-    --outdir /scratch/$GROUP/results/
+    --ref /path/to/hg19.fa \
+    --outdir /path/to/results/
 ```
+
+To submit a whole run as one Slurm job, `scripts/run_krewlyzer_iris.sh` runs the pipeline from a
+checkout of this repository. It names no site path: set the pipeline and the reference first, in
+the shell you submit from. Submit from the run folder, which holds `samplesheet.csv` and receives
+`results/`.
+
+```bash
+export KREWLYZER_PIPELINE=/path/to/krewlyzer/nextflow/main.nf
+export KREWLYZER_REF=/path/to/hg19.fa
+cd /path/to/run
+sbatch /path/to/krewlyzer/scripts/run_krewlyzer_iris.sh
+```
+
+To resume a stopped run, submit again from the same folder with `--resume`:
+
+```bash
+sbatch /path/to/krewlyzer/scripts/run_krewlyzer_iris.sh --resume
+```
+
+A missing setting stops the job before Nextflow starts, with a message in `krewlyzer_<jobid>.err`.
 
 ## Resume Failed Run
 
@@ -8550,9 +8602,6 @@ Still different from run-all:
 - A sample with no variants in the MAF gets a 0-row `mFSD` table. Run-all writes none and records
   `mfsd_status = no_variants`. Tool-level mode drops only filtered MAFs of 100 bytes or less, and a
   real MAF's header alone is longer.
-- `--gc_correct false` turns GC correction off in `fsc`, `fsr`, `ocf` and `wps` only. `extract`
-  still writes its factor tables, so `fsd` and `region-entropy` stay corrected, and run-all
-  ignores the parameter. A sample's tables then mix corrected and uncorrected.
 - On a genome with no bundled OCF regions (hg38), `krewlyzer ocf` writes nothing and exits 0, so
   the `ocf` task fails for want of its tables and, under a retry-then-ignore error strategy, is
   dropped. Run-all skips OCF on that genome.
@@ -8677,7 +8726,7 @@ None of these read filters reaches UXM, which reads the bisulfite BAM with its o
 | `--compress_tsv` | `false` | Gzip-compress all TSV outputs (`.tsv.gz`). Applies only when `output_format` is `tsv` or `both`. Maps to the `--compress` flag in the Python CLI. |
 | `--strict_validation` | `false` | Fail a sample when its output violates the contract. The report and fingerprint are written either way; this only controls whether a violation stops the run. |
 | `--validate_min_samples` | `3` | Minimum samples before cross-sample degeneracy checks are meaningful. Below this the cohort step reports SKIP, never PASS. |
-| `--gc_correct` | `true` | Apply GC bias correction. Read only in tool-level mode (`--use_runall false`), and there only by `fsc`, `fsr`, `ocf` and `wps`: `false` leaves their tables uncorrected, while `fsd`, `region-entropy` and run-all mode still correct (`extract` writes its factor tables regardless). |
+| `--gc_correct` | `true` | Apply GC bias correction. `false` passes `--no-gc-correct` to run-all, or in tool-level mode (`--use_runall false`) to `extract` and every tool that takes it: no factor table is fitted and no table is corrected, mFSD included. A PON's baselines are GC-corrected, and an assay loads its bundled PON unasked, so `false` without `--skip_pon` stops the pipeline at launch, for a run with no PON too. |
 | `--queue_size` | `100` | Maximum concurrent executor jobs; also derives `FILTER_MAF` maxForks. |
 | `--long_partition` | `null` | Partition for **retried** `run-all` tasks whose grown time request no longer fits the shortest partition in `--partition`. See below. |
 

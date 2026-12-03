@@ -390,17 +390,18 @@ models as arguments:
     (`$SLURM_SUBMIT_DIR`), or in `KREWLYZER_REPO`.
 
 ```bash
-SAMPLE_LIST=<list> OUTPUT_DIR=<dir> sbatch scripts/build_pon.sh <assay> <variant>
+SAMPLE_LIST=<list> REFERENCE=<fasta> OUTPUT_DIR=<dir> sbatch scripts/build_pon.sh <assay> <variant>
 ```
 
-`SAMPLE_LIST` is required and never derived. **The variant comes from the
+`SAMPLE_LIST` and `REFERENCE` (the genome FASTA) are required, and neither is derived or
+defaulted: a missing one stops the script before `krewlyzer` runs. **The variant comes from the
 sample list, not a flag** — `build-pon` has none, and `all_unique` and `duplex`
 differ only in which BAMs the list points at. So each variant needs its own
 list, and only you know which is which; a script that guessed the filename
 would build the wrong variant under the right name.
 
-Overridable by environment variable: `SAMPLE_LIST`, `REFERENCE`, `OUTPUT_DIR`,
-`KEEP_DIR`, `COHORT_LABEL`, `KREWLYZER_ENV`, `KREWLYZER_REPO`.
+Overridable by environment variable: `OUTPUT_DIR`, `KEEP_DIR`, `COHORT_LABEL`,
+`KREWLYZER_ENV`, `KREWLYZER_REPO`.
 
 Each run ends by calling `krewlyzer validate-pon` on what it produced. **A
 build that produces a model the gate rejects has not succeeded**, whatever
