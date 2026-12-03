@@ -39,6 +39,7 @@ from krewlyzer.validate.describe import (
     contract_label,
     human_bytes,
 )
+from krewlyzer.validate.gate import owed_pon_columns, recorded_pon_applied
 from krewlyzer.validate.plots import Chart, charts_by_suffix
 from krewlyzer.validate.verdict import Verdict
 
@@ -472,7 +473,10 @@ def run_facts(report: SampleReport, tables: Dict) -> List[tuple]:
         facts.append(("Mode", "panel (inferred from gene-level output)"))
 
     pon = detect_pon(report)
-    if pon == "unknown":
+    disagree = pon_disagreement(report)
+    if disagree:
+        pon += f" — but {disagree}; validate-output checks this"
+    elif pon == "unknown":
         n = _unread_pon_tables(report)
         pon = f"unknown — {n} {'table' if n == 1 else 'tables'} that would show it could not be read"
     facts.append(("Panel of normals", pon))
@@ -502,19 +506,67 @@ def run_facts(report: SampleReport, tables: Dict) -> List[tuple]:
 def detect_pon(report: SampleReport) -> str:
     """Was a panel of normals used: ``"used"``, ``"none"`` or ``"unknown"``.
 
-    Inferred from the output rather than asked for: a PON-derived column is
-    present only when one was supplied. Getting this wrong in the safe
-    direction — reporting "no PON" when there was one — would add a warning
-    nobody needs; the other way round would let a reader take a raw value for a
-    normalised one. When no table read shows one but a table that would have
-    shown one could not be read, the output cannot say, and "none" would send
-    the reader to re-run with a PON they may have used.
+    The sample's record answers first: run-all writes `pon_applied` once the PON decision is
+    known, and `validate-output` reads the same field. Guessing from columns alone said
+    "unknown" for a sample whose record says it was not scored, and "none" -- with a remedy of
+    re-running with a PON -- for one a single tool rewrote without its PON column.
+
+    Only when the record cannot answer (absent, older than the field, or one this report could
+    not read) is it inferred from the output: a PON-derived column is present only when one was
+    supplied. Getting that wrong in the safe direction -- reporting "no PON" when there was one
+    -- would add a warning nobody needs; the other way round would let a reader take a raw value
+    for a normalised one. When no table read shows one but a table that would have shown one
+    could not be read, the output cannot say, and "none" would send the reader to re-run with a
+    PON they may have used.
     """
+    recorded = _recorded_pon(report)
+    if recorded is not None:
+        return "used" if recorded else "none"
     for table in report.present:
         declared = set(table.meaning.pon_columns) if table.meaning else set()
         if declared & {c.name for c in table.columns}:
             return "used"
     return "unknown" if _unread_pon_tables(report) else "none"
+
+
+def _recorded_pon(report: SampleReport) -> Optional[bool]:
+    """The record's `pon_applied`, when this report could read the record; otherwise None.
+
+    `recorded_pon_applied` reads that one column and nothing else, so a record this report lists
+    as unreadable (a name stored as a number) would still answer. It is not used here, as it is
+    not used for the GC curve.
+    """
+    if not any(t.is_completion_marker and t.present for t in report.tables):
+        return None
+    return recorded_pon_applied(report.directory, report.sample_id)
+
+
+def pon_disagreement(report: SampleReport) -> str:
+    """Which tables lack a PON column the sample's record calls for: ``"MDS lacks mds_z"``, or
+    ``""`` when none does or the record cannot say.
+
+    The rule is `validate-output`'s, from `owed_pon_columns`, so the page flags what the gate
+    fails and nothing else: `motif --skip-pon` into a folder run-all scored leaves
+    `pon_applied=True` and an MDS without `mds_z`. Only that direction is checked. A record that
+    says no PON cannot be contradicted by columns, because some are written without one (FSR's
+    normalised columns hold raw values; motif, region-entropy and FSC write empty z-score
+    columns).
+    """
+    if _recorded_pon(report) is None:
+        return ""
+    owed = owed_pon_columns(
+        report.directory, report.sample_id
+    )  # empty unless a PON was applied
+    lacking = []
+    for t in report.present:
+        missing = [
+            c
+            for c in owed.get(t.suffix, ())
+            if c not in {col.name for col in t.columns}
+        ]
+        if missing:
+            lacking.append(f"{t.family} lacks {', '.join(missing)}")
+    return "; ".join(lacking)
 
 
 def _unread_pon_tables(report: SampleReport) -> int:
@@ -560,7 +612,15 @@ def render_html(
         )
 
     pon_banner = ""
-    if pon == "unknown":
+    disagree = pon_disagreement(report)
+    if disagree:
+        pon_banner = (
+            '<div class="note warn" style="margin:0 0 1.5rem"><strong>The sample\'s record and '
+            "its tables disagree about the panel of normals.</strong> The record says one was "
+            f"applied, but {escape(disagree)}. Run <code>validate-output</code> on this sample "
+            "to see what to regenerate.</div>"
+        )
+    elif pon == "unknown":
         n = _unread_pon_tables(report)
         pon_banner = (
             '<div class="note warn" style="margin:0 0 1.5rem"><strong>Whether a panel of '

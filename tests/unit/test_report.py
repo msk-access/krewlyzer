@@ -336,6 +336,117 @@ def test_a_run_without_a_pon_stays_without_one_when_another_table_cannot_be_read
     assert "<dt>Panel of normals</dt><dd>none</dd>" in html
 
 
+def _record(directory: Path, pon_applied: bool, sample_id=SAMPLE, **stages) -> None:
+    """The sample's record, saying whether run-all scored it against a PON, and what each
+    z-score stage named in *stages* did (``mds_z="not_requested"``)."""
+    record = {"sample_id": [sample_id], "pon_applied": [pon_applied]}
+    record.update({f"{stage}_status": [status] for stage, status in stages.items()})
+    _write(directory, ".metadata.parquet", pd.DataFrame(record))
+
+
+def test_the_record_says_no_pon_where_an_unreadable_table_cannot(tmp_path):
+    """The page guessed from columns, so one unreadable table made it "unknown" for a sample
+    whose own record says it was not scored -- as validate-output reads it."""
+    d = tmp_path / SAMPLE
+    _write(d, ".MDS.parquet", pd.DataFrame({"Sample": [SAMPLE], "MDS": [0.8]}))
+    (d / f"{SAMPLE}.ATAC.parquet").write_bytes(b"")
+    _record(d, False)
+    html = _report_html(d, tmp_path / "report.html")
+    assert "<dt>Panel of normals</dt><dd>none</dd>" in html
+    assert "No panel of normals in this run" in html
+
+
+def test_the_record_says_a_pon_was_used_where_unreadable_tables_cannot(
+    sample_dir, tmp_path
+):
+    for t in describe_sample(sample_dir).present:
+        if t.meaning and t.meaning.pon_columns:
+            (sample_dir / f"{SAMPLE}{t.suffix}").write_bytes(b"")
+    _record(sample_dir, True)
+    html = _report_html(sample_dir, tmp_path / "report.html")
+    assert "<dt>Panel of normals</dt><dd>used</dd>" in html
+    assert "No panel of normals" not in html and "cannot be told" not in html
+
+
+def test_a_table_rewritten_without_its_pon_column_is_not_called_a_run_without_a_pon(
+    tmp_path,
+):
+    """`motif --skip-pon` rewrote MDS without `mds_z` in a sample run-all scored: the record keeps
+    `pon_applied=True` and says `mds_z=not_requested`. The page said no PON was used and to
+    re-run with one, while validate-output fails the sample for exactly this. The page now says
+    the two disagree, and names the column."""
+    d = tmp_path / SAMPLE
+    _write(d, ".MDS.parquet", pd.DataFrame({"Sample": [SAMPLE], "MDS": [0.8]}))
+    _record(d, True, mds_z="not_requested")
+    html = _report_html(d, tmp_path / "report.html")
+    assert (
+        "<dt>Panel of normals</dt><dd>used — but MDS lacks mds_z; validate-output checks this"
+        in html
+    )
+    # The run-wide remedy is gone. The MDS axis still says its z-score "needs --pon-model",
+    # which is right for that one table: it was written without a PON.
+    assert "for anything comparative" not in html and "No panel of normals" not in html
+    assert "validate-output" in html
+    assert "disagree about the panel of normals" in html
+
+
+def test_a_pon_with_no_baseline_for_a_table_is_not_a_disagreement(tmp_path):
+    """The PON had no MDS baseline, so the stage was `unavailable` and MDS has no `mds_z`:
+    validate-output passes this, and the page does not call it a disagreement either."""
+    d = tmp_path / SAMPLE
+    _write(d, ".MDS.parquet", pd.DataFrame({"Sample": [SAMPLE], "MDS": [0.8]}))
+    _record(d, True, mds_z="unavailable")
+    html = _report_html(d, tmp_path / "report.html")
+    assert "<dt>Panel of normals</dt><dd>used</dd>" in html
+    assert "disagree about the panel of normals" not in html
+
+
+def test_a_run_without_a_pon_keeps_its_note_on_columns_written_anyway(tmp_path):
+    """FSR writes its normalised columns with or without a PON; without one they hold raw values.
+    Their presence is not a PON, so a run the record says was not scored is not called a
+    disagreement, and FSR keeps its note that those columns mean nothing without one."""
+    d = tmp_path / SAMPLE
+    columns = ["short_norm", "long_norm", "short_long_ratio", "short_long_log2"]
+    _write(
+        d,
+        ".FSR.parquet",
+        pd.DataFrame({"region": ["chr1:0-100000"], **{c: [1.0] for c in columns}}),
+    )
+    _record(d, False)
+    html = _report_html(d, tmp_path / "report.html")
+    assert "<dt>Panel of normals</dt><dd>none</dd>" in html
+    assert "disagree about the panel of normals" not in html
+    assert "No panel of normals was used.</strong> long_norm, short_long_log2" in html
+
+
+def test_a_record_saying_no_pon_owes_no_pon_column(tmp_path):
+    """OCF written without `ocf_z`, as a run without a PON writes it, beside a record that says
+    no PON: validate-output requires no z-score here, and the page names no disagreement.
+    """
+    d = tmp_path / SAMPLE
+    _write(
+        d, ".OCF.offtarget.parquet", pd.DataFrame({"tissue": ["Liver"], "OCF": [1.1]})
+    )
+    _record(d, False)
+    html = _report_html(d, tmp_path / "report.html")
+    assert "<dt>Panel of normals</dt><dd>none</dd>" in html
+    assert "disagree about the panel of normals" not in html
+
+
+def test_a_record_the_report_cannot_read_does_not_answer_for_the_pon(
+    sample_dir, tmp_path
+):
+    """A record refused for storing a name as a number is not used for the PON either, as it
+    is not used for the GC curve: with the PON tables unreadable too, the answer is unknown.
+    """
+    for t in describe_sample(sample_dir).present:
+        if t.meaning and t.meaning.pon_columns:
+            (sample_dir / f"{SAMPLE}{t.suffix}").write_bytes(b"")
+    _record(sample_dir, True, sample_id=123)
+    html = _report_html(sample_dir, tmp_path / "report.html")
+    assert "<dt>Panel of normals</dt><dd>unknown" in html
+
+
 def test_not_assessable_axes_are_excluded_from_the_denominator(sample_dir):
     """ "2 of 4" when two cannot be judged would understate agreement."""
     verdict = compute_verdict(sample_dir)

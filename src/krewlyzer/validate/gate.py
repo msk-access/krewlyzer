@@ -32,6 +32,7 @@ from . import degeneracy
 from .contract import (
     CONTRACT,
     COMPLETION_MARKER,
+    ColumnRule,
     Kind,
     NOT_CONSUMED,
     STAGE_TABLES,
@@ -194,6 +195,51 @@ def _read_table(path: Path, rule: TableRule) -> Tuple[pd.DataFrame, int]:
     return pa.Table.from_batches(batches).to_pandas(), n_rows
 
 
+def _column_owed(
+    col: ColumnRule, pon_applied: Optional[bool], status: Optional[str]
+) -> bool:
+    """Must *col* be present, by the sample's record (`pon_applied`, and *status*, what the
+    column's z-score stage did)?
+
+    A PON-derived column is required only when the sample says it was scored. Absent provenance
+    (a pre-0.9.0 directory) is `None`, and is not evidence either way, so it stays quiet. A
+    z-score stage's column is required where the stage ran, and also where a single tool rewrote
+    its table unscored (`not_requested`) in a sample recorded as scored: downstream reads that
+    sample as PON-scored. (`unavailable`, a PON with no baseline for it, and `failed`, reported
+    as STAGE.FAILED, need no column.)
+    """
+    rewritten_unscored = status == "not_requested" and pon_applied is True
+    return bool(
+        col.required
+        and (not col.requires_pon or pon_applied is True)
+        and (col.requires_stage is None or status == "ran" or rewritten_unscored)
+    )
+
+
+def owed_pon_columns(sample_dir: Path, sample: str) -> Dict[str, List[str]]:
+    """The PON-derived columns each table must carry by the sample's record, keyed by suffix:
+    the ones `validate-output` fails a sample for lacking. Empty when the record says no PON was
+    applied, or cannot say.
+
+    `report` uses this to say when the record and a table disagree, by the same rule as here.
+    """
+    pon_applied = recorded_pon_applied(sample_dir, sample)
+    if pon_applied is not True:
+        return {}
+    status = {stage: s for stage, (s, _) in _stage_outcomes(sample_dir, sample).items()}
+    owed = {}
+    for rule in CONTRACT:
+        names = [
+            c.name
+            for c in rule.columns
+            if (c.requires_pon or c.requires_stage)
+            and _column_owed(c, pon_applied, status.get(c.requires_stage or ""))
+        ]
+        if names:
+            owed[rule.suffix] = names
+    return owed
+
+
 def _check_table(
     sample: str,
     rule: TableRule,
@@ -240,29 +286,14 @@ def _check_table(
 
     for col in rule.columns:
         if col.name not in df.columns:
-            # A PON-derived column is required only when the sample says it was
-            # scored. Absent provenance (a pre-0.9.0 directory) is `None`, and
-            # is not evidence either way, so it stays quiet.
             status = (stage_status or {}).get(col.requires_stage or "")
-            # A z-score stage's column is required where the stage ran, and also where a single
-            # tool rewrote its table unscored (`not_requested`) in a sample recorded as scored:
-            # downstream reads that sample as PON-scored. (`unavailable`, a PON with no baseline
-            # for it, and `failed`, reported as STAGE.FAILED, need no column.)
-            rewritten_unscored = status == "not_requested" and pon_applied is True
-            expected = (
-                col.required
-                and (not col.requires_pon or pon_applied is True)
-                and (
-                    col.requires_stage is None or status == "ran" or rewritten_unscored
-                )
-            )
-            if expected:
+            if _column_owed(col, pon_applied, status):
                 if col.requires_pon:
                     why = (
                         " -- this sample records pon_applied=True, so PON scoring "
                         "ran and its output should be here"
                     )
-                elif rewritten_unscored:
+                elif status == "not_requested":  # owed only when rewritten unscored
                     why = (
                         f" -- this sample records pon_applied=True but "
                         f"{col.requires_stage}_status=not_requested: the table was rewritten "
@@ -338,7 +369,7 @@ def _check_table(
     return findings, observations
 
 
-def _pon_applied(sample_dir: Path, sample: str) -> Optional[bool]:
+def recorded_pon_applied(sample_dir: Path, sample: str) -> Optional[bool]:
     """Was this sample actually scored against a PON?
 
     Read from `{sample}.metadata.parquet`, which `run_features` stamps after
@@ -656,7 +687,7 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
 
     # Read once, not per table: it comes from the marker and cannot change
     # between tables of the same sample.
-    pon_applied = _pon_applied(sample_dir, sample)
+    pon_applied = recorded_pon_applied(sample_dir, sample)
     if pon_applied is None:
         logger.debug(
             "%s records no pon_applied; PON-derived columns will not be "

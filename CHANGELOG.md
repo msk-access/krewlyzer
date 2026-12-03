@@ -453,16 +453,21 @@ All notable changes to this project will be documented in this file.
   leaves Tissue shedding not assessable, where the on-target table was read in its place under the
   same label, and with the sample's record unreadable the GC curve is not drawn as the weight
   applied. Nor is it reported as an input the run lacked: `report`'s console and run facts say an
-  mFSD or UXM table could not be read, where they said it "needs a variant list", and when every
-  table that would show a PON could not be read the page says whether one was used cannot be told,
-  where it said none was and to re-run with `--pon-model`. A reason carrying an exception's own text
-  is printed as written. A `.metadata.parquet` refused this way is still the completion marker, as
-  it is downstream, so neither says the sample has none. A table that cannot be read at all (a
-  zero-byte or truncated Parquet) is named the same way, with the error; before, it stopped
-  `describe-output`, `report` and the verdict with a traceback that named no file.
-  That error reaches the HTML page of `describe-output -o page.html` as written: pyarrow names a
-  zero-byte file's source `'<Buffer>'`, which the page passed through as a tag, so the browser
-  dropped it.
+  mFSD or UXM table could not be read, where they said it "needs a variant list". Whether a PON was
+  used now comes from the sample's record (`pon_applied`), as `validate-output` reads it. The page
+  guessed from columns, so one unreadable table made it "unknown" for a sample recorded as unscored,
+  and a table `motif --skip-pon` rewrote without `mds_z` made it "none", with a remedy of re-running
+  with `--pon-model`, in a sample recorded as scored. That table is now named, with the column it
+  lacks, by `validate-output`'s own rule, and the page points to `validate-output`, which fails the
+  sample for it. Without a record it can read, the page still goes by columns: when no table read
+  shows a PON column but one that would could not be read, it says whether one was used cannot be
+  told, where it said none was. A reason carrying an exception's own text is printed as written. A
+  `.metadata.parquet` refused this way is still the completion marker, as it is downstream, so
+  neither says the sample has none. A table that cannot be read at all (a zero-byte or truncated
+  Parquet) is named the same way, with the error; before, it stopped `describe-output`, `report` and
+  the verdict with a traceback that named no file. That error reaches the HTML page of
+  `describe-output -o page.html` as written: pyarrow names a zero-byte file's source `'<Buffer>'`,
+  which the page passed through as a tag, so the browser dropped it.
 - **`pre-push` no longer refuses every push from Linux.** The commit-message scan made its
   temp file with `mktemp -t krewlyzer-commit-msgs`, which BSD `mktemp` (macOS) takes as a
   prefix and GNU `mktemp` refuses for having no X's. Under `set -e` the hook stopped there,
