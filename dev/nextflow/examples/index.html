@@ -2663,14 +2663,14 @@
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>nextflow<span class="w"> </span>run<span class="w"> </span>msk-access/krewlyzer<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">    </span>-profile<span class="w"> </span>iris<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span>--samplesheet<span class="w"> </span>samples.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">    </span>--ref<span class="w"> </span>/data1/ref/hg19/hg19.fa<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span>--outdir<span class="w"> </span>/scratch/<span class="nv">$GROUP</span>/results/
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">    </span>--ref<span class="w"> </span>/path/to/hg19.fa<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span>--outdir<span class="w"> </span>/path/to/results/
 </code></pre></div>
 <div class="admonition tip">
 <p class="admonition-title">Tip</p>
 <p>The <code>iris</code> profile automatically configures:
 - SLURM executor with proper queue settings
-- Singularity with pre-cached images at <code>/data1/core006/resources/singularity_image_library</code>
+- Singularity with pre-cached images at <code>/path/to/singularity_image_library</code> (the site's image library)
 - Scratch paths and work directories</p>
 </div>
 <p>For preemptable (faster) queue:</p>
@@ -2678,15 +2678,28 @@
 <a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">    </span>-profile<span class="w"> </span>iris<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">    </span>--preemptable<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">    </span>--samplesheet<span class="w"> </span>samples.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span>--ref<span class="w"> </span>/data1/ref/hg19/hg19.fa<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">    </span>--outdir<span class="w"> </span>/scratch/<span class="nv">$GROUP</span>/results/
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span>--ref<span class="w"> </span>/path/to/hg19.fa<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">    </span>--outdir<span class="w"> </span>/path/to/results/
 </code></pre></div>
+<p>To submit a whole run as one Slurm job, <code>scripts/run_krewlyzer_iris.sh</code> runs the pipeline from a
+checkout of this repository. It names no site path: set the pipeline and the reference first, in
+the shell you submit from. Submit from the run folder, which holds <code>samplesheet.csv</code> and receives
+<code>results/</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">KREWLYZER_PIPELINE</span><span class="o">=</span>/path/to/krewlyzer/nextflow/main.nf
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">KREWLYZER_REF</span><span class="o">=</span>/path/to/hg19.fa
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="nb">cd</span><span class="w"> </span>/path/to/run
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>sbatch<span class="w"> </span>/path/to/krewlyzer/scripts/run_krewlyzer_iris.sh
+</code></pre></div>
+<p>To resume a stopped run, submit again from the same folder with <code>--resume</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>sbatch<span class="w"> </span>/path/to/krewlyzer/scripts/run_krewlyzer_iris.sh<span class="w"> </span>--resume
+</code></pre></div>
+<p>A missing setting stops the job before Nextflow starts, with a message in <code>krewlyzer_&lt;jobid&gt;.err</code>.</p>
 <h2 id="resume-failed-run">Resume Failed Run</h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>nextflow<span class="w"> </span>run<span class="w"> </span>msk-access/krewlyzer<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">    </span>-resume<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">    </span>--samplesheet<span class="w"> </span>samples.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="w">    </span>--ref<span class="w"> </span>/path/to/hg19.fa<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="w">    </span>--outdir<span class="w"> </span>results/
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>nextflow<span class="w"> </span>run<span class="w"> </span>msk-access/krewlyzer<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">    </span>-resume<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">    </span>--samplesheet<span class="w"> </span>samples.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">    </span>--ref<span class="w"> </span>/path/to/hg19.fa<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">    </span>--outdir<span class="w"> </span>results/
 </code></pre></div>
 <!-- Abbreviation definitions for Krewlyzer documentation -->
 <!-- These provide hover tooltips for technical acronyms -->
@@ -2712,7 +2725,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 19:26:24 UTC"><span class="timeago" datetime="2026-11-30T19:26:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 19:26:24 UTC">2026-11-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 02:19:34 UTC"><span class="timeago" datetime="2026-12-03T02:19:34+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 02:19:34 UTC">2026-12-03</span>
   </span>
 
     
