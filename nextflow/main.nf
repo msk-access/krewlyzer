@@ -111,6 +111,16 @@ workflow NFCORE_KREWLYZER {
         System.exit(1)
     }
 
+    // Every PON's baselines are GC-corrected, so the CLI refuses --no-gc-correct with a PON, and
+    // an assay loads its bundled PON without one being named. Refused per sample, that became a
+    // run that "finished" with no samples, as an unknown genome did. Refused here for every run,
+    // one without a PON included: --skip_pon then skips nothing.
+    if (params.gc_correct == false && !params.skip_pon) {
+        log.error "ERROR: --gc_correct false needs --skip_pon: every PON's baselines are " +
+            "GC-corrected, so uncorrected features cannot be z-scored against them"
+        System.exit(1)
+    }
+
     // Read and checked now, while the workflow is built: a row the pipeline cannot run stops the
     // run before any task starts, and the rows reach the tools only through the check.
     ch_rows = Channel.fromList(samplesheetRows(file(params.samplesheet, checkIfExists: true, glob: false)))

@@ -237,6 +237,12 @@ def run_all(
         "--region-mds-e1-only",
         help="Run region-MDS on E1 (first exon) only for promoter-focused analysis",
     ),
+    gc_correct: bool = typer.Option(
+        True,
+        "--gc-correct/--no-gc-correct",
+        help="Apply GC bias correction. --no-gc-correct fits no factor tables and corrects no "
+        "stage, mFSD included",
+    ),
     # JSON output option
     generate_json: bool = typer.Option(
         False,
@@ -302,6 +308,7 @@ def run_all(
         )
         resolved_output_format = "tsv"
     resolved_compress = _resolve_bool(compress, False)
+    resolved_gc_correct = _resolve_bool(gc_correct, True)
     # Parquet doesn't benefit from gzip (it compresses internally with Snappy)
     if resolved_output_format == "parquet" and resolved_compress:
         logger.warning(
@@ -548,6 +555,18 @@ def run_all(
         from .core.pon_integration import load_pon_model
 
         pon = load_pon_model(resolved_pon_path)  # raises if unusable
+        from .core.output_provenance import ConfigurationMismatch
+        from .core.pon_integration import refuse_uncorrected_scoring
+
+        try:  # before any work, as run_features checks again after extraction
+            refuse_uncorrected_scoring(
+                pon,
+                gc_correct=resolved_gc_correct,
+                skip_pon=_resolve_bool(skip_pon, False),
+            )
+        except ConfigurationMismatch as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+            raise typer.Exit(1)
         logger.debug(f"PON model loaded: {pon.assay} (n={pon.n_samples})")
         # Log component availability
         components = []
@@ -628,7 +647,11 @@ def run_all(
             console.print(f"  • {issue}")
         console.print()
 
-    if is_panel_mode:
+    if not resolved_gc_correct:
+        logger.info(
+            "GC correction off (--no-gc-correct): no factor tables, no stage corrected"
+        )
+    elif is_panel_mode:
         # resolved_target_path is guaranteed non-None when is_panel_mode=True
         assert resolved_target_path is not None
         logger.info(
@@ -733,6 +756,7 @@ def run_all(
         # leave looking current: then the run is refused, as `extract` is.
         from .core.output_provenance import (
             UnrecordedFilters,
+            extracted_without_gc,
             record_vouches_for_filters,
             refuse_tables_of_unrecorded_filters,
         )
@@ -754,10 +778,20 @@ def run_all(
             output_format=resolved_output_format,
             compress=resolved_compress,
         )
-        should_run_extract = not bedgz_file.exists() or not vouched
+        # A BED extracted without GC correction has no factor table: a run that corrects
+        # extracts it again, under the filters the guard has held to the record's.
+        without_gc = resolved_gc_correct and extracted_without_gc(
+            output,
+            sample,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+        should_run_extract = not bedgz_file.exists() or not vouched or without_gc
         if bedgz_file.exists() and should_run_extract:
             logger.info(
-                f"{bedgz_file.name} has no record of the filters it was extracted with; "
+                f"{bedgz_file.name} has no GC factor table to correct with; extracting it again"
+                if vouched
+                else f"{bedgz_file.name} has no record of the filters it was extracted with; "
                 "extracting it again"
             )
         should_run_engine = should_run_extract or not all(
@@ -844,7 +878,7 @@ def run_all(
                         output_dir=output,
                         genome=genome,
                         assay=resolved_assay,
-                        compute_gc_factors=True,
+                        compute_gc_factors=resolved_gc_correct,
                         output_format=resolved_output_format,
                         compress=resolved_compress,
                     )
@@ -925,7 +959,7 @@ def run_all(
                 wps_background=resolved_wps_background,
                 wps_bait_padding=resolved_bait_padding,
                 ocf_regions=resolved_ocr_file,
-                gc_correct=True,
+                gc_correct=resolved_gc_correct,
                 threads=threads,
                 verbose=debug,
                 output_format=resolved_output_format,
