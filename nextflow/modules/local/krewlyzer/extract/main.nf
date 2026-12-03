@@ -56,6 +56,7 @@ process KREWLYZER_EXTRACT {
     def verbose_arg = params.verbose ? "--verbose" : ""
     def output_format_arg = params.output_format && params.output_format != 'tsv' ? "--output-format ${params.output_format}" : ""
     def compress_arg = params.compress_tsv ? "--compress" : ""
+    def gc_arg = params.gc_correct == false ? "--no-gc-correct" : ""
 
     """
     krewlyzer extract \\
@@ -76,6 +77,7 @@ process KREWLYZER_EXTRACT {
         $verbose_arg \\
         $output_format_arg \\
         $compress_arg \\
+        $gc_arg \\
         $args
 
     cat <<-END_VERSIONS > versions.yml

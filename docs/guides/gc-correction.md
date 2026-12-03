@@ -66,8 +66,30 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output/
 ### Disable GC Correction
 
 ```bash
+krewlyzer run-all -i sample.bam -r hg19.fa -o output/ --no-gc-correct
 krewlyzer fsc -i sample.bed.gz --no-gc-correct -o output/
 ```
+
+`run-all --no-gc-correct` fits no factor table and corrects no stage, mFSD included, which
+takes the feature pass's tables. A BED it reuses keeps the tables an earlier run fitted beside
+it, and none is used. `extract --no-gc-correct` writes no factor table and the same BED as with
+correction on (the blacklist and the assay's targets still apply), so a tool run on it has
+nothing to correct with. The sample's record names each population's table as
+`none:gc correction disabled` ([`gc_factors_*`](../reference/output-files.md)), and a later
+single tool that would correct with a table is refused. run-all rerun into the folder with
+correction on extracts the BED again if it was extracted without it, to fit its tables: reused, it
+had none, and every stage ran uncorrected. A BED that keeps the tables an earlier corrected run
+fitted is reused, and corrects with them.
+
+Every PON's baselines are fitted to GC-corrected donors, so `--no-gc-correct` with a PON is
+refused before any work: uncorrected features z-scored against them would carry the sample's GC
+bias as signal. Add `--skip-pon` to write them unscored. Under run-all that leaves nothing
+scored. The single `motif` and `region-mds` tools take no GC option, and what they write nothing
+GC-weights, so over a folder `extract --no-gc-correct` wrote they still z-score against a PON.
+
+In Nextflow, `--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every
+tool that takes it in tool-level mode, and needs `--skip_pon`: without it the pipeline stops at
+launch, since an assay loads its bundled PON unasked.
 
 ### Using Pre-computed Factors
 
@@ -85,6 +107,7 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 
 | Tool | GC Option | Source | Notes |
 |------|-----------|--------|-------|
+| **run-all** | `--gc-correct` | Computes factors | Every stage below follows it, mFSD included |
 | **extract** | `--gc-correct` | Computes factors | Generates `.correction_factors.tsv` |
 | **FSC** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
 | **FSR** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
