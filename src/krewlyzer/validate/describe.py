@@ -469,7 +469,13 @@ def render_html_page(report: SampleReport, markdown: str) -> str:
     if markdown_renderer_available():
         import markdown as _md  # type: ignore[import-untyped]
 
-        body = _md.markdown(markdown, extensions=["tables", "toc"])
+        # Raw HTML is not passed through: the Markdown holds none on purpose, but its text does
+        # carry exception messages, and pyarrow names a zero-byte file's source '<Buffer>', which
+        # the browser took as a tag and dropped. With both handlers gone, every `<` is text.
+        renderer = _md.Markdown(extensions=["tables", "toc"])
+        renderer.preprocessors.deregister("html_block")
+        renderer.inlinePatterns.deregister("html")
+        body = renderer.convert(markdown)
         notice = ""
     else:
         from html import escape

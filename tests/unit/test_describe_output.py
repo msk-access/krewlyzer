@@ -140,6 +140,27 @@ def test_describe_output_does_not_count_an_unreadable_table_as_absent(
     assert "absent or could not be read" in " ".join(result.output.split())
 
 
+def test_a_read_failure_reaches_the_html_page_as_text(sample_dir, tmp_path):
+    """pyarrow names a zero-byte file's source `'<Buffer>'`. The rendered page passed that
+    through as a tag, so the browser showed the read failure with a gap where the source was.
+    Nothing in this report is meant as raw HTML, so all of it is text on the page."""
+    pytest.importorskip("markdown")
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    (sample_dir / f"{SAMPLE}.ATAC.parquet").write_bytes(b"")
+    out = tmp_path / "described.html"
+    result = CliRunner().invoke(
+        app, ["describe-output", str(sample_dir), "-o", str(out)]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    page = out.read_text(encoding="utf-8")
+    assert "Buffer" in page, "precondition: pyarrow no longer names the source <Buffer>"
+    assert "&lt;Buffer&gt;" in page
+    assert "<Buffer>" not in page
+
+
 def test_a_completion_marker_that_cannot_be_read_is_still_the_marker(sample_dir):
     """Downstream counts a sample complete when its metadata file exists. One that stores a name
     as a number is refused here and named under Absent; the report said the file was missing
@@ -360,6 +381,18 @@ def test_html_output_is_actually_rendered(request):
     assert "<h2" in page
     assert "|---|---|" not in page, "raw Markdown leaked into the rendered page"
     assert _BANNER not in page, "the missing-renderer banner must not appear"
+
+
+def test_the_rendered_page_shows_markup_in_its_text_as_text():
+    """Both of the renderer's raw-HTML handlers are off: the inline one (a tag inside a line, as
+    in a read failure) and the block one (a line that starts with a tag, as a multi-line exception
+    message can). The Markdown holds no HTML on purpose, so none is passed through."""
+    pytest.importorskip("markdown")
+    page = render_html_page(
+        _REPORT, "- not read: source '<Buffer>'\n\n<div>source</div>\n"
+    )
+    assert "&lt;Buffer&gt;" in page and "<Buffer>" not in page
+    assert "&lt;div&gt;" in page and "<div>" not in page
 
 
 def test_without_the_renderer_the_page_says_so(without_markdown):

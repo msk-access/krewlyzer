@@ -456,6 +456,9 @@ All notable changes to this project will be documented in this file.
   it is downstream, so neither says the sample has none. A table that cannot be read at all (a
   zero-byte or truncated Parquet) is named the same way, with the error; before, it stopped
   `describe-output`, `report` and the verdict with a traceback that named no file.
+  That error reaches the HTML page of `describe-output -o page.html` as written: pyarrow names a
+  zero-byte file's source `'<Buffer>'`, which the page passed through as a tag, so the browser
+  dropped it.
 - **An empty or cut-short reference FASTA is an error, not a segfault; an empty or truncated
   BAM is refused before anything is written, and a damaged one fails instead of losing reads.**
   A zero-byte reference killed `extract_sample`, and with it extract, motif and run-all, with
