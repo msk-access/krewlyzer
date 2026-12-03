@@ -184,6 +184,25 @@ def test_the_report_does_not_call_a_refused_completion_marker_missing(
     assert "stored as numbers" in _section(html, "t-missing")
 
 
+def test_a_table_that_cannot_be_read_is_named_and_the_report_still_written(
+    sample_dir, tmp_path
+):
+    """A zero-byte table, as a full disk or a killed rerun leaves one, made `report` and the
+    verdict exit with an ``ArrowInvalid`` traceback that named no file."""
+    before = {a.name: a for a in compute_verdict(sample_dir).axes}
+    (sample_dir / f"{SAMPLE}.ATAC.parquet").write_bytes(b"")
+    after = {a.name: a for a in compute_verdict(sample_dir).axes}
+
+    axis = after["Chromatin accessibility"]
+    assert axis.support is Support.NOT_ASSESSABLE
+    assert f"{SAMPLE}.ATAC.parquet: cannot be read (ArrowInvalid" in (axis.reason or "")
+    for name in ("Fragment size", "Nuclease cutting", "Tissue shedding"):
+        assert after[name] == before[name], name  # the control
+
+    absent = _section(_report_html(sample_dir, tmp_path / "report.html"), "t-missing")
+    assert f"{SAMPLE}.ATAC.parquet: cannot be read" in absent
+
+
 def test_not_assessable_axes_are_excluded_from_the_denominator(sample_dir):
     """ "2 of 4" when two cannot be judged would understate agreement."""
     verdict = compute_verdict(sample_dir)

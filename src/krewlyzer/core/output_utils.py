@@ -140,6 +140,18 @@ def refuse_number_names(frame: "pd.DataFrame", path: Path) -> "pd.DataFrame":
     return frame
 
 
+def read_failure(path: Path, exc: Exception) -> str:
+    """What to say about the table at *path* when reading it raised *exc*.
+
+    A refusal of names stored as numbers keeps its own message, which says what to do. Any other
+    failure (a zero-byte or truncated file) is named with the file and the error, so a report or
+    a PON build can list the table instead of stopping with a traceback that names no file.
+    """
+    if isinstance(exc, NamesStoredAsNumbersError):
+        return str(exc)
+    return f"{path.name}: cannot be read ({type(exc).__name__}: {exc})"
+
+
 def arrow_type_is_text(arrow_type) -> bool:
     """Whether a Parquet column of this Arrow type stores text: string, or a dictionary of it."""
     import pyarrow as pa

@@ -17,6 +17,7 @@ consumed, changes this report automatically. It cannot go stale on its own.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,7 +25,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from krewlyzer.core.output_utils import NamesStoredAsNumbersError, read_table
+from krewlyzer.core.output_utils import read_failure, read_table
 from krewlyzer.validate.meaning import MEANINGS, Meaning
 from krewlyzer.validate.contract import (
     COMPLETION_MARKER,
@@ -33,6 +34,8 @@ from krewlyzer.validate.contract import (
     TableRule,
     Vary,
 )
+
+logger = logging.getLogger(__name__)
 
 #: How many distinct values to show for a column before calling it continuous.
 _CATEGORICAL_MAX = 8
@@ -222,11 +225,13 @@ def describe_table(directory: Path, sample_id: str, rule: TableRule) -> TableFac
 
     try:
         df = read_table(base)
-    except NamesStoredAsNumbersError as exc:
-        # An older table that stores names as numbers: named, with what to do, not a traceback
-        # that stops the whole report. It is not `present`, so nothing reads it further.
+    except Exception as exc:
+        # A table found but not read (names stored as numbers, a zero-byte or truncated file):
+        # named with the reason, not a traceback that stops the whole report. It is not
+        # `present`, so nothing reads it further.
         facts.path = base
-        facts.error = str(exc)
+        facts.error = read_failure(base, exc)
+        logger.warning("describe-output: %s", facts.error)
         return facts
     if df is None:
         return facts

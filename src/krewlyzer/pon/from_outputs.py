@@ -58,6 +58,7 @@ from krewlyzer.core.output_utils import (
     TABLE_EXTENSIONS,
     arrow_type_is_text,
     number_names,
+    read_failure,
     read_table,
     resolve_table_path,
 )
@@ -259,7 +260,7 @@ def names_reason(sample_dir: Path, stem: str) -> Optional[str]:
                 else []
             )
         except Exception as exc:
-            return f"{path.name}: cannot be read ({type(exc).__name__}: {exc}); regenerate it"
+            return f"{read_failure(path, exc)}; regenerate it"
         if found:
             column = found[0][0]
             return (

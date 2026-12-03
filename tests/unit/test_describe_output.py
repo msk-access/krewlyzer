@@ -111,6 +111,18 @@ def test_a_table_with_names_stored_as_numbers_is_reported_not_raised(sample_dir)
     assert "stored as numbers" in render_markdown(report)
 
 
+def test_a_table_that_cannot_be_read_is_reported_not_raised(sample_dir):
+    """A zero-byte table stopped the whole report with an ``ArrowInvalid`` traceback that named
+    no file."""
+    (sample_dir / f"{SAMPLE}.ATAC.parquet").write_bytes(b"")
+    report = describe_sample(sample_dir)
+
+    table = next(t for t in report.tables if t.family == "ATAC")
+    assert table not in report.present
+    assert (table.error or "").startswith(f"{SAMPLE}.ATAC.parquet: cannot be read (")
+    assert "`ATAC`: not read." in render_markdown(report)
+
+
 def test_a_completion_marker_that_cannot_be_read_is_still_the_marker(sample_dir):
     """Downstream counts a sample complete when its metadata file exists. One that stores a name
     as a number is refused here and named under Absent; the report said the file was missing

@@ -401,7 +401,10 @@ All notable changes to this project will be documented in this file.
   names as numbers: both list it under Absent with the reason, not as a table that was not
   produced, `report` draws no chart from it, and the verdict marks the axis that needs it not
   assessable, with the same reason. A `.metadata.parquet` refused this way is still the
-  completion marker, as it is downstream, so neither says the sample has none.
+  completion marker, as it is downstream, so neither says the sample has none. A table that
+  cannot be read at all (a zero-byte or truncated Parquet) is named the same way, with the
+  error; before, it stopped `describe-output`, `report` and the verdict with a traceback that
+  named no file.
 - **`--gc_correct false` turns GC correction off for the whole sample, in both Nextflow modes.**
   In tool-level mode (`--use_runall false`) only `fsc`, `fsr`, `ocf` and `wps` were passed
   `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed

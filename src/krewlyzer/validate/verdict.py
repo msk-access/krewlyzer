@@ -30,6 +30,7 @@ measurements. What that means for a patient is not krewlyzer's call.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -37,8 +38,10 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
-from krewlyzer.core.output_utils import NamesStoredAsNumbersError, read_table
+from krewlyzer.core.output_utils import read_failure, read_table
 from krewlyzer.validate.contract import OCF_PREFERENCE
+
+logger = logging.getLogger(__name__)
 
 #: Conventional |z| flag. An argument everywhere it is used, never a constant
 #: baked into a comparison -- see the module docstring.
@@ -181,19 +184,21 @@ def compute_verdict(
     directory = Path(directory)
     sample_id = sample_id or directory.name
 
-    refused: Dict[str, str] = {}
+    unread: Dict[str, str] = {}
 
     def table(suffix: str) -> Optional[pd.DataFrame]:
-        # An older table that stores names as numbers is refused on read. The axis that needs it
-        # is then not assessable, and its reason is the refusal.
+        # A table found but not read (names stored as numbers, a zero-byte or truncated file)
+        # leaves the axis that needs it not assessable, with the failure as its reason.
+        path = directory / f"{sample_id}{suffix}"
         try:
-            return read_table(directory / f"{sample_id}{suffix}")
-        except NamesStoredAsNumbersError as exc:
-            refused[suffix] = str(exc)
+            return read_table(path)
+        except Exception as exc:
+            unread[suffix] = read_failure(path, exc)
+            logger.warning("verdict: %s", unread[suffix])
             return None
 
     def reason(default: str, *suffixes: str) -> str:
-        return next((refused[s] for s in suffixes if s in refused), default)
+        return next((unread[s] for s in suffixes if s in unread), default)
 
     axes: List[Axis] = []
 
