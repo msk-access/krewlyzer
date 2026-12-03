@@ -3319,6 +3319,34 @@
   sufficient.</p>
 <h3 id="changed">Changed</h3>
 <ul>
+<li><strong><abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> applies the run's proper-pair filter, as extraction does.</strong> run-all ran <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> without the
+  filter whatever <code>--require-proper-pair</code> said, while extraction applied it, so on a standard <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>
+  the two counted different reads for one sample (and the record's new
+  <code>filters_require_proper_pair</code> would have described extraction alone). run-all now passes its
+  setting to <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> (<code>mfsd_stage(require_proper_pair=)</code>), for the main <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> and <code>--mfsd-bam</code> alike,
+  and samples a <code>--mfsd-bam</code> as it samples the main <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>: a consensus <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> under the filter, which
+  would count no fragment, is refused before any work, naming <code>--no-require-proper-pair</code>. <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>
+  reads the flag as extraction does: an unpaired read is no proper pair. <code>krewlyzer mfsd
+  --require-proper-pair</code> is honoured and is now the default, as in run-all; <code>mfsd</code> compares it
+  with the record's <code>filters_require_proper_pair</code>, and samples its <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> the same way. run-all,
+  <code>extract</code>, <code>motif</code> and <code>mfsd</code> print that check's warning through one function
+  (<code>bam_utils.refuse_filters_the_bam_cannot_pass</code>); <code>motif</code> gains the note the others printed when
+  under half the sampled reads pass.</li>
+</ul>
+<blockquote>
+<p><strong>Output change:</strong> <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> values change for a standard (proper-pair-flagged) <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> run with the
+default <code>--require-proper-pair</code>: improperly paired reads no longer count. Runs with
+<code>--no-require-proper-pair</code> -- every consensus and duplex run, and the Nextflow default -- are
+unchanged. The Nextflow modules pass <code>--no-require-proper-pair</code> for
+<code>--require_proper_pair false</code> and nothing for <code>true</code>, so a tool-level run with <code>true</code>, which
+left <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> unfiltered on every Nextflow version, now applies the filter to <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>
+(<code>tests/unit/test_nextflow_proper_pair.py</code> pins each tool's default against its module).
+A standalone <code>mfsd</code> on a consensus <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> now needs <code>--no-require-proper-pair</code>, and a
+<code>run-all --mfsd-bam</code> with a consensus <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> needs it too (the documented example gains it).
+<abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> tables from earlier releases of a standard <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> run with the filter on count reads
+extraction dropped: rerun <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> for them.</p>
+</blockquote>
+<ul>
 <li>
 <p><strong><abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> bin counts are written exactly.</strong> <code>fsc_counts.tsv</code> rounded each count to 2 decimals. With
   <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction on the counts are weighted, so every bin moved by up to 0.005, and a whole-genome
@@ -3606,6 +3634,16 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong><code>krewlyzer mfsd --no-skip-duplicates</code> keeps duplicates.</strong>
+  The Rust <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> reader dropped reads flagged duplicate (0x400) whatever <code>--skip-duplicates</code> said,
+  and <code>mfsd_stage</code> never passed the flag on, so <code>--no-skip-duplicates</code> changed nothing, in <code>mfsd</code>
+  and in run-all, whose extraction kept them. The flag now reaches the reader
+  (<code>calculate_mfsd(skip_duplicates=)</code>, default true, so default output is unchanged) and <code>mfsd</code>
+  compares it with the record's <code>filters_skip_duplicates</code>, as it does mapq and the length range.
+  Consensus BAMs (duplex ACCESS) are not marked by MarkDuplicates, so for them nothing changes;
+  a MarkDuplicates-marked <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> run with <code>--no-skip-duplicates</code> now counts its duplicates in <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>.
+  Outputs made that way before this release hold <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> tables that dropped the duplicates
+  extraction kept, and nothing marks them: rerun <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> for them.</li>
 <li><strong><code>--gc_correct false</code> turns <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction off for the whole sample, in both Nextflow modes.</strong>
   In tool-level mode (<code>--use_runall false</code>) only <code>fsc</code>, <code>fsr</code>, <code>ocf</code> and <code>wps</code> were passed
   <code>--no-gc-correct</code>: <code>extract</code> still fitted its factor tables, so <code>fsd</code> and <code>region-entropy</code> stayed
@@ -3993,8 +4031,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   one record. <code>extract -x</code> with another blacklist was the same case. The five read filters and the
   blacklist are now settings a rerun is checked against (<code>output_provenance.FILTER_FIELDS</code>):
   run-all, <code>extract</code>, <code>motif</code>, <code>region-mds</code> (the three filters it takes; it applies no blacklist)
-  and <code>mfsd</code> (mapq and the length range, which run-all gives it; it runs without the proper-pair
-  filter in run-all and drops duplicates whatever its flag says) refuse a run whose filters differ
+  and <code>mfsd</code> (the five read filters, which run-all gives it) refuse a run whose filters differ
   from the record's, before writing anything. The record gains <code>filters_skip_duplicates</code> and
   <code>filters_require_proper_pair</code>, which it did not hold, and <code>filters_blacklist_sha256</code>: the SHA-256
   of the blacklist file's bytes, so the same file at another path (the bundled one sits at another
