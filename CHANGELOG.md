@@ -396,6 +396,29 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A region BED that cannot be read to its end is an error naming it, not a shorter region
+  set.** Extract's target and blacklist loader and region entropy's target loader skipped a BED
+  they could not open, and stopped without a word at the first line they could not read (a gzip
+  or BGZF file cut short, a line that is not UTF-8), keeping the regions before it. A target BED
+  read short put on-target fragments off-target, in extract's GC observations and in every
+  TFBS/ATAC on- and off-target table; one that could not be opened turned extract's panel mode
+  off and left region entropy's on with no targets at all. A blacklist read short left in the
+  fragments it should have removed. Each now fails with the file's name and the cause. Extract's
+  engine raises `OSError`, which `extract_sample` (behind extract, motif, run-all and build-pon)
+  re-raises as `RuntimeError`; the extract CLI exits 1, leaving an earlier run's outputs in the
+  same directory as they were. Region entropy raises `RuntimeError`. The TFBS/ATAC region
+  BED already stopped at a read error, but its message (`unexpected end of file`) did not say
+  which file; it now does. A valid BED loads the same regions as before, plain, gzip or BGZF; an
+  empty plain file and `/dev/null` still exclude nothing, but a zero-byte file named `.gz` is not
+  gzip and is now refused. Held by `cargo test --lib -- load_regions target_tests` over six
+  damaged copies of a 20,000-region BED (missing, zero bytes, gzip cut mid-stream and inside its
+  trailer, BGZF cut mid-block, a line that is not UTF-8), which the old loaders read as 0, 0,
+  9,938, 20,000, 9,826 and 10,555 regions; and through `_core` and `extract_sample` by
+  `tests/invariants/test_region_bed_reads.py`. One gap is left: a BGZF file cut exactly at a
+  block boundary, or inside a block's 18-byte header, reads as complete, because
+  `noodles::bgzf` takes either as the end of the file and `bed::get_reader` does not check for
+  the end-of-file marker. This affects every BED read in the Rust core, the
+  fragment BED included.
 - **`pre-push` no longer refuses every push from Linux.** The commit-message scan made its
   temp file with `mktemp -t krewlyzer-commit-msgs`, which BSD `mktemp` (macOS) takes as a
   prefix and GNU `mktemp` refuses for having no X's. Under `set -e` the hook stopped there,
