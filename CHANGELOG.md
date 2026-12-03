@@ -380,10 +380,9 @@ All notable changes to this project will be documented in this file.
   there is no default to fall back to. The script's usage comment and
   `docs/nextflow/examples.md` show both, and that page's other IRIS examples now use `/path/to/`
   placeholders in place of the cluster's folders. Held by `tests/unit/test_iris_launch_script.py`,
-  which submits the script through stubs of `sbatch`, `micromamba` and `nextflow`, and by
-  `tests/unit/test_no_site_paths.py`, which checks that this script, `scripts/build_pon.sh` and
-  `docs/nextflow/examples.md` hold no path under the cluster's data, software, scratch or home
-  folders; `quick-checks.yml` runs it, so a change to the docs alone is checked too.
+  which submits the script through stubs of `sbatch`, `micromamba` and `nextflow`. That no
+  tracked file names a folder below the cluster's data, software, scratch or home folders is
+  held by `scripts/check_phi_guard.sh` (below).
 - **`scripts/build_pon.sh` requires `REFERENCE`.** It fell back to one cluster's reference FASTA,
   so a build submitted without `REFERENCE` used that file without a word, and a public repository
   named the path. An unset or empty `REFERENCE` now stops the script before `krewlyzer` runs, with
@@ -391,6 +390,26 @@ All notable changes to this project will be documented in this file.
   usage text and `docs/guides/building-pon.md`, which had listed it as overridable, say so. Held
   by `tests/unit/test_build_pon_script.py`, which submits the script through stubs of `sbatch`,
   `micromamba` and `krewlyzer`.
+- **`scripts/check_phi_guard.sh` refuses a cluster's data, software and scratch folders, as it
+  refused home folders.** Assertion 5 failed only on a tracked file that named a folder below
+  `/Users` or `/home`, and looked nowhere else. It now refuses a name directly below any of the
+  five folders it lists, in every tracked file: scripts, docs,
+  tests, workflows and the generated `krewlyzer_all_docs.md`. A bare folder, a variable below it (`$USER`) and
+  `/path/to/<name>` pass, since none of them names anyone. It reports the file and line and never
+  the path, because the CI log is public; it reads binary files as text, and the target of a
+  tracked symlink. Like assertions 2 and 3 it now probes itself: a throwaway repository with a
+  synthetic path under each folder, in the shapes a pasted command takes (after a space, `=`, `:`
+  or `-B`, in backticks, in a `${VAR:-...}` default, in a `file://` URL; in a script, a doc page,
+  a binary file and a symlink), must be flagged, and the forms the docs use must not be. A folder
+  misspelt in, dropped from or added to its list without a probe fails the probe. It greps the
+  bytes the index holds for each file, so it does not read an LFS payload (plain-text BEDs among
+  them) or what is inside a compressed file. Nor does it see a path added in one commit and
+  removed in a later one, or a path in a commit message; and it runs in CI and by hand, not in
+  the hooks.
+  `tests/unit/test_output_provenance.py`, which used an invented path below a scratch folder, now
+  uses `/path/to/`. The guard replaces `tests/unit/test_no_site_paths.py`, which checked three
+  files and was a second list of the same folders. That test also refused a bare cluster folder
+  and a variable directly below one; the guard allows both, since neither names anyone.
 
 ### Fixed
 
@@ -432,6 +451,31 @@ All notable changes to this project will be documented in this file.
   file is parsed, so it follows `--queue_size` given on the command line or in a
   `-params-file`, and no longer one set in a `-c` config. 25.10 converted the value first and
   was not affected (`tests/unit/test_nextflow_directives.py`).
+- **An empty or cut-short reference FASTA is an error, not a segfault; an empty or truncated
+  BAM is refused before anything is written, and a damaged one fails instead of losing reads.**
+  A zero-byte reference killed `extract_sample`, and with it extract, motif and run-all, with
+  exit 139: rust-htslib's `faidx::Reader::from_path` returns `Ok` around the NULL htslib gives
+  for a FASTA it cannot index, and the first call on it dereferenced that. Its `fetch_seq` wraps
+  htslib's NULL the same way, so a FASTA cut short beside the `.fai` made when it was whole
+  crashed at the first fetch past the cut. Its `bam::IndexedReader` opens a BAM whose header
+  htslib cannot read with a NULL header, which panicked. And a BAM cut short (no BGZF
+  end-of-file marker, which htslib only warns about) was read up to the cut by extract, motif,
+  run-all, mfsd and region-mds, which exited 0 with part of the sample featurised as the whole;
+  uxm failed only on a marker past the cut. Every BAM and FASTA open in the Rust core now goes
+  through `rust/src/inputs.rs`, which refuses a file that is empty, that htslib cannot read or
+  index, whose header cannot be read, a BAM with no end-of-file marker, or a FASTA whose last
+  indexed base cannot be read, naming the file and the reason. Its `Reference` replaces
+  rust-htslib's FASTA reader, and its fetch returns htslib's NULL as an error (a test there
+  fails on a raw `from_path`, or on rust-htslib's `faidx`, anywhere else). extract, motif,
+  run-all, mfsd, uxm and region-mds, and `extract_sample`, run the same check through
+  `_core.check_bam` before they write their outputs; an empty BAM was an error before, but only
+  "unable to open", after the output folder was made. run-all's `--mfsd-bam` and
+  `--bisulfite-bam` fail their own stage, recorded as `failed`, and build-pon fails the donor.
+  A BAM that is whole but has a block htslib cannot decode passes that check; extract, motif,
+  run-all, `extract_sample` and region-mds skipped the reads they could not decode and exited 0,
+  and now fail naming the BAM and the region (`tests/integration/test_unreadable_inputs.py`).
+  Outputs an earlier version wrote from a cut-short or damaged BAM hold part of the sample, and
+  run-all reuses its cached `.bed.gz` in the same folder: rerun such a sample into a new folder.
 - **`krewlyzer mfsd --no-skip-duplicates` keeps duplicates.**
   The Rust mFSD reader dropped reads flagged duplicate (0x400) whatever `--skip-duplicates` said,
   and `mfsd_stage` never passed the flag on, so `--no-skip-duplicates` changed nothing, in `mfsd`

@@ -162,6 +162,14 @@ def motif(
         logger.error(f"Input must be a .bam file: {bam_input}")
         raise typer.Exit(1)
 
+    # Before anything is written: a BAM htslib cannot read (empty, cut short, no index) is
+    # refused here, by the check every BAM open in the Rust core makes.
+    try:
+        _core.check_bam(str(bam_input))
+    except OSError as e:
+        logger.error(str(e))
+        raise typer.Exit(1)
+
     if not genome_reference.exists():
         logger.error(f"Reference genome not found: {genome_reference}")
         raise typer.Exit(1)
