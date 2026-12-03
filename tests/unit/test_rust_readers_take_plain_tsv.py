@@ -115,9 +115,11 @@ def test_an_unreadable_fsd_cohort_says_so_instead_of_returning_empty(tmp_path):
 
 def test_plain_tsv_is_passed_through_untouched(tmp_path, fsd_formats):
     """The in-process path is the common case and must copy nothing."""
-    readable, complaints = _as_plain_tsv(fsd_formats["tsv"], tmp_path / "staging")
+    readable, empty, unreadable = _as_plain_tsv(
+        fsd_formats["tsv"], tmp_path / "staging"
+    )
     assert readable == fsd_formats["tsv"]
-    assert not complaints
+    assert not empty and not unreadable
 
 
 def test_other_formats_are_materialised_into_the_staging_directory(tmp_path):
@@ -127,8 +129,8 @@ def test_other_formats_are_materialised_into_the_staging_directory(tmp_path):
     source = tmp_path / "s.FSD.parquet"
     _fsd_frame(1.0).to_parquet(source)
 
-    readable, complaints = _as_plain_tsv([str(source)], staging)
-    assert not complaints
+    readable, empty, unreadable = _as_plain_tsv([str(source)], staging)
+    assert not empty and not unreadable
     assert len(readable) == 1
     written = Path(readable[0])
     assert written.parent == staging and written.suffix == ".tsv"
@@ -143,9 +145,9 @@ def test_an_unreadable_input_is_reported_not_dropped(tmp_path):
     bad = tmp_path / "bad.FSD.parquet"
     bad.write_bytes(b"this is not parquet")
 
-    readable, complaints = _as_plain_tsv([str(good), str(bad)], tmp_path / "st")
-    assert len(readable) == 1
-    assert len(complaints) == 1 and "bad.FSD.parquet" in complaints[0]
+    readable, empty, unreadable = _as_plain_tsv([str(good), str(bad)], tmp_path / "st")
+    assert len(readable) == 1 and not empty
+    assert unreadable == ["bad.FSD.parquet: cannot be read (pyarrow.lib.ArrowInvalid)"]
 
 
 # ---------------------------------------------------------------------------

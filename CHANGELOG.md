@@ -396,6 +396,46 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`build-pon --from-outputs` refuses a donor with a table it cannot read, instead of leaving
+  that table out.** A table that existed but did not read (a damaged gzip, a Parquet damaged past
+  its footer, a record that is not text) was dropped only by the input that read it, and the donor
+  went into the rest: the cohort digest, `n_samples` and the baselines disagreed on which donors
+  were in the model. Each input dropped it its own way:
+  - The GC records, FSD frames, OCF, motif, TFBS/ATAC and FSC inputs dropped it with a warning. An
+    unreadable `.fsc_counts` left the donor out of `n_samples` and in the digest.
+  - The FSD and MDS.gene baselines were fitted from the tables that read, and named the others only
+    when none did. The MDS.exon baseline left one out with a warning, and the WPS background
+    baseline at DEBUG.
+  - A WPS table damaged past its footer reached the Rust WPS reader, which retried it without end,
+    so the build never finished.
+  - An MDS table that could not be read was recomputed from EndMotif, as an absent one is.
+  - A record (`{sample}.metadata`) that could not be read was taken for no record. The donor was
+    refused as written before the GC-lookup fix, and its blacklist and read filters as not
+    recorded, which sends its owner to re-run a sound extraction. A BED donor's record was read
+    the same way.
+
+  `collect` now reads whole every table a donor's baselines take, before any setup. A donor with
+  one it cannot read is refused whole, as `{file}: cannot be read ({error class})`: the file's
+  name and the error's class (`zlib.error`, `pyarrow.lib.ArrowInvalid`), never the error's message,
+  which can carry the sample folder's path. It is refused with the incomplete donors: the build
+  stops, or with `--allow-failures` builds without it, and it is then in no part of the model. The
+  baseline builders stop on a table they cannot read rather than fit the rest. The tables Rust
+  reads by path (WPS, panel WPS, WPS background, MDS.gene, MDS.exon) are now read once more, in
+  Python, and every donor is read before setup rather than after it.
+
+  Each table is read from exactly the file the build resolves for it: the first of `.tsv`,
+  `.tsv.gz` and `.parquet` in the folder. That is the file Rust is handed and the file a refusal
+  names. The reader was documented as Parquet-first, but it took the Parquet only beside a bare
+  `.tsv`, so in a folder written with `--output-format both` and no `--compress` Python read the
+  Parquet while Rust read the TSV. Every other layout reads the same file as before: TSV only,
+  `.tsv.gz`, and Parquet only (the Nextflow default). In a synthetic `both` folder every table's
+  TSV and Parquet held the same numbers. The record's empty fields read as missing from the TSV,
+  as in any TSV folder.
+
+  Not changed: an empty table, or one that reads but lacks the columns a baseline takes, is still
+  left out of that baseline. Tests: `tests/unit/test_build_pon_from_outputs.py` (every screened
+  table, in both layouts) and `tests/invariants/test_pon_bed_donor_gc_record.py`.
+
 - **Label columns are read back as text, so no table fails to write for what its names look
   like.** Every table krewlyzer converts or aggregates was read back with pandas' type inference,
   which types a column by its contents and, in its C parser, separately for each chunk of tens of
@@ -425,8 +465,8 @@ All notable changes to this project will be documented in this file.
   unless `--allow-failures` is given; before, one such table dropped the whole region-MDS baseline
   from the PON and the build still succeeded. A table no baseline reads (mFSD, UXM) is not checked,
   nor is the `.tsv.gz` the build reads in place of a Parquet in a run-all folder. A Parquet damaged
-  only in columns the check does not read passes it, and the build drops that table with a warning,
-  as it did every unreadable table before. A PON an older krewlyzer wrote with names as numbers is
+  only in columns the check does not read passes it, and reading the whole table refuses its donor
+  (the entry above). A PON an older krewlyzer wrote with names as numbers is
   refused by every reader, with "rebuild it with `build-pon`": the run's PON loader, so the run
   stops before any work, `validate-pon` (`PON.NAMES_AS_NUMBERS`) and `stamp-pon`. A sample's names,
   read as text, would match none of its keys, and its FSC and Region-MDS gene z-scores would come

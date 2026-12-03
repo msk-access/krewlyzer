@@ -7,7 +7,7 @@ This module provides the CLI and logic for building unified PON models.
 import typer
 from collections import Counter
 from pathlib import Path
-from typing import Optional, List, Dict, Tuple
+from typing import TYPE_CHECKING, Optional, List, Dict, Tuple
 from datetime import datetime
 import logging
 import tempfile
@@ -113,6 +113,9 @@ from krewlyzer.core.output_provenance import blacklist_digest, filter_settings
 
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
+
+if TYPE_CHECKING:
+    from krewlyzer.pon.from_outputs import CollectedInputs
 
 
 def _read_donor_table(path: Path) -> pd.DataFrame:
@@ -526,6 +529,7 @@ def build_pon(
     # `from_output_dirs` is resolved here rather than later so an incomplete
     # directory fails in seconds, before any setup work.
     from_output_dirs: List[Path] = []
+    collected: Optional["CollectedInputs"] = None
     if from_outputs is not None:
         from krewlyzer.pon import from_outputs as _from_outputs
 
@@ -569,6 +573,13 @@ def build_pon(
                 "are then refused."
             )
             raise typer.Exit(1)
+        # Every table the baselines take from each donor, read whole now and kept for the
+        # aggregation below. A donor with one that exists and cannot be read is refused here, as
+        # an incomplete one is, rather than left out of that table's baseline alone.
+        collected, unreadable = _from_outputs.collect(
+            [d for d, reason in reasons.items() if reason is None]
+        )
+        reasons.update(unreadable)
         from_output_dirs = [d for d, reason in reasons.items() if reason is None]
         refused = [(d, reason) for d, reason in reasons.items() if reason is not None]
         for directory, reason in refused:
@@ -576,8 +587,9 @@ def build_pon(
         if refused and not allow_failures:
             logger.error(
                 f"{len(refused)} of {len(candidates)} sample directories cannot be "
-                "built from (listed above): incomplete, or not read as this PON's "
-                "donors are. Use --allow-failures to build without them."
+                "built from (listed above): incomplete, holding a table that cannot be "
+                "read, or not read as this PON's donors are. Use --allow-failures to "
+                "build without them."
             )
             raise typer.Exit(1)
         if refused and not from_output_dirs:
@@ -659,17 +671,21 @@ def build_pon(
             if str(sample_path).endswith((".bam", ".cram")):
                 continue
             record = _from_outputs.record_beside_bed(sample_path)
-            reason = (
-                _from_outputs.blacklist_reason(
-                    _from_outputs.recorded_blacklist(record),
-                    wanted,
-                    resolved_exclude_path.name,
+            try:
+                reason = (
+                    _from_outputs.blacklist_reason(
+                        _from_outputs.recorded_blacklist(record),
+                        wanted,
+                        resolved_exclude_path.name,
+                    )
+                    or _from_outputs.filters_reason(
+                        _from_outputs.recorded_filters(record), pon_filters
+                    )
+                    or _from_outputs.gc_reason(record.parent, record.stem)
                 )
-                or _from_outputs.filters_reason(
-                    _from_outputs.recorded_filters(record), pon_filters
-                )
-                or _from_outputs.gc_reason(record.parent, record.stem)
-            )
+            except _from_outputs.UnreadableTableError as exc:
+                # A record that cannot be read is not one that does not say: name it.
+                reason = str(exc)
             if reason is not None:
                 refused_beds.append(sample_path)
                 logger.warning(f"  skipping {sample_path.name}: {reason}")
@@ -1420,9 +1436,9 @@ def build_pon(
         logger.info("=" * 60)
         logger.info(f"AGGREGATING {len(from_output_dirs)} run-all output directories")
         logger.info("=" * 60)
-        collected, skipped = _from_outputs.collect(from_output_dirs)
-        for directory, reason in skipped:
-            logger.warning(f"  skipped {directory.name}: {reason}")
+        # Read before any setup, with every donor it refused refused with the rest: what it
+        # holds is exactly the donors in `from_output_dirs`.
+        assert collected is not None
         logger.info(f"  {_from_outputs.describe(collected)}")
 
         all_gc_data = collected.gc
@@ -1986,7 +2002,9 @@ def _compute_gc_bias_model(all_gc_data: List[dict]) -> GcBiasModel:
     )
 
 
-def _as_plain_tsv(paths: List[str], staging: Path) -> Tuple[List[str], List[str]]:
+def _as_plain_tsv(
+    paths: List[str], staging: Path
+) -> Tuple[List[str], List[str], List[str]]:
     """Return every input as a plain TSV, materialising the ones that are not.
 
     Parquet and gzipped tables are read with ``read_exact_table`` and written
@@ -1997,13 +2015,17 @@ def _as_plain_tsv(paths: List[str], staging: Path) -> Tuple[List[str], List[str]
     which file it wants, and ``read_table`` is parquet-first, so it would
     happily return a stale sibling instead of the file named here.
 
-    Returns ``(readable, complaints)`` -- nothing is dropped without a reason
-    the caller can print.
+    Returns ``(readable, empty, unreadable)`` -- nothing is dropped without a
+    reason the caller can print. An unreadable table is named by its file and
+    the error's class (`unreadable_reason`), never the error's message, which
+    can carry the path; a caller stops on one rather than fit the rest.
     """
     from krewlyzer.core.output_utils import read_exact_table
+    from krewlyzer.pon.from_outputs import unreadable_reason
 
     readable: List[str] = []
-    complaints: List[str] = []
+    empty: List[str] = []
+    unreadable: List[str] = []
     for raw in paths:
         path = Path(raw)
         if path.suffix == ".tsv":
@@ -2015,15 +2037,15 @@ def _as_plain_tsv(paths: List[str], staging: Path) -> Tuple[List[str], List[str]
             # Reported, never dropped. Silently shrinking the cohort is the
             # failure this function exists to prevent, not an acceptable
             # response to one bad file.
-            complaints.append(f"{path.name}: {type(exc).__name__}: {exc}")
+            unreadable.append(unreadable_reason(path, exc))
             continue
         if frame is None or frame.empty:
-            complaints.append(f"{path.name}: unreadable or empty")
+            empty.append(f"{path.name}: empty")
             continue
         materialised = staging / f"{len(readable):04d}.{path.name}.tsv"
         frame.to_csv(materialised, sep="\t", index=False)
         readable.append(str(materialised))
-    return readable, complaints
+    return readable, empty, unreadable
 
 
 def _compute_fsd_baseline(
@@ -2061,11 +2083,19 @@ def _compute_fsd_baseline(
     # Normalising here rather than in each caller keeps the constraint in the
     # one place that knows about it.
     with tempfile.TemporaryDirectory(prefix="krewlyzer-fsd-") as staging:
-        readable, unreadable = _as_plain_tsv(fsd_paths, Path(staging))
+        readable, empty, unreadable = _as_plain_tsv(fsd_paths, Path(staging))
+        if unreadable:
+            # Not fitted from the rest: a baseline without these donors would sit in a model
+            # whose digest and n_samples count them. `--from-outputs` refuses such a donor
+            # before this is reached (`from_outputs.collect`).
+            raise RuntimeError(
+                f"{len(unreadable)} of the {len(fsd_paths)} FSD tables cannot be read: "
+                f"{unreadable[0]}"
+            )
         if not readable:
             raise RuntimeError(
                 f"None of the {len(fsd_paths)} FSD tables could be read: "
-                f"{unreadable[0] if unreadable else 'unknown'}"
+                f"{empty[0] if empty else 'unknown'}"
             )
         result = _core.pon_builder.compute_fsd_baseline(readable)
 
@@ -2294,13 +2324,16 @@ def _compute_region_mds_exon_baseline(
     # kept cache and fitted the baseline from that run's values.
     from krewlyzer.core.output_utils import read_exact_table
 
+    from krewlyzer.pon.from_outputs import unreadable_reason
+
     frames = []
     for path in valid_paths:
         try:
             frame = read_exact_table(Path(path))
         except Exception as exc:
-            logger.warning(f"Could not read {Path(path).name}: {exc}")
-            continue
+            # Stopped on, not left out: the model's digest and n_samples count this donor.
+            # `--from-outputs` refuses such a donor before this is reached.
+            raise ValueError(unreadable_reason(Path(path), exc)) from exc
         if frame is None:
             continue
         missing = [c for c in ("gene", "name", "mds") if c not in frame.columns]
@@ -2394,11 +2427,17 @@ def _compute_region_mds_baseline(
         # `region_mds` block at all. `validate-pon` skips absent blocks, so
         # nothing downstream would have said so.
         with tempfile.TemporaryDirectory(prefix="krewlyzer-mdsgene-") as staging:
-            readable, unreadable = _as_plain_tsv(valid_paths, Path(staging))
+            readable, empty, unreadable = _as_plain_tsv(valid_paths, Path(staging))
+            if unreadable:
+                # As for FSD: never fitted from the rest of the donors the model counts.
+                raise RuntimeError(
+                    f"{len(unreadable)} of the {len(valid_paths)} MDS.gene tables "
+                    f"cannot be read: {unreadable[0]}"
+                )
             if not readable:
                 raise RuntimeError(
                     f"none of the {len(valid_paths)} MDS.gene tables could be "
-                    f"read: {unreadable[0] if unreadable else 'unknown'}"
+                    f"read: {empty[0] if empty else 'unknown'}"
                 )
             result = _core.pon_builder.compute_region_mds_baseline(readable)
 
@@ -2506,16 +2545,20 @@ def _compute_wps_background_baseline(
     logger.info(f"Computing WPS background baseline from {len(valid_paths)} samples...")
 
     try:
+        from krewlyzer.pon.from_outputs import unreadable_reason
+
         # Load and aggregate WPS background data across samples
         all_groups = []
         for path in valid_paths:
             try:
                 df = pd.read_parquet(path)
-                # Expected columns: group_id, nrl, periodicity (or similar)
-                if "group_id" in df.columns:
-                    all_groups.append(df)
             except Exception as e:
-                logger.debug(f"Could not read {path}: {e}")
+                # A ValueError stops the build (below), as a table it cannot read must: it was
+                # left out at DEBUG while the model's digest and n_samples counted its donor.
+                raise ValueError(unreadable_reason(Path(path), e)) from e
+            # Expected columns: group_id, nrl, periodicity (or similar)
+            if "group_id" in df.columns:
+                all_groups.append(df)
 
         if not all_groups:
             logger.warning("No valid WPS background data found")

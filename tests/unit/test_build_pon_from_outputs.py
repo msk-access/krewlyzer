@@ -15,9 +15,13 @@ the same reason.
 
 from __future__ import annotations
 
+import dataclasses
 import gzip
 import hashlib
 import logging
+import os
+import re
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -702,6 +706,242 @@ def test_the_screen_judges_exactly_the_tables_the_build_reads(corpus, monkeypatc
             suffix = suffix.removesuffix(extension)
         suffixes.add(suffix)
     assert suffixes == set(from_outputs.SCREENED_SUFFIXES)
+
+
+# ---------------------------------------------------------------------------
+# a table that exists but cannot be read refuses its donor, whole
+# ---------------------------------------------------------------------------
+#
+# Each reader here turned a failed read into a warning, or less, and left that one table out while
+# the donor still counted everywhere else: in the cohort digest, and in every baseline whose table
+# did read. One damaged `.fsc_counts` left its donor in the digest and out of the GC model, whose
+# length is the model's `n_samples`.
+
+#: Binary bytes after a gzip member: a second member's header, then nothing a decoder takes. Unlike
+#: the plain-text footer an old krewlyzer appended, no reader recovers the table from these.
+GZIP_DAMAGE = b"\x1f\x8b\x08\x00\xde\xad\xbe\xef\x00\xff" * 4
+
+
+def _read_by_the_build(directory: Path, suffix: str) -> Path:
+    """The file `--from-outputs` reads for ``suffix``: the first of `.tsv`, `.tsv.gz`, `.parquet`."""
+    for extension in (".tsv", ".tsv.gz", ".parquet"):
+        candidate = directory / f"{directory.name}{suffix}{extension}"
+        if candidate.exists():
+            return candidate
+    raise AssertionError(f"{directory.name} has no {suffix}")
+
+
+def _damage(path: Path) -> None:
+    """Leave ``path`` in place, and unreadable by a reader that reads it whole.
+
+    A gzip gets binary bytes after its member. A Parquet keeps its footer, so its schema reads and
+    the names screen (`names_reason`) passes it, and loses the header of its last column's first
+    data page: damage only a whole read finds.
+    """
+    if path.name.endswith(".gz"):
+        with open(path, "ab") as handle:
+            handle.write(GZIP_DAMAGE)
+        return
+    import pyarrow.parquet as pq
+
+    row_group = pq.ParquetFile(path).metadata.row_group(0)
+    offset = row_group.column(row_group.num_columns - 1).data_page_offset
+    data = bytearray(path.read_bytes())
+    data[offset : offset + 8] = b"\xff" * 8
+    path.write_bytes(bytes(data))
+
+
+def _read_error(path: Path) -> str:
+    """The class of the error that reading ``path`` whole raises."""
+    from krewlyzer.core.output_utils import read_exact_table
+
+    with pytest.raises(Exception) as raised:
+        read_exact_table(path)
+    return type(raised.value).__name__
+
+
+@pytest.mark.parametrize("layout", ["both", "parquet-only"])
+@pytest.mark.parametrize("suffix", from_outputs.SCREENED_SUFFIXES)
+def test_a_donor_with_an_unreadable_table_is_refused_whole(corpus, layout, suffix):
+    """Refused by the file's name and the error's class, and in no input at all.
+
+    Every input collected from the rest equals what the cohort without that donor gives, so the
+    digest (`sample_ids`), `n_samples` (the GC records) and every baseline agree on who went in.
+    `both` damages the `.tsv.gz` the build reads beside each Parquet; `parquet-only` the Parquet,
+    past the schema the names screen reads.
+    """
+    if layout == "parquet-only":
+        _parquet_only(corpus)
+    donors = from_outputs.discover_samples(corpus)
+    victim = donors[1]
+    damaged = _read_by_the_build(victim, suffix)
+    expected, _ = from_outputs.collect([d for d in donors if d != victim])
+    _damage(damaged)
+
+    collected, skipped = from_outputs.collect(donors)
+
+    assert [d for d, _ in skipped] == [victim], skipped
+    reason = skipped[0][1]
+    assert reason.startswith(f"{damaged.name}: cannot be read ("), reason
+    assert f"{_read_error(damaged)})" in reason, reason
+    assert str(corpus) not in reason, reason
+    for name in (f.name for f in dataclasses.fields(from_outputs.CollectedInputs)):
+        assert len(getattr(collected, name)) == len(getattr(expected, name)), name
+    assert collected.sample_ids == expected.sample_ids
+    assert collected.fsd_paths == expected.fsd_paths
+    assert collected.wps_paths == expected.wps_paths
+
+
+def test_a_damaged_record_beside_a_good_parquet_is_named_not_called_absent(corpus):
+    """The record the GC, blacklist and read-filter checks read resolves to its `.tsv.gz`, and a
+    damaged one read as no record at all: the donor was refused as written before the GC-lookup
+    fix, and its blacklist and read filters as never recorded."""
+    victim = from_outputs.discover_samples(corpus)[0]
+    stem = victim.name
+    frame = pd.read_parquet(victim / f"{stem}.metadata.parquet")
+    tsv = victim / f"{stem}.metadata.tsv.gz"
+    with gzip.open(tsv, "wt") as handle:
+        frame.to_csv(handle, sep="\t", index=False)
+    _damage(tsv)
+
+    reason = from_outputs.incomplete_reason(victim) or ""
+    assert reason.startswith(f"{tsv.name}: cannot be read ("), reason
+    assert "GC-lookup" not in reason, reason
+    record = victim / f"{stem}.metadata"
+    for read in (from_outputs.recorded_blacklist, from_outputs.recorded_filters):
+        with pytest.raises(
+            from_outputs.UnreadableTableError, match=re.escape(tsv.name)
+        ):
+            read(record)
+
+
+def test_a_table_is_read_from_the_file_the_build_resolves_and_no_other(corpus):
+    """`.tsv`, then `.tsv.gz`, then `.parquet`, as `resolve_table_path` takes them: the file Rust
+    is handed for the tables it reads by path, and the one a refusal names. `read_table` swapped a
+    bare `.tsv` for the `.parquet` beside it, so which of the two a donor's table came from
+    depended on the reader."""
+    victim = from_outputs.discover_samples(corpus)[0]
+    stem = victim.name
+    frame = pd.read_parquet(victim / f"{stem}.FSC.gene.parquet")
+    frame["normalized_depth"] = 9.0
+    frame.to_csv(victim / f"{stem}.FSC.gene.tsv", sep="\t", index=False)
+
+    collected, skipped = from_outputs.collect([victim])
+
+    assert not skipped, skipped
+    assert set(collected.fsc_gene[0].values()) == {9.0}
+
+
+def test_the_reason_names_the_file_and_not_the_folder_it_is_in(corpus):
+    """Sample folders are named for the patient, and an operating system's error carries the
+    whole path: the reason gives the file's name and the error's class, never its message.
+    """
+    victim = from_outputs.discover_samples(corpus)[0]
+    damaged = _read_by_the_build(victim, ".OCF")
+    damaged.chmod(0)
+    try:
+        if os.access(damaged, os.R_OK):
+            pytest.skip("this user reads a file whatever its mode")
+        _, skipped = from_outputs.collect([victim])
+    finally:
+        damaged.chmod(0o644)
+
+    assert skipped, "a table that cannot be opened did not refuse its donor"
+    reason = skipped[0][1]
+    assert reason.startswith(
+        f"{damaged.name}: cannot be read (PermissionError)"
+    ), reason
+    assert str(victim.parent) not in reason, reason
+
+
+def test_an_unreadable_table_stops_the_build_by_name_and_writes_no_model(
+    corpus, tmp_path, caplog
+):
+    """Held to the rule every other refusal is: the build stops unless --allow-failures."""
+    victim = from_outputs.discover_samples(corpus)[0]
+    damaged = _read_by_the_build(victim, ".FSD")
+    _damage(damaged)
+    output = tmp_path / "a.pon.parquet"
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, output)
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert f"skipping {victim.name}: {damaged.name}: cannot be read (" in caplog.text
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("suffix", [".fsc_counts", ".FSD", ".WPS", ".MDS.gene"])
+def test_with_allow_failures_the_refused_donor_is_in_no_part_of_the_model(
+    corpus, tmp_path, suffix
+):
+    """The model equals the one built from the cohort without that donor: digest, `n_samples` and
+    every baseline. A damaged `.fsc_counts` left the donor in the digest and the other baselines
+    and out of the GC model, whose length is `n_samples`; a damaged `.FSD` or `.MDS.gene` left it
+    out of that one baseline, which named it only when no table read; the Rust WPS reader, handed
+    a `.WPS` damaged past its footer, retried it without end.
+    """
+    victim = from_outputs.discover_samples(corpus)[1]
+    without = tmp_path / "without"
+    shutil.copytree(corpus, without)
+    shutil.rmtree(without / victim.name)
+    _damage(_read_by_the_build(victim, suffix))
+
+    refused = tmp_path / "refused.pon.parquet"
+    clean = tmp_path / "clean.pon.parquet"
+    result = _build(corpus, refused, "--allow-failures")
+    assert result.exit_code == 0, (result.output, result.exception)
+    result = _build(without, clean)
+    assert result.exit_code == 0, (result.output, result.exception)
+
+    pd.testing.assert_frame_equal(
+        _rows_in_a_fixed_order(pd.read_parquet(refused)),
+        _rows_in_a_fixed_order(pd.read_parquet(clean)),
+    )
+
+
+def _rows_in_a_fixed_order(frame: pd.DataFrame) -> pd.DataFrame:
+    """A model's rows in an order of their own: the FSD arms come out in no fixed order.
+
+    Ordered by each row's text, then compared on the values themselves, so a tie the text cannot
+    break fails the comparison rather than passing it.
+    """
+    key = frame.astype(str).agg("\x1f".join, axis=1)
+    return frame.loc[key.sort_values(kind="stable").index].reset_index(drop=True)
+
+
+def _baseline_from(name: str, paths: list):
+    from krewlyzer.pon import build as pon_build
+
+    if name == "_compute_fsd_baseline":
+        return pon_build._compute_fsd_baseline([], paths)
+    return getattr(pon_build, name)(paths)
+
+
+@pytest.mark.parametrize(
+    "suffix, builder",
+    [
+        (".FSD", "_compute_fsd_baseline"),
+        (".MDS.gene", "_compute_region_mds_baseline"),
+        (".MDS.exon", "_compute_region_mds_exon_baseline"),
+        (".WPS_background", "_compute_wps_background_baseline"),
+    ],
+)
+def test_a_baseline_given_a_table_it_cannot_read_stops_rather_than_leaving_it_out(
+    corpus, suffix, builder
+):
+    """`collect` refuses such a donor before any baseline is built; this is the line behind it.
+    Each builder left one unreadable table out and fitted the rest -- FSD and MDS.gene unless every
+    one failed, MDS.exon with a warning, WPS_background at DEBUG -- a baseline from fewer donors
+    than the model's digest names."""
+    paths = [
+        str(_read_by_the_build(d, suffix))
+        for d in from_outputs.discover_samples(corpus)
+    ]
+    _damage(Path(paths[0]))
+    with pytest.raises(
+        (RuntimeError, ValueError),
+        match=re.escape(f"{Path(paths[0]).name}: cannot be read ("),
+    ):
+        _baseline_from(builder, paths)
 
 
 def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):

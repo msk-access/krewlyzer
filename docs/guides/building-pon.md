@@ -176,9 +176,9 @@ Both BAM/CRAM and BED.gz inputs are supported:
     one) nor its read filters (the mapq, length range and duplicate filter it extracts BAM donors
     with, and `--require-proper-pair`) ever reach one. Each BED.gz is held instead to the record
     its extraction wrote beside it (`{sample}.metadata.*`). A donor is refused, by name and
-    before any donor is read, if its record is missing, says no blacklist was applied, names
-    another blacklist than the build's, does not name every read filter (a record written
-    before they were recorded), or names other read filters than the build's. The build stops,
+    before any donor is read, if its record is missing or cannot be read, says no blacklist was
+    applied, names another blacklist than the build's, does not name every read filter (a record
+    written before they were recorded), or names other read filters than the build's. The build stops,
     or with `--allow-failures` builds without it. This is the rule `--from-outputs` holds a
     donor folder to. A BED.gz given as a link is judged by the record beside the BED it reaches,
     where its GC factor tables are found too. Extract BED donors with the blacklist and read

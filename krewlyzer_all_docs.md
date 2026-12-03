@@ -7054,9 +7054,9 @@ Both BAM/CRAM and BED.gz inputs are supported:
     one) nor its read filters (the mapq, length range and duplicate filter it extracts BAM donors
     with, and `--require-proper-pair`) ever reach one. Each BED.gz is held instead to the record
     its extraction wrote beside it (`{sample}.metadata.*`). A donor is refused, by name and
-    before any donor is read, if its record is missing, says no blacklist was applied, names
-    another blacklist than the build's, does not name every read filter (a record written
-    before they were recorded), or names other read filters than the build's. The build stops,
+    before any donor is read, if its record is missing or cannot be read, says no blacklist was
+    applied, names another blacklist than the build's, does not name every read filter (a record
+    written before they were recorded), or names other read filters than the build's. The build stops,
     or with `--allow-failures` builds without it. This is the rule `--from-outputs` holds a
     donor folder to. A BED.gz given as a link is judged by the record beside the BED it reaches,
     where its GC factor tables are found too. Extract BED donors with the blacklist and read
@@ -11567,6 +11567,16 @@ refused by name, so the donors also agree with each other. `run-all` requires
 proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` read
 with its defaults with `--require-proper-pair`. A donor that differs from the
 build in proper pairs alone is told so, with the setting that takes it.
+
+Every table a donor's baselines take is read whole before the build starts, from
+the file the build resolves for it: the first of `.tsv`, `.tsv.gz` and
+`.parquet` in the folder, which is the file the Rust builders are handed. A
+donor with a table that exists but cannot be read is refused by that file and
+the error's class, for example `{sample}.FSD.tsv.gz: cannot be read
+(zlib.error)`, rather than left out of that table's baseline while the rest of
+the model counts it. The build stops, or with `--allow-failures` builds without
+the donor. A record that cannot be read is named the same way, not taken for a
+record that does not say.
 
 > [!NOTE]
 > The cohort digest is computed from the sample list, so re-aggregating the same

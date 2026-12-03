@@ -221,6 +221,16 @@ proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` rea
 with its defaults with `--require-proper-pair`. A donor that differs from the
 build in proper pairs alone is told so, with the setting that takes it.
 
+Every table a donor's baselines take is read whole before the build starts, from
+the file the build resolves for it: the first of `.tsv`, `.tsv.gz` and
+`.parquet` in the folder, which is the file the Rust builders are handed. A
+donor with a table that exists but cannot be read is refused by that file and
+the error's class, for example `{sample}.FSD.tsv.gz: cannot be read
+(zlib.error)`, rather than left out of that table's baseline while the rest of
+the model counts it. The build stops, or with `--allow-failures` builds without
+the donor. A record that cannot be read is named the same way, not taken for a
+record that does not say.
+
 > [!NOTE]
 > The cohort digest is computed from the sample list, so re-aggregating the same
 > cohort must leave it **unchanged**. A digest that moves means the inputs moved,
