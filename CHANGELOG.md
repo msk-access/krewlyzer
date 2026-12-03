@@ -445,7 +445,10 @@ All notable changes to this project will be documented in this file.
   `describe-output` and `report` no longer stop with a traceback on an older table that stores
   names as numbers: both list it under Absent with the reason, not as a table that was not
   produced, `report` draws no chart from it, and the verdict marks the axis that needs it not
-  assessable, with the same reason. A `.metadata.parquet` refused this way is still the
+  assessable, with the same reason. No other table stands in for it: an off-target OCF table
+  that cannot be read leaves Tissue shedding not assessable, where the on-target table was read
+  in its place under the same label, and with the sample's record unreadable the GC curve is not
+  drawn as the weight applied. A `.metadata.parquet` refused this way is still the
   completion marker, as it is downstream, so neither says the sample has none. A table that
   cannot be read at all (a zero-byte or truncated Parquet) is named the same way, with the
   error; before, it stopped `describe-output`, `report` and the verdict with a traceback that

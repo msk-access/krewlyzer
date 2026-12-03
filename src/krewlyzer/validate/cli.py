@@ -427,7 +427,9 @@ def report_sample(
         )
         for t in described.tables
     }
-    charts = build_charts(tables)
+    charts = build_charts(
+        tables, {t.suffix: t.error for t in described.tables if t.error}
+    )
     verdict = compute_verdict(sample_dir, resolved_id, z_threshold)
 
     output.parent.mkdir(parents=True, exist_ok=True)

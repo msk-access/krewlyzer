@@ -203,6 +203,77 @@ def test_a_table_that_cannot_be_read_is_named_and_the_report_still_written(
     assert f"{SAMPLE}.ATAC.parquet: cannot be read" in absent
 
 
+def _ontarget_ocf(sample_dir: Path) -> None:
+    """An on-target OCF table that ranks a different tissue first, so a swap shows."""
+    _write(
+        sample_dir,
+        ".OCF.ontarget.parquet",
+        pd.DataFrame(
+            {"tissue": ["Tcell", "Liver"], "OCF": [0.9, 0.2], "ocf_z": [5.5, 0.1]}
+        ),
+    )
+
+
+def test_an_unreadable_preferred_ocf_table_leaves_tissue_not_assessable(sample_dir):
+    """The verdict took the first OCF table it could read, so with the off-target table on disk
+    but unreadable, Tissue shedding came from the on-target table under the same label and with
+    no reason: a substitute reported as the measurement. A table never written still falls
+    through to the next."""
+    _ontarget_ocf(sample_dir)
+
+    def tissue():
+        return {a.name: a for a in compute_verdict(sample_dir).axes}["Tissue shedding"]
+
+    assert tissue().value == 2.9  # the off-target table, which is preferred
+
+    offtarget = sample_dir / f"{SAMPLE}.OCF.offtarget.parquet"
+    offtarget.write_bytes(b"")
+    axis = tissue()
+    assert axis.support is Support.NOT_ASSESSABLE
+    assert f"{offtarget.name}: cannot be read" in (axis.reason or "")
+
+    offtarget.unlink()
+    assert tissue().value == 5.5  # the control: never written, so on-target is read
+
+
+def test_the_report_draws_no_tissue_chart_from_a_substitute_table(sample_dir, tmp_path):
+    """The tissue chart made the same swap as the verdict, and was filed under the on-target
+    table while the off-target one was listed as absent."""
+    _ontarget_ocf(sample_dir)
+    (sample_dir / f"{SAMPLE}.OCF.offtarget.parquet").write_bytes(b"")
+    html = _report_html(sample_dir, tmp_path / "report.html")
+    assert '<h3 class="figtitle">Tissue shedding</h3>' not in _section(
+        html, "t-ocf-ontarget"
+    )
+    assert f"{SAMPLE}.OCF.offtarget.parquet: cannot be read" in _section(
+        html, "t-missing"
+    )
+
+
+def test_the_gc_curve_is_not_drawn_as_applied_when_the_record_cannot_be_read(
+    sample_dir, tmp_path
+):
+    """Whether the factors were applied is read from the sample's record. With the record on
+    disk but unreadable the curve was drawn as "the weight applied to each fragment", as if the
+    record had said so."""
+    _write(
+        sample_dir,
+        ".correction_factors.parquet",
+        pd.DataFrame(
+            {"gc_percent": [30, 50, 70], "correction_factor": [0.9, 1.0, 1.2]}
+        ),
+    )
+    html = _report_html(sample_dir, tmp_path / "readable.html")
+    assert '<div class="plot">' in _section(html, "t-correction-factors")  # control
+
+    (sample_dir / f"{SAMPLE}.metadata.parquet").write_bytes(b"")
+    section = _section(
+        _report_html(sample_dir, tmp_path / "unreadable.html"), "t-correction-factors"
+    )
+    assert '<div class="plot">' not in section
+    assert f"{SAMPLE}.metadata.parquet: cannot be read" in section
+
+
 def test_not_assessable_axes_are_excluded_from_the_denominator(sample_dir):
     """ "2 of 4" when two cannot be judged would understate agreement."""
     verdict = compute_verdict(sample_dir)

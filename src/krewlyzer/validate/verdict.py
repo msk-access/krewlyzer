@@ -246,9 +246,13 @@ def compute_verdict(
     )
 
     # -- 3. tissue of origin ------------------------------------------------
-    ocf = next(
-        (df for df in (table(sfx) for sfx in OCF_PREFERENCE) if df is not None), None
-    )
+    # The first table on disk decides, read or not: an unreadable off-target table leaves the
+    # axis not assessable rather than letting the on-target one stand in under the same label.
+    ocf: Optional[pd.DataFrame] = None
+    for sfx in OCF_PREFERENCE:
+        ocf = table(sfx)
+        if ocf is not None or sfx in unread:
+            break
     ocf_z, tissue = _extreme(ocf, "ocf_z", "tissue", largest=True)
     axes.append(
         Axis(
