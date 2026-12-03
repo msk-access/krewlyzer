@@ -424,12 +424,16 @@ All notable changes to this project will be documented in this file.
   folder holding one, or a Parquet it cannot read, by file, and stops unless `--allow-failures` is
   given; before, one such table dropped the whole region-MDS baseline from the PON and the build
   still succeeded. A table no baseline reads (mFSD, UXM) is not checked, nor is the `.tsv.gz` the
-  build reads in place of a Parquet in a run-all folder. `stamp-pon` refuses such a PON. Every TSV
-  read goes through them: FSC counts, genes and regions, mFSD distributions, MDS, OCF, TFBS/ATAC and
-  region entropy, Region-MDS, and the PON build, whose aggregation loop read nine tables with bare
-  `pd.read_csv` and now uses `read_exact_table`. Parquet that Rust writes directly (WPS) is read as
-  it is; its name columns are text already. `tests/unit/test_label_columns_read_as_text.py` fails on
-  any new `read_csv` or `pd.read_table` outside `output_utils`.
+  build reads in place of a Parquet in a run-all folder. A PON an older krewlyzer wrote with names
+  as numbers is refused by every reader, with "rebuild it with `build-pon`": the run's PON loader,
+  so the run stops before any work, `validate-pon` (`PON.NAMES_AS_NUMBERS`) and `stamp-pon`. A
+  sample's names, read as text, would match none of its keys, and its FSC and Region-MDS gene
+  z-scores would come out missing. Every TSV read goes through them: FSC counts, genes and regions,
+  mFSD distributions, MDS, OCF, TFBS/ATAC and region entropy, Region-MDS, and the PON build, whose
+  aggregation loop read nine tables with bare `pd.read_csv` and now uses `read_exact_table`. Parquet
+  that Rust writes directly (WPS) is read as it is; its name columns are text already.
+  `tests/unit/test_label_columns_read_as_text.py` fails on any new `read_csv` or `pd.read_table`
+  outside `output_utils`.
   Every table is now written with its name columns as text, an empty one included, which
   pyarrow stored as an untyped or numeric column; an empty one of a nullable type (`Int64`,
   `boolean`, `Float64`) reads back too. A name column holding numbers stops the

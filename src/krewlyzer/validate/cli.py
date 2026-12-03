@@ -300,7 +300,8 @@ def stamp_pon(
         try:
             previous = stamp_release(path, version, dry_run=dry_run, force=force)
         except ValueError as exc:
-            console.print(f"[red]{path.name}: {exc}[/red]")
+            # Each error `stamp_release` raises already names its file.
+            console.print(f"[red]{escape(str(exc))}[/red]")
             raise typer.Exit(2)
         arrow = "would become" if dry_run else "->"
         console.print(f"  {path.name}: {previous or '(unset)'} {arrow} {version}")

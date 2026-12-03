@@ -29,7 +29,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from krewlyzer.core.output_utils import refuse_number_names, write_parquet
+from krewlyzer.core.output_utils import (
+    REBUILD_PON,
+    read_failure,
+    refuse_number_names,
+    write_parquet,
+)
 
 logger = logging.getLogger("validate.pon_stamp")
 
@@ -71,7 +76,13 @@ def stamp_release(
             )
         del exit_code  # only imported alongside check_pon for clarity
 
-    table = refuse_number_names(pd.read_parquet(path), path)
+    # Every error raised here names the file: stamp-pon takes several, and pyarrow's own text
+    # for a file it cannot read (reachable under `force`) names none.
+    try:
+        frame = pd.read_parquet(path)
+    except Exception as exc:
+        raise ValueError(read_failure(path, exc)) from exc
+    table = refuse_number_names(frame, path, REBUILD_PON)
     if "table" not in table.columns:
         raise ValueError(f"{path.name} has no `table` column; is it a PON?")
 

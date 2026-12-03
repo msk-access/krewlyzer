@@ -27,7 +27,7 @@ import io
 import zlib
 import logging
 from pathlib import Path
-from typing import List, TYPE_CHECKING
+from typing import List, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -122,21 +122,39 @@ def require_text_names(frame: "pd.DataFrame", *, table: str) -> None:
         )
 
 
-def refuse_number_names(frame: "pd.DataFrame", path: Path) -> "pd.DataFrame":
+#: What to do about a sample's table that stores names as numbers.
+REGENERATE_SAMPLE = (
+    "Regenerate it: re-run run-all for this sample with this version of krewlyzer."
+)
+#: What to do about a PON that stores names as numbers: a PON is made by `build-pon`, not run-all.
+REBUILD_PON = "Rebuild it with `build-pon` using this version of krewlyzer."
+
+
+def number_names_reason(frame: "pd.DataFrame") -> Optional[str]:
+    """Why *frame* cannot be used as read, when a name column in it is stored as numbers."""
+    found = number_names(frame)
+    if not found:
+        return None
+    column, kind = found[0]
+    return (
+        f"name column '{column}' is stored as numbers ({kind}). An older krewlyzer wrote names "
+        "that way, and any leading zero is lost (01017 was stored as 1017)."
+    )
+
+
+def refuse_number_names(
+    frame: "pd.DataFrame", path: Path, remedy: str
+) -> "pd.DataFrame":
     """*frame*, read from the Parquet at *path*, unless a name column in it is stored as numbers.
 
     An older krewlyzer wrote a numeric-looking name to Parquet as a number, and lost any leading
     zero doing it. Converting it back would key `01017` as `1017`, so the table is refused, with
-    what to do.
+    *remedy*: `REGENERATE_SAMPLE` for a sample's table, `REBUILD_PON` for a PON. Required, so no
+    reader inherits a remedy meant for another kind of file.
     """
-    found = number_names(frame)
-    if found:
-        column, kind = found[0]
-        raise NamesStoredAsNumbersError(
-            f"{path.name}: name column '{column}' is stored as numbers ({kind}). An older "
-            "krewlyzer wrote names that way, and any leading zero is lost (01017 was stored as "
-            "1017). Regenerate it: re-run run-all for this sample with this version of krewlyzer."
-        )
+    reason = number_names_reason(frame)
+    if reason:
+        raise NamesStoredAsNumbersError(f"{path.name}: {reason} {remedy}")
     return frame
 
 
@@ -516,7 +534,7 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
     if not path.exists():
         return None
     if path.suffix == ".parquet":
-        return refuse_number_names(pd.read_parquet(path), path)
+        return refuse_number_names(pd.read_parquet(path), path, REGENERATE_SAMPLE)
     csv_kwargs.setdefault("sep", "\t")
     csv_kwargs.setdefault("comment", "#")
     try:
@@ -585,7 +603,9 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
         if candidate.exists():
             logger.debug("read_table: found %s", candidate)
             if candidate.suffix == ".parquet":
-                df = refuse_number_names(pd.read_parquet(candidate), candidate)
+                df = refuse_number_names(
+                    pd.read_parquet(candidate), candidate, REGENERATE_SAMPLE
+                )
                 logger.debug(
                     "read_table: loaded Parquet %s (%d rows × %d cols)",
                     candidate.name,

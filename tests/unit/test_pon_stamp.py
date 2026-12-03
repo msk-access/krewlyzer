@@ -152,22 +152,65 @@ def test_something_that_is_not_a_pon_is_refused(tmp_path):
         stamp_release(path, "0.9.0")
 
 
-def test_a_pon_with_names_stored_as_numbers_is_not_stamped(tmp_path):
-    """Stamping rewrites the whole file, so it reads the PON as a table and refuses an old one."""
+def _with_numeric_region_ids(tmp_path):
+    """A PON an older krewlyzer wrote: its `region_id` names stored as numbers."""
     path = _pon(tmp_path, nrl_std=_FITTED)
     table = pd.read_parquet(path)
     ids = table["region_id"]
     table["region_id"] = ids.where(ids.isna(), ids.factorize()[0].astype(float))
     table["region_id"] = table["region_id"].astype("float64")
     table.to_parquet(path)
-    before = path.read_bytes()
+    return path
 
-    # Refused on read, as an old file -- not by the writer, as a krewlyzer bug -- and so a dry run
-    # is refused too.
+
+def test_a_pon_with_names_stored_as_numbers_is_not_stamped(tmp_path):
+    """Stamping rewrites the whole file, so a PON that fails validate-pon for storing names as
+    numbers is refused by the gate, with the PON's remedy; a dry run is refused too."""
+    path = _with_numeric_region_ids(tmp_path)
+    before = path.read_bytes()
     for dry_run in (True, False):
-        with pytest.raises(
-            NamesStoredAsNumbersError,
-            match=r"^t\.pon\.parquet: name column 'region_id' is stored as numbers",
-        ):
+        with pytest.raises(ValueError, match="fails validate-pon") as refused:
             stamp_release(path, "0.9.0", dry_run=dry_run)
+        assert "PON.NAMES_AS_NUMBERS" in str(refused.value)
+        assert "build-pon" in str(refused.value)
+        assert "run-all" not in str(refused.value)
     assert path.read_bytes() == before
+
+
+def test_force_does_not_stamp_a_pon_with_names_stored_as_numbers(tmp_path):
+    """`--force` skips the gate, not the read: such a PON is refused on read, as an old file
+    rather than by the writer as a krewlyzer bug, and told to rebuild with build-pon."""
+    path = _with_numeric_region_ids(tmp_path)
+    before = path.read_bytes()
+    with pytest.raises(
+        NamesStoredAsNumbersError,
+        match=r"^t\.pon\.parquet: name column 'region_id' is stored as numbers",
+    ) as refused:
+        stamp_release(path, "0.9.0", force=True)
+    assert "build-pon" in str(refused.value)
+    assert "run-all" not in str(refused.value)
+    assert path.read_bytes() == before
+
+
+def test_force_names_a_pon_it_cannot_read(tmp_path):
+    """pyarrow's own text for a zero-byte file names no file, and stamp-pon takes several."""
+    path = tmp_path / "t.pon.parquet"
+    path.write_bytes(b"")
+    with pytest.raises(ValueError, match=r"^t\.pon\.parquet: cannot be read \("):
+        stamp_release(path, "0.9.0", force=True)
+
+
+def test_the_cli_names_a_refused_pon_once(tmp_path):
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    path = _with_numeric_region_ids(tmp_path)
+    for force in ([], ["--force"]):
+        result = CliRunner().invoke(
+            app, ["stamp-pon", str(path), "--version", "0.9.0", *force]
+        )
+        assert result.exit_code == 2, result.output
+        text = " ".join(result.output.split())
+        assert text.count("t.pon.parquet") == 1, text
+        assert "build-pon" in text
