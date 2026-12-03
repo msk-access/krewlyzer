@@ -1004,8 +1004,13 @@ class PonModel:
         if not path.exists():
             raise FileNotFoundError(f"PON model not found: {path}")
 
-        # Read all tables
-        df_all = pd.read_parquet(path)
+        # Read all tables. A PON an older krewlyzer wrote with names stored as numbers is refused:
+        # a sample's names are read as text, so none would match its keys, and its gene z-scores
+        # would come out missing with nothing to say so. Imported here: `krewlyzer.core` imports
+        # this module on load.
+        from krewlyzer.core.output_utils import REBUILD_PON, refuse_number_names
+
+        df_all = refuse_number_names(pd.read_parquet(path), path, REBUILD_PON)
 
         # Split by table type
         metadata_df = df_all[df_all["table"] == "metadata"]

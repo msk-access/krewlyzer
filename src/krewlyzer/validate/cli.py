@@ -7,6 +7,7 @@ from typing import List, Optional
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from . import report
 from .findings import Category, Finding, Severity
@@ -299,7 +300,8 @@ def stamp_pon(
         try:
             previous = stamp_release(path, version, dry_run=dry_run, force=force)
         except ValueError as exc:
-            console.print(f"[red]{path.name}: {exc}[/red]")
+            # Each error `stamp_release` raises already names its file.
+            console.print(f"[red]{escape(str(exc))}[/red]")
             raise typer.Exit(2)
         arrow = "would become" if dry_run else "->"
         console.print(f"  {path.name}: {previous or '(unset)'} {arrow} {version}")
@@ -373,8 +375,9 @@ def describe_output(
 
     missing = [t for t in report_obj.missing if t.consumed]
     if missing:
+        unread = " or could not be read" if any(t.error for t in missing) else ""
         console.print(
-            f"[yellow]{len(missing)} gated table(s) absent[/yellow] "
+            f"[yellow]{len(missing)} gated table(s) absent{unread}[/yellow] "
             "— run validate-output for the contract check"
         )
 
@@ -419,11 +422,17 @@ def report_sample(
     described = describe_sample(sample_dir, sample_id)
     resolved_id = described.sample_id
 
+    # A table `describe_sample` could not read (one that stores names as numbers, or a zero-byte
+    # or truncated file) is not read again; the report names it with the reason.
     tables = {
-        t.suffix: read_table(sample_dir / f"{resolved_id}{t.suffix}")
+        t.suffix: (
+            read_table(sample_dir / f"{resolved_id}{t.suffix}") if t.present else None
+        )
         for t in described.tables
     }
-    charts = build_charts(tables)
+    charts = build_charts(
+        tables, {t.suffix: t.error for t in described.tables if t.error}
+    )
     verdict = compute_verdict(sample_dir, resolved_id, z_threshold)
 
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -437,4 +446,6 @@ def report_sample(
     )
     undrawn = [c for c in charts if not c.drawn]
     for c in undrawn:
-        console.print(f"  [dim]no {c.title.lower()}: {c.reason}[/dim]")
+        # The reason may carry an exception's own text: printed as markup, "[string]" vanishes
+        # and "[/data]" raises.
+        console.print(f"  [dim]no {c.title.lower()}: {escape(c.reason or '')}[/dim]")

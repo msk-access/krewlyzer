@@ -17,6 +17,7 @@ consumed, changes this report automatically. It cannot go stale on its own.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,7 +25,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from krewlyzer.core.output_utils import read_table
+from krewlyzer.core.output_utils import read_failure, read_table
 from krewlyzer.validate.meaning import MEANINGS, Meaning
 from krewlyzer.validate.contract import (
     COMPLETION_MARKER,
@@ -33,6 +34,8 @@ from krewlyzer.validate.contract import (
     TableRule,
     Vary,
 )
+
+logger = logging.getLogger(__name__)
 
 #: How many distinct values to show for a column before calling it continuous.
 _CATEGORICAL_MAX = 8
@@ -129,7 +132,10 @@ class SampleReport:
 
     @property
     def has_completion_marker(self) -> bool:
-        return any(t.is_completion_marker and t.present for t in self.tables)
+        # Found on disk, as downstream judges it, not read: one this report cannot read (a name
+        # stored as a number) still marks the sample complete there, and is listed as absent here
+        # with its reason.
+        return any(t.is_completion_marker and t.path is not None for t in self.tables)
 
     @property
     def total_bytes(self) -> int:
@@ -217,7 +223,16 @@ def describe_table(directory: Path, sample_id: str, rule: TableRule) -> TableFac
         meaning=MEANINGS.get(rule.suffix),
     )
 
-    df = read_table(base)
+    try:
+        df = read_table(base)
+    except Exception as exc:
+        # A table found but not read (names stored as numbers, a zero-byte or truncated file):
+        # named with the reason, not a traceback that stops the whole report. It is not
+        # `present`, so nothing reads it further.
+        facts.path = base
+        facts.error = read_failure(base, exc)
+        logger.warning("describe-output: %s", facts.error)
+        return facts
     if df is None:
         return facts
 
@@ -360,6 +375,9 @@ def render_markdown(report: SampleReport) -> str:
     if missing:
         add("### Absent\n")
         for t in missing:
+            if t.error:
+                add(f"- `{t.family}`: not read. {t.error}")
+                continue
             why = "" if t.consumed else " *(not a fault)*"
             add(f"- `{t.family}`{why}")
         add("")
@@ -451,7 +469,13 @@ def render_html_page(report: SampleReport, markdown: str) -> str:
     if markdown_renderer_available():
         import markdown as _md  # type: ignore[import-untyped]
 
-        body = _md.markdown(markdown, extensions=["tables", "toc"])
+        # Raw HTML is not passed through: the Markdown holds none on purpose, but its text does
+        # carry exception messages, and pyarrow names a zero-byte file's source '<Buffer>', which
+        # the browser took as a tag and dropped. With both handlers gone, every `<` is text.
+        renderer = _md.Markdown(extensions=["tables", "toc"])
+        renderer.preprocessors.deregister("html_block")
+        renderer.inlinePatterns.deregister("html")
+        body = renderer.convert(markdown)
         notice = ""
     else:
         from html import escape

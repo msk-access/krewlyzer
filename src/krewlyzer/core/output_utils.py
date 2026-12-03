@@ -27,12 +27,229 @@ import io
 import zlib
 import logging
 from pathlib import Path
-from typing import List, TYPE_CHECKING
+from typing import List, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     import pandas as pd
 
 logger = logging.getLogger("krewlyzer.core.output_utils")
+
+#: Columns that name something -- a chromosome, gene, region, tissue, sample -- and are never a
+#: quantity. Both readers below return a TSV's as text, whatever their values look like, and
+#: refuse a Parquet that stores them as numbers; every writer stores them as text.
+#:
+#: pandas types a column by its contents, so a name that looks like a number came back as one: a
+#: gene called `01017` as 1017, and a chromosome column of `1`..`22` as int64 beside a string
+#: wherever an X row was present. Its C parser also infers per chunk of rows, so a long table with
+#: numbered chromosomes in one chunk and `X` in the next came back as a mix of int and str, which
+#: pyarrow refuses to write. By name, not by table: the same column is a label in every table
+#: that has it. Flags such as `is_e1` are not labels; the output contract declares them numeric.
+#: `strand` and `region_type` are categories rather than names, listed so they are stored as text.
+LABEL_COLUMNS = frozenset(
+    {
+        "arm",
+        "base",
+        "chrom",
+        "Chrom",
+        "gene",
+        "group_id",
+        "label",
+        "Motif",
+        "name",
+        "region",
+        "region_id",
+        "region_name",
+        "region_type",
+        "Sample",
+        "sample_id",
+        "strand",
+        "tissue",
+    }
+)
+
+
+class NamesStoredAsNumbersError(ValueError):
+    """A name column holds a value that is not text.
+
+    Raised where a table is written (a krewlyzer bug) and where an older Parquet is read (a file
+    to regenerate); each says which, and what to do.
+    """
+
+
+def number_names(frame: "pd.DataFrame") -> "list[tuple[str, str]]":
+    """``(column, kind)`` for each name column in *frame* that holds something other than text.
+
+    *kind* is pandas' inferred kind (``"integer"``, ``"floating"``, ``"mixed-integer"`` ...). The
+    rule, in this order:
+
+    1. A column with no values passes: nothing in it can be wrong.
+    2. A categorical is judged by its categories.
+    3. Otherwise every value must be a ``str``.
+
+    The order matters. pandas calls an all-NaN float column "floating" and an all-NA ``Int64``
+    column "integer", even with nothing left after ``dropna``.
+    """
+    import pandas as pd  # local import, as elsewhere in this module
+
+    found = []
+    for column in frame.columns:
+        if column not in LABEL_COLUMNS:
+            continue
+        values = frame[column].dropna()
+        if values.empty:
+            continue
+        if isinstance(frame[column].dtype, pd.CategoricalDtype):
+            values = pd.Series(frame[column].cat.categories)
+        kind = pd.api.types.infer_dtype(values, skipna=True)
+        if kind != "string":
+            found.append((column, kind))
+    return found
+
+
+def require_text_names(frame: "pd.DataFrame", *, table: str) -> None:
+    """Stop a write whose name column holds numbers.
+
+    Every reader returns names as text, so a number here means a table reached the writer
+    without them: a krewlyzer bug, and one that would store `01017` as 1017 for good.
+    """
+    found = number_names(frame)
+    if found:
+        column, kind = found[0]
+        raise NamesStoredAsNumbersError(
+            f"{table}: name column '{column}' holds {kind} values, not text. A name read as a "
+            "number loses its leading zeros (01017 becomes 1017). Report this as a krewlyzer "
+            "bug: the table was read without read_table or read_exact_table."
+        )
+
+
+#: What to do about a sample's table that stores names as numbers.
+REGENERATE_SAMPLE = (
+    "Regenerate it: re-run run-all for this sample with this version of krewlyzer."
+)
+#: What to do about a PON that stores names as numbers: a PON is made by `build-pon`, not run-all.
+REBUILD_PON = "Rebuild it with `build-pon` using this version of krewlyzer."
+
+
+def number_column_reason(column: str, kind: str) -> str:
+    """Why a table whose name column *column* is stored as numbers (*kind*) cannot be used.
+
+    The one wording: the readers' refusal, `validate-output`'s `WRONG_KIND` and the PON donor
+    screen all say this, followed by their remedy.
+    """
+    return (
+        f"name column '{column}' is stored as numbers ({kind}). An older krewlyzer wrote names "
+        "that way, and any leading zero is lost (01017 was stored as 1017)."
+    )
+
+
+def number_names_reason(frame: "pd.DataFrame") -> Optional[str]:
+    """Why *frame* cannot be used as read, when a name column in it is stored as numbers."""
+    found = number_names(frame)
+    return number_column_reason(*found[0]) if found else None
+
+
+def refuse_number_names(
+    frame: "pd.DataFrame", path: Path, remedy: str
+) -> "pd.DataFrame":
+    """*frame*, read from the Parquet at *path*, unless a name column in it is stored as numbers.
+
+    An older krewlyzer wrote a numeric-looking name to Parquet as a number, and lost any leading
+    zero doing it. Converting it back would key `01017` as `1017`, so the table is refused, with
+    *remedy*: `REGENERATE_SAMPLE` for a sample's table, `REBUILD_PON` for a PON. Required, so no
+    reader inherits a remedy meant for another kind of file.
+    """
+    reason = number_names_reason(frame)
+    if reason:
+        raise NamesStoredAsNumbersError(f"{path.name}: {reason} {remedy}")
+    return frame
+
+
+def read_failure(path: Path, exc: Exception) -> str:
+    """What to say about the table at *path* when reading it raised *exc*.
+
+    A refusal of names stored as numbers keeps its own message, which says what to do. Any other
+    failure (a zero-byte or truncated file) is named with the file and the error, so a report or
+    a PON build can list the table instead of stopping with a traceback that names no file.
+    """
+    if isinstance(exc, NamesStoredAsNumbersError):
+        return str(exc)
+    return f"{path.name}: cannot be read ({type(exc).__name__}: {exc})"
+
+
+def arrow_type_is_text(arrow_type) -> bool:
+    """Whether a Parquet column of this Arrow type stores text: string, or a dictionary of it."""
+    import pyarrow as pa
+
+    if pa.types.is_dictionary(arrow_type):
+        arrow_type = arrow_type.value_type
+    return pa.types.is_string(arrow_type) or pa.types.is_large_string(arrow_type)
+
+
+def write_parquet(frame: "pd.DataFrame", path: Path) -> None:
+    """Write *frame* to exactly *path*, its name columns stored as text.
+
+    Stops with :class:`NamesStoredAsNumbersError` when a name column holds numbers. A name
+    column with no values is stored as ``string``: pyarrow would store it as ``null``, or as the
+    numeric type pandas gave it, and a reader would then see a number column. It goes in as
+    plain ``None`` first, so the file's pandas metadata does not record a nullable type
+    (``Int64``, ``boolean``, ``Float64``, Arrow ``null``) that the stored text contradicts: every
+    reader fails on that mismatch. The caller's frame is not changed.
+    """
+    import pandas as pd  # local import, as elsewhere in this module
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    require_text_names(frame, table=path.name)
+    logger.debug(
+        "write_parquet: writing Parquet (%d rows \u00d7 %d cols) \u2192 %s",
+        len(frame),
+        len(frame.columns),
+        path,
+    )
+    empty = [c for c in frame.columns if c in LABEL_COLUMNS and frame[c].isna().all()]
+    if empty:
+        frame = frame.assign(
+            **{c: pd.Series(None, index=frame.index, dtype=object) for c in empty}
+        )
+    table = pa.Table.from_pandas(frame, preserve_index=False)
+    for i, field in enumerate(table.schema):
+        if field.name in LABEL_COLUMNS and not arrow_type_is_text(field.type):
+            # Only a column with no values gets here; require_text_names refused the rest.
+            table = table.set_column(
+                i, pa.field(field.name, pa.string()), table.column(i).cast(pa.string())
+            )
+    pq.write_table(table, path)
+    logger.info("write_parquet: wrote %s", path.name)
+
+
+def _read_csv(source, **csv_kwargs) -> "pd.DataFrame":
+    """``pd.read_csv(source(), **csv_kwargs)`` with every name column read as text, as written.
+
+    *source* returns what to read, afresh on each call: the header is read first. Two things are
+    added unless the caller passes its own:
+
+    * ``dtype``: every name column is ``str``, so `01017` is not read as 1017. A caller's own
+      dtype map is merged over it.
+    * ``na_values``: pandas reads `NA`, `None`, `null`, `nan` and the rest of its default list
+      as missing, which turned a gene or TF of that name into a missing value. In a name column
+      only an empty field is missing; every other column keeps pandas' default list. A caller's
+      own ``na_values`` or ``keep_default_na`` is used as given.
+    """
+    import pandas as pd  # local import, as elsewhere in this module
+
+    # pandas' default missing-value spellings, the list in `read_csv`'s documentation.
+    from pandas._libs.parsers import STR_NA_VALUES
+
+    dtype = csv_kwargs.get("dtype")
+    if dtype is None or isinstance(dtype, dict):
+        csv_kwargs["dtype"] = {**{c: str for c in LABEL_COLUMNS}, **(dtype or {})}
+    if "na_values" not in csv_kwargs and "keep_default_na" not in csv_kwargs:
+        header = pd.read_csv(source(), **{**csv_kwargs, "nrows": 0}).columns
+        csv_kwargs["keep_default_na"] = False
+        csv_kwargs["na_values"] = {
+            c: [""] if c in LABEL_COLUMNS else sorted(STR_NA_VALUES) for c in header
+        }
+    return pd.read_csv(source(), **csv_kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -78,6 +295,8 @@ def write_table(
         If *output_format* is not one of the recognised values (after warning
         it will fall back to ``"tsv"``, so this is only raised when the caller
         explicitly wants strict validation — currently unused).
+    NamesStoredAsNumbersError
+        If a column in :data:`LABEL_COLUMNS` holds numbers. Nothing is written.
     IOError
         If the underlying file-system write fails.
 
@@ -106,6 +325,8 @@ def write_table(
             _name = _name[: -len(_known)]
             break
     _base = output_path.parent / _name
+    # Before any format is written, so a refused table leaves no file behind.
+    require_text_names(df, table=_base.name)
 
     if output_format in ("tsv", "both"):
         ext = ".tsv.gz" if compress else ".tsv"
@@ -126,15 +347,7 @@ def write_table(
         logger.info("write_table: wrote %s", tsv_path.name)
 
     if output_format in ("parquet", "both"):
-        parquet_path = _base.parent / (_base.name + ".parquet")
-        logger.debug(
-            "write_table: writing Parquet (%d rows \u00d7 %d cols) \u2192 %s",
-            len(df),
-            len(df.columns),
-            parquet_path,
-        )
-        df.to_parquet(parquet_path, index=False, engine="pyarrow")
-        logger.info("write_table: wrote %s", parquet_path.name)
+        write_parquet(df, _base.parent / (_base.name + ".parquet"))
 
 
 def cleanup_intermediate_tsv(
@@ -318,6 +531,8 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
 
     Returns ``None`` when the path does not exist, matching ``read_table``.
     Raises ``ValueError`` when a row of a TSV has more fields than its header.
+    Columns in :data:`LABEL_COLUMNS` come back from a TSV as text; a Parquet that stores them as
+    numbers raises :class:`NamesStoredAsNumbersError`.
     """
     import pandas as pd  # local import, as elsewhere in this module
 
@@ -325,11 +540,11 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
     if not path.exists():
         return None
     if path.suffix == ".parquet":
-        return pd.read_parquet(path)
+        return refuse_number_names(pd.read_parquet(path), path, REGENERATE_SAMPLE)
     csv_kwargs.setdefault("sep", "\t")
     csv_kwargs.setdefault("comment", "#")
     try:
-        frame = pd.read_csv(path, **csv_kwargs)
+        frame = _read_csv(lambda: path, **csv_kwargs)
     except pd.errors.ParserError as e:
         # pandas names the line, not the file: a too-wide row after the first one lands here.
         raise ValueError(f"{path.name}: {e}".rstrip()) from e
@@ -366,6 +581,8 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
     -------
     DataFrame | None
         The loaded DataFrame, or ``None`` if no candidate was found on disk.
+        Columns in :data:`LABEL_COLUMNS` come back from a TSV as text; a Parquet
+        that stores them as numbers raises :class:`NamesStoredAsNumbersError`.
 
     Examples
     --------
@@ -392,7 +609,9 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
         if candidate.exists():
             logger.debug("read_table: found %s", candidate)
             if candidate.suffix == ".parquet":
-                df = pd.read_parquet(candidate)
+                df = refuse_number_names(
+                    pd.read_parquet(candidate), candidate, REGENERATE_SAMPLE
+                )
                 logger.debug(
                     "read_table: loaded Parquet %s (%d rows × %d cols)",
                     candidate.name,
@@ -415,8 +634,11 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
             # Callers may override by passing comment= explicitly.
             csv_kwargs.setdefault("comment", "#")
             try:
-                df = pd.read_csv(  # type: ignore[assignment]
-                    candidate, sep="\t", compression=compression_arg, **csv_kwargs
+                df = _read_csv(
+                    lambda: candidate,
+                    sep="\t",
+                    compression=compression_arg,
+                    **csv_kwargs,
                 )
             except (gzip.BadGzipFile, OSError, EOFError):
                 # Recovery path for files written by krewlyzer <= 0.8.3 with
@@ -435,9 +657,8 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
                     "recovered the table and skipped the footer.",
                     candidate.name,
                 )
-                df = pd.read_csv(  # type: ignore[assignment]
-                    io.StringIO(recovered), sep="\t", **csv_kwargs
-                )
+                text = recovered  # a str here; the lambda reads it twice
+                df = _read_csv(lambda: io.StringIO(text), sep="\t", **csv_kwargs)
             logger.debug(
                 "read_table: loaded TSV %s (%d rows × %d cols)",
                 candidate.name,

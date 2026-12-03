@@ -39,6 +39,7 @@ from krewlyzer.validate.describe import (
     contract_label,
     human_bytes,
 )
+from krewlyzer.validate.gate import owed_pon_columns, recorded_pon_applied
 from krewlyzer.validate.plots import Chart, charts_by_suffix
 from krewlyzer.validate.verdict import Verdict
 
@@ -369,7 +370,7 @@ def _table_section(
     t: TableFacts,
     charts: List[Chart],
     start_index: int,
-    has_pon: bool,
+    pon: str,
     runtime_pending: List[bool],
 ) -> str:
     pon_cols = set(t.meaning.pon_columns) if t.meaning else set()
@@ -399,7 +400,7 @@ def _table_section(
             )
         if t.meaning.caveat:
             parts.append(f'<p class="note warn">{escape(t.meaning.caveat)}</p>')
-    if pon_cols and not has_pon:
+    if pon_cols and pon == "none":
         parts.append(
             '<p class="note stop"><strong>No panel of normals was used.</strong> '
             f"{escape(', '.join(sorted(pon_cols)))} "
@@ -471,14 +472,28 @@ def run_facts(report: SampleReport, tables: Dict) -> List[tuple]:
         # the question when the metadata does not.
         facts.append(("Mode", "panel (inferred from gene-level output)"))
 
-    facts.append(("Panel of normals", "used" if detect_pon(report) else "none"))
+    pon = detect_pon(report)
+    disagree = pon_disagreement(report)
+    if disagree:
+        pon += f" — but {disagree}; validate-output checks this"
+    elif pon == "unknown":
+        n = _unread_pon_tables(report)
+        pon = f"unknown — {n} {'table' if n == 1 else 'tables'} that would show it could not be read"
+    facts.append(("Panel of normals", pon))
 
+    # An input counts when its table was found on disk, read or not: a table that could not be
+    # read was still made from that input.
     optional = {
         "mFSD": ".mFSD.parquet",
         "UXM": ".UXM.parquet",
         "OCF": ".OCF.offtarget.parquet",
     }
-    have = [k for k, v in optional.items() if tables.get(v) is not None]
+    found = {t.suffix: t for t in report.tables if t.path is not None}
+    have = [
+        f"{k} (could not be read)" if found[v].error else k
+        for k, v in optional.items()
+        if v in found
+    ]
     facts.append(
         (
             "Optional inputs",
@@ -488,20 +503,77 @@ def run_facts(report: SampleReport, tables: Dict) -> List[tuple]:
     return facts
 
 
-def detect_pon(report: SampleReport) -> bool:
-    """Was a panel of normals used?
+def detect_pon(report: SampleReport) -> str:
+    """Was a panel of normals used: ``"used"``, ``"none"`` or ``"unknown"``.
 
-    Inferred from the output rather than asked for: a PON-derived column is
-    present only when one was supplied. Getting this wrong in the safe
-    direction — reporting "no PON" when there was one — would add a warning
-    nobody needs; the other way round would let a reader take a raw value for a
-    normalised one.
+    The sample's record answers first: run-all writes `pon_applied` once the PON decision is
+    known, and `validate-output` reads the same field. Guessing from columns alone said
+    "unknown" for a sample whose record says it was not scored, and "none" -- with a remedy of
+    re-running with a PON -- for one a single tool rewrote without its PON column.
+
+    Only when the record cannot answer (absent, older than the field, or one this report could
+    not read) is it inferred from the output: a PON-derived column is present only when one was
+    supplied. Getting that wrong in the safe direction -- reporting "no PON" when there was one
+    -- would add a warning nobody needs; the other way round would let a reader take a raw value
+    for a normalised one. When no table read shows one but a table that would have shown one
+    could not be read, the output cannot say, and "none" would send the reader to re-run with a
+    PON they may have used.
     """
+    recorded = _recorded_pon(report)
+    if recorded is not None:
+        return "used" if recorded else "none"
     for table in report.present:
         declared = set(table.meaning.pon_columns) if table.meaning else set()
         if declared & {c.name for c in table.columns}:
-            return True
-    return False
+            return "used"
+    return "unknown" if _unread_pon_tables(report) else "none"
+
+
+def _recorded_pon(report: SampleReport) -> Optional[bool]:
+    """The record's `pon_applied`, when this report could read the record; otherwise None.
+
+    `recorded_pon_applied` reads that one column and nothing else, so a record this report lists
+    as unreadable (a name stored as a number) would still answer. It is not used here, as it is
+    not used for the GC curve.
+    """
+    if not any(t.is_completion_marker and t.present for t in report.tables):
+        return None
+    return recorded_pon_applied(report.directory, report.sample_id)
+
+
+def pon_disagreement(report: SampleReport) -> str:
+    """Which tables lack a PON column the sample's record calls for: ``"MDS lacks mds_z"``, or
+    ``""`` when none does or the record cannot say.
+
+    The rule is `validate-output`'s, from `owed_pon_columns`, so the page flags what the gate
+    fails and nothing else: `motif --skip-pon` into a folder run-all scored leaves
+    `pon_applied=True` and an MDS without `mds_z`. Only that direction is checked. A record that
+    says no PON cannot be contradicted by columns, because some are written without one (FSR's
+    normalised columns hold raw values; motif, region-entropy and FSC write empty z-score
+    columns).
+    """
+    if _recorded_pon(report) is None:
+        return ""
+    owed = owed_pon_columns(
+        report.directory, report.sample_id
+    )  # empty unless a PON was applied
+    lacking = []
+    for t in report.present:
+        missing = [
+            c
+            for c in owed.get(t.suffix, ())
+            if c not in {col.name for col in t.columns}
+        ]
+        if missing:
+            lacking.append(f"{t.family} lacks {', '.join(missing)}")
+    return "; ".join(lacking)
+
+
+def _unread_pon_tables(report: SampleReport) -> int:
+    """How many tables that declare PON columns were found but could not be read."""
+    return sum(
+        1 for t in report.tables if t.error and t.meaning and t.meaning.pon_columns
+    )
 
 
 def render_html(
@@ -513,15 +585,17 @@ def render_html(
     present = report.present
     tables = tables or {}
     grouped: Dict[str, List[Chart]] = charts_by_suffix(charts)
-    has_pon = detect_pon(report)
+    pon = detect_pon(report)
     drawn = sum(1 for c in charts if c.drawn)
     facts_html = "".join(
         f"<div><dt>{escape(k)}</dt><dd>{escape(str(v))}</dd></div>"
         for k, v in run_facts(report, tables)
     )
 
-    # Charts whose table is absent still need somewhere to say so.
-    orphan = [c for c in charts if c.suffix not in {t.suffix for t in present}]
+    # Charts whose table was not produced still need somewhere to say so. A table found but not
+    # read is not one of them: it is listed under Absent tables, with the reason.
+    unread = {t.suffix for t in report.tables if t.error}
+    orphan = [c for c in charts if c.suffix not in {t.suffix for t in present} | unread]
 
     nav_tables = []
     index = 0
@@ -530,7 +604,7 @@ def render_html(
     runtime_pending = [True]
     for t in present:
         mine = grouped.get(t.suffix, [])
-        sections.append(_table_section(t, mine, index, has_pon, runtime_pending))
+        sections.append(_table_section(t, mine, index, pon, runtime_pending))
         index += len(mine)
         marker = " ●" if any(c.drawn for c in mine) else ""
         nav_tables.append(
@@ -538,7 +612,24 @@ def render_html(
         )
 
     pon_banner = ""
-    if not has_pon:
+    disagree = pon_disagreement(report)
+    if disagree:
+        pon_banner = (
+            '<div class="note warn" style="margin:0 0 1.5rem"><strong>The sample\'s record and '
+            "its tables disagree about the panel of normals.</strong> The record says one was "
+            f"applied, but {escape(disagree)}. Run <code>validate-output</code> on this sample "
+            "to see what to regenerate.</div>"
+        )
+    elif pon == "unknown":
+        n = _unread_pon_tables(report)
+        pon_banner = (
+            '<div class="note warn" style="margin:0 0 1.5rem"><strong>Whether a panel of '
+            f"normals was used cannot be told.</strong> {n} "
+            f"{'table' if n == 1 else 'tables'} that would show it could not be read; "
+            f"{'it is' if n == 1 else 'they are'} listed under Absent tables, with the "
+            "reason.</div>"
+        )
+    elif pon == "none":
         pon_banner = (
             '<div class="note stop" style="margin:0 0 1.5rem"><strong>No panel of '
             "normals in this run.</strong> Every z-score and PON log-ratio is "
@@ -564,11 +655,19 @@ def render_html(
 
     missing_html = ""
     if report.missing:
-        items = "".join(f"<div>{escape(t.family)}</div>" for t in report.missing)
+        items = "".join(
+            (
+                f"<div>{escape(t.family)}: not read. {escape(t.error)}</div>"
+                if t.error
+                else f"<div>{escape(t.family)}</div>"
+            )
+            for t in report.missing
+        )
+        why = " or could not be read" if unread else ""
         missing_html = (
             '<section id="t-missing"><h2>Absent tables</h2>'
             f'<p class="lede">{len(report.missing)} of {len(report.tables)} '
-            "contracted tables were not produced.</p>"
+            f"contracted tables were not produced{why}.</p>"
             f'<div class="grid2">{items}</div></section>'
         )
 
