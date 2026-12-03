@@ -123,19 +123,14 @@ def test_a_table_that_cannot_be_read_is_reported_not_raised(sample_dir):
     assert "`ATAC`: not read." in render_markdown(report)
 
 
-def test_describe_output_does_not_count_an_unreadable_table_as_absent(
-    sample_dir, tmp_path
-):
+def test_describe_output_does_not_count_an_unreadable_table_as_absent(sample_dir):
     """Its console line counted a table on disk but unreadable among the absent ones."""
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
 
     (sample_dir / f"{SAMPLE}.ATAC.parquet").write_bytes(b"")
-    out = tmp_path / "described.md"
-    result = CliRunner().invoke(
-        app, ["describe-output", str(sample_dir), "-o", str(out)]
-    )
+    result = CliRunner().invoke(app, ["describe-output", str(sample_dir)])
     assert result.exit_code == 0, (result.output, result.exception)
     assert "absent or could not be read" in " ".join(result.output.split())
 
