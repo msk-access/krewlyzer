@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3783,6 +3783,21 @@ this release has none, and no later tool adds them: re-extract it before
   a MarkDuplicates-marked <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> run with <code>--no-skip-duplicates</code> now counts its duplicates in <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>.
   Outputs made that way before this release hold <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> tables that dropped the duplicates
   extraction kept, and nothing marks them: rerun <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> for them.
+- <strong>A truncated <code>.tsv.gz</code> is an error, not a shorter table.</strong> <code>read_table</code>'s recovery path for
+  files written by &lt;= 0.8.3 with <code>--compress</code> (a gzip member followed by a plain-text <code>#</code> footer,
+  added in 0.9.0) kept whatever zlib had decompressed when the bytes ran out. A file cut short by
+  a full disk or a killed run therefore came back as part of its table, with a warning that a
+  footer had been skipped. Every <code>read_table</code> caller that reached such a file took the partial
+  table: the run's <code>features.json</code>, and <code>build-pon --from-outputs</code>, where the donor entered the
+  baseline with part of its table. (<code>read_exact_table</code> has no recovery path and already raised.)
+  Recovery now takes only the 0.8.3 shape: a complete first member (zlib has read and checked its
+  CRC32 and length), then <code>#</code> lines and nothing else, which is all that 0.8.3 appended. A file
+  that fails either check raises an error naming it: <code>EOFError</code> when the member is cut short,
+  and <code>BadGzipFile</code> when anything else follows it (a second member cut short, a row appended as
+  text), with pandas' own error kept as its context. Other damage (a bad CRC, corrupt data, an
+  empty file) raises pandas' error, as before. <code>build-pon --from-outputs</code> now warns that the
+  table is unreadable and builds without it, as it does for any unreadable table, instead of
+  using part of it. Files from 0.8.3 still read (<code>tests/unit/test_read_table_comments.py</code>).
 - <strong><code>--gc_correct false</code> turns <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction off for the whole sample, in both Nextflow modes.</strong>
   In tool-level mode (<code>--use_runall false</code>) only <code>fsc</code>, <code>fsr</code>, <code>ocf</code> and <code>wps</code> were passed
   <code>--no-gc-correct</code>: <code>extract</code> still fitted its factor tables, so <code>fsd</code> and <code>region-entropy</code> stayed
