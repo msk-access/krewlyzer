@@ -177,7 +177,10 @@ def region_entropy(
         # Before any work: an unusable PON, or one other than the PON this sample's record
         # names, stops the run before a table is written. Rust reads the PON path itself and
         # never checks the version, so without this a refused model still z-scored TFBS/ATAC.
-        from .core.pon_integration import load_requested_pon
+        from .core.pon_integration import (
+            load_requested_pon,
+            refuse_uncorrected_scoring,
+        )
 
         requested_pon = load_requested_pon(
             resolved_pon_path,
@@ -185,6 +188,9 @@ def region_entropy(
             sample=sample_name,
             output_format=output_format,
             compress=compress,
+        )
+        refuse_uncorrected_scoring(
+            requested_pon, gc_correct=gc_correct, skip_pon=skip_pon
         )
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
