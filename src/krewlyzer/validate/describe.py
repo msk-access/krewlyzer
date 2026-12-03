@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from krewlyzer.core.output_utils import read_table
+from krewlyzer.core.output_utils import NamesStoredAsNumbersError, read_table
 from krewlyzer.validate.meaning import MEANINGS, Meaning
 from krewlyzer.validate.contract import (
     COMPLETION_MARKER,
@@ -217,7 +217,14 @@ def describe_table(directory: Path, sample_id: str, rule: TableRule) -> TableFac
         meaning=MEANINGS.get(rule.suffix),
     )
 
-    df = read_table(base)
+    try:
+        df = read_table(base)
+    except NamesStoredAsNumbersError as exc:
+        # An older table that stores names as numbers: named, with what to do, not a traceback
+        # that stops the whole report. It is not `present`, so nothing reads it further.
+        facts.path = base
+        facts.error = str(exc)
+        return facts
     if df is None:
         return facts
 
@@ -360,6 +367,9 @@ def render_markdown(report: SampleReport) -> str:
     if missing:
         add("### Absent\n")
         for t in missing:
+            if t.error:
+                add(f"- `{t.family}`: not read. {t.error}")
+                continue
             why = "" if t.consumed else " *(not a fault)*"
             add(f"- `{t.family}`{why}")
         add("")

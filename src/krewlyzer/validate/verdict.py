@@ -33,11 +33,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import pandas as pd
 
-from krewlyzer.core.output_utils import read_table
+from krewlyzer.core.output_utils import NamesStoredAsNumbersError, read_table
 from krewlyzer.validate.contract import OCF_PREFERENCE
 
 #: Conventional |z| flag. An argument everywhere it is used, never a constant
@@ -181,8 +181,19 @@ def compute_verdict(
     directory = Path(directory)
     sample_id = sample_id or directory.name
 
+    refused: Dict[str, str] = {}
+
     def table(suffix: str) -> Optional[pd.DataFrame]:
-        return read_table(directory / f"{sample_id}{suffix}")
+        # An older table that stores names as numbers is refused on read. The axis that needs it
+        # is then not assessable, and its reason is the refusal.
+        try:
+            return read_table(directory / f"{sample_id}{suffix}")
+        except NamesStoredAsNumbersError as exc:
+            refused[suffix] = str(exc)
+            return None
+
+    def reason(default: str, *suffixes: str) -> str:
+        return next((refused[s] for s in suffixes if s in refused), default)
 
     axes: List[Axis] = []
 
@@ -203,7 +214,11 @@ def compute_verdict(
             support=_classify(log2, z_threshold, higher_is_tumour=True),
             value=log2,
             detail="genome-wide median; PON-normalised, so ~0 is healthy",
-            reason=None if log2 is not None else "FSR.parquet absent or unnormalised",
+            reason=(
+                None
+                if log2 is not None
+                else reason("FSR.parquet absent or unnormalised", ".FSR.parquet")
+            ),
         )
     )
 
@@ -217,7 +232,11 @@ def compute_verdict(
             support=_classify(mds_z, z_threshold, higher_is_tumour=False),
             value=mds_z,
             detail="motif diversity across the whole sample",
-            reason=None if mds_z is not None else "no PON z-score (needs --pon-model)",
+            reason=(
+                None
+                if mds_z is not None
+                else reason("no PON z-score (needs --pon-model)", ".MDS.parquet")
+            ),
         )
     )
 
@@ -237,7 +256,10 @@ def compute_verdict(
             reason=(
                 None
                 if ocf_z is not None
-                else "OCF absent (hg19 assets only) or carries no PON z-score"
+                else reason(
+                    "OCF absent (hg19 assets only) or carries no PON z-score",
+                    *OCF_PREFERENCE,
+                )
             ),
         )
     )
@@ -253,7 +275,11 @@ def compute_verdict(
             support=_classify(atac_z, z_threshold, higher_is_tumour=True),
             value=atac_z,
             detail=f"strongest type: {cancer_type}" if cancer_type else None,
-            reason=None if atac_z is not None else "ATAC absent or no PON z-score",
+            reason=(
+                None
+                if atac_z is not None
+                else reason("ATAC absent or no PON z-score", ".ATAC.parquet")
+            ),
         )
     )
 

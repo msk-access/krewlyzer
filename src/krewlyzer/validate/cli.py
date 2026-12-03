@@ -419,8 +419,12 @@ def report_sample(
     described = describe_sample(sample_dir, sample_id)
     resolved_id = described.sample_id
 
+    # A table `describe_sample` could not read (an older one that stores names as numbers) is
+    # not read again; it stands as absent, and the report names it with the reason.
     tables = {
-        t.suffix: read_table(sample_dir / f"{resolved_id}{t.suffix}")
+        t.suffix: (
+            read_table(sample_dir / f"{resolved_id}{t.suffix}") if t.present else None
+        )
         for t in described.tables
     }
     charts = build_charts(tables)

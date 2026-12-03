@@ -97,6 +97,20 @@ def test_absent_tables_are_reported_not_skipped(sample_dir):
     assert "FSC" in {t.family for t in report.missing}
 
 
+def test_a_table_with_names_stored_as_numbers_is_reported_not_raised(sample_dir):
+    """An older krewlyzer's gene table, gene 01017 stored as 1017: named in the report, with
+    what to do, rather than a traceback that stops the whole report."""
+    pd.DataFrame({"gene": [1017, 7157], "total": [10.0, 20.0]}).to_parquet(
+        sample_dir / f"{SAMPLE}.FSC.gene.parquet"
+    )
+    report = describe_sample(sample_dir)
+
+    table = next(t for t in report.tables if t.family == "FSC.gene")
+    assert table not in report.present
+    assert "stored as numbers" in (table.error or "")
+    assert "stored as numbers" in render_markdown(report)
+
+
 def test_shape_is_measured_from_the_file(sample_dir):
     report = describe_sample(sample_dir)
     fsd = next(t for t in report.present if t.family == "FSD")

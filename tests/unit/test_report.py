@@ -118,6 +118,39 @@ def test_a_missing_axis_is_not_assessable_rather_than_disagreeing(tmp_path):
     assert verdict.headline == "No axis could be assessed"
 
 
+def _old_atac(sample_dir: Path) -> None:
+    """The ATAC table as an older krewlyzer could leave it: labels stored as numbers."""
+    path = sample_dir / f"{SAMPLE}.ATAC.parquet"
+    atac = pd.read_parquet(path)
+    atac["label"] = [1, 2]
+    atac.to_parquet(path)
+
+
+def test_an_axis_whose_table_stores_names_as_numbers_is_not_assessable(sample_dir):
+    before = {a.name: a for a in compute_verdict(sample_dir).axes}
+    _old_atac(sample_dir)
+    after = {a.name: a for a in compute_verdict(sample_dir).axes}
+
+    axis = after["Chromatin accessibility"]
+    assert axis.support is Support.NOT_ASSESSABLE
+    assert "stored as numbers" in (axis.reason or "")
+    for name in ("Fragment size", "Nuclease cutting", "Tissue shedding"):
+        assert after[name] == before[name], name  # the control
+
+
+def test_the_report_command_writes_a_report_past_an_old_table(sample_dir, tmp_path):
+    """`report` read every described table again, the refused one included."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    _old_atac(sample_dir)
+    output = tmp_path / "report.html"
+    result = CliRunner().invoke(app, ["report", str(sample_dir), "-o", str(output)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert output.exists()
+
+
 def test_not_assessable_axes_are_excluded_from_the_denominator(sample_dir):
     """ "2 of 4" when two cannot be judged would understate agreement."""
     verdict = compute_verdict(sample_dir)
