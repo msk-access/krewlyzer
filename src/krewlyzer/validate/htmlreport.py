@@ -369,7 +369,7 @@ def _table_section(
     t: TableFacts,
     charts: List[Chart],
     start_index: int,
-    has_pon: bool,
+    pon: str,
     runtime_pending: List[bool],
 ) -> str:
     pon_cols = set(t.meaning.pon_columns) if t.meaning else set()
@@ -399,7 +399,7 @@ def _table_section(
             )
         if t.meaning.caveat:
             parts.append(f'<p class="note warn">{escape(t.meaning.caveat)}</p>')
-    if pon_cols and not has_pon:
+    if pon_cols and pon == "none":
         parts.append(
             '<p class="note stop"><strong>No panel of normals was used.</strong> '
             f"{escape(', '.join(sorted(pon_cols)))} "
@@ -471,14 +471,25 @@ def run_facts(report: SampleReport, tables: Dict) -> List[tuple]:
         # the question when the metadata does not.
         facts.append(("Mode", "panel (inferred from gene-level output)"))
 
-    facts.append(("Panel of normals", "used" if detect_pon(report) else "none"))
+    pon = detect_pon(report)
+    if pon == "unknown":
+        n = _unread_pon_tables(report)
+        pon = f"unknown — {n} {'table' if n == 1 else 'tables'} that would show it could not be read"
+    facts.append(("Panel of normals", pon))
 
+    # An input counts when its table was found on disk, read or not: a table that could not be
+    # read was still made from that input.
     optional = {
         "mFSD": ".mFSD.parquet",
         "UXM": ".UXM.parquet",
         "OCF": ".OCF.offtarget.parquet",
     }
-    have = [k for k, v in optional.items() if tables.get(v) is not None]
+    found = {t.suffix: t for t in report.tables if t.path is not None}
+    have = [
+        f"{k} (could not be read)" if found[v].error else k
+        for k, v in optional.items()
+        if v in found
+    ]
     facts.append(
         (
             "Optional inputs",
@@ -488,20 +499,29 @@ def run_facts(report: SampleReport, tables: Dict) -> List[tuple]:
     return facts
 
 
-def detect_pon(report: SampleReport) -> bool:
-    """Was a panel of normals used?
+def detect_pon(report: SampleReport) -> str:
+    """Was a panel of normals used: ``"used"``, ``"none"`` or ``"unknown"``.
 
     Inferred from the output rather than asked for: a PON-derived column is
     present only when one was supplied. Getting this wrong in the safe
     direction — reporting "no PON" when there was one — would add a warning
     nobody needs; the other way round would let a reader take a raw value for a
-    normalised one.
+    normalised one. When no table read shows one but a table that would have
+    shown one could not be read, the output cannot say, and "none" would send
+    the reader to re-run with a PON they may have used.
     """
     for table in report.present:
         declared = set(table.meaning.pon_columns) if table.meaning else set()
         if declared & {c.name for c in table.columns}:
-            return True
-    return False
+            return "used"
+    return "unknown" if _unread_pon_tables(report) else "none"
+
+
+def _unread_pon_tables(report: SampleReport) -> int:
+    """How many tables that declare PON columns were found but could not be read."""
+    return sum(
+        1 for t in report.tables if t.error and t.meaning and t.meaning.pon_columns
+    )
 
 
 def render_html(
@@ -513,7 +533,7 @@ def render_html(
     present = report.present
     tables = tables or {}
     grouped: Dict[str, List[Chart]] = charts_by_suffix(charts)
-    has_pon = detect_pon(report)
+    pon = detect_pon(report)
     drawn = sum(1 for c in charts if c.drawn)
     facts_html = "".join(
         f"<div><dt>{escape(k)}</dt><dd>{escape(str(v))}</dd></div>"
@@ -532,7 +552,7 @@ def render_html(
     runtime_pending = [True]
     for t in present:
         mine = grouped.get(t.suffix, [])
-        sections.append(_table_section(t, mine, index, has_pon, runtime_pending))
+        sections.append(_table_section(t, mine, index, pon, runtime_pending))
         index += len(mine)
         marker = " ●" if any(c.drawn for c in mine) else ""
         nav_tables.append(
@@ -540,7 +560,16 @@ def render_html(
         )
 
     pon_banner = ""
-    if not has_pon:
+    if pon == "unknown":
+        n = _unread_pon_tables(report)
+        pon_banner = (
+            '<div class="note warn" style="margin:0 0 1.5rem"><strong>Whether a panel of '
+            f"normals was used cannot be told.</strong> {n} "
+            f"{'table' if n == 1 else 'tables'} that would show it could not be read; "
+            f"{'it is' if n == 1 else 'they are'} listed under Absent tables, with the "
+            "reason.</div>"
+        )
+    elif pon == "none":
         pon_banner = (
             '<div class="note stop" style="margin:0 0 1.5rem"><strong>No panel of '
             "normals in this run.</strong> Every z-score and PON log-ratio is "

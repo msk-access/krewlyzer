@@ -442,17 +442,20 @@ All notable changes to this project will be documented in this file.
   contract declares as text is a name column. `validate-output` checks every name column a table
   has, not only the ones the contract declares (an undeclared `chrom` stored as numbers passed),
   and its `WRONG_KIND` finding for one now says to re-run run-all for that sample.
-  `describe-output` and `report` no longer stop with a traceback on an older table that stores
-  names as numbers: both list it under Absent with the reason, not as a table that was not
-  produced, `report` draws no chart from it, and the verdict marks the axis that needs it not
-  assessable, with the same reason. No other table stands in for it: an off-target OCF table
-  that cannot be read leaves Tissue shedding not assessable, where the on-target table was read
-  in its place under the same label, and with the sample's record unreadable the GC curve is not
-  drawn as the weight applied. A `.metadata.parquet` refused this way is still the
-  completion marker, as it is downstream, so neither says the sample has none. A table that
-  cannot be read at all (a zero-byte or truncated Parquet) is named the same way, with the
-  error; before, it stopped `describe-output`, `report` and the verdict with a traceback that
-  named no file.
+  `describe-output` and `report` no longer stop with a traceback on an older table that stores names
+  as numbers: both list it under Absent with the reason, not as a table that was not produced,
+  `report` draws no chart from it, and the verdict marks the axis that needs it not assessable, with
+  the same reason. No other table stands in for it: an off-target OCF table that cannot be read
+  leaves Tissue shedding not assessable, where the on-target table was read in its place under the
+  same label, and with the sample's record unreadable the GC curve is not drawn as the weight
+  applied. Nor is it reported as an input the run lacked: `report`'s console and run facts say an
+  mFSD or UXM table could not be read, where they said it "needs a variant list", and when every
+  table that would show a PON could not be read the page says whether one was used cannot be told,
+  where it said none was and to re-run with `--pon-model`. A reason carrying an exception's own text
+  is printed as written. A `.metadata.parquet` refused this way is still the completion marker, as
+  it is downstream, so neither says the sample has none. A table that cannot be read at all (a
+  zero-byte or truncated Parquet) is named the same way, with the error; before, it stopped
+  `describe-output`, `report` and the verdict with a traceback that named no file.
 - **An empty or cut-short reference FASTA is an error, not a segfault; an empty or truncated
   BAM is refused before anything is written, and a damaged one fails instead of losing reads.**
   A zero-byte reference killed `extract_sample`, and with it extract, motif and run-all, with

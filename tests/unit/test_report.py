@@ -15,6 +15,7 @@ that zero puts a fabricated point at the most tumour-like end.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
@@ -139,14 +140,19 @@ def test_an_axis_whose_table_stores_names_as_numbers_is_not_assessable(sample_di
         assert after[name] == before[name], name  # the control
 
 
-def _report_html(sample_dir: Path, output: Path) -> str:
+def _report_run(sample_dir: Path, output: Path) -> tuple:
+    """`report`'s console text, with Rich's line wrapping collapsed, and the page it wrote."""
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
 
     result = CliRunner().invoke(app, ["report", str(sample_dir), "-o", str(output)])
     assert result.exit_code == 0, (result.output, result.exception)
-    return output.read_text()
+    return " ".join(result.output.split()), output.read_text()
+
+
+def _report_html(sample_dir: Path, output: Path) -> str:
+    return _report_run(sample_dir, output)[1]
 
 
 def _section(html: str, section_id: str) -> str:
@@ -272,6 +278,62 @@ def test_the_gc_curve_is_not_drawn_as_applied_when_the_record_cannot_be_read(
     )
     assert '<div class="plot">' not in section
     assert f"{SAMPLE}.metadata.parquet: cannot be read" in section
+
+
+def test_a_table_that_cannot_be_read_is_not_reported_as_an_input_the_run_lacked(
+    sample_dir, tmp_path
+):
+    """An mFSD table on disk but unreadable was reported as an input the run did not have: the
+    console said mFSD "needs a variant list", and the run facts left it out of the optional
+    inputs, which reads as no variants given."""
+    (sample_dir / f"{SAMPLE}.mFSD.parquet").write_bytes(b"")
+    console, html = _report_run(sample_dir, tmp_path / "report.html")
+    assert "needs a variant list" not in console
+    assert f"{SAMPLE}.mFSD.parquet: cannot be read" in console
+    assert "mFSD (could not be read)" in html
+
+
+def test_the_report_console_prints_a_reason_as_written(
+    sample_dir, tmp_path, monkeypatch
+):
+    """A read failure carries the exception's own text. Printed as Rich markup, a "[string]" in
+    it vanished and a "[/data]" stopped `report` after the page was written."""
+    real = plots.build_charts
+
+    def with_brackets(*args, **kwargs):
+        charts = real(*args, **kwargs)
+        i = next(i for i, c in enumerate(charts) if not c.drawn)
+        charts[i] = replace(charts[i], reason="x [/data] y [string] z")
+        return charts
+
+    monkeypatch.setattr(plots, "build_charts", with_brackets)
+    console, _ = _report_run(sample_dir, tmp_path / "report.html")
+    assert "x [/data] y [string] z" in console
+
+
+def test_a_pon_whose_tables_cannot_be_read_is_unknown_not_absent(sample_dir, tmp_path):
+    """With every table that would show a PON unreadable, the page said no PON was used and
+    told the reader to re-run with one. The output cannot say whether one was used."""
+    for t in describe_sample(sample_dir).present:
+        if t.meaning and t.meaning.pon_columns:
+            (sample_dir / f"{SAMPLE}{t.suffix}").write_bytes(b"")
+    html = _report_html(sample_dir, tmp_path / "report.html")
+    assert "--pon-model" not in html
+    assert "No panel of normals" not in html
+    assert "<dt>Panel of normals</dt><dd>unknown" in html
+
+
+def test_a_run_without_a_pon_stays_without_one_when_another_table_cannot_be_read(
+    tmp_path,
+):
+    """The control for the case above: mFSD never shows a PON, so an unreadable one leaves a
+    run without a PON called that."""
+    d = tmp_path / SAMPLE
+    _write(d, ".MDS.parquet", pd.DataFrame({"Sample": [SAMPLE], "MDS": [0.8]}))
+    (d / f"{SAMPLE}.mFSD.parquet").write_bytes(b"")
+    html = _report_html(d, tmp_path / "report.html")
+    assert "No panel of normals in this run" in html
+    assert "<dt>Panel of normals</dt><dd>none</dd>" in html
 
 
 def test_not_assessable_axes_are_excluded_from_the_denominator(sample_dir):
@@ -547,7 +609,7 @@ def test_a_run_without_a_pon_is_flagged_prominently(tmp_path):
     d = tmp_path / SAMPLE
     _write(d, ".MDS.parquet", pd.DataFrame({"Sample": [SAMPLE], "MDS": [0.8]}))
     described = describe_sample(d)
-    assert detect_pon(described) is False
+    assert detect_pon(described) == "none"
     html = render_html(described, compute_verdict(d), [], {})
     assert "No panel of normals in this run" in html
 
@@ -555,7 +617,7 @@ def test_a_run_without_a_pon_is_flagged_prominently(tmp_path):
 def test_a_pon_run_is_detected_from_its_output(sample_dir):
     from krewlyzer.validate.htmlreport import detect_pon
 
-    assert detect_pon(describe_sample(sample_dir)) is True
+    assert detect_pon(describe_sample(sample_dir)) == "used"
 
 
 # ---------------------------------------------------------------------------

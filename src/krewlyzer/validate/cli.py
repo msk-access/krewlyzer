@@ -7,6 +7,7 @@ from typing import List, Optional
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from . import report
 from .findings import Category, Finding, Severity
@@ -373,8 +374,9 @@ def describe_output(
 
     missing = [t for t in report_obj.missing if t.consumed]
     if missing:
+        unread = " or could not be read" if any(t.error for t in missing) else ""
         console.print(
-            f"[yellow]{len(missing)} gated table(s) absent[/yellow] "
+            f"[yellow]{len(missing)} gated table(s) absent{unread}[/yellow] "
             "— run validate-output for the contract check"
         )
 
@@ -419,8 +421,8 @@ def report_sample(
     described = describe_sample(sample_dir, sample_id)
     resolved_id = described.sample_id
 
-    # A table `describe_sample` could not read (an older one that stores names as numbers) is
-    # not read again; it stands as absent, and the report names it with the reason.
+    # A table `describe_sample` could not read (one that stores names as numbers, or a zero-byte
+    # or truncated file) is not read again; the report names it with the reason.
     tables = {
         t.suffix: (
             read_table(sample_dir / f"{resolved_id}{t.suffix}") if t.present else None
@@ -443,4 +445,6 @@ def report_sample(
     )
     undrawn = [c for c in charts if not c.drawn]
     for c in undrawn:
-        console.print(f"  [dim]no {c.title.lower()}: {c.reason}[/dim]")
+        # The reason may carry an exception's own text: printed as markup, "[string]" vanishes
+        # and "[/data]" raises.
+        console.print(f"  [dim]no {c.title.lower()}: {escape(c.reason or '')}[/dim]")
