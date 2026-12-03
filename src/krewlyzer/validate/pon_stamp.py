@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from krewlyzer.core.output_utils import write_parquet
+from krewlyzer.core.output_utils import refuse_number_names, write_parquet
 
 logger = logging.getLogger("validate.pon_stamp")
 
@@ -71,7 +71,7 @@ def stamp_release(
             )
         del exit_code  # only imported alongside check_pon for clarity
 
-    table = pd.read_parquet(path)
+    table = refuse_number_names(pd.read_parquet(path), path)
     if "table" not in table.columns:
         raise ValueError(f"{path.name} has no `table` column; is it a PON?")
 

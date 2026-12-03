@@ -53,7 +53,14 @@ from krewlyzer.core.output_provenance import (
     extraction_wrote_no_factor_table,
     filters_vouched,
 )
-from krewlyzer.core.output_utils import TABLE_EXTENSIONS, read_table, resolve_table_path
+from krewlyzer.core.output_utils import (
+    LABEL_COLUMNS,
+    TABLE_EXTENSIONS,
+    arrow_type_is_text,
+    number_names,
+    read_table,
+    resolve_table_path,
+)
 
 logger = logging.getLogger("build-pon")
 
@@ -174,9 +181,44 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     ]
     if missing:
         return f"missing {', '.join(missing)}"
-    return gc_reason(sample_dir, stem) or blacklist_reason(
-        recorded_blacklist(sample_dir / f"{stem}.metadata")
+    # Names first: the GC and blacklist checks read the metadata table, and a reader refuses a
+    # table that stores names as numbers by raising.
+    return (
+        names_reason(sample_dir, stem)
+        or gc_reason(sample_dir, stem)
+        or blacklist_reason(recorded_blacklist(sample_dir / f"{stem}.metadata"))
     )
+
+
+def names_reason(sample_dir: Path, stem: str) -> Optional[str]:
+    """Why this folder's tables cannot enter a baseline because of how they store names, or None.
+
+    An older krewlyzer wrote a numeric-looking name to Parquet as a number (`01017` as 1017).
+    Every reader refuses such a table, and the build's readers turn a failed read into a warning
+    and leave the table out: one old `.MDS.gene` dropped the whole region-MDS baseline, and the
+    build still succeeded. So each Parquet is judged here, before any table is read. A folder
+    holding the `.tsv.gz` as well is judged by its Parquet all the same.
+
+    Reads each schema, and only the name columns whose type is not text.
+    """
+    import pyarrow.parquet as pq
+
+    for path in sorted(sample_dir.glob(f"{stem}.*.parquet")):
+        suspect = [
+            field.name
+            for field in pq.read_schema(path)
+            if field.name in LABEL_COLUMNS and not arrow_type_is_text(field.type)
+        ]
+        if not suspect:
+            continue
+        found = number_names(pq.read_table(path, columns=suspect).to_pandas())
+        if found:
+            column = found[0][0]
+            return (
+                f"{path.name}: name column '{column}' is stored as numbers by an older "
+                "krewlyzer (any leading zero is lost); re-run run-all on it"
+            )
+    return None
 
 
 def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:

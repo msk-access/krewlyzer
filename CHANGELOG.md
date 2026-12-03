@@ -371,10 +371,14 @@ All notable changes to this project will be documented in this file.
     one column held both forms (`Could not convert '7157' with type str`).
 
   `read_exact_table` and `read_table` now return the columns in `output_utils.LABEL_COLUMNS`
-  (`chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, `strand` and the other names) as text,
-  from TSV and from Parquet an earlier version wrote as integers, so a cohort mixing old and new
-  outputs groups one gene as one key -- except a leading zero, which the old Parquet no longer
-  holds: an earlier `01017` reads back as `1017`. Every TSV read goes through them: FSC counts,
+  (`chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, `strand` and the other names) from a TSV
+  as text. A Parquet an earlier version wrote with names as numbers is refused
+  (`NamesStoredAsNumbersError`), with a message to re-run run-all for that sample: its leading
+  zeros are already gone, so `01017` would come back as `1017`. `build-pon --from-outputs` checks
+  every donor folder's Parquet for this before it reads any table, lists each such folder, and
+  stops unless `--allow-failures` is given; before, one such table dropped the whole region-MDS
+  baseline from the PON and the build still succeeded. `stamp-pon` refuses such a PON. Every TSV
+  read goes through them: FSC counts,
   genes and regions, mFSD distributions, MDS, OCF, TFBS/ATAC and region entropy, Region-MDS,
   and the PON build, whose aggregation loop read nine tables with bare `pd.read_csv` and now
   uses `read_exact_table`. Parquet that Rust writes directly (WPS) is read as it is; its name

@@ -35,7 +35,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger("krewlyzer.core.output_utils")
 
 #: Columns that name something -- a chromosome, gene, region, tissue, sample -- and are never a
-#: quantity. Both readers below return them as text, whatever their values look like.
+#: quantity. Both readers below return a TSV's as text, whatever their values look like, and
+#: refuse a Parquet that stores them as numbers; every writer stores them as text.
 #:
 #: pandas types a column by its contents, so a name that looks like a number came back as one: a
 #: gene called `01017` as 1017, and a chromosome column of `1`..`22` as int64 beside a string
@@ -120,6 +121,24 @@ def require_text_names(frame: "pd.DataFrame", *, table: str) -> None:
         )
 
 
+def refuse_number_names(frame: "pd.DataFrame", path: Path) -> "pd.DataFrame":
+    """*frame*, read from the Parquet at *path*, unless a name column in it is stored as numbers.
+
+    An older krewlyzer wrote a numeric-looking name to Parquet as a number, and lost any leading
+    zero doing it. Converting it back would key `01017` as `1017`, so the table is refused, with
+    what to do.
+    """
+    found = number_names(frame)
+    if found:
+        column, kind = found[0]
+        raise NamesStoredAsNumbersError(
+            f"{path.name}: name column '{column}' is stored as numbers ({kind}). An older "
+            "krewlyzer wrote names that way, and any leading zero is lost (01017 was stored as "
+            "1017). Regenerate it: re-run run-all for this sample with this version of krewlyzer."
+        )
+    return frame
+
+
 def arrow_type_is_text(arrow_type) -> bool:
     """Whether a Parquet column of this Arrow type stores text: string, or a dictionary of it."""
     import pyarrow as pa
@@ -163,23 +182,6 @@ def _read_labels_as_text(csv_kwargs: dict) -> dict:
     if dtype is None or isinstance(dtype, dict):
         csv_kwargs["dtype"] = {**{c: str for c in LABEL_COLUMNS}, **(dtype or {})}
     return csv_kwargs
-
-
-def _labels_as_text(frame: "pd.DataFrame") -> "pd.DataFrame":
-    """Label columns of a Parquet table as text.
-
-    Every table written from here on stores them as strings. One written before did not: a
-    numeric-looking label went to Parquet as int64, and a cohort holding both kinds of table then
-    grouped `1017` and `"1017"` apart. Integer columns only: that is what pandas' inference wrote.
-    A leading zero it dropped (`01017` stored as 1017) cannot be recovered here.
-    """
-    import pandas as pd  # local import, as elsewhere in this module
-
-    for column in LABEL_COLUMNS.intersection(frame.columns):
-        if pd.api.types.is_integer_dtype(frame[column]):
-            # Through object, so a nullable Int64 gives "1017" rather than "1017.0".
-            frame[column] = frame[column].astype(object).map(str, na_action="ignore")
-    return frame
 
 
 # ---------------------------------------------------------------------------
@@ -461,7 +463,8 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
 
     Returns ``None`` when the path does not exist, matching ``read_table``.
     Raises ``ValueError`` when a row of a TSV has more fields than its header.
-    Columns in :data:`LABEL_COLUMNS` come back as text.
+    Columns in :data:`LABEL_COLUMNS` come back from a TSV as text; a Parquet that stores them as
+    numbers raises :class:`NamesStoredAsNumbersError`.
     """
     import pandas as pd  # local import, as elsewhere in this module
 
@@ -469,7 +472,7 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
     if not path.exists():
         return None
     if path.suffix == ".parquet":
-        return _labels_as_text(pd.read_parquet(path))
+        return refuse_number_names(pd.read_parquet(path), path)
     csv_kwargs.setdefault("sep", "\t")
     csv_kwargs.setdefault("comment", "#")
     _read_labels_as_text(csv_kwargs)
@@ -511,7 +514,8 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
     -------
     DataFrame | None
         The loaded DataFrame, or ``None`` if no candidate was found on disk.
-        Columns in :data:`LABEL_COLUMNS` come back as text.
+        Columns in :data:`LABEL_COLUMNS` come back from a TSV as text; a Parquet
+        that stores them as numbers raises :class:`NamesStoredAsNumbersError`.
 
     Examples
     --------
@@ -538,7 +542,7 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
         if candidate.exists():
             logger.debug("read_table: found %s", candidate)
             if candidate.suffix == ".parquet":
-                df = _labels_as_text(pd.read_parquet(candidate))
+                df = refuse_number_names(pd.read_parquet(candidate), candidate)
                 logger.debug(
                     "read_table: loaded Parquet %s (%d rows × %d cols)",
                     candidate.name,

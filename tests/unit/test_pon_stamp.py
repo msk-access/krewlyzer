@@ -16,6 +16,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from krewlyzer.core.output_utils import NamesStoredAsNumbersError
 from krewlyzer.validate.pon_stamp import stamp_release
 
 pytestmark = pytest.mark.unit
@@ -149,3 +150,24 @@ def test_something_that_is_not_a_pon_is_refused(tmp_path):
     pd.DataFrame({"a": [1]}).to_parquet(path)
     with pytest.raises(ValueError):
         stamp_release(path, "0.9.0")
+
+
+def test_a_pon_with_names_stored_as_numbers_is_not_stamped(tmp_path):
+    """Stamping rewrites the whole file, so it reads the PON as a table and refuses an old one."""
+    path = _pon(tmp_path, nrl_std=_FITTED)
+    table = pd.read_parquet(path)
+    ids = table["region_id"]
+    table["region_id"] = ids.where(ids.isna(), ids.factorize()[0].astype(float))
+    table["region_id"] = table["region_id"].astype("float64")
+    table.to_parquet(path)
+    before = path.read_bytes()
+
+    # Refused on read, as an old file -- not by the writer, as a krewlyzer bug -- and so a dry run
+    # is refused too.
+    for dry_run in (True, False):
+        with pytest.raises(
+            NamesStoredAsNumbersError,
+            match=r"^t\.pon\.parquet: name column 'region_id' is stored as numbers",
+        ):
+            stamp_release(path, "0.9.0", dry_run=dry_run)
+    assert path.read_bytes() == before

@@ -553,6 +553,60 @@ def test_gene_names_that_look_like_numbers_are_kept_as_written(tmp_path, monkeyp
         assert sorted(keys.unique()) == sorted(genes), table
 
 
+def _corpus_with_a_numeric_gene(tmp_path, monkeypatch, suffix, layout):
+    """Donor 0's ``{suffix}`` Parquet as an older krewlyzer left gene 01017: the integer 1017."""
+    monkeypatch.setitem(globals(), "GENES", ("01017", "1018", "7157"))
+    corpus = tmp_path / "runall"
+    for i in range(N_SAMPLES):
+        _sample_dir(corpus, i, band_limited=True)
+    if layout == "parquet-only":
+        for tsv in corpus.rglob("*.tsv.gz"):
+            if Path(str(tsv)[: -len(".tsv.gz")] + ".parquet").exists():
+                tsv.unlink()
+    old = corpus / "DONOR0-T" / f"DONOR0-T{suffix}.parquet"
+    frame = pd.read_parquet(old)
+    frame["gene"] = frame["gene"].astype("int64")
+    frame.to_parquet(old)
+    return corpus
+
+
+@pytest.mark.parametrize("suffix", [".MDS.gene", ".MDS.exon", ".FSC.gene"])
+@pytest.mark.parametrize("layout", ["parquet-only", "both"])
+def test_a_donor_with_names_stored_as_numbers_stops_the_build(
+    tmp_path, monkeypatch, caplog, suffix, layout
+):
+    """The build refuses the folder before it reads any table, names the file, and writes nothing.
+
+    Without the screen, one such table dropped the whole region-MDS baseline, and the build
+    still exited 0. `both` keeps the `.tsv.gz` beside each Parquet: aggregation reads the TSV,
+    so this proves the screen judges the Parquet regardless.
+    """
+    corpus = _corpus_with_a_numeric_gene(tmp_path, monkeypatch, suffix, layout)
+    output = tmp_path / "numeric.pon.parquet"
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, output)
+    assert result.exit_code != 0
+    assert f"{suffix}.parquet: name column 'gene' is stored as numbers" in caplog.text
+    assert "DONOR0" in caplog.text
+    assert not output.exists()
+
+
+def test_with_allow_failures_a_donor_with_names_stored_as_numbers_is_left_out(
+    tmp_path, monkeypatch, caplog
+):
+    """The existing opt-out, and the positive control: the rest of the corpus builds."""
+    corpus = _corpus_with_a_numeric_gene(tmp_path, monkeypatch, ".FSC.gene", "both")
+    output = tmp_path / "numeric.pon.parquet"
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, output, "--allow-failures")
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert output.exists()
+    assert (
+        "skipping DONOR0-T: DONOR0-T.FSC.gene.parquet: name column 'gene'"
+        in caplog.text
+    )
+
+
 def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):
     """Part A, reached through the whole command rather than the builder."""
     output = tmp_path / "synthetic.pon.parquet"

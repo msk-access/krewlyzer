@@ -13,9 +13,9 @@ wrong three ways:
 - **Changed values.** A gene called ``01017`` read back as ``1017``, so its PON key no longer
   matched the sample's.
 
-The shared reader now reads the columns in ``output_utils.LABEL_COLUMNS`` as text, from a TSV
-and from a Parquet an earlier version wrote, and every TSV read in ``src/krewlyzer`` goes
-through it. Parquet that Rust writes directly (WPS) is still read as it is; its name columns
+The shared reader now reads the columns in ``output_utils.LABEL_COLUMNS`` from a TSV as text,
+and refuses a Parquet an earlier version wrote with them as numbers; every TSV read in
+``src/krewlyzer`` goes through it. Parquet that Rust writes directly (WPS) is still read as it is; its name columns
 are text already.
 
 Every table is written with those columns as text, an empty one included, and a write that
@@ -104,26 +104,38 @@ def test_a_gzipped_tsv_is_read_the_same_way(tmp_path):
 
 
 @pytest.mark.parametrize("reader", ["read_exact_table", "read_table"])
-def test_a_parquet_written_with_numeric_labels_reads_back_as_text(tmp_path, reader):
-    """Before this, a table on numbered chromosomes went to Parquet as int64. A cohort mixing
-    those outputs with new ones put `1017` and `"1017"` in two groups."""
+@pytest.mark.parametrize(
+    "gene",
+    [[1017, 7157], pd.array([1017, None], dtype="Int64"), [1017.0, np.nan]],
+    ids=["int64", "nullable-Int64", "float"],
+)
+def test_a_parquet_with_names_stored_as_numbers_is_refused(tmp_path, reader, gene):
+    """An older krewlyzer wrote a numeric-looking name to Parquet as a number, and a leading
+    zero with it: `01017` became 1017. Converting it back would key the gene as `1017`.
+    """
     path = tmp_path / "t.parquet"
-    pd.DataFrame({"gene": [1017, 7157], "mds": [0.8, 0.9]}).to_parquet(path)
-
-    frame = _readers()[reader](
-        path if reader == "read_exact_table" else tmp_path / "t.tsv"
-    )
-
-    assert list(frame["gene"]) == ["1017", "7157"]
-    assert frame["mds"].dtype.kind == "f"
+    pd.DataFrame({"gene": gene, "mds": [0.8, 0.9]}).to_parquet(path)
+    with pytest.raises(
+        NamesStoredAsNumbersError,
+        match=r"^t\.parquet: name column 'gene' is stored as numbers .*re-run run-all for this sample",
+    ):
+        _readers()[reader](path if reader == "read_exact_table" else tmp_path / "t.tsv")
 
 
-def test_a_nullable_integer_label_reads_back_without_a_decimal_point(tmp_path):
+@pytest.mark.parametrize(
+    "frame, stored_as",
+    [
+        (pd.DataFrame(columns=["chrom", "total"]), "null"),
+        (pd.DataFrame({"chrom": [np.nan, np.nan], "total": [1, 2]}), "double"),
+    ],
+    ids=["no-rows", "all-nan-float"],
+)
+def test_a_parquet_whose_name_column_has_no_values_is_read(tmp_path, frame, stored_as):
+    """An older krewlyzer stored a name column with no values untyped; nothing in it can be wrong."""
     path = tmp_path / "t.parquet"
-    pd.DataFrame({"gene": pd.array([1017, None], dtype="Int64")}).to_parquet(path)
-
-    genes = read_exact_table(path)["gene"]
-    assert genes[0] == "1017" and pd.isna(genes[1])
+    frame.to_parquet(path)
+    assert _arrow_type(path, "chrom") == stored_as  # the old shape, not today's
+    assert len(read_exact_table(path)) == len(frame)
 
 
 def test_a_caller_s_own_dtype_is_kept(tmp_path):
@@ -264,10 +276,7 @@ def _exon_table(path: Path, gene, n_exons: int = 2, mds: float = 0.8) -> str:
             "mds": [mds + 0.01 * e for e in range(n_exons)],
         }
     )
-    if path.suffix == ".parquet":
-        frame.to_parquet(path)
-    else:
-        frame.to_csv(path, sep="\t", index=False)
+    frame.to_csv(path, sep="\t", index=False)
     return str(path)
 
 
@@ -289,31 +298,6 @@ def test_the_exon_baseline_keeps_a_gene_name_as_written(tmp_path):
         ("01017", "01017:exon0"),
         ("01017", "01017:exon1"),
     ]
-
-
-def test_the_exon_baseline_pools_donors_whose_tables_typed_a_gene_differently(tmp_path):
-    """A `--from-outputs` cohort of donors run before and after this: the older ones wrote a
-    numeric gene as int64, the newer as text. Grouped apart, each exon had half its donors and
-    fell below the minimum."""
-    from krewlyzer.pon.build import (
-        MIN_SAMPLES_PER_KEY,
-        _compute_region_mds_exon_baseline,
-    )
-
-    n_each = MIN_SAMPLES_PER_KEY - 1  # too few on either side alone
-    old = [
-        _exon_table(tmp_path / f"old{i}.MDS.exon.parquet", 1017, mds=0.8 + 0.01 * i)
-        for i in range(n_each)
-    ]
-    new = [
-        _exon_table(tmp_path / f"new{i}.MDS.exon.parquet", "1017", mds=0.85 + 0.01 * i)
-        for i in range(n_each)
-    ]
-    baseline = _compute_region_mds_exon_baseline(old + new)
-
-    assert baseline is not None
-    entry = baseline.exon_baseline[("1017", "1017:exon0")]
-    assert entry["n_samples"] == 2 * n_each
 
 
 # ---------------------------------------------------------------------------

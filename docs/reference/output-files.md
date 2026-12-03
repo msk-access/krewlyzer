@@ -59,9 +59,9 @@ The file **content** (columns, rows, values) is identical across formats — onl
     their values look like: chromosome `1`, gene `01017`. A plain `pd.read_csv` types them by
     their contents, so `01017` comes back as `1017`, and a long table can come back with a mix of
     numbers and text in one column. Pass `dtype={"chrom": str, "gene": str}`, or read with
-    `krewlyzer.core.output_utils.read_table`, which does this for every name column. Parquet
-    written by an earlier version may hold them as integers; krewlyzer's own readers return them
-    as text.
+    `krewlyzer.core.output_utils.read_table`, which does this for every name column. A Parquet an
+    earlier version wrote with names as numbers is refused, with a message to re-run run-all for
+    that sample: its leading zeros are already gone.
 
 ### TSV Compression (`--compress`)
 
