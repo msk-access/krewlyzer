@@ -3653,6 +3653,27 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong><code>pre-push</code> no longer refuses every push from Linux.</strong> The commit-message scan made its
+  temp file with <code>mktemp -t krewlyzer-commit-msgs</code>, which BSD <code>mktemp</code> (macOS) takes as a
+  prefix and GNU <code>mktemp</code> refuses for having no X's. Under <code>set -e</code> the hook stopped there,
+  after the diff scan and before the message scan and the hand-off to git-lfs, and refused the
+  push with only <code>mktemp: too few X's in template</code>. It failed closed, so nothing went out
+  unscanned, but a hook that refuses every push is one people skip with <code>--no-verify</code>, which
+  skips the PHI scan as well. The template is now
+  <code>${TMPDIR:-/tmp}/krewlyzer-commit-msgs.XXXXXX</code>, which both accept. Held by
+  <code>tests/unit/test_pre_push_hook.py</code>, which pushes through the hook with stubbed <code>gitleaks</code>
+  and <code>git-lfs</code>, under the system <code>mktemp</code> and under one that applies GNU's rule, and checks
+  that the message scan runs and that a flagged message still blocks the push.</li>
+<li><strong><code>pre-push</code> keeps its diff-scan report private, and removes it when the hook ends.</strong> The
+  report went to <code>/tmp/.krewlyzer-gitleaks.&lt;pid&gt;</code>, a name another user on a shared machine could
+  create first, and a push interrupted during the scan left it behind. It is now made by
+  <code>mktemp</code> under <code>$TMPDIR</code> (<code>/tmp</code> when that is unset), readable by its owner only. One exit
+  trap, set before either temp file is made, removes the report and the message file after a
+  push, a refusal, a scanner failure, or an interrupt (INT, HUP or TERM); a SIGKILL cannot be
+  trapped and leaves them behind. The same test checks that during the scan the report is under
+  <code>$TMPDIR</code> and readable by its owner only, and that nothing is left there after a push that
+  goes through, one refused by either scan, one where the scanner fails, and one killed during
+  the scan. Each case also checks how the hook ended, so a hook that stops early cannot pass.</li>
 <li><strong>An empty or cut-short reference FASTA is an error, not a segfault; an empty or truncated
   <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> is refused before anything is written, and a damaged one fails instead of losing reads.</strong>
   A zero-byte reference killed <code>extract_sample</code>, and with it extract, motif and run-all, with
