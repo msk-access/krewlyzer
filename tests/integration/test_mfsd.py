@@ -10,6 +10,7 @@ Tests the new mFSD implementation with:
 
 import pysam
 import pandas as pd
+from rich.text import Text
 from krewlyzer.cli import app
 from typer.testing import CliRunner
 
@@ -22,6 +23,9 @@ def create_mock_bam(path, reads_config=None):
         - reference_start: int (0-based)
         - template_length: int
         - is_first_in_template: bool (default True for R1)
+        - duplicate: bool (default False): flagged 0x400, as MarkDuplicates does
+        - proper_pair: bool (default True): flagged 0x2, as an aligner flags a proper pair
+        - paired: bool (default True): False writes an unpaired read (no 0x1, 0x2, 0x40, 0x80)
     """
     header = {"HD": {"VN": "1.0"}, "SQ": [{"LN": 10000, "SN": "chr1"}]}
 
@@ -48,6 +52,12 @@ def create_mock_bam(path, reads_config=None):
             a.query_name = cfg.get("name", f"read{i}")
             a.query_sequence = cfg["query_sequence"]
             a.flag = 0x41 if cfg.get("is_first_in_template", True) else 0x81  # R1 or R2
+            if cfg.get("proper_pair", True):
+                a.flag |= 0x2
+            if not cfg.get("paired", True):
+                a.flag = 0
+            if cfg.get("duplicate", False):
+                a.flag |= 0x400
             a.reference_id = 0
             a.reference_start = cfg["reference_start"]
             a.mapping_quality = cfg.get("mapq", 60)
@@ -860,3 +870,139 @@ def test_mfsd_maf_with_comment_lines(tmp_path):
     assert len(df) == 1, f"Expected 1 variant row, got {len(df)}"
     assert df.iloc[0]["Ref"] == "A", f"Expected Ref='A', got '{df.iloc[0]['Ref']}'"
     assert df.iloc[0]["Alt"] == "T", f"Expected Alt='T', got '{df.iloc[0]['Alt']}'"
+
+
+# =============================================================================
+# Read filters: an option either takes effect or is refused
+# =============================================================================
+
+
+def _run_mfsd(tmp_path, name, reads, *extra):
+    bam_file = tmp_path / f"{name}.bam"
+    create_mock_bam(bam_file, reads)
+    vcf_file = tmp_path / f"{name}.vcf"
+    create_mock_vcf(vcf_file)
+    output_dir = tmp_path / name
+    result = CliRunner().invoke(
+        app,
+        [
+            "mfsd",
+            "-i",
+            str(bam_file),
+            "-V",
+            str(vcf_file),
+            "-o",
+            str(output_dir),
+            "-s",
+            "test",
+            *extra,
+        ],
+    )
+    return result, output_dir
+
+
+def test_mfsd_skip_duplicates_decides_whether_duplicates_count(tmp_path):
+    """`--no-skip-duplicates` used to change nothing: the reader dropped duplicate-flagged reads
+    whatever the flag said, and run-all forwards its own value, which the record holds. Two
+    settings, two outputs (invariant #1). Consensus BAMs (duplex ACCESS) carry no duplicate flag,
+    so there the two agree; this BAM is marked as MarkDuplicates marks one."""
+    reads = [
+        {"query_sequence": "TTTTT", "reference_start": 1000, "template_length": 150},
+        {"query_sequence": "AAAAA", "reference_start": 1000, "template_length": 200},
+        {
+            "query_sequence": "TTTTT",
+            "reference_start": 1000,
+            "template_length": 150,
+            "duplicate": True,
+        },
+        {
+            "query_sequence": "AAAAA",
+            "reference_start": 1000,
+            "template_length": 200,
+            "duplicate": True,
+        },
+    ]
+    counts = {}
+    for name, extra in (("skip", ()), ("keep", ("--no-skip-duplicates",))):
+        result, output_dir = _run_mfsd(tmp_path, name, reads, *extra)
+        assert result.exit_code == 0, result.output
+        row = pd.read_csv(output_dir / "test.mFSD.tsv", sep="\t").iloc[0]
+        counts[name] = (int(row["ALT_Count"]), int(row["REF_Count"]))
+    assert counts == {"skip": (1, 1), "keep": (2, 2)}
+
+
+def test_mfsd_require_proper_pair_decides_whether_improper_pairs_count(tmp_path):
+    """mFSD honours the run's proper-pair setting, as extraction does: one setting, applied to
+    every reader. Two settings, two outputs (invariant #1). Consensus BAMs (duplex ACCESS) carry
+    no proper-pair flag and are run with `--no-require-proper-pair`; this BAM is flagged as an
+    aligner flags a standard one. Unpaired reads are no proper pair, as extraction reads the flag.
+    """
+    reads = [
+        {"query_sequence": "TTTTT", "reference_start": 1000, "template_length": 150},
+        {"query_sequence": "AAAAA", "reference_start": 1000, "template_length": 200},
+        {
+            "query_sequence": "TTTTT",
+            "reference_start": 1000,
+            "template_length": 150,
+            "proper_pair": False,
+        },
+        {
+            "query_sequence": "AAAAA",
+            "reference_start": 1000,
+            "template_length": 200,
+            "proper_pair": False,
+        },
+        {
+            "query_sequence": "TTTTT",
+            "reference_start": 1000,
+            "template_length": 150,
+            "paired": False,
+        },
+        {
+            "query_sequence": "AAAAA",
+            "reference_start": 1000,
+            "template_length": 200,
+            "paired": False,
+        },
+    ]
+    counts = {}
+    for name, extra in (
+        ("default", ()),
+        ("require", ("--require-proper-pair",)),
+        ("keep", ("--no-require-proper-pair",)),
+    ):
+        result, output_dir = _run_mfsd(tmp_path, name, reads, *extra)
+        assert result.exit_code == 0, result.output
+        row = pd.read_csv(output_dir / "test.mFSD.tsv", sep="\t").iloc[0]
+        counts[name] = (int(row["ALT_Count"]), int(row["REF_Count"]))
+    assert counts == {"default": (1, 1), "require": (1, 1), "keep": (3, 3)}
+
+
+def test_mfsd_checks_the_bam_against_the_proper_pair_filter_as_run_all_does(tmp_path):
+    """A consensus BAM run with the filter on would count no fragment. run-all, `extract` and
+    `motif` sample the BAM first and refuse, naming the flag; `mfsd` now applies the filter, so
+    it does the same, through the same function."""
+    reads = [
+        {
+            "query_sequence": "TTTTT" if i % 2 else "AAAAA",
+            "reference_start": 1000,
+            "template_length": 150 + i,
+            "proper_pair": False,
+        }
+        for i in range(150)
+    ]
+    result, output_dir = _run_mfsd(
+        tmp_path, "consensus", reads, "--require-proper-pair"
+    )
+    # Rich may style it under CI, and wraps it at the terminal's width
+    message = " ".join(Text.from_ansi(result.output).plain.split())
+    assert result.exit_code == 1, message
+    assert "FILTER COMPATIBILITY WARNING: consensus.bam" in message
+    assert "Rerun the same command with: --no-require-proper-pair" in message
+    assert not output_dir.exists(), "a refused run wrote its output folder"
+
+    result, output_dir = _run_mfsd(
+        tmp_path, "lenient", reads, "--no-require-proper-pair"
+    )
+    assert result.exit_code == 0, result.output
+    assert (output_dir / "test.mFSD.tsv").exists()
