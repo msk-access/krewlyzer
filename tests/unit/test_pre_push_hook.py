@@ -15,6 +15,10 @@ contributor, through stubs of ``gitleaks`` and ``git-lfs`` that record each
 call. Each runs twice: with this machine's ``mktemp``, and with a stub that
 refuses a template as GNU's does and otherwise runs that same ``mktemp``, so a
 run on macOS holds the hook to GNU's rule too.
+
+The diff scan's report went to a fixed name in ``/tmp``, which another user
+could create first and an interrupted push left behind. The last test holds it
+to a ``mktemp`` file under ``$TMPDIR`` that is gone however the hook ends.
 """
 
 from __future__ import annotations
@@ -42,9 +46,15 @@ pytestmark = pytest.mark.skipif(
 _FINDING = "STUB-SCANNER-FINDING"
 
 _STUBS = {
-    # `detect` (the diff scan) finds nothing. `stdin` (the message scan) keeps
-    # what it was given and reports a finding when that holds _FINDING.
+    # `detect` (the diff scan) lists $TMPDIR while its report is open, then finds
+    # nothing, or with STUB_DETECT=interrupt kills the hook as Ctrl-C would. `stdin`
+    # (the message scan) keeps what it was given and reports a finding when that
+    # holds _FINDING.
     "gitleaks": (
+        'if [ "$1" = detect ]; then\n'
+        '    ls -A "$TMPDIR" > "$STUB_LOG/tmpdir.during-detect"\n'
+        '    if [ "${STUB_DETECT:-}" = interrupt ]; then kill -TERM "$PPID"; sleep 2; fi\n'
+        "fi\n"
         'if [ "$1" = stdin ]; then\n'
         '    cat > "$STUB_LOG/gitleaks.stdin"\n'
         f'    grep -q {_FINDING} "$STUB_LOG/gitleaks.stdin" && exit 1\n'
@@ -87,12 +97,13 @@ def _gnu_mktemp(real: str) -> str:
 
 
 def _push(
-    tmp_path: Path, message: str, mktemp: str
+    tmp_path: Path, message: str, mktemp: str, detect: str = "complete"
 ) -> Tuple["subprocess.CompletedProcess[str]", Path]:
     """Push one commit with ``message`` through the hook; return the result and the log folder.
 
     The environment is built from scratch, so the developer's git config,
-    hooks and scanner cannot reach the run.
+    hooks and scanner cannot reach the run. ``detect="interrupt"`` kills the
+    hook during the diff scan.
     """
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
@@ -121,6 +132,7 @@ def _push(
         "HOME": str(tmp_path),
         "TMPDIR": str(tmp_dir),
         "STUB_LOG": str(log_dir),
+        "STUB_DETECT": detect,
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_AUTHOR_NAME": "Test Author",
         "GIT_AUTHOR_EMAIL": "author@example.com",
@@ -199,3 +211,32 @@ def test_a_flagged_message_still_blocks_the_push(tmp_path: Path, mktemp: str) ->
     assert _FINDING in scanned.read_text()
     assert "possible PHI or secret in a commit message" in result.stderr
     assert not _calls(log, "git-lfs"), "git-lfs ran for a push the hook refused"
+
+
+@_MKTEMPS
+@pytest.mark.parametrize(
+    "message, detect",
+    [
+        ("fix: an ordinary message", "complete"),
+        (f"fix: a message holding {_FINDING}", "complete"),
+        ("fix: an ordinary message", "interrupt"),
+    ],
+    ids=["pushed", "refused", "interrupted"],
+)
+def test_the_scan_files_are_made_in_tmpdir_and_removed(
+    tmp_path: Path, mktemp: str, message: str, detect: str
+) -> None:
+    """The diff scan's report is made by ``mktemp`` under ``$TMPDIR`` and removed
+    however the hook ends. At a fixed name in a shared ``/tmp`` another user could
+    create it first, and an interrupted push left it behind."""
+    result, log = _push(tmp_path, message, mktemp, detect)
+
+    during = (log / "tmpdir.during-detect").read_text().split()
+    assert any(
+        n.startswith("krewlyzer-gitleaks.") for n in during
+    ), f"no diff-scan report in TMPDIR during the scan: {during}"
+    assert not list((tmp_path / "tmp").iterdir()), "scan files left in TMPDIR"
+    if detect == "interrupt":
+        # The positive control: the hook really died during the diff scan.
+        assert result.returncode != 0, "the interrupted push went through"
+        assert not _calls(log, "git-lfs")

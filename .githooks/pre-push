@@ -80,26 +80,30 @@ if ! command -v gitleaks >/dev/null 2>&1; then
     exit 1
 fi
 
+# The report goes to a file mktemp makes under $TMPDIR, readable by this user
+# only, and the EXIT trap removes it however the hook ends. A fixed name in a
+# shared /tmp could be created first by another user, and an interrupted push
+# left it behind.
+report="$(mktemp "${TMPDIR:-/tmp}/krewlyzer-gitleaks.XXXXXX")"
+trap 'rm -f "$report"' EXIT
+
 set +e
 gitleaks detect --source "$REPO_ROOT" --config "$CONFIG" \
-    --log-opts="$range" --no-banner --redact --exit-code 1 >/tmp/.krewlyzer-gitleaks.$$ 2>&1
+    --log-opts="$range" --no-banner --redact --exit-code 1 >"$report" 2>&1
 status=$?
 set -e
 
 if [ "$status" -eq 1 ]; then
     echo "pre-push BLOCKED: possible PHI or secret in the outgoing commits ($range)." >&2
-    sed 's/^/  /' /tmp/.krewlyzer-gitleaks.$$ >&2
-    rm -f /tmp/.krewlyzer-gitleaks.$$
+    sed 's/^/  /' "$report" >&2
     exit 1
 elif [ "$status" -ne 0 ]; then
     # Distinguish "found something" from "could not look". Reporting a scanner
     # crash as a finding sends people hunting for a secret that is not there.
     echo "pre-push BLOCKED: gitleaks exited $status without completing." >&2
-    sed 's/^/  /' /tmp/.krewlyzer-gitleaks.$$ >&2
-    rm -f /tmp/.krewlyzer-gitleaks.$$
+    sed 's/^/  /' "$report" >&2
     exit 1
 fi
-rm -f /tmp/.krewlyzer-gitleaks.$$
 
 # ---------------------------------------------------------------------------
 # 4) Commit messages. `gitleaks detect` scans diffs, never messages, so this is
@@ -110,7 +114,7 @@ rm -f /tmp/.krewlyzer-gitleaks.$$
 #    takes as a prefix, so on Linux the hook stopped here and refused every push.
 # ---------------------------------------------------------------------------
 msgfile="$(mktemp "${TMPDIR:-/tmp}/krewlyzer-commit-msgs.XXXXXX")"
-trap 'rm -f "$msgfile"' EXIT
+trap 'rm -f "$report" "$msgfile"' EXIT
 git log "$range" --format='%B%n%an %ae' > "$msgfile"
 
 if [ -s "$msgfile" ]; then

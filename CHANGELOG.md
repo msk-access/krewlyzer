@@ -342,6 +342,13 @@ All notable changes to this project will be documented in this file.
   `tests/unit/test_pre_push_hook.py`, which pushes through the hook with stubbed `gitleaks`
   and `git-lfs`, under the system `mktemp` and under one that applies GNU's rule, and checks
   that the message scan runs and that a flagged message still blocks the push.
+- **`pre-push` keeps its diff-scan report private and removes it however it ends.** The report
+  went to `/tmp/.krewlyzer-gitleaks.<pid>`, a name another user on a shared machine could
+  create first, and a push interrupted during the scan left it behind. It is now made by
+  `mktemp` under `$TMPDIR`, readable by its owner only, and removed by the hook's exit trap
+  with the message file. The same test checks that the report is under `$TMPDIR` during the
+  scan and that nothing is left there after a push that goes through, one that is refused, and
+  one killed during the scan.
 - **A blacklist that was asked for and is not there is an error on every path, not "none
   applied".** `extract_sample` applied `exclude_regions` only when the file existed: a path that
   did not was run as no blacklist -- every blacklisted fragment kept, `filters_blacklist_sha256`
