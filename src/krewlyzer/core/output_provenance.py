@@ -706,6 +706,31 @@ def bed_as_extracted(bed_path: Path) -> Path:
     return stand
 
 
+def extracted_without_gc(
+    output_dir: Path, sample: str, *, output_format: str, compress: bool
+) -> bool:
+    """Whether the sample's record says its BED was extracted without GC correction: extraction
+    wrote no off-target factor table (`extraction_wrote_no_factor_table`), and the run that last
+    wrote the record, extraction or run-all, had correction off (`none:` `gc_assets.GC_DISABLED`).
+
+    For run-all's cache: such a BED has no table, and reused by a run that corrects, every stage
+    ran uncorrected. That run extracts it again instead; the filters, which the configuration
+    guard has held to the record's, give the same fragments. Both halves are needed. Extraction's
+    outcome alone would extract again, for nothing, a BED whose fragments fitted no table with
+    correction on; the setting alone, a BED run-all left with its tables when it ran with
+    correction off (`gc_correction_computed` is extraction's, and a stamp keeps it).
+    """
+    from .gc_assets import GC_DISABLED
+
+    frame = _read_record(
+        record_path(output_dir, sample, output_format=output_format, compress=compress)
+    )
+    if frame is None or frame.empty or "gc_factors_offtarget" not in frame.columns:
+        return False
+    disabled = _as_text(frame["gc_factors_offtarget"].iloc[0]) == f"none:{GC_DISABLED}"
+    return disabled and extraction_wrote_no_factor_table(frame)
+
+
 def extraction_wrote_no_factor_table(record: Any) -> bool:
     """Whether a sample record says its extraction wrote no off-target GC factor table.
 
