@@ -66,6 +66,97 @@ LABEL_COLUMNS = frozenset(
 )
 
 
+class NamesStoredAsNumbersError(ValueError):
+    """A name column holds a value that is not text.
+
+    Raised where a table is written (a krewlyzer bug) and where an older Parquet is read (a file
+    to regenerate); each says which, and what to do.
+    """
+
+
+def number_names(frame: "pd.DataFrame") -> "list[tuple[str, str]]":
+    """``(column, kind)`` for each name column in *frame* that holds something other than text.
+
+    *kind* is pandas' inferred kind (``"integer"``, ``"floating"``, ``"mixed-integer"`` ...). The
+    rule, in this order:
+
+    1. A column with no values passes: nothing in it can be wrong.
+    2. A categorical is judged by its categories.
+    3. Otherwise every value must be a ``str``.
+
+    The order matters. pandas calls an all-NaN float column "floating" and an all-NA ``Int64``
+    column "integer", even with nothing left after ``dropna``.
+    """
+    import pandas as pd  # local import, as elsewhere in this module
+
+    found = []
+    for column in frame.columns:
+        if column not in LABEL_COLUMNS:
+            continue
+        values = frame[column].dropna()
+        if values.empty:
+            continue
+        if isinstance(frame[column].dtype, pd.CategoricalDtype):
+            values = pd.Series(frame[column].cat.categories)
+        kind = pd.api.types.infer_dtype(values, skipna=True)
+        if kind != "string":
+            found.append((column, kind))
+    return found
+
+
+def require_text_names(frame: "pd.DataFrame", *, table: str) -> None:
+    """Stop a write whose name column holds numbers.
+
+    Every reader returns names as text, so a number here means a table reached the writer
+    without them: a krewlyzer bug, and one that would store `01017` as 1017 for good.
+    """
+    found = number_names(frame)
+    if found:
+        column, kind = found[0]
+        raise NamesStoredAsNumbersError(
+            f"{table}: name column '{column}' holds {kind} values, not text. A name read as a "
+            "number loses its leading zeros (01017 becomes 1017). Report this as a krewlyzer "
+            "bug: the table was read without read_table or read_exact_table."
+        )
+
+
+def arrow_type_is_text(arrow_type) -> bool:
+    """Whether a Parquet column of this Arrow type stores text: string, or a dictionary of it."""
+    import pyarrow as pa
+
+    if pa.types.is_dictionary(arrow_type):
+        arrow_type = arrow_type.value_type
+    return pa.types.is_string(arrow_type) or pa.types.is_large_string(arrow_type)
+
+
+def write_parquet(frame: "pd.DataFrame", path: Path) -> None:
+    """Write *frame* to exactly *path*, its name columns stored as text.
+
+    Stops with :class:`NamesStoredAsNumbersError` when a name column holds numbers. A name
+    column with no values is stored as ``string``: pyarrow would store it as ``null``, or as the
+    numeric type pandas gave it, and a reader would then see a number column.
+    """
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    require_text_names(frame, table=path.name)
+    logger.debug(
+        "write_parquet: writing Parquet (%d rows \u00d7 %d cols) \u2192 %s",
+        len(frame),
+        len(frame.columns),
+        path,
+    )
+    table = pa.Table.from_pandas(frame, preserve_index=False)
+    for i, field in enumerate(table.schema):
+        if field.name in LABEL_COLUMNS and not arrow_type_is_text(field.type):
+            # Only a column with no values gets here; require_text_names refused the rest.
+            table = table.set_column(
+                i, pa.field(field.name, pa.string()), table.column(i).cast(pa.string())
+            )
+    pq.write_table(table, path)
+    logger.info("write_parquet: wrote %s", path.name)
+
+
 def _read_labels_as_text(csv_kwargs: dict) -> dict:
     """``csv_kwargs`` with every label column read as text. A caller's own dtype map wins."""
     dtype = csv_kwargs.get("dtype")
@@ -134,6 +225,8 @@ def write_table(
         If *output_format* is not one of the recognised values (after warning
         it will fall back to ``"tsv"``, so this is only raised when the caller
         explicitly wants strict validation — currently unused).
+    NamesStoredAsNumbersError
+        If a column in :data:`LABEL_COLUMNS` holds numbers. Nothing is written.
     IOError
         If the underlying file-system write fails.
 
@@ -162,6 +255,8 @@ def write_table(
             _name = _name[: -len(_known)]
             break
     _base = output_path.parent / _name
+    # Before any format is written, so a refused table leaves no file behind.
+    require_text_names(df, table=_base.name)
 
     if output_format in ("tsv", "both"):
         ext = ".tsv.gz" if compress else ".tsv"
@@ -182,15 +277,7 @@ def write_table(
         logger.info("write_table: wrote %s", tsv_path.name)
 
     if output_format in ("parquet", "both"):
-        parquet_path = _base.parent / (_base.name + ".parquet")
-        logger.debug(
-            "write_table: writing Parquet (%d rows \u00d7 %d cols) \u2192 %s",
-            len(df),
-            len(df.columns),
-            parquet_path,
-        )
-        df.to_parquet(parquet_path, index=False, engine="pyarrow")
-        logger.info("write_table: wrote %s", parquet_path.name)
+        write_parquet(df, _base.parent / (_base.name + ".parquet"))
 
 
 def cleanup_intermediate_tsv(

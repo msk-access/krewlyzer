@@ -17,6 +17,9 @@ The shared reader now reads the columns in ``output_utils.LABEL_COLUMNS`` as tex
 and from a Parquet an earlier version wrote, and every TSV read in ``src/krewlyzer`` goes
 through it. Parquet that Rust writes directly (WPS) is still read as it is; its name columns
 are text already.
+
+Every table is written with those columns as text, an empty one included, and a write that
+would store a name as a number stops with ``NamesStoredAsNumbersError``.
 """
 
 from __future__ import annotations
@@ -25,9 +28,17 @@ import ast
 import gzip
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
+
+from krewlyzer.core.output_utils import (
+    NamesStoredAsNumbersError,
+    read_exact_table,
+    read_table,
+    write_table,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -54,7 +65,6 @@ def _arrow_type(path: Path, column: str) -> str:
 
 def _readers():
     from krewlyzer.core.fsc_processor import read_fsc_counts
-    from krewlyzer.core.output_utils import read_exact_table, read_table
     from krewlyzer.core.region_entropy_processor import load_entropy_tsv
 
     return {
@@ -87,8 +97,6 @@ def test_labels_come_back_as_the_text_written(tmp_path, reader, labels):
 
 
 def test_a_gzipped_tsv_is_read_the_same_way(tmp_path):
-    from krewlyzer.core.output_utils import read_table
-
     path = tmp_path / "t.tsv"
     with gzip.open(f"{path}.gz", "wt") as handle:
         pd.DataFrame({"gene": NUMERIC_LOOKING}).to_csv(handle, sep="\t", index=False)
@@ -111,8 +119,6 @@ def test_a_parquet_written_with_numeric_labels_reads_back_as_text(tmp_path, read
 
 
 def test_a_nullable_integer_label_reads_back_without_a_decimal_point(tmp_path):
-    from krewlyzer.core.output_utils import read_exact_table
-
     path = tmp_path / "t.parquet"
     pd.DataFrame({"gene": pd.array([1017, None], dtype="Int64")}).to_parquet(path)
 
@@ -121,8 +127,6 @@ def test_a_nullable_integer_label_reads_back_without_a_decimal_point(tmp_path):
 
 
 def test_a_caller_s_own_dtype_is_kept(tmp_path):
-    from krewlyzer.core.output_utils import read_exact_table
-
     path = _tsv(tmp_path / "t.tsv", pd.DataFrame({"chrom": ["1"], "count": ["007"]}))
     frame = read_exact_table(path, dtype={"count": str})
     assert (frame.loc[0, "chrom"], frame.loc[0, "count"]) == ("1", "007")
@@ -130,7 +134,6 @@ def test_a_caller_s_own_dtype_is_kept(tmp_path):
 
 def test_flags_and_coordinates_are_not_labels(tmp_path):
     """`is_e1` is a 0/1 flag the output contract declares numeric; `start` is a coordinate."""
-    from krewlyzer.core.output_utils import read_exact_table
 
     path = _tsv(
         tmp_path / "t.tsv",
@@ -138,6 +141,72 @@ def test_flags_and_coordinates_are_not_labels(tmp_path):
     )
     frame = read_exact_table(path)
     assert [frame[c].dtype.kind for c in ("start", "is_e1", "is_alt_e1")] == ["i"] * 3
+
+
+# ---------------------------------------------------------------------------
+# The writer
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "frame, column",
+    [
+        (
+            pd.DataFrame(columns=["chrom", "total"]),
+            "chrom",
+        ),  # as _write_empty_fsc builds it
+        (pd.DataFrame({"gene": [np.nan, np.nan], "depth": [1.0, 2.0]}), "gene"),
+        (
+            pd.DataFrame(
+                {"gene": pd.array([None, None], dtype="Int64"), "depth": [1.0, 2.0]}
+            ),
+            "gene",
+        ),
+    ],
+    ids=["no-rows", "all-nan-float", "all-na-Int64"],
+)
+def test_a_name_column_without_values_is_stored_as_text(tmp_path, frame, column):
+    write_table(frame, tmp_path / "t", output_format="parquet")
+    assert _arrow_type(tmp_path / "t.parquet", column) == "string"
+
+
+def test_a_header_only_table_converts_with_text_names(tmp_path):
+    """The TFBS/ATAC on-target route: Rust writes a header and no rows."""
+    raw = tmp_path / "t.tsv"
+    raw.write_text("label\tentropy\n")
+    write_table(read_exact_table(raw), tmp_path / "out", output_format="parquet")
+    assert _arrow_type(tmp_path / "out.parquet", "label") == "string"
+
+
+@pytest.mark.parametrize(
+    "values",
+    [[1017, 7157], ["01017", 1017], [1.0, np.nan], pd.Categorical([1, 2])],
+    ids=["int", "mixed", "float", "categorical-of-numbers"],
+)
+@pytest.mark.parametrize("fmt", ["tsv", "parquet", "both"])
+def test_a_name_column_holding_numbers_stops_the_write(tmp_path, values, fmt):
+    with pytest.raises(
+        NamesStoredAsNumbersError,
+        match=r"^t: name column 'gene' holds \w[\w-]* values, not text",
+    ):
+        write_table(pd.DataFrame({"gene": values}), tmp_path / "t", output_format=fmt)
+    assert list(tmp_path.iterdir()) == []  # nothing half-written
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        ["01017", "TP53", None],
+        pd.Categorical(["01017", None]),
+        pd.array(["01017", None], dtype="string"),
+    ],
+    ids=["object", "categorical", "string-dtype"],
+)
+def test_text_names_are_written_as_given(tmp_path, values):
+    """Positive control: the check passes text through unchanged, zeros included."""
+    write_table(pd.DataFrame({"gene": values}), tmp_path / "t", output_format="parquet")
+    back = pq.read_table(tmp_path / "t.parquet").column("gene").to_pylist()
+    assert back[0] == "01017" and back[-1] is None
 
 
 # ---------------------------------------------------------------------------
