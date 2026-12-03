@@ -3199,8 +3199,10 @@ def _save_pon_model(model: PonModel, output: Path) -> None:
     if not wps_background_df.empty:
         all_dfs.append(wps_background_df)
 
+    from krewlyzer.core.output_utils import write_parquet
+
     combined_df = pd.concat(all_dfs, ignore_index=True)
-    combined_df.to_parquet(output, index=False)
+    write_parquet(combined_df, output)
 
     # Log summary
     n_gc = len(gc_bias_rows)

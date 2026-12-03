@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from krewlyzer.core.output_utils import write_parquet
+
 logger = logging.getLogger("validate.pon_stamp")
 
 
@@ -92,7 +94,8 @@ def stamp_release(
 
     table.at[row, "krewlyzer_version"] = version
     # Rewrite whole: parquet is columnar and immutable in place, so there is no
-    # partial update. Every other row is unchanged by construction.
-    table.to_parquet(path, index=False)
+    # partial update. The other rows' values are unchanged; a name column with no
+    # values is stored as text.
+    write_parquet(table, path)
     logger.info(f"{path.name}: krewlyzer_version {previous or '(unset)'} -> {version}")
     return previous

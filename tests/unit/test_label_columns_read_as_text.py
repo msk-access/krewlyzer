@@ -343,3 +343,26 @@ def test_no_table_is_read_around_the_shared_reader():
             ):
                 calls.append(f"{path.relative_to(SRC)}:{node.lineno}")
     assert calls == []
+
+
+def test_every_parquet_is_written_through_the_checked_writer():
+    """A Parquet written with `to_parquet` directly skips the name check."""
+    calls = []
+    for path in SRC.rglob("*.py"):
+        if path.name == "output_utils.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and (
+                    node.func.attr == "to_parquet"
+                    or (
+                        node.func.attr == "write_table"
+                        and isinstance(node.func.value, ast.Name)
+                        and node.func.value.id in ("pq", "parquet")
+                    )
+                )
+            ):
+                calls.append(f"{path.relative_to(SRC)}:{node.lineno}")
+    assert calls == []
