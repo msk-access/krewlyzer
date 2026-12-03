@@ -195,7 +195,7 @@ def convert_rust_tsv(tsv_path: Path, *, output_format: str, compress: bool) -> N
 
 
 def _read_gzip_member_prefix(path: Path) -> "str | None":
-    """Decompress only the FIRST gzip member of ``path``, ignoring trailing bytes.
+    """Decompress the FIRST gzip member of ``path``, when only a '#' footer follows it.
 
     krewlyzer <= 0.8.3 appended the EndMotif1mer metadata footer as plain text
     to an already-gzipped file, yielding ``<gzip member><raw text>``. Both
@@ -203,8 +203,27 @@ def _read_gzip_member_prefix(path: Path) -> "str | None":
     stops at the member boundary and exposes the remainder as ``unused_data``,
     so the table itself is fully recoverable.
 
-    Returns the decoded text of the first member, or ``None`` if ``path`` is
-    not gzip at all.
+    That is the only file this recovers. zlib also hands back whatever it
+    decompressed from a stream that simply stops, so two checks keep a damaged
+    file from passing as a legacy one:
+
+    * The first member must be complete (``eof``: zlib has read its trailer and
+      checked the CRC32 and length), or this raises ``EOFError``. The file was
+      cut short, by a full disk or a killed run, and any rows it gives back are
+      some of the table, not the table.
+    * Every line after the member must start with ``'#'``, or this raises
+      ``BadGzipFile``. 0.8.3 appended nothing but '#' lines, and ``read_table``
+      skips such lines anyway (``comment='#'``). Anything else (a second member
+      cut short, a row appended as text) is more of the table, and skipping it
+      would return part of the table as if it were all of it.
+
+    Both errors name ``path``. This runs while ``read_table`` is handling
+    pandas' error, so that error stays attached as their ``__context__``.
+
+    Returns the decoded text of the first member, or ``None``, in which case
+    ``read_table`` re-raises pandas' error as it was, when ``path`` is not gzip
+    at all, zlib rejects its data (a bad CRC), or nothing follows the member:
+    that file is not a 0.8.3 one, and pandas failed on it for another reason.
     """
     raw = path.read_bytes()
     if not raw.startswith(b"\x1f\x8b"):
@@ -214,6 +233,19 @@ def _read_gzip_member_prefix(path: Path) -> "str | None":
         data = dco.decompress(raw) + dco.flush()
     except zlib.error:
         return None
+    if not dco.eof:
+        raise EOFError(
+            f"{path}: the gzip stream ends before the end of its first member; "
+            "the file is truncated"
+        )
+    trailing = dco.unused_data
+    if not trailing:
+        return None
+    if not all(line.startswith(b"#") for line in trailing.splitlines()):
+        raise gzip.BadGzipFile(
+            f"{path}: the {len(trailing)} bytes after the first gzip member are "
+            "not a '#' metadata footer"
+        )
     return data.decode("utf-8", errors="replace")
 
 
