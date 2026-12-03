@@ -18,7 +18,9 @@ run on macOS holds the hook to GNU's rule too.
 
 The diff scan's report went to a fixed name in ``/tmp``, which another user
 could create first and an interrupted push left behind. The last test holds it
-to a ``mktemp`` file under ``$TMPDIR`` that is gone however the hook ends.
+to a ``mktemp`` file under ``$TMPDIR``, readable by its owner only, that is gone
+once the hook has pushed, been refused by either scan, seen the scanner fail, or
+been interrupted.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ import shlex
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Tuple
+from typing import List, Tuple
 
 import pytest
 
@@ -48,14 +50,19 @@ pytestmark = pytest.mark.skipif(
 _FINDING = "STUB-SCANNER-FINDING"
 
 _STUBS = {
-    # `detect` (the diff scan) lists $TMPDIR while its report is open, then finds
-    # nothing, or with STUB_DETECT=interrupt kills the hook as Ctrl-C would. `stdin`
-    # (the message scan) keeps what it was given and reports a finding when that
-    # holds _FINDING.
+    # `detect` (the diff scan) lists $TMPDIR, with modes, while its report is open.
+    # Then, by STUB_DETECT: `complete` finds nothing; `finding` reports one (exit 1);
+    # `crash` fails without completing (exit 2); `interrupt` kills the hook as Ctrl-C
+    # would. `stdin` (the message scan) keeps what it was given and reports a finding
+    # when that holds _FINDING.
     "gitleaks": (
         'if [ "$1" = detect ]; then\n'
-        '    ls -A "$TMPDIR" > "$STUB_LOG/tmpdir.during-detect"\n'
-        '    if [ "${STUB_DETECT:-}" = interrupt ]; then kill -TERM "$PPID"; sleep 2; fi\n'
+        '    ls -lA "$TMPDIR" > "$STUB_LOG/tmpdir.during-detect"\n'
+        '    case "${STUB_DETECT:-}" in\n'
+        "        finding) echo STUB-DIFF-FINDING; exit 1 ;;\n"
+        "        crash) echo STUB-SCANNER-CRASH; exit 2 ;;\n"
+        '        interrupt) kill -TERM "$PPID"; sleep 2 ;;\n'
+        "    esac\n"
         "fi\n"
         'if [ "$1" = stdin ]; then\n'
         '    cat > "$STUB_LOG/gitleaks.stdin"\n'
@@ -215,30 +222,77 @@ def test_a_flagged_message_still_blocks_the_push(tmp_path: Path, mktemp: str) ->
     ), "git-lfs ran for a push the hook refused"
 
 
+#: How a push through the hook ends: the commit message, what the stub diff scan
+#: does, and what the hook prints when it refuses. None: the push goes through.
+#: Empty: refused with nothing from the hook, which was killed.
+_ENDINGS = {
+    "pushed": ("fix: an ordinary message", "complete", None),
+    "refused": (
+        f"fix: a message holding {_FINDING}",
+        "complete",
+        "possible PHI or secret in a commit message",
+    ),
+    "diff-finding": (
+        "fix: an ordinary message",
+        "finding",
+        "possible PHI or secret in the outgoing commits",
+    ),
+    "diff-crash": (
+        "fix: an ordinary message",
+        "crash",
+        "gitleaks exited 2 without completing",
+    ),
+    "interrupted": ("fix: an ordinary message", "interrupt", ""),
+}
+
+
+#: What the stub diff scan writes to its report when it refuses; the hook shows it.
+_STUB_REPORT = {"finding": "STUB-DIFF-FINDING", "crash": "STUB-SCANNER-CRASH"}
+
+
+def _listing(path: Path) -> List[Tuple[str, str]]:
+    """``(name, mode)`` for each entry of an ``ls -lA`` listing.
+
+    The mode is its first ten characters, so a trailing ACL, xattr or SELinux mark
+    does not count. The ``total`` line has too few fields and is skipped.
+    """
+    entries = []
+    for line in path.read_text().splitlines():
+        fields = line.split()
+        if len(fields) >= 9:
+            entries.append((fields[-1], fields[0][:10]))
+    return entries
+
+
 @_MKTEMPS
-@pytest.mark.parametrize(
-    "message, detect",
-    [
-        ("fix: an ordinary message", "complete"),
-        (f"fix: a message holding {_FINDING}", "complete"),
-        ("fix: an ordinary message", "interrupt"),
-    ],
-    ids=["pushed", "refused", "interrupted"],
-)
-def test_the_scan_files_are_made_in_tmpdir_and_removed(
-    tmp_path: Path, mktemp: str, message: str, detect: str
+@pytest.mark.parametrize("ending", list(_ENDINGS))
+def test_the_diff_scan_report_is_private_and_removed(
+    tmp_path: Path, mktemp: str, ending: str
 ) -> None:
-    """The diff scan's report is made by ``mktemp`` under ``$TMPDIR`` and removed
-    however the hook ends. At a fixed name in a shared ``/tmp`` another user could
-    create it first, and an interrupted push left it behind."""
+    """The diff scan's report is made by ``mktemp`` under ``$TMPDIR``, readable by its
+    owner only, and removed however the push ends short of a SIGKILL. At a fixed name in
+    a shared ``/tmp`` another user could create it first, and an interrupted push left
+    it behind."""
+    message, detect, refusal = _ENDINGS[ending]
     result, log = _push(tmp_path, message, mktemp, detect)
 
-    during = (log / "tmpdir.during-detect").read_text().split()
-    assert any(
-        n.startswith("krewlyzer-gitleaks.") for n in during
-    ), f"no diff-scan report in TMPDIR during the scan: {during}"
+    # The path the hook took, so a hook that stops early cannot pass for one that
+    # cleaned up after a real scan.
+    if refusal is None:
+        assert result.returncode == 0, result.stderr
+        assert slurm_stubs.calls(log, "git-lfs"), "git-lfs never ran for the push"
+    else:
+        assert result.returncode != 0, "the push went through"
+        assert refusal in result.stderr
+        assert not slurm_stubs.calls(
+            log, "git-lfs"
+        ), "git-lfs ran for a push the hook refused"
+    # The message scan runs only after a diff scan that found nothing.
+    assert (log / "gitleaks.stdin").exists() == (detect == "complete"), result.stderr
+    if detect in _STUB_REPORT:
+        assert _STUB_REPORT[detect] in result.stderr, "the report was not shown"
+
+    during = _listing(log / "tmpdir.during-detect")
+    reports = [mode for name, mode in during if name.startswith("krewlyzer-gitleaks.")]
+    assert reports == ["-rw-------"], f"the diff-scan report during the scan: {during}"
     assert not list((tmp_path / "tmp").iterdir()), "scan files left in TMPDIR"
-    if detect == "interrupt":
-        # The positive control: the hook really died during the diff scan.
-        assert result.returncode != 0, "the interrupted push went through"
-        assert not slurm_stubs.calls(log, "git-lfs")
