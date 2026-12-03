@@ -55,8 +55,10 @@ from krewlyzer.core.output_provenance import (
 )
 from krewlyzer.core.output_utils import (
     LABEL_COLUMNS,
+    REGENERATE_SAMPLE,
     TABLE_EXTENSIONS,
     arrow_type_is_text,
+    number_column_reason,
     number_names,
     read_failure,
     read_table,
@@ -239,9 +241,11 @@ def names_reason(sample_dir: Path, stem: str) -> Optional[str]:
     A folder holding the `.tsv.gz` as well is judged by its Parquet all the same. The build reads
     the TSV, but that was written from the same frame and lost the same zeros, and it reads back
     as text, so the Parquet is the only record of how the names were stored. For the same reason
-    a Parquet that cannot be read refuses the folder, by name: its names cannot be checked.
+    a Parquet whose schema or name columns cannot be read refuses the folder, by name: its names
+    cannot be checked.
 
-    Reads each schema, and only the name columns whose type is not text.
+    Reads each schema, and only the name columns whose type is not text, so a Parquet damaged
+    only in other columns passes here; `collect` drops that table with a warning when it reads it.
     """
     import pyarrow.parquet as pq
 
@@ -263,11 +267,7 @@ def names_reason(sample_dir: Path, stem: str) -> Optional[str]:
         except Exception as exc:
             return f"{read_failure(path, exc)}; regenerate it"
         if found:
-            column = found[0][0]
-            return (
-                f"{path.name}: name column '{column}' is stored as numbers by an older "
-                "krewlyzer (any leading zero is lost); re-run run-all on it"
-            )
+            return f"{path.name}: {number_column_reason(*found[0])} {REGENERATE_SAMPLE}"
     return None
 
 

@@ -130,16 +130,22 @@ REGENERATE_SAMPLE = (
 REBUILD_PON = "Rebuild it with `build-pon` using this version of krewlyzer."
 
 
-def number_names_reason(frame: "pd.DataFrame") -> Optional[str]:
-    """Why *frame* cannot be used as read, when a name column in it is stored as numbers."""
-    found = number_names(frame)
-    if not found:
-        return None
-    column, kind = found[0]
+def number_column_reason(column: str, kind: str) -> str:
+    """Why a table whose name column *column* is stored as numbers (*kind*) cannot be used.
+
+    The one wording: the readers' refusal, `validate-output`'s `WRONG_KIND` and the PON donor
+    screen all say this, followed by their remedy.
+    """
     return (
         f"name column '{column}' is stored as numbers ({kind}). An older krewlyzer wrote names "
         "that way, and any leading zero is lost (01017 was stored as 1017)."
     )
+
+
+def number_names_reason(frame: "pd.DataFrame") -> Optional[str]:
+    """Why *frame* cannot be used as read, when a name column in it is stored as numbers."""
+    found = number_names(frame)
+    return number_column_reason(*found[0]) if found else None
 
 
 def refuse_number_names(

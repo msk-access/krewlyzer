@@ -409,48 +409,127 @@ def test_the_exon_baseline_keeps_a_gene_name_as_written(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+#: What the scans below forbid outside `output_utils`: these methods on any object, and these
+#: functions however they are reached.
+_READS = (("read_csv",), ("pandas.read_csv", "pandas.read_table"))
+_WRITES = (("to_parquet",), ("pyarrow.parquet.write_table",))
+
+
+def _bypasses(source: str, any_receiver, qualified) -> list:
+    """Lines of *source* that call a method in *any_receiver*, or a function in *qualified*
+    however it was reached: `pd.read_csv`, `pandas.read_csv`, `from pandas import read_csv`,
+    an alias of either, `pyarrow.parquet.write_table`."""
+    tree = ast.parse(source)
+    bound = {}  # local name -> the dotted name it was imported as
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    bound[alias.asname] = alias.name
+                else:  # `import pyarrow.parquet` binds `pyarrow`
+                    top = alias.name.split(".")[0]
+                    bound[top] = top
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                bound[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+
+    def dotted(node):
+        if isinstance(node, ast.Name):
+            return bound.get(node.id)
+        if isinstance(node, ast.Attribute):
+            base = dotted(node.value)
+            return f"{base}.{node.attr}" if base else None
+        return None
+
+    lines = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        method = node.func.attr if isinstance(node.func, ast.Attribute) else None
+        if method in any_receiver or dotted(node.func) in qualified:
+            lines.append(node.lineno)
+    return lines
+
+
+def _scan(forbidden) -> list:
+    return [
+        f"{path.relative_to(SRC)}:{line}"
+        for path in SRC.rglob("*.py")
+        if path.name != "output_utils.py"
+        for line in _bypasses(path.read_text(), *forbidden)
+    ]
+
+
 def test_no_table_is_read_around_the_shared_reader():
     """A TSV read with pandas directly skips the label typing. The PON build's aggregation
     loop read nine tables that way."""
-    calls = []
-    for path in SRC.rglob("*.py"):
-        if path.name == "output_utils.py":
-            continue
-        for node in ast.walk(ast.parse(path.read_text())):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and (
-                    node.func.attr == "read_csv"
-                    or (
-                        node.func.attr == "read_table"
-                        and isinstance(node.func.value, ast.Name)
-                        and node.func.value.id in ("pd", "pandas")
-                    )
-                )
-            ):
-                calls.append(f"{path.relative_to(SRC)}:{node.lineno}")
-    assert calls == []
+    assert _scan(_READS) == []
 
 
 def test_every_parquet_is_written_through_the_checked_writer():
     """A Parquet written with `to_parquet` directly skips the name check."""
-    calls = []
-    for path in SRC.rglob("*.py"):
-        if path.name == "output_utils.py":
-            continue
-        for node in ast.walk(ast.parse(path.read_text())):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and (
-                    node.func.attr == "to_parquet"
-                    or (
-                        node.func.attr == "write_table"
-                        and isinstance(node.func.value, ast.Name)
-                        and node.func.value.id in ("pq", "parquet")
-                    )
-                )
-            ):
-                calls.append(f"{path.relative_to(SRC)}:{node.lineno}")
-    assert calls == []
+    assert _scan(_WRITES) == []
+
+
+@pytest.mark.parametrize(
+    "source, forbidden, caught",
+    [
+        ("import pandas as pd\npd.read_csv(p)", _READS, True),
+        ("import pandas\npandas.read_table(p)", _READS, True),
+        ("from pandas import read_csv\nread_csv(p)", _READS, True),
+        ("from pandas import read_table as rt\nrt(p)", _READS, True),
+        ("import pandas as P\nP.read_table(p)", _READS, True),
+        (
+            "from krewlyzer.core.output_utils import read_table\nread_table(p)",
+            _READS,
+            False,
+        ),
+        ("import pyarrow.parquet as pq\npq.read_table(p)", _READS, False),
+        ("frame.to_parquet(p)", _WRITES, True),
+        ("import pyarrow.parquet as pq\npq.write_table(t, p)", _WRITES, True),
+        ("import pyarrow.parquet\npyarrow.parquet.write_table(t, p)", _WRITES, True),
+        ("from pyarrow.parquet import write_table\nwrite_table(t, p)", _WRITES, True),
+        ("from pyarrow import parquet as q\nq.write_table(t, p)", _WRITES, True),
+        (
+            "from krewlyzer.core.output_utils import write_parquet\nwrite_parquet(f, p)",
+            _WRITES,
+            False,
+        ),
+    ],
+)
+def test_the_scans_catch_every_spelling(source, forbidden, caught):
+    """The scans matched only `pd.read_csv(...)`-style calls, so `from pandas import read_csv`
+    passed them. A function is now caught however it was imported; the shared reader and writer,
+    and pyarrow's Parquet reader, are not."""
+    assert bool(_bypasses(source, *forbidden)) is caught
+
+
+def test_every_reader_of_an_older_table_gives_one_reason_and_one_remedy(tmp_path):
+    """The read refusal, validate-output's WRONG_KIND and the PON donor screen each said it their
+    own way, with three remedies. One sentence now, from `number_column_reason`, and one remedy.
+    """
+    from krewlyzer.core.output_utils import (
+        REGENERATE_SAMPLE,
+        NamesStoredAsNumbersError,
+        number_column_reason,
+        read_table,
+    )
+    from krewlyzer.pon.from_outputs import names_reason
+    from krewlyzer.validate.gate import check_sample
+
+    sample = "P-0000000"
+    folder = tmp_path / sample
+    folder.mkdir()
+    path = folder / f"{sample}.MDS.gene.parquet"
+    # As an older krewlyzer wrote it: digit-only gene names stored as integers.
+    pd.DataFrame({"gene": [1017, 7157], "mds": [0.8, 0.9]}).to_parquet(
+        path, index=False
+    )
+    said = f"{number_column_reason('gene', 'integer')} {REGENERATE_SAMPLE}"
+
+    with pytest.raises(NamesStoredAsNumbersError) as refused:
+        read_table(path)
+    assert str(refused.value) == f"{path.name}: {said}"
+    findings, _ = check_sample(sample, folder)
+    assert [f.message for f in findings if f.id == "MDS.gene.WRONG_KIND.gene"] == [said]
+    assert names_reason(folder, sample) == f"{path.name}: {said}"

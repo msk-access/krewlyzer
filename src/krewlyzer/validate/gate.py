@@ -40,7 +40,13 @@ from .contract import (
     TableRule,
 )
 from ..core.output_provenance import TABLE_FORMATS
-from ..core.output_utils import LABEL_COLUMNS, TABLE_EXTENSIONS, number_names
+from ..core.output_utils import (
+    LABEL_COLUMNS,
+    REGENERATE_SAMPLE,
+    TABLE_EXTENSIONS,
+    number_column_reason,
+    number_names,
+)
 from .degeneracy import Observation
 from .findings import Category, Finding, Severity
 
@@ -260,11 +266,7 @@ def _check_table(
             id=f"{family}.WRONG_KIND.{column}",
             severity=Severity.ERROR,
             category=Category.SCHEMA,
-            message=(
-                f"column '{column}' holds {names_as_numbers[column]} values, not text; names "
-                "stored as numbers lose leading zeros. Regenerate it: re-run run-all for this "
-                "sample with this version of krewlyzer."
-            ),
+            message=f"{number_column_reason(column, names_as_numbers[column])} {REGENERATE_SAMPLE}",
             table=rule.suffix,
             column=column,
             samples=[sample],
