@@ -71,6 +71,10 @@ _FLAGS: Dict[str, Tuple[str, ...]] = {
 #: Booleans that decide what runs rather than a flag, each launched alone: whether anything
 #: runs, and in which mode.
 _ALONE = ("help", "use_runall")
+#: Booleans launched on their own, in both modes, with what a launch-time rule needs held
+#: fixed: `--gc_correct false` needs `--skip_pon` (`main.nf`), so in the launch that gives every
+#: flag at once, its `false` stopped the whole launch.
+_HELD: Dict[str, Tuple[str, ...]] = {"gc_correct": ("--skip_pon", "true")}
 _BOOLEANS = [*_ALONE, *_FLAGS]
 
 
@@ -195,9 +199,10 @@ Launched = Callable[[str, str, str, bool], Launch]
 @pytest.fixture(scope="module")
 def launched(nextflow, inputs, stand_in, tmp_path_factory) -> Launched:
     """Each stand-in launch the tests below compare, made once. ``which`` is ``help`` or
-    ``use_runall`` alone, on the run-all samplesheet, or ``flags``: every boolean in ``_FLAGS``
-    at once, as each puts its own words on the command line, in ``mode`` (``use_runall`` given
-    in the ``-params-file``, typed on every version). ``source`` is ``cli`` or ``params-file``.
+    ``use_runall`` alone, on the run-all samplesheet; a boolean in ``_HELD`` alone, with its held
+    arguments; or ``flags``: every other boolean in ``_FLAGS`` at once, as each puts its own
+    words on the command line, in ``mode`` (``use_runall`` given in the ``-params-file``, typed
+    on every version). ``source`` is ``cli`` or ``params-file``.
     """
     root = tmp_path_factory.mktemp("launched")
     made: Dict[tuple, Launch] = {}
@@ -205,10 +210,13 @@ def launched(nextflow, inputs, stand_in, tmp_path_factory) -> Launched:
     def get(which: str, mode: str, source: str, value: bool) -> Launch:
         key = (which, mode, source, value)
         if key not in made:
-            names = list(_FLAGS) if which == "flags" else [which]
+            names = (
+                [n for n in _FLAGS if n not in _HELD] if which == "flags" else [which]
+            )
             params = {"use_runall": False} if mode == "tool" else {}
             args = ["--pon_model", str(inputs / "pon.parquet")]
             args += ["--targets", str(inputs / "t.bed")]
+            args += _HELD.get(which, ())
             if source == "cli":
                 for name in names:
                     args += [f"--{name}", "true" if value else "false"]
@@ -230,7 +238,9 @@ def launched(nextflow, inputs, stand_in, tmp_path_factory) -> Launched:
 
 def _cells(name: str) -> Tuple[str, Tuple[str, ...]]:
     """The launch ``name`` is read from, and its modes."""
-    return (name, ("runall",)) if name in _ALONE else ("flags", ("runall", "tool"))
+    if name in _ALONE:
+        return name, ("runall",)
+    return (name if name in _HELD else "flags"), ("runall", "tool")
 
 
 def _booleans_declared() -> set:
