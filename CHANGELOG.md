@@ -451,6 +451,27 @@ All notable changes to this project will be documented in this file.
   file is parsed, so it follows `--queue_size` given on the command line or in a
   `-params-file`, and no longer one set in a `-c` config. 25.10 converted the value first and
   was not affected (`tests/unit/test_nextflow_directives.py`).
+- **`pre-push` no longer refuses every push from Linux.** The commit-message scan made its
+  temp file with `mktemp -t krewlyzer-commit-msgs`, which BSD `mktemp` (macOS) takes as a
+  prefix and GNU `mktemp` refuses for having no X's. Under `set -e` the hook stopped there,
+  after the diff scan and before the message scan and the hand-off to git-lfs, and refused the
+  push with only `mktemp: too few X's in template`. It failed closed, so nothing went out
+  unscanned, but a hook that refuses every push is one people skip with `--no-verify`, which
+  skips the PHI scan as well. The template is now
+  `${TMPDIR:-/tmp}/krewlyzer-commit-msgs.XXXXXX`, which both accept. Held by
+  `tests/unit/test_pre_push_hook.py`, which pushes through the hook with stubbed `gitleaks`
+  and `git-lfs`, under the system `mktemp` and under one that applies GNU's rule, and checks
+  that the message scan runs and that a flagged message still blocks the push.
+- **`pre-push` keeps its diff-scan report private, and removes it when the hook ends.** The
+  report went to `/tmp/.krewlyzer-gitleaks.<pid>`, a name another user on a shared machine could
+  create first, and a push interrupted during the scan left it behind. It is now made by
+  `mktemp` under `$TMPDIR` (`/tmp` when that is unset), readable by its owner only. One exit
+  trap, set before either temp file is made, removes the report and the message file after a
+  push, a refusal, a scanner failure, or an interrupt (INT, HUP or TERM); a SIGKILL cannot be
+  trapped and leaves them behind. The same test checks that during the scan the report is under
+  `$TMPDIR` and readable by its owner only, and that nothing is left there after a push that
+  goes through, one refused by either scan, one where the scanner fails, and one killed during
+  the scan. Each case also checks how the hook ended, so a hook that stops early cannot pass.
 - **An empty or cut-short reference FASTA is an error, not a segfault; an empty or truncated
   BAM is refused before anything is written, and a damaged one fails instead of losing reads.**
   A zero-byte reference killed `extract_sample`, and with it extract, motif and run-all, with
