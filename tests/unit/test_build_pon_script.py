@@ -7,10 +7,11 @@ uses: unset or empty, it stops the script before ``krewlyzer`` runs, with a
 message naming it and giving an example.
 
 The script is submitted as the operator submits it, ``sbatch build_pon.sh
-<assay> <variant>``, through stubs of ``sbatch``, ``micromamba`` and
-``krewlyzer`` (``slurm_stubs``). That it names no folder below a home folder or
-a cluster's data, software or scratch folder is checked by assertion 5 of
-``scripts/check_phi_guard.sh``, over every tracked file.
+<assay> <variant>``, through stubs of ``sbatch``, ``micromamba``,
+``krewlyzer`` and the environment's ``python`` (``slurm_stubs``). That it
+names no folder below a home folder or a cluster's data, software or scratch
+folder is checked by assertion 5 of ``scripts/check_phi_guard.sh``, over every
+tracked file.
 """
 
 from __future__ import annotations
@@ -23,7 +24,8 @@ import pytest
 from . import slurm_stubs
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "build_pon.sh"
-_TOOLS = ("micromamba", "krewlyzer")
+# `python` is the activated environment's: the script runs the PON probes with it.
+_TOOLS = ("micromamba", "krewlyzer", "python")
 
 pytestmark = pytest.mark.skipif(not slurm_stubs.BASH, reason="needs bash")
 
@@ -32,6 +34,14 @@ def _sample_list(tmp_path: Path) -> str:
     sample_list = tmp_path / "donors.txt"
     sample_list.write_text("/bams/donor-a.bam\n/bams/donor-b.bam\n")
     return str(sample_list)
+
+
+def _checkout(tmp_path: Path) -> Path:
+    """A krewlyzer checkout as the script needs one: holding the PON probes it runs."""
+    probes = tmp_path / "checkout" / "scripts" / "check_pon_env.py"
+    probes.parent.mkdir(parents=True)
+    probes.write_text("")
+    return probes.parents[1]
 
 
 @pytest.mark.parametrize(
@@ -46,10 +56,17 @@ def test_the_operators_reference_reaches_build_pon(
     tmp_path: Path, args: List[str], reference: str
 ) -> None:
     """The positive control: without it, a stub that never ran passes the rest."""
-    settings = {"SAMPLE_LIST": _sample_list(tmp_path), "REFERENCE": reference}
+    checkout = _checkout(tmp_path)
+    settings = {
+        "SAMPLE_LIST": _sample_list(tmp_path),
+        "REFERENCE": reference,
+        "KREWLYZER_REPO": str(checkout),
+    }
     result, log = slurm_stubs.submit(_SCRIPT, tmp_path, _TOOLS, settings, args)
 
     assert result.returncode == 0, result.stderr
+    probes = str(checkout / "scripts" / "check_pon_env.py")
+    assert slurm_stubs.calls(log, "python") == [[probes]], "the PON probes did not run"
     builds = [c for c in slurm_stubs.calls(log, "krewlyzer") if c[:1] == ["build-pon"]]
     assert len(builds) == 1, f"build-pon ran {len(builds)} times"
     argv = builds[0]

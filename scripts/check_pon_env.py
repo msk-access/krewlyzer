@@ -20,6 +20,7 @@ fails loudly with the remedy. Run it before any PON build:
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -215,11 +216,104 @@ def probe_fsd_accepts_any_format() -> tuple[bool, str]:
     return True, "FSD reads parquet as well as TSV"
 
 
+_EXTRACT_WITH_A_MISSING_BLACKLIST = """
+import sys
+from pathlib import Path
+from krewlyzer.core.sample_processor import extract_sample
+bam, reference, missing = map(Path, sys.argv[1:])
+try:
+    extract_sample(bam, reference, exclude_regions=missing, write_bed=False)
+except ValueError as exc:
+    sys.exit(0 if missing.name in str(exc) else f"refused, not for the blacklist: {exc}")
+sys.exit("a missing blacklist was run as none")
+"""
+
+
+def probe_extraction_refuses_a_missing_blacklist() -> tuple[bool, str]:
+    """`extract_sample` must refuse a blacklist path that is not there.
+
+    It used to treat one as no blacklist: every blacklisted fragment kept, the
+    record saying none applied, exit 0. build-pon reaches it without the CLI's
+    resolver, so this is the only check on that path. The input and reference
+    only need to exist: the refusal comes before either is read. Run in a child
+    process, because an install without the fix goes on to hand the empty input
+    to the extractor, which crashes rather than raising.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        bam, reference = root / "probe.bam", root / "probe.fa"
+        bam.touch()
+        reference.touch()
+        missing = root / "no_such_blacklist.bed"
+        child = subprocess.run(
+            [sys.executable, "-c", _EXTRACT_WITH_A_MISSING_BLACKLIST]
+            + [str(bam), str(reference), str(missing)],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    if child.returncode == 0:
+        return True, "a blacklist that is not there is an error"
+    if child.returncode < 0:
+        return False, (
+            f"went on to extract (killed by signal {-child.returncode}): a missing "
+            "blacklist is still run as none"
+        )
+    lines = child.stderr.strip().splitlines()
+    return False, lines[-1] if lines else f"exit {child.returncode}"
+
+
+def probe_build_pon_resolves_a_blacklist() -> tuple[bool, str]:
+    """`build-pon` must resolve a blacklist for its donors, as run-all does.
+
+    It never set one: every PON was fitted on donors with blacklisted fragments
+    kept, while run-all drops them from every sample it scores. Asked for one
+    that is not there, a build with the fix stops before reading any donor.
+    """
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        listing, reference = root / "samples.txt", root / "probe.fa"
+        listing.write_text(f"{root / 'probe.bam'}\n")
+        reference.touch()
+        missing = root / "no_such_blacklist.bed"
+        result = CliRunner().invoke(
+            app,
+            [
+                "build-pon",
+                str(listing),
+                "--assay",
+                "xs1",
+                "-r",
+                str(reference),
+                "-o",
+                str(root / "probe.pon.parquet"),
+                "--skip-target-regions",
+                "--exclude-regions",
+                str(missing),
+            ],
+        )
+    said = "".join(result.output.split())
+    if result.exit_code == 1 and missing.name in said:
+        return True, "a blacklist is resolved for the donors, by run-all's rule"
+    if result.exit_code == 2:
+        return False, "no --exclude-regions: donors are extracted with no blacklist"
+    return False, f"exit {result.exit_code} without refusing the missing blacklist"
+
+
 PROBES = (
     ("vector sigma (element_wise_std)", probe_vector_sigma),
     ("near-zero vector sigma (element_wise_std)", probe_near_zero_vector_sigma),
     ("entropy z-score (region_entropy.rs)", probe_entropy_zscore),
     ("FSD format normalisation", probe_fsd_accepts_any_format),
+    (
+        "blacklist refused when missing (extract_sample)",
+        probe_extraction_refuses_a_missing_blacklist,
+    ),
+    ("blacklist applied to donors (build-pon)", probe_build_pon_resolves_a_blacklist),
 )
 
 
