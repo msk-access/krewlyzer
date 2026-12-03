@@ -5956,7 +5956,7 @@ For optimal results with duplex sequencing panels (e.g., MSK-ACCESS), use separa
 ```bash
 # Provide dedicated duplex BAM for mFSD
 krewlyzer run-all -i sample.all_unique.bam --mfsd-bam sample.duplex.bam \
-    -r hg19.fa -o out/ --assay xs2 --variants sample.maf
+    -r hg19.fa -o out/ --assay xs2 --variants sample.maf --no-require-proper-pair
 ```
 
 !!! note
@@ -5964,6 +5964,10 @@ krewlyzer run-all -i sample.all_unique.bam --mfsd-bam sample.duplex.bam \
     If no duplex tags (cD/Marianas) are found, a warning is logged but processing continues with weight=1.0.
     A `--mfsd-bam` that does not exist fails mFSD (`mfsd_status=failed` in the metadata) rather
     than falling back to the main BAM with duplex weighting off, as it once did silently.
+    mFSD reads `--mfsd-bam` with the run's read filters, the proper-pair filter included, and
+    run-all samples it first as it samples the main BAM: a consensus BAM, which carries no
+    proper-pair flag, is refused under `--require-proper-pair` (the default), naming
+    `--no-require-proper-pair`.
 
 ### Via Nextflow Samplesheet
 
@@ -5988,8 +5992,8 @@ ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,,/path/to
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
 | `--maxlen` | | INT | 1000 | Maximum fragment length |
-| `--skip-duplicates` | | FLAG | True | Skip duplicate reads (always enabled in backend) |
-| `--require-proper-pair` | | FLAG | False | Require proper pairs (disable for duplex BAMs) |
+| `--skip-duplicates` | | FLAG | True | Skip reads flagged duplicate (0x400); `--no-skip-duplicates` counts them. Consensus BAMs (duplex ACCESS) are not marked by MarkDuplicates, so there it changes nothing |
+| `--require-proper-pair` | | FLAG | True | Drop paired reads not flagged a proper pair (0x2), as run-all does by default. Consensus BAMs (duplex ACCESS) carry no such flag: use `--no-require-proper-pair`; the BAM is sampled first, and a run almost no read would pass is refused, naming it |
 | `--output-distributions` | `-d` | FLAG | | Output per-variant size distributions |
 | `--verbose` | `-v` | FLAG | | Enable verbose logging |
 | `--threads` | `-t` | INT | 0 | Number of threads (0=all) |
@@ -8709,7 +8713,7 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--min_baseq` | `20` | Minimum base quality for mFSD variant calling |
 | `--duplex` | `true` | Enable duplex weighting for mFSD (graceful fallback) |
 | `--skip_duplicates` | `true` | Skip duplicate reads |
-| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs) |
+| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs). Applied to extraction, motif and mFSD, in run-all and tool-level mode alike (before this release, tool-level mFSD never applied it) |
 | `--exclude_regions` | | BED file of regions to exclude |
 
 None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed filters
@@ -11182,7 +11186,7 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `mds_score` | float | Genome-wide motif diversity score |
 | `filters_mapq` | int | The minimum MAPQ the extraction applied (`--mapq`). Before this release every record said 20, whatever the run used |
 | `filters_min_length` / `filters_max_length` | int | The fragment length range the extraction applied (`--minlen` / `--maxlen`). Before this release every record said 65 and 1000, whatever the run used |
-| `filters_skip_duplicates` / `filters_require_proper_pair` | bool | Whether the extraction skipped duplicate reads and required proper pairs (`--[no-]skip-duplicates` / `--[no-]require-proper-pair`). New in this release, so a record holding them is one whose filters can be trusted |
+| `filters_skip_duplicates` / `filters_require_proper_pair` | bool | Whether the run skipped duplicate reads and required proper pairs (`--[no-]skip-duplicates` / `--[no-]require-proper-pair`), in extraction and in mFSD alike. New in this release, so a record holding them is one whose filters can be trusted |
 | `filters_blacklist_sha256` | str | The SHA-256 of the blacklist file the extraction applied (`--exclude-regions`, else the genome's bundled one), by its bytes: the same file at another path gives the same value, an edited one another. Empty when none was applied. New in this release |
 | `gc_correction_computed` | bool | Whether extraction wrote an off-target GC factor table for this sample. `False` also when GC correction ran but no length bin had enough fragments to fit, which writes no table (before this release that case recorded `True`). No feature step fits one, so the features then correct nothing with an off-target table (`gc_correction_applied_offtarget=False`) |
 | `gc_factors_offtarget` / `gc_factors_ontarget` | str | Which factor table each population's features correct with, by kind: `parquet`, `tsv.gz`, `tsv` (the table extraction wrote beside the BED), or `none:<reason>`. Written by extraction; a later tool whose tables differ stops before writing ([GC correction](../guides/gc-correction.md)) |
@@ -11213,9 +11217,8 @@ the five read filters, the blacklist (by content) and, where gene FSC is written
 `fsc_e1_aggregation`. run-all, `extract` and every feature tool that takes these settings refuse a
 run with others before writing anything, naming the setting; `motif` and `region-mds` compare the
 filters they take (`motif` the blacklist too), since they read the BAM again rather than the BED,
-`mfsd` its mapq and length range (run-all gives it those, runs it without the proper-pair filter,
-and it drops duplicates whatever its flag says), and `uxm` compares the genome, which picks its
-markers. Without that, a rerun that writes fewer tables (a panel folder rerun without its assay)
+`mfsd` its five read filters (run-all gives it the run's), and `uxm` compares the genome, which
+picks its markers. Without that, a rerun that writes fewer tables (a panel folder rerun without its assay)
 left the first run's extra tables -- `TFBS.ontarget`, `FSC.regions.e1only` -- reading as the second
 run's, and a run-all after `extract --mapq 30` kept that BED and wrote its motif tables at mapq 20,
 under one record. The filters are compared only when the record holds all six: one without them may
@@ -12073,18 +12076,18 @@ krewlyzer run-all -i duplex.bam -r hg19.fa -o output/ \
 
 ### Auto-detection in run-all
 
-The `run-all` command automatically detects this situation:
+`run-all`, `extract`, `motif` and `mfsd` sample the BAM first and detect this situation, naming
+the BAM (for run-all, the main BAM or the `--mfsd-bam`):
 
 ```
-⚠️ FILTER COMPATIBILITY WARNING
-   Only 0.00% of sampled reads would pass current filters.
-   Only 0.0% of reads are marked as proper pairs.
+⚠️ FILTER COMPATIBILITY WARNING: sample.duplex.bam
+   Only 0.00% of the reads sampled from sample.duplex.bam would pass current filters.
+   • Only 0.0% of reads are marked as proper pairs. This is common for duplex/consensus BAMs.
 
-   Suggested command:
-   krewlyzer run-all -i sample.bam ... --no-require-proper-pair
+   Rerun the same command with: --no-require-proper-pair
 ```
 
-If you see this warning, re-run with `--no-require-proper-pair`.
+If you see this warning, rerun the same command with `--no-require-proper-pair`.
 
 ### Which BAM types need --no-require-proper-pair?
 

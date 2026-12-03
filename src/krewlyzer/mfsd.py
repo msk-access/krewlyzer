@@ -52,7 +52,7 @@ def mfsd_stage(
     minlen: int = 65,
     maxlen: int = 1000,
     skip_duplicates: bool = True,
-    require_proper_pair: bool = False,
+    require_proper_pair: bool = True,
     duplex: bool = False,
     output_distributions: bool = False,
     min_baseq: int = 20,
@@ -67,6 +67,8 @@ def mfsd_stage(
     The body of the `mfsd` command, with plain arguments. The command converts every failure to
     `typer.Exit`, so a caller recording what went wrong would only ever see `Exit`; run-all calls
     this instead, and so can record the real class.
+
+    ``skip_duplicates`` and ``require_proper_pair`` are the run's, as the record holds them.
     """
     # Set log level based on verbose flag
     if verbose:
@@ -145,6 +147,7 @@ def mfsd_stage(
         require_proper_pair,
         duplex,
         min_baseq=min_baseq,
+        skip_duplicates=skip_duplicates,
     )
 
     # Rust always writes TSV; it becomes exactly the run's formats here (Parquet, gzip), and the
@@ -198,12 +201,18 @@ def mfsd(
     skip_duplicates: bool = typer.Option(
         True,
         "--skip-duplicates/--no-skip-duplicates",
-        help="Skip duplicate reads (always enabled in Rust backend)",
+        help=(
+            "Skip reads flagged duplicate (0x400). Consensus BAMs (duplex ACCESS) carry no such "
+            "flag, so there it changes nothing"
+        ),
     ),
     require_proper_pair: bool = typer.Option(
-        False,
+        True,
         "--require-proper-pair/--no-require-proper-pair",
-        help="Require proper pairs (disable for duplex BAMs)",
+        help=(
+            "Require proper pairs, as run-all does by default. Consensus BAMs (duplex ACCESS) "
+            "carry no proper-pair flag: use --no-require-proper-pair"
+        ),
     ),
     duplex: bool = typer.Option(
         False,
@@ -262,11 +271,9 @@ def mfsd(
     """
     # Before any work: mFSD's tables depend on no assay or targets, but a run in another format
     # than the folder's leaves its earlier tables beside the new ones, and downstream reads the
-    # Parquet. The filters too: mFSD reads the BAM, and run-all gives it the sample's mapq and
-    # length range (`--mfsd-bam` included), so other ones would put a second fragment set under
-    # the record. Not the other two: run-all always runs mFSD without the proper-pair filter, and
-    # the Rust reader drops duplicates whatever `--skip-duplicates` says. run-all checks its own
-    # folder; it calls `mfsd_stage`, not this command.
+    # Parquet. The filters too: mFSD reads the BAM, and run-all gives it the sample's five read
+    # filters (`--mfsd-bam` included), so other ones would put a second fragment set under the
+    # record. run-all checks its own folder; it calls `mfsd_stage`, not this command.
     from .core.output_provenance import (
         ConfigurationMismatch,
         filter_settings,
@@ -279,7 +286,13 @@ def mfsd(
         refuse_a_different_configuration(
             output,
             _sample_name(bam_input, sample_name),
-            filter_settings(mapq=mapq, minlen=minlen, maxlen=maxlen),
+            filter_settings(
+                mapq=mapq,
+                minlen=minlen,
+                maxlen=maxlen,
+                skip_duplicates=skip_duplicates,
+                require_proper_pair=require_proper_pair,
+            ),
             output_format=output_format,
             compress=compress,
         )
@@ -295,6 +308,17 @@ def mfsd(
     except ConfigurationMismatch as e:  # `UnrecordedFilters` is one
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
+
+    # The check run-all gives its BAMs: a consensus BAM under the proper-pair filter counts nothing.
+    from .core.bam_utils import refuse_filters_the_bam_cannot_pass
+
+    refuse_filters_the_bam_cannot_pass(
+        bam_input,
+        require_proper_pair,
+        skip_duplicates,
+        mapq,
+        console=console,
+    )
 
     try:
         mfsd_stage(
