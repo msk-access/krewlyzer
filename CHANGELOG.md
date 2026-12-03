@@ -419,6 +419,16 @@ All notable changes to this project will be documented in this file.
   `noodles::bgzf` takes either as the end of the file and `bed::get_reader` does not check for
   the end-of-file marker. This affects every BED read in the Rust core, the
   fragment BED included.
+- **A GC factor table in several gzip members loads every row.** `CorrectionFactors::load_tsv`
+  read a `.tsv.gz` with flate2's `GzDecoder`, which ends quietly after the first gzip member. krewlyzer's own writer (`write_tsv`) writes one member, so
+  no table it wrote was read short. But a table recompressed with `bgzip` is still a valid `.gz`,
+  and Python's `read_table` reads all of it, while the Rust loader read its first ~64 KiB of
+  rows: 2,882 of 6,868 in the test. `get_factor` returns 1.0 for a bin it does not have, so the
+  rest went uncorrected without a message. It now uses `MultiGzDecoder`, as `bed::get_reader` and
+  mFSD's reader do; a single-member table reads the same. A table cut short failed before and
+  still does with the new decoder; every caller already put the table's path in the message, and
+  `load_tsv`'s own error now names it too. Held by `load_tsv_reads_every_gzip_member` and
+  `load_tsv_names_a_truncated_table`.
 - **`pre-push` no longer refuses every push from Linux.** The commit-message scan made its
   temp file with `mktemp -t krewlyzer-commit-msgs`, which BSD `mktemp` (macOS) takes as a
   prefix and GNU `mktemp` refuses for having no X's. Under `set -e` the hook stopped there,
