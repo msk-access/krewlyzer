@@ -279,6 +279,7 @@ structural.
 | `krewlyzer_version` recorded | 0.9.0 changes what every feature *means* |
 | `cohort_digest` recorded | Otherwise the model cannot be reproduced or compared |
 | entries backed by ≥ 3 samples | Below that a baseline entry is an anecdote |
+| name columns hold text (`PON.NAMES_AS_NUMBERS`) | A sample's names are read as text, so names an older krewlyzer stored as numbers match none of them; the run refuses such a PON too. Rebuild with `build-pon` |
 
 !!! warning "Every PON shipped before 0.9.0 fails this"
     They carry a `wps_background` block hardcoded to `167.0 / 5.0 / 0.0 / 1.0`
@@ -5617,8 +5618,9 @@ krewlyzer region-mds sample.bam ref.fa output/ --gene-bed custom.bed
 | `mds_z` | Z-score against the PON's per-exon baseline (with `--pon-model`) |
 
 !!! note "Label columns are text"
-    `gene`, `name`, `chrom` and `strand` are strings in Parquet, in both tables,
-    even when every value is a number (`chrom` of `1`, a numeric gene identifier).
+    `gene`, `name`, `chrom` and `strand` are strings in Parquet, in each table
+    that has them, even when every value is a number (`chrom` of `1`, a numeric
+    gene identifier).
     Before this, their type followed their contents, and a table as large as the
     WGS gene BED's failed to write at all.
 
@@ -11204,7 +11206,7 @@ mean.
 | Column | Type | Description |
 |--------|------|-------------|
 | `krewlyzer_version` | str | The build that wrote this sample |
-| `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
+| `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, storing names as numbers, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
 | `pon_model` | str | The PON, by **basename** — never the full path |
 | `pon_cohort_digest` | str | The salted digest of the healthy cohort that PON was fitted to; answers "the same cohort?" without naming anyone |
 | `pon_digest` | str | sha256 of the PON's baseline rows: answers "the same baselines?". A PON rebuilt from the same donors keeps its name and cohort digest and gets a new `pon_digest`; `stamp-pon` leaves it unchanged. run-all reuses cached motif tables only under the same `pon_digest`, and a single tool refuses a PON with another one. Absent from directories written before this release |
