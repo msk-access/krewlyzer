@@ -176,12 +176,34 @@ def write_parquet(frame: "pd.DataFrame", path: Path) -> None:
     logger.info("write_parquet: wrote %s", path.name)
 
 
-def _read_labels_as_text(csv_kwargs: dict) -> dict:
-    """``csv_kwargs`` with every label column read as text. A caller's own dtype map wins."""
+def _read_csv(source, **csv_kwargs) -> "pd.DataFrame":
+    """``pd.read_csv(source(), **csv_kwargs)`` with every name column read as text, as written.
+
+    *source* returns what to read, afresh on each call: the header is read first. Two things are
+    added unless the caller passes its own:
+
+    * ``dtype``: every name column is ``str``, so `01017` is not read as 1017. A caller's own
+      dtype map is merged over it.
+    * ``na_values``: pandas reads `NA`, `None`, `null`, `nan` and the rest of its default list
+      as missing, which turned a gene or TF of that name into a missing value. In a name column
+      only an empty field is missing; every other column keeps pandas' default list. A caller's
+      own ``na_values`` or ``keep_default_na`` is used as given.
+    """
+    import pandas as pd  # local import, as elsewhere in this module
+
+    # pandas' default missing-value spellings, the list in `read_csv`'s documentation.
+    from pandas._libs.parsers import STR_NA_VALUES
+
     dtype = csv_kwargs.get("dtype")
     if dtype is None or isinstance(dtype, dict):
         csv_kwargs["dtype"] = {**{c: str for c in LABEL_COLUMNS}, **(dtype or {})}
-    return csv_kwargs
+    if "na_values" not in csv_kwargs and "keep_default_na" not in csv_kwargs:
+        header = pd.read_csv(source(), **{**csv_kwargs, "nrows": 0}).columns
+        csv_kwargs["keep_default_na"] = False
+        csv_kwargs["na_values"] = {
+            c: [""] if c in LABEL_COLUMNS else sorted(STR_NA_VALUES) for c in header
+        }
+    return pd.read_csv(source(), **csv_kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -475,9 +497,8 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
         return refuse_number_names(pd.read_parquet(path), path)
     csv_kwargs.setdefault("sep", "\t")
     csv_kwargs.setdefault("comment", "#")
-    _read_labels_as_text(csv_kwargs)
     try:
-        frame = pd.read_csv(path, **csv_kwargs)
+        frame = _read_csv(lambda: path, **csv_kwargs)
     except pd.errors.ParserError as e:
         # pandas names the line, not the file: a too-wide row after the first one lands here.
         raise ValueError(f"{path.name}: {e}".rstrip()) from e
@@ -564,10 +585,12 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
             # the unified features JSON as junk keys with NaN values.
             # Callers may override by passing comment= explicitly.
             csv_kwargs.setdefault("comment", "#")
-            _read_labels_as_text(csv_kwargs)
             try:
-                df = pd.read_csv(  # type: ignore[assignment]
-                    candidate, sep="\t", compression=compression_arg, **csv_kwargs
+                df = _read_csv(
+                    lambda: candidate,
+                    sep="\t",
+                    compression=compression_arg,
+                    **csv_kwargs,
                 )
             except (gzip.BadGzipFile, OSError, EOFError):
                 # Recovery path for files written by krewlyzer <= 0.8.3 with
@@ -586,9 +609,8 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
                     "recovered the table and skipped the footer.",
                     candidate.name,
                 )
-                df = pd.read_csv(  # type: ignore[assignment]
-                    io.StringIO(recovered), sep="\t", **csv_kwargs
-                )
+                text = recovered  # a str here; the lambda reads it twice
+                df = _read_csv(lambda: io.StringIO(text), sep="\t", **csv_kwargs)
             logger.debug(
                 "read_table: loaded TSV %s (%d rows × %d cols)",
                 candidate.name,

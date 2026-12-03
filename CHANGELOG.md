@@ -387,6 +387,9 @@ All notable changes to this project will be documented in this file.
   Every table is now written with its name columns as text, an empty one included, which
   pyarrow stored as an untyped or numeric column. A name column holding numbers stops the
   write with `NamesStoredAsNumbersError`, and nothing is written.
+  A name spelled `NA`, `None`, `null` or `nan` was read as a missing value, so a gene or TF of
+  that name lost its name; in a name column only an empty field is missing now, and every other
+  column keeps pandas' default list.
 - **`--gc_correct false` turns GC correction off for the whole sample, in both Nextflow modes.**
   In tool-level mode (`--use_runall false`) only `fsc`, `fsr`, `ocf` and `wps` were passed
   `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed

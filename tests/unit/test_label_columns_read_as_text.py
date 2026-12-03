@@ -138,6 +138,44 @@ def test_a_parquet_whose_name_column_has_no_values_is_read(tmp_path, frame, stor
     assert len(read_exact_table(path)) == len(frame)
 
 
+_NA_TABLE = (
+    "chrom\tgene\tlabel\ttotal\n"
+    "1\tNA\tNA\t1\n1\tNone\tNone\tNaN\n1\tnull\tnull\tnan\n1\tnan\tnan\tNA\n"
+    "1\tTP53\tCTCF\t\n1\t\t\t2\n"
+)
+
+
+@pytest.mark.parametrize(
+    "reader", ["read_exact_table", "read_table", "read_fsc_counts", "load_entropy_tsv"]
+)
+def test_names_spelled_like_missing_values_keep_their_text(tmp_path, reader):
+    """pandas reads `NA`, `None`, `null` and `nan` as missing, so a gene or TF named that way
+    vanished. In a name column only an empty field is missing; a number column keeps the usual set.
+    """
+    path = tmp_path / "t.tsv"
+    path.write_text(_NA_TABLE)
+    frame = _readers()[reader](path)
+    for column in ("gene", "label"):
+        assert list(frame[column][:4]) == ["NA", "None", "null", "nan"], column
+        assert pd.isna(frame[column].iloc[5]), column  # an empty field is still missing
+    assert frame["total"].isna().tolist() == [False, True, True, True, True, False]
+
+
+def test_a_caller_s_own_na_values_are_kept(tmp_path):
+    path = tmp_path / "t.tsv"
+    path.write_text(_NA_TABLE)
+    frame = read_exact_table(path, na_values=["NA"], keep_default_na=False)
+    assert pd.isna(frame["label"].iloc[0]) and frame["label"].iloc[1] == "None"
+
+
+def test_a_pre_0_9_gzip_with_a_footer_keeps_na_names(tmp_path):
+    """krewlyzer 0.8.3 and earlier appended a plain-text footer after the gzip member."""
+    path = tmp_path / "t.tsv"
+    with open(f"{path}.gz", "wb") as handle:
+        handle.write(gzip.compress(_NA_TABLE.encode()) + b"# sample\tP-0000000\n")
+    assert list(read_table(path)["label"][:4]) == ["NA", "None", "null", "nan"]
+
+
 def test_a_caller_s_own_dtype_is_kept(tmp_path):
     path = _tsv(tmp_path / "t.tsv", pd.DataFrame({"chrom": ["1"], "count": ["007"]}))
     frame = read_exact_table(path, dtype={"count": str})
