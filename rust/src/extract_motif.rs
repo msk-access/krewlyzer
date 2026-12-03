@@ -14,8 +14,8 @@ use std::fs::File;
 use std::io::Write;
 use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
-use rust_htslib::bam::{self, Read};
-use rust_htslib::faidx;
+use rust_htslib::bam::Read;
+use std::path::Path;
 use rayon::prelude::*;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::time::Duration;
@@ -25,6 +25,7 @@ use noodles::bgzf;
 // Use shared utilities to avoid code duplication
 use crate::motif_utils::{reverse_complement, calculate_gc};
 use crate::contigs::{norm_chrom, ContigNames};
+use crate::inputs::{open_bam, open_reference, undecodable_read};
 
 struct Chunk {
     tid: u32,
@@ -179,10 +180,9 @@ pub fn process_bam_parallel(
 
     // The reference's contigs (names and lengths), for the one BAM-to-FASTA rule in contigs.rs.
     // A reference that cannot be opened is an error: it used to leave every fragment at GC 0.
-    let contig_names = faidx::Reader::from_path(&fasta_path)
+    let contig_names = open_reference(Path::new(&fasta_path))
         .map(|fa| ContigNames::from_faidx(&fa))
-        .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
-            format!("Failed to open reference FASTA {}: {}", fasta_path, e)))?;
+        .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
 
     let config = UnifiedConfig {
         mapq,
@@ -197,8 +197,8 @@ pub fn process_bam_parallel(
     
     // 2. Scan Header for Chunks
     // We need to read the BAM header once to define chunks
-    let bam_reader = bam::IndexedReader::from_path(&bam_path)
-        .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("Failed to open BAM: {}", e)))?;
+    let bam_reader = open_bam(Path::new(&bam_path))
+        .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
     
     let header = bam_reader.header();
     let bam_contigs: Vec<(String, u64)> = header.target_names().iter().enumerate()
@@ -254,24 +254,22 @@ pub fn process_bam_parallel(
 
     // Release GIL before par_iter to prevent pyo3-log deadlock
     let results: Vec<ChunkResult> = py.allow_threads(|| {
-        chunks.par_iter().map(|chunk| {
+        chunks.par_iter().map(|chunk| -> Result<ChunkResult, String> {
         let mut result = ChunkResult::new();
-        
-        // Thread-local Readers
-        let mut local_bam = match bam::IndexedReader::from_path(&bam_path) {
-            Ok(b) => b,
-            Err(_) => return result, // Skip chunk on error
-        };
-        
+
+        // Thread-local readers. Both opened on the main thread, so a failure here is the file
+        // failing under the run: an error, not a chunk of the sample quietly left out.
+        let mut local_bam = open_bam(Path::new(&bam_path))?;
+
         // Only open FASTA if needed (for GC or Breakpoint Motif)
         let local_fasta = if config.output_bed || (config.count_motifs && kmer > 0) {
-            faidx::Reader::from_path(&fasta_path).ok()
+            Some(open_reference(Path::new(&fasta_path))?)
         } else { None };
 
         // Fetch Region
-        if local_bam.fetch((chunk.tid, chunk.start, chunk.end)).is_err() {
-            return result;
-        }
+        local_bam.fetch((chunk.tid, chunk.start, chunk.end)).map_err(|e| {
+            format!("BAM {bam_path}: {}:{}-{} cannot be fetched: {e}", chunk.chrom, chunk.start, chunk.end)
+        })?;
 
         // The reference's name for this contig, for every fetch below; `None` when it lacks it.
         let fasta_name = chunk.fasta_name.as_deref();
@@ -279,8 +277,10 @@ pub fn process_bam_parallel(
         let context_len = (config.kmer as f64 / 2.0).ceil() as usize;
 
         for record_res in local_bam.records() {
-            let record = match record_res { Ok(r) => r, Err(_) => continue };
-            
+            let record = record_res.map_err(|e| {
+                undecodable_read(Path::new(&bam_path), &chunk.chrom, chunk.start, chunk.end, e)
+            })?;
+
             // Standard Filters
             if record.is_unmapped() || record.is_secondary() || record.is_supplementary() 
                || record.is_quality_check_failed() { continue; }
@@ -339,7 +339,7 @@ pub fn process_bam_parallel(
                             Ok(seq) => Some(calculate_gc(&seq)),
                             Err(_) => { result.n_gc_fetch_failed += 1; None }
                         },
-                        // The reference opened on the main thread but not in this one.
+                        // Not reached: the reference opens above whenever the BED is written.
                         (Some(_), None) => { result.n_gc_fetch_failed += 1; None }
                         (None, _) => None,
                     };
@@ -423,10 +423,11 @@ pub fn process_bam_parallel(
         }
         
         pb.inc(1);
-        result
-    }).collect()
-    }); // end py.allow_threads
-    
+        Ok(result)
+    }).collect::<Result<Vec<_>, String>>()
+    }) // end py.allow_threads
+    .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
+
     pb.finish_with_message("Done processing chunks.");
     
     // 4. Merge Results

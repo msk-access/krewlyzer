@@ -91,6 +91,10 @@ def mfsd_stage(
     if not str(bam_input).endswith(".bam"):
         raise ValueError(f"Input must be a .bam file: {bam_input}")
 
+    # Before anything is written: a BAM htslib cannot read (empty, cut short, no index) raises
+    # OSError here, from the check every BAM open in the Rust core makes.
+    _core.check_bam(str(bam_input))
+
     if not input_file.exists():
         raise FileNotFoundError(f"Variant file not found: {input_file}")
 

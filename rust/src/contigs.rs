@@ -6,7 +6,8 @@
 //! exactly, so a `chr1`-named BAM read with a `1`-named FASTA silently gave every fragment GC 0.0;
 //! the others tried the second spelling after a miss, which crashed instead, because rust-htslib's
 //! `fetch_seq` answers a name the FASTA lacks with a `Vec` over a null pointer, not `Err`. Fetching
-//! only under a name taken from the FASTA's own index (here) is what keeps that from happening.
+//! only under a name taken from the FASTA's own index (here) kept that from happening; the fetch
+//! in `inputs::Reference`, which replaced rust-htslib's, returns such a miss as `Err`.
 //!
 //! Resolution, per BAM contig (name and `@SQ` length):
 //! 1. the exact name, if the FASTA has it;
@@ -75,7 +76,7 @@ impl ContigNames {
     }
 
     /// From an open FASTA index: every sequence's name and length.
-    pub fn from_faidx(fa: &rust_htslib::faidx::Reader) -> Self {
+    pub fn from_faidx(fa: &crate::inputs::Reference) -> Self {
         let n = fa.n_seqs();
         let mut contigs = Vec::with_capacity(n as usize);
         for i in 0..n {

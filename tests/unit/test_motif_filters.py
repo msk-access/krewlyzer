@@ -7,10 +7,12 @@ warning described filters the run was not using.
 
 from __future__ import annotations
 
+import shutil
+
 import pytest
 from typer.testing import CliRunner
 
-from conftest import requires_data
+from conftest import FIXTURES_DIR, requires_data
 from krewlyzer.cli import app
 
 pytestmark = pytest.mark.unit
@@ -42,7 +44,9 @@ def calls(monkeypatch):
 @requires_data
 def test_the_run_filters_reach_the_check_and_the_extraction(tmp_path, calls):
     bam, ref = tmp_path / "S.bam", tmp_path / "ref.fa"
-    bam.write_bytes(b"")
+    # A real BAM: motif refuses one htslib cannot read before it reaches either.
+    shutil.copy(FIXTURES_DIR / "test_sample.bam", bam)
+    shutil.copy(FIXTURES_DIR / "test_sample.bam.bai", f"{bam}.bai")
     ref.write_text(">chr1\nACGT\n")
     CliRunner().invoke(
         app,
