@@ -37,7 +37,7 @@ logger = logging.getLogger("extract")
 from krewlyzer import _core
 
 # Shared BAM utilities
-from .core.bam_utils import check_bam_compatibility
+from .core.bam_utils import refuse_filters_the_bam_cannot_pass
 
 # Asset resolution for --assay auto-loading
 from .core.asset_resolution import resolve_exclude_regions, resolve_target_regions
@@ -269,35 +269,13 @@ def extract(
     try:
         # Pre-check BAM compatibility with current filters
         logger.info("Checking BAM read compatibility with filters...")
-        compat = check_bam_compatibility(
-            bam_input, require_proper_pair, skip_duplicates, mapq
+        refuse_filters_the_bam_cannot_pass(
+            bam_input,
+            require_proper_pair,
+            skip_duplicates,
+            mapq,
+            console=console,
         )
-
-        if compat["pass_rate"] < 0.01 and compat["total_sampled"] > 100:
-            # Critical: Almost no reads would pass!
-            console.print("\n[bold red]⚠️  FILTER COMPATIBILITY WARNING[/bold red]\n")
-            console.print(
-                f"Only [bold]{compat['pass_rate']:.2%}[/bold] of sampled reads would pass current filters.\n"
-            )
-
-            for issue in compat["issues"]:
-                console.print(f"  • {issue}")
-
-            if compat["suggested_flags"]:
-                suggested = " ".join(compat["suggested_flags"])
-                console.print("\n[bold yellow]Suggested command:[/bold yellow]")
-                console.print(
-                    f"  krewlyzer extract {bam_input.name} -r {genome_reference.name} -o {output} [bold]{suggested}[/bold]\n"
-                )
-
-                logger.error(f"Filter mismatch detected. Re-run with: {suggested}")
-                raise typer.Exit(1)
-        elif compat["pass_rate"] < 0.5 and compat["issues"]:
-            # Warning but continue
-            console.print("\n[yellow]⚠️  Filter compatibility note:[/yellow]")
-            for issue in compat["issues"]:
-                console.print(f"  • {issue}")
-            console.print()
 
         logger.info(f"Extracting fragments from {bam_input.name}")
         logger.info(

@@ -100,18 +100,18 @@ krewlyzer run-all -i duplex.bam -r hg19.fa -o output/ \
 
 ### Auto-detection in run-all
 
-The `run-all` command automatically detects this situation:
+`run-all`, `extract`, `motif` and `mfsd` sample the BAM first and detect this situation, naming
+the BAM (for run-all, the main BAM or the `--mfsd-bam`):
 
 ```
-⚠️ FILTER COMPATIBILITY WARNING
-   Only 0.00% of sampled reads would pass current filters.
-   Only 0.0% of reads are marked as proper pairs.
+⚠️ FILTER COMPATIBILITY WARNING: sample.duplex.bam
+   Only 0.00% of the reads sampled from sample.duplex.bam would pass current filters.
+   • Only 0.0% of reads are marked as proper pairs. This is common for duplex/consensus BAMs.
 
-   Suggested command:
-   krewlyzer run-all -i sample.bam ... --no-require-proper-pair
+   Rerun the same command with: --no-require-proper-pair
 ```
 
-If you see this warning, re-run with `--no-require-proper-pair`.
+If you see this warning, rerun the same command with `--no-require-proper-pair`.
 
 ### Which BAM types need --no-require-proper-pair?
 
