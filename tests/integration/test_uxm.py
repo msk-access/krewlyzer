@@ -208,7 +208,7 @@ def test_a_bam_with_no_index_fails_and_writes_no_table(tmp_path, caplog, fmt):
     assert result.exit_code == 1, result.output
     assert not list(out.glob("sample.UXM.*")), "no table may be left behind"
     # Not just "index": the test's own folder name holds that word.
-    assert "as an indexed bam" in caplog.text.lower(), caplog.text
+    assert "has no index htslib can read" in caplog.text, caplog.text
 
 
 @pytest.mark.parametrize(

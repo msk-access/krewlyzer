@@ -26,7 +26,6 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use rust_htslib::bam::{self, Read};
 use rust_htslib::bam::record::Cigar;
-use rust_htslib::faidx;
 use rayon::prelude::*;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::time::Duration;
@@ -34,6 +33,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use log::{info, warn, debug};
 use crate::contigs::ContigNames;
+use crate::inputs::{open_bam, open_reference, Reference};
 
 // ============================================================================
 // Module-level constants
@@ -307,11 +307,10 @@ fn parse_marianas_family(qname: &str) -> Option<u32> {
 
 /// GC content of a region, fetched under the reference's own contig name (resolved by contigs.rs).
 ///
-/// The name must come from the reference's index: rust-htslib's `fetch_seq` does not return `Err`
-/// for a name the FASTA lacks, it returns a `Vec` over a null pointer. The try-both-spellings loop
-/// this replaced crashed on its first miss instead of falling through.
+/// The name comes from the reference's index. The try-both-spellings loop this replaced crashed on
+/// its first miss, under rust-htslib's `fetch_seq`, which returned a `Vec` over htslib's NULL.
 fn fetch_reference_gc(
-    fasta: &faidx::Reader,
+    fasta: &Reference,
     fasta_name: &str,
     start: u64,
     end: u64,
@@ -1173,8 +1172,8 @@ pub fn calculate_mfsd(
     // only with factors; a reference that cannot serve them is an error, as a factor table that
     // cannot load is.
     let bam_contigs: Vec<(String, u64)> = {
-        let bam = bam::IndexedReader::from_path(&bam_path).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
-            format!("mfsd: cannot open BAM {:?}: {}", bam_path, e)))?;
+        let bam = open_bam(&bam_path).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
+            format!("mfsd: {}", e)))?;
         let header = bam.header();
         header.target_names().iter().enumerate()
             .map(|(tid, name)| (String::from_utf8_lossy(name).to_string(), header.target_len(tid as u32).unwrap_or(0)))
@@ -1187,8 +1186,8 @@ pub fn calculate_mfsd(
         (Some(_), None) => return Err(pyo3::exceptions::PyValueError::new_err(
             "mfsd: GC correction factors were given without a reference FASTA, so no fragment's GC can be computed")),
         (Some(_), Some(ref_path)) => {
-            let fa = faidx::Reader::from_path(ref_path).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
-                format!("mfsd: cannot open reference FASTA {:?}: {}", ref_path, e)))?;
+            let fa = open_reference(ref_path).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
+                format!("mfsd: {}", e)))?;
             info!("Loaded reference FASTA: {:?}", ref_path);
             Some(ContigNames::from_faidx(&fa).resolve_header(&bam_contigs)
                 .map_err(|e| pyo3::exceptions::PyValueError::new_err(
@@ -1346,7 +1345,7 @@ pub fn calculate_mfsd(
             // Thread-local BAM reader (with open timing)
             debug!("Variant {}:{} — opening BAM...", var.chrom, var.pos + 1);
             let bam_open_start = std::time::Instant::now();
-            let mut bam = match bam::IndexedReader::from_path(&bam_path) {
+            let mut bam = match open_bam(&bam_path) {
                 Ok(b) => {
                     let open_ms = bam_open_start.elapsed().as_millis();
                     if open_ms > 500 {
@@ -1363,9 +1362,9 @@ pub fn calculate_mfsd(
             };
             
             // Thread-local FASTA reader (for GC correction)
-            let thread_fasta: Option<faidx::Reader> = if factors.is_some() {
+            let thread_fasta: Option<Reference> = if factors.is_some() {
                 reference_path.as_ref().and_then(|p| {
-                    match faidx::Reader::from_path(p) {
+                    match open_reference(p) {
                         Ok(r) => Some(r),
                         Err(e) => {
                             warn!("Failed to open reference FASTA {:?} for variant {}:{}: {} — GC correction disabled for this variant",

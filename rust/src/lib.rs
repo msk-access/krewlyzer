@@ -19,6 +19,7 @@
 //! - **gc_correction**: LOESS-based GC bias correction
 //! - **filters**: Read filtering (MAPQ, length, proper pair, duplicates)
 //! - **bed**: BED file parsing (gzip-compressed)
+//! - **inputs**: Opening a BAM or reference FASTA, refusing one htslib cannot read
 
 use pyo3::prelude::*;
 
@@ -37,6 +38,7 @@ pub mod mfsd;
 pub mod uxm;
 pub mod extract_motif;
 pub mod contigs;         // One BAM-to-FASTA contig-name rule
+pub mod inputs;          // One way to open a BAM or reference FASTA
 pub mod engine;
 pub mod pipeline;
 pub mod gc_correction;
@@ -93,6 +95,9 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     
     // Thread configuration
     m.add_function(wrap_pyfunction!(configure_threads, m)?)?;
+
+    // A BAM htslib cannot read, refused before a command writes anything
+    m.add_function(wrap_pyfunction!(inputs::check_bam, m)?)?;
     
     // FSC functions
     m.add_function(wrap_pyfunction!(fsc::count_fragments_by_bins, m)?)?;

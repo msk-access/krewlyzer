@@ -26,7 +26,7 @@ use anyhow::{Result, Context, anyhow};
 use pyo3::prelude::*;
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use rust_htslib::faidx;
+use crate::inputs::open_reference;
 use log::{info, debug, warn, error};
 use rayon::prelude::*;
 
@@ -225,8 +225,7 @@ pub fn parse_regions_with_window(bed_path: &Path, window_bp: u64) -> Result<Vec<
 
 /// Compute GC content for regions from reference FASTA
 pub fn compute_gc_from_fasta(regions: &mut [Region], fasta_path: &Path) -> Result<()> {
-    let faidx = faidx::Reader::from_path(fasta_path)
-        .map_err(|e| anyhow!("Failed to open FASTA index: {}. Make sure .fai exists.", e))?;
+    let faidx = open_reference(fasta_path).map_err(|e| anyhow!(e))?;
     
     for region in regions.iter_mut() {
         // Try both "chr" prefixed and non-prefixed chromosome names
