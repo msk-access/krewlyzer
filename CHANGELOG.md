@@ -396,6 +396,80 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Label columns are read back as text, so no table fails to write for what its names look
+  like.** Every table krewlyzer converts or aggregates was read back with pandas' type inference,
+  which types a column by its contents and, in its C parser, separately for each chunk of tens of
+  thousands of rows. A column of names that looked like numbers went wrong three ways:
+  - *A crash.* Numbered chromosomes filling one chunk and `X` in the next came back as a mix of int
+    and str, and pyarrow refused it (`Could not convert '21' with type str`). This hit `region-mds`
+    on the default WGS gene BED (210k exons; Rust strips `chr`, so it happened with either naming)
+    or any `--gene-bed` past one chunk; `FSC.regions` on a gene BED of bare chromosome names past
+    one chunk (FSC keeps the BED's names; the bundled WGS gene BED is `chr`-prefixed, and the panel
+    gene BEDs, on bare names, fit in one chunk); and `mfsd --output-distributions` for a MAF on bare
+    chromosome names. run-all runs Region-MDS only with an assay, whose tables fit in one chunk, so
+    no run-all sample recorded `region_mds_status=failed` from this.
+  - *A schema that followed the data.* A smaller table on numbered chromosomes wrote `chrom` as
+    `int64`, beside a string wherever an X row was present; the same for numeric gene
+    identifiers, tissue or TF labels, and sample names.
+  - *Changed values.* A gene called `01017` was read as 1017. Its gene z-score, keyed on text,
+    then matched no PON baseline, and `build-pon --from-outputs` failed to save the model once
+    one column held both forms (`Could not convert '7157' with type str`).
+
+  `read_exact_table` and `read_table` now return the columns in `output_utils.LABEL_COLUMNS`
+  (`chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, `strand` and the other names) from a TSV as
+  text. A Parquet an earlier version wrote with names as numbers is refused
+  (`NamesStoredAsNumbersError`), with a message to re-run run-all for that sample: its leading zeros
+  are already gone, so `01017` would come back as `1017`. `build-pon --from-outputs` checks the
+  Parquet of every table it reads from a donor folder for this before it reads any table, lists each
+  folder holding one, or a Parquet whose schema or name columns it cannot read, by file, and stops
+  unless `--allow-failures` is given; before, one such table dropped the whole region-MDS baseline
+  from the PON and the build still succeeded. A table no baseline reads (mFSD, UXM) is not checked,
+  nor is the `.tsv.gz` the build reads in place of a Parquet in a run-all folder. A Parquet damaged
+  only in columns the check does not read passes it, and the build drops that table with a warning,
+  as it did every unreadable table before. A PON an older krewlyzer wrote with names as numbers is
+  refused by every reader, with "rebuild it with `build-pon`": the run's PON loader, so the run
+  stops before any work, `validate-pon` (`PON.NAMES_AS_NUMBERS`) and `stamp-pon`. A sample's names,
+  read as text, would match none of its keys, and its FSC and Region-MDS gene z-scores would come
+  out missing. Every TSV read goes through them: FSC counts, genes and regions, mFSD distributions,
+  MDS, OCF, TFBS/ATAC and region entropy, Region-MDS, and the PON build, whose aggregation loop read
+  nine tables with bare `pd.read_csv` and now uses `read_exact_table`. Parquet that Rust writes
+  directly (WPS) is read as it is; its name columns are text already.
+  `tests/unit/test_label_columns_read_as_text.py` fails on any new `read_csv`, or pandas'
+  `read_table`, outside `output_utils`, however it is imported.
+  Every table is now written with its name columns as text, an empty one included, which
+  pyarrow stored as an untyped or numeric column; an empty one of a nullable type (`Int64`,
+  `boolean`, `Float64`) reads back too. A name column holding numbers stops the
+  write with `NamesStoredAsNumbersError`, and nothing is written.
+  A name spelled `NA`, `None`, `null` or `nan` was read as a missing value, so a gene or TF of
+  that name lost its name; in a name column only an empty field is missing now, and every other
+  column keeps pandas' default list.
+  The PON's `arm` (its FSD region key) is now a name column; `gene_id` is not, since no table
+  krewlyzer writes has it. A test holds the list to the output contract: every column the
+  contract declares as text is a name column. `validate-output` checks every name column a table
+  has, not only the ones the contract declares (an undeclared `chrom` stored as numbers passed),
+  and its `WRONG_KIND` finding for one now says to re-run run-all for that sample.
+  `describe-output` and `report` no longer stop with a traceback on an older table that stores names
+  as numbers: both list it under Absent with the reason, not as a table that was not produced,
+  `report` draws no chart from it, and the verdict marks the axis that needs it not assessable, with
+  the same reason. No other table stands in for it: an off-target OCF table that cannot be read
+  leaves Tissue shedding not assessable, where the on-target table was read in its place under the
+  same label, and with the sample's record unreadable the GC curve is not drawn as the weight
+  applied. Nor is it reported as an input the run lacked: `report`'s console and run facts say an
+  mFSD or UXM table could not be read, where they said it "needs a variant list". Whether a PON was
+  used now comes from the sample's record (`pon_applied`), as `validate-output` reads it. The page
+  guessed from columns, so one unreadable table made it "unknown" for a sample recorded as unscored,
+  and a table `motif --skip-pon` rewrote without `mds_z` made it "none", with a remedy of re-running
+  with `--pon-model`, in a sample recorded as scored. That table is now named, with the column it
+  lacks, by `validate-output`'s own rule, and the page points to `validate-output`, which fails the
+  sample for it. Without a record it can read, the page still goes by columns: when no table read
+  shows a PON column but one that would could not be read, it says whether one was used cannot be
+  told, where it said none was. A reason carrying an exception's own text is printed as written. A
+  `.metadata.parquet` refused this way is still the completion marker, as it is downstream, so
+  neither says the sample has none. A table that cannot be read at all (a zero-byte or truncated
+  Parquet) is named the same way, with the error; before, it stopped `describe-output`, `report` and
+  the verdict with a traceback that named no file. That error reaches the HTML page of
+  `describe-output -o page.html` as written: pyarrow names a zero-byte file's source `'<Buffer>'`,
+  which the page passed through as a tag, so the browser dropped it.
 - **`pre-push` no longer refuses every push from Linux.** The commit-message scan made its
   temp file with `mktemp -t krewlyzer-commit-msgs`, which BSD `mktemp` (macOS) takes as a
   prefix and GNU `mktemp` refuses for having no X's. Under `set -e` the hook stopped there,

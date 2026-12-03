@@ -14,6 +14,7 @@ import pandas as pd
 import numpy as np
 import logging
 
+from krewlyzer.core.output_utils import write_parquet
 from krewlyzer.pon.model import GENOME_WIDE_GROUP, zscore_or_nan
 
 logger = logging.getLogger("core.wps_processor")
@@ -129,7 +130,7 @@ def post_process_wps(
                             value = summary[column].iloc[0]
                             result[key] = None if pd.isna(value) else float(value)
 
-            df.to_parquet(wps_background_parquet, index=False)
+            write_parquet(df, wps_background_parquet)
             logger.info(f"Processed background WPS: {wps_background_parquet}")
 
         except Exception as e:

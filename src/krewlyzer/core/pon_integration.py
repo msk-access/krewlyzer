@@ -58,8 +58,14 @@ def load_pon_model(pon_path: Path):
     from krewlyzer.pon.model import PonModel
     from krewlyzer.pon.provenance import check_pon_version
 
+    from krewlyzer.core.output_utils import NamesStoredAsNumbersError
+
     try:
         pon = PonModel.load(pon_path)
+    except NamesStoredAsNumbersError as e:
+        # Its own message names the file and says to rebuild it; the wrapping below would name
+        # the file twice and give two remedies.
+        raise UnusablePonError(f"{e} Until then, --skip-pon runs without a PON.") from e
     except Exception as e:
         raise UnusablePonError(
             f"PON {Path(pon_path).name} cannot be loaded ({type(e).__name__}: {e}); "

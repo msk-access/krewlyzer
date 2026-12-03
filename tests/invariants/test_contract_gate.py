@@ -229,6 +229,51 @@ def test_bare_chromosome_names_are_caught(tmp_path):
     assert "FSC.CHR_PREFIXED" in _ids(result, Category.DOMAIN)
 
 
+def _wrong_kind(result, finding_id):
+    return [f for f in result.findings if f.id == finding_id]
+
+
+def test_a_declared_name_column_stored_as_numbers_says_to_regenerate(tmp_path):
+    """As an older krewlyzer left gene 01017: the integer 1017. One finding, with what to do."""
+    write_cohort(tmp_path, n_samples=3)
+    path = tmp_path / "S0" / "S0.FSC.gene.parquet"
+    df = pd.read_parquet(path)
+    df["gene"] = range(1017, 1017 + len(df))
+    df.to_parquet(path, index=False)
+
+    result = run(tmp_path)
+
+    found = _wrong_kind(result, "FSC.gene.WRONG_KIND.gene")
+    assert len(found) == 1, [f.id for f in result.findings]
+    assert found[0].severity is Severity.ERROR
+    assert found[0].category is Category.SCHEMA
+    assert "re-run run-all for this sample" in found[0].message
+    assert result.exit_code == EXIT_VIOLATION
+
+
+@pytest.mark.parametrize("suffix", [".FSC.regions", ".MDS.exon"])
+def test_an_undeclared_name_column_stored_as_numbers_is_caught(tmp_path, suffix):
+    """The contract declares no `chrom` in either table, so the gate never read it."""
+    write_cohort(tmp_path, n_samples=3)
+    path = tmp_path / "S0" / f"S0{suffix}.parquet"
+    df = pd.read_parquet(path)
+    df["chrom"] = 17  # int64
+    df.to_parquet(path, index=False)
+
+    result = run(tmp_path)
+
+    found = _wrong_kind(result, f"{suffix[1:]}.WRONG_KIND.chrom")
+    assert len(found) == 1, [f.id for f in result.findings]
+    assert found[0].severity is Severity.ERROR
+    assert "re-run run-all for this sample" in found[0].message
+
+
+def test_a_cohort_with_text_names_has_no_wrong_kind_finding(tmp_path):
+    """The control: the synthetic cohort stores every name as text."""
+    write_cohort(tmp_path, n_samples=3)
+    assert not [i for i in _ids(run(tmp_path)) if ".WRONG_KIND." in i]
+
+
 def test_missing_consumed_table_is_an_error(tmp_path):
     write_cohort(tmp_path, n_samples=3)
     (tmp_path / "S2" / "S2.MDS.gene.parquet").unlink()

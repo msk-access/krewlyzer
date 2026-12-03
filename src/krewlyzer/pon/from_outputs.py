@@ -53,7 +53,17 @@ from krewlyzer.core.output_provenance import (
     extraction_wrote_no_factor_table,
     filters_vouched,
 )
-from krewlyzer.core.output_utils import TABLE_EXTENSIONS, read_table, resolve_table_path
+from krewlyzer.core.output_utils import (
+    LABEL_COLUMNS,
+    REGENERATE_SAMPLE,
+    TABLE_EXTENSIONS,
+    arrow_type_is_text,
+    number_column_reason,
+    number_names,
+    read_failure,
+    read_table,
+    resolve_table_path,
+)
 
 logger = logging.getLogger("build-pon")
 
@@ -83,6 +93,42 @@ REQUIRED_SUFFIXES = (
     ".WPS",
     ".WPS_background",
     ".EndMotif",
+)
+
+#: Every table this route reads from a donor folder: what `collect` asks for, and the metadata
+#: table the GC, blacklist and read-filter checks read. `names_reason` judges the Parquet of each
+#: of these, where one exists, and no other table, since a table no baseline reads cannot spoil
+#: one. A folder that also holds a table's `.tsv.gz` is read from the TSV, and that TSV is not
+#: judged. A test holds the list equal to what `collect` asks for.
+SCREENED_SUFFIXES = (
+    # Rust reads these by path.
+    ".FSD",
+    ".FSD.ontarget",
+    ".WPS",
+    ".WPS.panel",
+    ".WPS_background",
+    ".MDS.gene",
+    ".MDS.exon",
+    # GC bias.
+    ".fsc_counts",
+    ".fsc_counts.ontarget",
+    ".OCF",
+    ".OCF.ontarget",
+    ".OCF.offtarget",
+    # Motifs, and the MDS score recomputed from them when its table is absent.
+    ".EndMotif",
+    ".EndMotif.ontarget",
+    ".BreakPointMotif",
+    ".BreakPointMotif.ontarget",
+    ".MDS",
+    ".MDS.ontarget",
+    ".TFBS",
+    ".TFBS.ontarget",
+    ".ATAC",
+    ".ATAC.ontarget",
+    ".FSC.gene",
+    ".FSC.regions",
+    ".metadata",
 )
 
 
@@ -174,9 +220,55 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     ]
     if missing:
         return f"missing {', '.join(missing)}"
-    return gc_reason(sample_dir, stem) or blacklist_reason(
-        recorded_blacklist(sample_dir / f"{stem}.metadata")
+    # Names first: the GC and blacklist checks read the metadata table, and a reader refuses a
+    # table that stores names as numbers by raising.
+    return (
+        names_reason(sample_dir, stem)
+        or gc_reason(sample_dir, stem)
+        or blacklist_reason(recorded_blacklist(sample_dir / f"{stem}.metadata"))
     )
+
+
+def names_reason(sample_dir: Path, stem: str) -> Optional[str]:
+    """Why this folder's tables cannot enter a baseline because of how they store names, or None.
+
+    An older krewlyzer wrote a numeric-looking name to Parquet as a number (`01017` as 1017).
+    Every reader refuses such a table, and the build's readers turn a failed read into a warning
+    and leave the table out: one old `.MDS.gene` dropped the whole region-MDS baseline, and the
+    build still succeeded. So the Parquet of each table this route reads (`SCREENED_SUFFIXES`) is
+    judged here, before any table is read; a table no baseline reads is not.
+
+    A folder holding the `.tsv.gz` as well is judged by its Parquet all the same. The build reads
+    the TSV, but that was written from the same frame and lost the same zeros, and it reads back
+    as text, so the Parquet is the only record of how the names were stored. For the same reason
+    a Parquet whose schema or name columns cannot be read refuses the folder, by name: its names
+    cannot be checked.
+
+    Reads each schema, and only the name columns whose type is not text, so a Parquet damaged
+    only in other columns passes here; `collect` drops that table with a warning when it reads it.
+    """
+    import pyarrow.parquet as pq
+
+    for suffix in SCREENED_SUFFIXES:
+        path = sample_dir / f"{stem}{suffix}.parquet"
+        if not path.exists():
+            continue
+        try:
+            suspect = [
+                field.name
+                for field in pq.read_schema(path)
+                if field.name in LABEL_COLUMNS and not arrow_type_is_text(field.type)
+            ]
+            found = (
+                number_names(pq.read_table(path, columns=suspect).to_pandas())
+                if suspect
+                else []
+            )
+        except Exception as exc:
+            return f"{read_failure(path, exc)}; regenerate it"
+        if found:
+            return f"{path.name}: {number_column_reason(*found[0])} {REGENERATE_SAMPLE}"
+    return None
 
 
 def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:

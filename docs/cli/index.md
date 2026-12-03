@@ -177,6 +177,12 @@ and `correction_factors`. Five more that run-all writes are declared nowhere, so
 `validate-output` does not look at them: the TFBS and ATAC `.sync` tables, their
 on-target copies, and `fsc_counts.ontarget`.
 
+Every name column a table has (`chrom`, `gene`, `tissue` and the rest of
+`LABEL_COLUMNS` in `krewlyzer/core/output_utils.py`), whether the contract declares
+it or not, must hold text. One stored as numbers, as an older krewlyzer wrote a
+numeric-looking name, has lost its leading zeros: it is `{table}.WRONG_KIND.{column}`,
+an ERROR, and the message says to re-run run-all for that sample.
+
 It also reads what each optional stage did, from the `{stage}_status` columns
 of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 
@@ -258,6 +264,7 @@ structural.
 | `krewlyzer_version` recorded | 0.9.0 changes what every feature *means* |
 | `cohort_digest` recorded | Otherwise the model cannot be reproduced or compared |
 | entries backed by ≥ 3 samples | Below that a baseline entry is an anecdote |
+| name columns hold text (`PON.NAMES_AS_NUMBERS`) | A sample's names are read as text, so names an older krewlyzer stored as numbers match none of them; the run refuses such a PON too. Rebuild with `build-pon` |
 
 !!! warning "Every PON shipped before 0.9.0 fails this"
     They carry a `wps_background` block hardcoded to `167.0 / 5.0 / 0.0 / 1.0`

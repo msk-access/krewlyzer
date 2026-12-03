@@ -32,8 +32,8 @@ structural is left to the layout template, which the page swaps on toggle.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence
+from dataclasses import dataclass, replace
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import pandas as pd
 
@@ -1234,27 +1234,45 @@ def _recorded(record: Optional[pd.DataFrame], column: str) -> Any:
     return None if pd.isna(value) else value
 
 
-def _first_present(tables: Dict, *suffixes: str):
+def _first_present(tables: Dict, *suffixes: str, unread: Mapping[str, str]):
     """The first suffix that resolved to a frame, and which one it was.
 
     Explicitly not ``a or b``: a DataFrame has no truth value, so that raises
     rather than falling through — and an *empty* frame is a real answer here,
-    distinct from an absent one.
+    distinct from an absent one. A suffix found but not read stops the search
+    with no frame: the next table is not a stand-in for it.
     """
     for suffix in suffixes:
         df = tables.get(suffix)
-        if df is not None:
+        if df is not None or suffix in unread:
             return suffix, df
     return suffixes[0], None
 
 
-def build_charts(tables: Dict) -> List[Chart]:
-    """Every chart, each tagged with the table it belongs beside."""
+def build_charts(
+    tables: Dict, unread: Optional[Mapping[str, str]] = None
+) -> List[Chart]:
+    """Every chart, each tagged with the table it belongs beside.
+
+    ``unread`` maps a table found on disk but not read to why. A chart whose table is in it is
+    not drawn and gives that reason rather than "absent", and no other table stands in for it.
+    """
+    unread = unread or {}
     g = tables.get
-    ocf_suffix, ocf = _first_present(tables, *OCF_PREFERENCE)
+    ocf_suffix, ocf = _first_present(tables, *OCF_PREFERENCE, unread=unread)
+    factors = g(".correction_factors.parquet")
+    gc = gc_correction_curve(factors, g(".metadata.parquet"))
+    if factors is not None and ".metadata.parquet" in unread:
+        # Whether the factors were applied is the record's to say, and it could not be read.
+        gc = _no(
+            gc.suffix,
+            gc.title,
+            gc.caption,
+            "whether these were applied is unknown: " + unread[".metadata.parquet"],
+        )
     # Ordered as the five acts of the audit notebook's report structure:
     # size, cutting, nucleosome positioning, tissue and accessibility.
-    return [
+    charts = [
         # Act 1 -- fragment size
         fragment_size_density(g(".FSD.parquet")),
         fsd_region_heatmap(g(".FSD.parquet")),
@@ -1277,7 +1295,11 @@ def build_charts(tables: Dict) -> List[Chart]:
         top_transcription_factors(g(".TFBS.parquet")),
         methylation_composition(g(".UXM.parquet")),
         # Diagnostic: everything GC-corrected depends on this curve.
-        gc_correction_curve(g(".correction_factors.parquet"), g(".metadata.parquet")),
+        gc,
+    ]
+    return [
+        replace(c, figure=None, reason=unread[c.suffix]) if c.suffix in unread else c
+        for c in charts
     ]
 
 
