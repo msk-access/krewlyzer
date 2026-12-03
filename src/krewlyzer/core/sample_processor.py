@@ -356,6 +356,7 @@ def extract_sample(
             regular file other than `/dev/null` (a pipe, a socket or a device), or is a Git LFS
             pointer (None is no blacklist; a path is never quietly treated as one)
         FileNotFoundError: If input file doesn't exist
+        OSError: If the BAM is empty, truncated or otherwise unreadable
         RuntimeError: If Rust extraction fails
 
     Example:
@@ -380,6 +381,10 @@ def extract_sample(
 
     if not reference.exists():
         raise FileNotFoundError(f"Reference file not found: {reference}")
+
+    # Before the output folder is touched: a BAM htslib cannot read (empty, cut short, no
+    # index) raises OSError here, from the check every BAM open in the Rust core makes.
+    _core.check_bam(str(input_path))
 
     if write_bed and output_dir is None:
         raise ValueError("output_dir required when write_bed=True")

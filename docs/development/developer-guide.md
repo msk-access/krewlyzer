@@ -85,6 +85,7 @@ lib.rs
 | `pipeline.rs` | Unified pipeline coordination |
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
+| `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
 | `extract_motif.rs` | BAM parsing, fragment + motif extraction |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS, GC utils |
 | `fsc.rs` | Fragment size coverage + gene aggregation |

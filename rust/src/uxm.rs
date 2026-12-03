@@ -36,6 +36,7 @@ use std::time::Duration;
 use log::{info, warn};
 
 use crate::contigs::ContigNames;
+use crate::inputs::open_bam;
 use crate::output_utils::fmt6;
 
 /// One marker region, 0-based half-open as in its BED.
@@ -305,9 +306,7 @@ pub fn calculate_uxm(
 
     // The BAM and its index, once, before any marker: a BAM that cannot be read fails here.
     let bam_contigs: Vec<(String, u64)> = {
-        let bam = bam::IndexedReader::from_path(&bam_path).map_err(|e| {
-            PyIOError::new_err(format!("uxm: cannot open {bam_path:?} as an indexed BAM: {e}"))
-        })?;
+        let bam = open_bam(&bam_path).map_err(|e| PyIOError::new_err(format!("uxm: {e}")))?;
         let header = bam.header();
         header
             .target_names()
@@ -342,7 +341,7 @@ pub fn calculate_uxm(
             .par_iter()
             .zip(tids.par_iter())
             .map_init(
-                || bam::IndexedReader::from_path(&bam_path),
+                || open_bam(&bam_path),
                 |reader, (marker, tid)| {
                     let result = match tid {
                         None => Ok((Counts::default(), Seen::default())),
