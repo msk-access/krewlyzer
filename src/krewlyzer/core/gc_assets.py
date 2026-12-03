@@ -53,6 +53,8 @@ POPULATIONS = ("off_target", "on_target")
 FACTOR_KINDS = (("parquet", ".parquet"), ("tsv.gz", ".tsv.gz"), ("tsv", ".tsv"))
 #: Why a table beside the BED is not used: its extraction recorded writing none.
 NOT_EXTRACTIONS = "beside the BED but not extraction's, whose record says it wrote none"
+#: Why no table is used: the run turned GC correction off (`--no-gc-correct`).
+GC_DISABLED = "gc correction disabled"
 
 
 def factor_table_base(directory: Path, sample: str, population: str) -> Path:
@@ -177,7 +179,7 @@ def resolve_feature_gc_tables(
     `region-entropy`, and run-all's mFSD, which takes run_features' choice.
     """
     if not gc_correct:
-        off = on = GcFactorsChoice(None, "none", "gc correction disabled")
+        off = on = GcFactorsChoice(None, "none", GC_DISABLED)
         return off, on
     off = resolve_gc_factors(bed_path, "off_target")
     on = (

@@ -342,6 +342,104 @@ def test_a_flag_is_passed_under_run_alls_condition(module):
     ), f"{module} passes {differ} (tool, run-all) under other conditions"
 
 
+#: How run-all's CLI spells an option its tool spells otherwise: the same setting, so the same
+#: parity holds, under run-all's name.
+_RUN_ALL_SPELLING = {
+    "--verbose": "--debug",  # run-all's logging flag
+    "--background": "--wps-background",  # `krewlyzer wps -B`
+}
+
+#: A flag a tool module passes that run-all's module does not, deliberately, with the reason.
+_TOOL_ONLY = {
+    (
+        "region_mds",
+        "--silent",
+    ): "logging only; run-all has no quiet mode, and no table changes",
+    # Run-all hands mFSD the factor tables its feature pass chose, inside the CLI, and takes the
+    # reference as `-r`, which `flags` does not read.
+    ("mfsd", "--correction-factors"): "run-all hands mFSD the feature pass's table",
+    ("mfsd", "--reference"): "run-all's module passes the reference as `-r`",
+}
+
+
+def _command_flags(module: str) -> set:
+    """The options the module's `krewlyzer` command line passes: not the versions heredoc's
+    `krewlyzer --version`."""
+    script = re.sub(
+        r"cat <<-END_VERSIONS.*?END_VERSIONS", "", nf.script(module), flags=re.S
+    )
+    return nf.flags(script)
+
+
+@pytest.mark.parametrize("module", [m for m, _ in nf.TOOL_MODULES])
+def test_every_flag_a_tool_module_passes_run_alls_module_passes(module):
+    """The other direction of `test_every_option_run_all_gives_a_stage_the_module_gives_its_tool`.
+
+    `fsc`, `fsr`, `ocf` and `wps` passed `--no-gc-correct` under `--gc_correct false`, and run-all's
+    module passed nothing (its CLI had no such option): the parameter was ignored in run-all mode
+    and one sample's tool-level tables mixed corrected and uncorrected. Every flag a tool module
+    passes, run-all's module passes too, under the same condition, or is listed with its reason.
+    """
+    run_all, run_all_when = _command_flags("runall"), _conditions("runall")
+    ours = _conditions(module)
+    missing, differ = [], {}
+    for flag in sorted(_command_flags(module)):
+        if (module, flag) in _TOOL_ONLY:
+            continue
+        theirs = _RUN_ALL_SPELLING.get(flag, flag)
+        if theirs not in run_all:
+            missing.append(flag)
+        elif (module, flag) not in _OWN_CONDITION and ours.get(
+            flag
+        ) != run_all_when.get(
+            theirs
+        ):  # None: passed unconditionally
+            differ[flag] = (ours.get(flag), run_all_when.get(theirs))
+    assert not missing, (
+        f"{module} passes {missing}, which run-all's module does not: the setting reaches "
+        "the tool and not run-all, so the two modes write different tables"
+    )
+    assert (
+        not differ
+    ), f"{module} passes {differ} (tool, run-all) under other conditions"
+
+
+def test_every_tool_only_flag_is_still_passed():
+    """An entry for a flag the module stopped passing, or that run-all's now passes, is stale."""
+    run_all = _command_flags("runall")
+    stale = [
+        (m, f)
+        for m, f in _TOOL_ONLY
+        if f not in _command_flags(m) or _RUN_ALL_SPELLING.get(f, f) in run_all
+    ]
+    assert not stale, f"_TOOL_ONLY entries no longer needed: {stale}"
+
+
+@pytest.mark.parametrize(
+    "module, command", [*nf.TOOL_MODULES, ("runall", "run-all")], ids=str
+)
+def test_every_flag_a_module_passes_its_tool_takes(module, command):
+    """A module passing an option its CLI lacks fails the task at once; one passing nothing
+    because the CLI has no option ignores the parameter. Both start here."""
+    unknown = sorted(_command_flags(module) - _options(command))
+    assert not unknown, f"{module} passes {unknown}; `krewlyzer {command}` takes none"
+
+
+def test_gc_correct_reaches_run_all_and_every_tool_that_takes_it():
+    """`--gc_correct false`, as `fsc` passes it, from run-all's module and from each module whose
+    tool has the option; mFSD has none, and is handed no factors to correct with."""
+    rule = _conditions("fsc").get("--no-gc-correct")
+    assert rule == "params.gc_correct == false", rule
+    takes = [m for m, c in nf.TOOL_MODULES if "--no-gc-correct" in _options(c)]
+    assert {"extract", "fsd", "region_entropy"} <= set(takes), takes
+    wrong = {
+        m: _conditions(m).get("--no-gc-correct")
+        for m in ("runall", *takes)
+        if _conditions(m).get("--no-gc-correct") != rule
+    }
+    assert not wrong, f"not passed as `fsc` passes it: {wrong}"
+
+
 def _main_block(source: str) -> str:
     return source[source.index("\n    main:") : source.index("\n    emit:")]
 
@@ -412,3 +510,22 @@ def test_every_sample_entering_tool_level_is_checked_first(channel):
     assert re.search(
         rf"^\s*{channel}\s*=\s*{raw}\.map\(refuse_a_published_record\)", main, re.M
     )
+
+
+def test_main_refuses_gc_correct_false_without_skip_pon_before_any_task():
+    """Every PON's baselines are GC-corrected, so the CLI refuses `--no-gc-correct` with a PON, and
+    `-A xs1` loads the bundled one without `-P`. In the pipeline that refusal came per sample, which
+    the retry-then-ignore strategy dropped: a run that "finished" with no samples, or, tool-level,
+    with every corrected table missing. `main.nf` stops it at launch, under the modules' condition,
+    as it does an unknown genome."""
+    text = (nf.TOOL_LEVEL.parents[3] / "main.nf").read_text()
+    entry = text[text.index("workflow NFCORE_KREWLYZER") :]
+    check = entry[: entry.index("KREWLYZER(")]
+    rule = _conditions("fsc").get("--no-gc-correct")
+    found = re.search(
+        r"if \(" + re.escape(rule) + r" && !params\.skip_pon\) \{(.*?)\n    \}",
+        check,
+        re.S,
+    )
+    assert found, f"main.nf does not refuse `{rule}` without params.skip_pon at launch"
+    assert "System.exit(1)" in found.group(1) and "--skip_pon" in found.group(1)

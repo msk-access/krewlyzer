@@ -43,6 +43,7 @@ process KREWLYZER_FSD {
     def output_format_arg = params.output_format && params.output_format != 'tsv' ? "--output-format ${params.output_format}" : ""
     def compress_arg = params.compress_tsv ? "--compress" : ""
     def skip_targets_arg = params.skip_target_regions ? "--skip-target-regions" : ""
+    def gc_arg = params.gc_correct == false ? "--no-gc-correct" : ""
 
     """
     krewlyzer fsd \\
@@ -60,6 +61,7 @@ process KREWLYZER_FSD {
         $output_format_arg \\
         $compress_arg \\
         $skip_targets_arg \\
+        $gc_arg \\
         $args
 
     cat <<-END_VERSIONS > versions.yml

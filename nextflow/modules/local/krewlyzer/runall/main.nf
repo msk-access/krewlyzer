@@ -223,6 +223,7 @@ process KREWLYZER_RUNALL {
     def duplex_arg = params.duplex ? "--duplex" : ""
     def min_baseq_arg = params.min_baseq != 20 ? "--min-baseq ${params.min_baseq}" : ""
     def bait_padding_arg = params.bait_padding != 50 ? "--bait-padding ${params.bait_padding}" : ""
+    def gc_arg = params.gc_correct == false ? "--no-gc-correct" : ""
     
     // Skip/disable flags
     def skip_pon_arg = params.skip_pon ? "--skip-pon" : ""
@@ -263,6 +264,7 @@ process KREWLYZER_RUNALL {
         $duplex_arg \\
         $min_baseq_arg \\
         $bait_padding_arg \\
+        $gc_arg \\
         $skip_pon_arg \\
         $pon_variant_arg \\
         $skip_targets_arg \\
