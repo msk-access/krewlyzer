@@ -348,10 +348,9 @@ All notable changes to this project will be documented in this file.
   by `tests/unit/test_build_pon_script.py`, which submits the script through stubs of `sbatch`,
   `micromamba` and `krewlyzer`.
 - **`scripts/check_phi_guard.sh` refuses a cluster's data, software and scratch folders, as it
-  refused home folders.** Assertion 5 failed on a tracked file that named a folder below `/Users`
-  or `/home` and looked nowhere else, so the IRIS launch script published an install folder below
-  the cluster's software folder, with a username in it, while CI stayed green. It now refuses a
-  name directly below any of the five folders it lists, in every tracked file: scripts, docs,
+  refused home folders.** Assertion 5 failed only on a tracked file that named a folder below
+  `/Users` or `/home`, and looked nowhere else. It now refuses a name directly below any of the
+  five folders it lists, in every tracked file: scripts, docs,
   tests, workflows and the generated `krewlyzer_all_docs.md`. A bare folder, a variable below it (`$USER`) and
   `/path/to/<name>` pass, since none of them names anyone. It reports the file and line and never
   the path, because the CI log is public; it reads binary files as text, and the target of a
