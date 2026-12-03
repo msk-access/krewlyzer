@@ -202,6 +202,7 @@ class mfsd:
         silent: bool = False,
         *,
         min_baseq: int = 20,
+        skip_duplicates: bool = True,
     ) -> None:
         """Compute mutant Fragment Size Distribution statistics from BAM + MAF/VCF."""
         ...

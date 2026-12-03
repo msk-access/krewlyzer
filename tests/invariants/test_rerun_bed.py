@@ -418,12 +418,13 @@ def _mfsd(sample, out, vcf, *extra):
         (("--mapq", "30"), "filters_mapq"),
         (("--minlen", "80"), "filters_min_length"),
         (("--maxlen", "600"), "filters_max_length"),
+        (("--no-skip-duplicates",), "filters_skip_duplicates"),
+        (("--no-require-proper-pair",), "filters_require_proper_pair"),
     ],
 )
 def test_mfsd_with_other_filters_is_refused(sample, tmp_path, option, column):
-    """`mfsd` reads the BAM, as `motif` does, and run-all gives it the sample's mapq and length
-    range (`--mfsd-bam` included). It is not compared on the other two: run-all always runs it
-    without the proper-pair filter, and it drops duplicates whatever its flag says."""
+    """`mfsd` reads the BAM, as `motif` does, and run-all gives it the sample's five read filters
+    (`--mfsd-bam` included)."""
     out = tmp_path / "out"
     assert synth_run_all(sample, out) is None
     vcf = write_vcf(tmp_path / "variants.vcf")
@@ -434,6 +435,99 @@ def test_mfsd_with_other_filters_is_refused(sample, tmp_path, option, column):
     assert result.exit_code == 1, result.output
     assert column in result.output
     assert _files(out) == before
+
+
+def _bam_of_pairs(path, reads):
+    """R1 reads over chr1:1001, each flagged a proper pair or not."""
+    import pysam
+
+    header = {"HD": {"VN": "1.0"}, "SQ": [{"LN": 10000, "SN": "chr1"}]}
+    with pysam.AlignmentFile(str(path), "wb", header=header) as bam:
+        for i, (base, length, proper) in enumerate(reads):
+            read = pysam.AlignedSegment()
+            read.query_name = f"read{i}"
+            read.query_sequence = base * 5
+            read.flag = 0x41 | (0x2 if proper else 0)  # paired, R1
+            read.reference_id = 0
+            read.reference_start = 1000
+            read.mapping_quality = 60
+            read.cigar = ((0, 5),)
+            read.template_length = length
+            bam.write(read)
+    pysam.sort("-o", str(path), str(path))
+    pysam.index(str(path))
+    return path
+
+
+@pytest.mark.parametrize("require_proper_pair", [True, False])
+def test_run_all_gives_mfsd_its_proper_pair_filter(
+    sample, tmp_path, require_proper_pair
+):
+    """run-all ran mFSD without the proper-pair filter whatever it was given, while the record
+    said the filter applied. Through `--mfsd-bam`, a BAM with improper pairs at the variant:
+    the filter decides whether they count, and the record says what mFSD applied."""
+    mfsd_bam = _bam_of_pairs(
+        tmp_path / "mfsd.bam",
+        # (base at the variant, fragment length, proper pair)
+        [("T", 150, True), ("A", 200, True), ("T", 150, False), ("A", 200, False)],
+    )
+    vcf = tmp_path / "variants.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t1001\t.\tA\tT\t.\t.\t.\n"
+    )
+    out = tmp_path / "out"
+
+    assert (
+        synth_run_all(
+            sample,
+            out,
+            variants=vcf,
+            mfsd_bam=mfsd_bam,
+            require_proper_pair=require_proper_pair,
+        )
+        is None
+    )
+
+    row = pd.read_parquet(out / f"{SAMPLE}.mFSD.parquet").iloc[0]
+    expected = (1, 1) if require_proper_pair else (2, 2)
+    assert (int(row["ALT_Count"]), int(row["REF_Count"])) == expected
+    assert bool(record(out)["filters_require_proper_pair"]) is require_proper_pair
+
+
+def test_run_all_checks_the_mfsd_bam_against_its_filters(sample, tmp_path, capsys):
+    """mFSD reads `--mfsd-bam` with the run's filters, so run-all samples it as it samples the
+    main BAM: a consensus BAM (no proper-pair flag) under the filter would count no fragment.
+    The refusal names the BAM and the flag, and suggests no rebuilt command line: one rebuilt
+    from the main BAM dropped `--mfsd-bam` and `--variants`, so pasting it ran without mFSD.
+    """
+    mfsd_bam = _bam_of_pairs(
+        tmp_path / "consensus.bam",
+        [("T" if i % 2 else "A", 150 + i, False) for i in range(150)],
+    )
+    vcf = write_vcf(tmp_path / "variants.vcf")
+
+    refused = tmp_path / "refused"
+    capsys.readouterr()
+    assert synth_run_all(sample, refused, variants=vcf, mfsd_bam=mfsd_bam) == 1
+    assert not (refused / f"{SAMPLE}.metadata.parquet").exists()
+    said = " ".join(capsys.readouterr().err.split())
+    assert "consensus.bam" in said, said
+    assert "--no-require-proper-pair" in said, said
+    assert "krewlyzer run-all" not in said, said
+
+    lenient = tmp_path / "lenient"
+    assert (
+        synth_run_all(
+            sample,
+            lenient,
+            variants=vcf,
+            mfsd_bam=mfsd_bam,
+            require_proper_pair=False,
+        )
+        is None
+    )
+    assert (lenient / f"{SAMPLE}.mFSD.parquet").exists()
 
 
 def test_mfsd_with_the_folders_filters_runs(sample, tmp_path):
