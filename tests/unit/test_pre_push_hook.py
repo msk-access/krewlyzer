@@ -28,13 +28,15 @@ import shlex
 import shutil
 import subprocess
 from pathlib import Path
-from typing import List, Tuple
+from typing import Tuple
 
 import pytest
 
+from . import slurm_stubs
+
 _HOOKS = Path(__file__).resolve().parents[2] / ".githooks"
 
-BASH = shutil.which("bash") or ""
+BASH = slurm_stubs.BASH
 GIT = shutil.which("git") or ""
 MKTEMP = shutil.which("mktemp") or ""
 
@@ -67,7 +69,11 @@ _STUBS = {
 
 
 def _recorder(tool: str) -> str:
-    """One call per line, each argument followed by a tab."""
+    """One call per line, each argument followed by a tab, in the format `slurm_stubs.calls` reads.
+
+    Its own copy: these stubs append a body after the recorder, and `slurm_stubs` keeps its
+    recorder private to `submit`.
+    """
     return (
         "#!/bin/sh\n"
         "{ for a in \"$@\"; do printf '%s\\t' \"$a\"; done; printf '\\n'; }"
@@ -173,14 +179,6 @@ def _push(
     return result, log_dir
 
 
-def _calls(log_dir: Path, tool: str) -> List[List[str]]:
-    """Each call the stub of ``tool`` received, as its argument list."""
-    log = log_dir / f"{tool}.calls"
-    if not log.exists():
-        return []
-    return [line.split("\t")[:-1] for line in log.read_text().splitlines()]
-
-
 _MKTEMPS = pytest.mark.parametrize(
     "mktemp", ["system", "gnu"], ids=["system-mktemp", "gnu-mktemp"]
 )
@@ -194,9 +192,11 @@ def test_a_clean_push_scans_its_messages_and_reaches_git_lfs(
     result, log = _push(tmp_path, "fix: an ordinary message", mktemp)
 
     assert result.returncode == 0, result.stderr
-    assert [c[0] for c in _calls(log, "gitleaks")] == ["detect", "stdin"]
+    assert [c[0] for c in slurm_stubs.calls(log, "gitleaks")] == ["detect", "stdin"]
     assert "fix: an ordinary message" in (log / "gitleaks.stdin").read_text()
-    assert [c[:2] for c in _calls(log, "git-lfs")] == [["pre-push", "origin"]]
+    assert [c[:2] for c in slurm_stubs.calls(log, "git-lfs")] == [
+        ["pre-push", "origin"]
+    ]
     assert "refs/heads/feature" in (log / "git-lfs.stdin").read_text()
 
 
@@ -210,7 +210,9 @@ def test_a_flagged_message_still_blocks_the_push(tmp_path: Path, mktemp: str) ->
     assert scanned.exists(), f"the message scan never ran:\n{result.stderr}"
     assert _FINDING in scanned.read_text()
     assert "possible PHI or secret in a commit message" in result.stderr
-    assert not _calls(log, "git-lfs"), "git-lfs ran for a push the hook refused"
+    assert not slurm_stubs.calls(
+        log, "git-lfs"
+    ), "git-lfs ran for a push the hook refused"
 
 
 @_MKTEMPS
@@ -239,4 +241,4 @@ def test_the_scan_files_are_made_in_tmpdir_and_removed(
     if detect == "interrupt":
         # The positive control: the hook really died during the diff scan.
         assert result.returncode != 0, "the interrupted push went through"
-        assert not _calls(log, "git-lfs")
+        assert not slurm_stubs.calls(log, "git-lfs")
