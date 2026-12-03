@@ -107,8 +107,9 @@ krewlyzer region-mds sample.bam ref.fa output/ --gene-bed custom.bed
 | `mds_z` | Z-score against the PON's per-exon baseline (with `--pon-model`) |
 
 !!! note "Label columns are text"
-    `gene`, `name`, `chrom` and `strand` are strings in Parquet, in both tables,
-    even when every value is a number (`chrom` of `1`, a numeric gene identifier).
+    `gene`, `name`, `chrom` and `strand` are strings in Parquet, in each table
+    that has them, even when every value is a number (`chrom` of `1`, a numeric
+    gene identifier).
     Before this, their type followed their contents, and a table as large as the
     WGS gene BED's failed to write at all.
 
