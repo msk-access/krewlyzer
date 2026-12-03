@@ -607,6 +607,91 @@ def test_with_allow_failures_a_donor_with_names_stored_as_numbers_is_left_out(
     )
 
 
+def _zero_bytes(corpus: Path, suffix: str) -> None:
+    """Donor 0's ``{suffix}`` Parquet as a full disk or a killed rerun leaves it: zero bytes."""
+    (corpus / "DONOR0-T" / f"DONOR0-T{suffix}.parquet").write_bytes(b"")
+
+
+def test_an_unreadable_table_the_build_reads_stops_the_build_by_name(
+    corpus, tmp_path, caplog
+):
+    """The screen read every Parquet's schema and caught nothing: one zero-byte file stopped the
+    build with ``ArrowInvalid`` and no file named, and --allow-failures could not skip it.
+    """
+    _zero_bytes(corpus, ".FSC.gene")
+    output = tmp_path / "a.pon.parquet"
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, output)
+    assert result.exit_code != 0
+    assert "DONOR0-T.FSC.gene.parquet: cannot be read" in caplog.text
+    assert not output.exists()
+
+
+def test_with_allow_failures_an_unreadable_table_is_left_out_by_name(
+    corpus, tmp_path, caplog
+):
+    _zero_bytes(corpus, ".FSC.gene")
+    output = tmp_path / "a.pon.parquet"
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, output, "--allow-failures")
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert output.exists()
+    assert "skipping DONOR0-T: DONOR0-T.FSC.gene.parquet: cannot be read" in caplog.text
+
+
+def test_an_unreadable_table_the_build_never_reads_is_not_judged(corpus, tmp_path):
+    """UXM enters no baseline, so a broken one is no reason to refuse its donor."""
+    _zero_bytes(corpus, ".UXM")
+    output = tmp_path / "a.pon.parquet"
+    result = _build(corpus, output)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert output.exists()
+
+
+def test_an_old_table_the_build_never_reads_does_not_refuse_its_donor(corpus, tmp_path):
+    """An older krewlyzer stored mFSD's ``Chrom`` as numbers on bare autosome names. mFSD enters
+    no baseline, and re-running run-all on a donor for it costs hours."""
+    pd.DataFrame({"Chrom": [1, 2], "Pos": [100, 200]}).to_parquet(
+        corpus / "DONOR0-T" / "DONOR0-T.mFSD.parquet"
+    )
+    output = tmp_path / "a.pon.parquet"
+    result = _build(corpus, output)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert output.exists()
+
+
+def test_the_screen_judges_exactly_the_tables_the_build_reads(corpus, monkeypatch):
+    """Every table `collect` asks for, by either reader, and no other.
+
+    A table read but not screened reaches the readers that turn a failed read into a warning and
+    drop it; a table screened but never read refuses donors for nothing. Equality, not inclusion,
+    so neither can creep in.
+    """
+    asked = []
+    for name in ("_read", "resolve_table_path"):
+        real = getattr(from_outputs, name)
+
+        def record(base, *args, _real=real, **kwargs):
+            asked.append(Path(base).name)
+            return _real(base, *args, **kwargs)
+
+        monkeypatch.setattr(from_outputs, name, record)
+
+    donor = from_outputs.discover_samples(corpus)[0]
+    stem = from_outputs.sample_stem(donor)
+    collected, skipped = from_outputs.collect([donor])
+    assert not skipped and collected.sample_ids == [stem]
+
+    suffixes = set()
+    for name in asked:
+        assert name.startswith(stem), name
+        suffix = name[len(stem) :]
+        for extension in (".tsv.gz", ".tsv", ".parquet"):
+            suffix = suffix.removesuffix(extension)
+        suffixes.add(suffix)
+    assert suffixes == set(from_outputs.SCREENED_SUFFIXES)
+
+
 def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):
     """Part A, reached through the whole command rather than the builder."""
     output = tmp_path / "synthetic.pon.parquet"

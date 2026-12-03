@@ -375,9 +375,10 @@ All notable changes to this project will be documented in this file.
   as text. A Parquet an earlier version wrote with names as numbers is refused
   (`NamesStoredAsNumbersError`), with a message to re-run run-all for that sample: its leading
   zeros are already gone, so `01017` would come back as `1017`. `build-pon --from-outputs` checks
-  every donor folder's Parquet for this before it reads any table, lists each such folder, and
-  stops unless `--allow-failures` is given; before, one such table dropped the whole region-MDS
-  baseline from the PON and the build still succeeded. `stamp-pon` refuses such a PON. Every TSV
+  the Parquet of every table it reads from a donor folder for this before it reads any table,
+  lists each folder holding one, or a Parquet it cannot read, by file, and stops unless
+  `--allow-failures` is given; before, one such table dropped the whole region-MDS baseline from
+  the PON and the build still succeeded. A table no baseline reads (mFSD, UXM) is not checked. `stamp-pon` refuses such a PON. Every TSV
   read goes through them: FSC counts,
   genes and regions, mFSD distributions, MDS, OCF, TFBS/ATAC and region entropy, Region-MDS,
   and the PON build, whose aggregation loop read nine tables with bare `pd.read_csv` and now
