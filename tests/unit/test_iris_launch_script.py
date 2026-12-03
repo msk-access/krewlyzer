@@ -10,8 +10,9 @@ would look like a normal run.
 
 The script is run as the operator runs it, ``sbatch run_krewlyzer_iris.sh``,
 through stubs of ``sbatch``, ``micromamba`` and ``nextflow`` on ``PATH``
-(``slurm_stubs``). That it names no site path is checked in
-``test_no_site_paths``.
+(``slurm_stubs``). That it names no folder below a home folder or a cluster's
+data, software or scratch folder is checked by assertion 5 of
+``scripts/check_phi_guard.sh``, over every tracked file.
 """
 
 from __future__ import annotations
