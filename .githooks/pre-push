@@ -80,35 +80,47 @@ if ! command -v gitleaks >/dev/null 2>&1; then
     exit 1
 fi
 
+# The report goes to a file mktemp makes under $TMPDIR (/tmp when that is unset),
+# readable by this user only. A fixed name in a shared /tmp could be created
+# first by another user, and an interrupted push left it behind.
+#
+# One EXIT trap, set before either temp file is made, removes whichever has been
+# made when the hook exits: pushed, refused, failed, or interrupted (INT, HUP,
+# TERM). Both names start empty, and the trap passes only the ones set: under
+# `set -u` a name not yet assigned would stop the trap before `rm` ran. A
+# SIGKILL cannot be trapped and leaves them behind.
+report=""
+msgfile=""
+trap 'rm -f ${report:+"$report"} ${msgfile:+"$msgfile"}' EXIT
+report="$(mktemp "${TMPDIR:-/tmp}/krewlyzer-gitleaks.XXXXXX")"
+
 set +e
 gitleaks detect --source "$REPO_ROOT" --config "$CONFIG" \
-    --log-opts="$range" --no-banner --redact --exit-code 1 >/tmp/.krewlyzer-gitleaks.$$ 2>&1
+    --log-opts="$range" --no-banner --redact --exit-code 1 >"$report" 2>&1
 status=$?
 set -e
 
 if [ "$status" -eq 1 ]; then
     echo "pre-push BLOCKED: possible PHI or secret in the outgoing commits ($range)." >&2
-    sed 's/^/  /' /tmp/.krewlyzer-gitleaks.$$ >&2
-    rm -f /tmp/.krewlyzer-gitleaks.$$
+    sed 's/^/  /' "$report" >&2
     exit 1
 elif [ "$status" -ne 0 ]; then
     # Distinguish "found something" from "could not look". Reporting a scanner
     # crash as a finding sends people hunting for a secret that is not there.
     echo "pre-push BLOCKED: gitleaks exited $status without completing." >&2
-    sed 's/^/  /' /tmp/.krewlyzer-gitleaks.$$ >&2
-    rm -f /tmp/.krewlyzer-gitleaks.$$
+    sed 's/^/  /' "$report" >&2
     exit 1
 fi
-rm -f /tmp/.krewlyzer-gitleaks.$$
 
 # ---------------------------------------------------------------------------
 # 4) Commit messages. `gitleaks detect` scans diffs, never messages, so this is
 #    a separate pass -- and it is the one gap both sibling repos still have in
 #    CI. The temp file must not be named .gitleaks.toml: gitleaks skips its own
-#    config, so a message written there would be invisible.
+#    config, so a message written there would be invisible. A full template,
+#    not `mktemp -t NAME`: GNU mktemp refuses a name without X's, which BSD
+#    takes as a prefix, so on Linux the hook stopped here and refused every push.
 # ---------------------------------------------------------------------------
-msgfile="$(mktemp -t krewlyzer-commit-msgs)"
-trap 'rm -f "$msgfile"' EXIT
+msgfile="$(mktemp "${TMPDIR:-/tmp}/krewlyzer-commit-msgs.XXXXXX")"
 git log "$range" --format='%B%n%an %ae' > "$msgfile"
 
 if [ -s "$msgfile" ]; then
