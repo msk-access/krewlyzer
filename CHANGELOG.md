@@ -425,8 +425,9 @@ All notable changes to this project will be documented in this file.
   `--gc_correct`, `--skip_duplicates`, `--duplex`, `--generate_json`). `true`, the defaults and
   a `-params-file` were right. `main.nf` now types every boolean, so `false` is false. Any other
   value (`no`, `1`) stops the run at launch, on the command line or in a `-params-file`, except
-  an empty one, which Nextflow reads as true, as it does a bare `--skip_pon`; on 25.10 `no` was
-  read as true. A param the pipeline does not declare stops the run instead of being ignored,
+  an empty one, which Nextflow reads as true, as it does a bare `--skip_pon`, and an unquoted
+  `no` or `yes` in a YAML params file, which YAML itself reads as false or true; on 25.10 `no`
+  was read as true. A param the pipeline does not declare stops the run instead of being ignored,
   on the command line or in a `-params-file`: a misspelling, `--skip-pon`, or a key a params
   file kept from another pipeline. The institutional profile's `--isolated` and `--preemptable`
   are typed as well: its queue closure read `--isolated false` as true and chose the isolated

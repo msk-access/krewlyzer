@@ -23,7 +23,7 @@
 # Resource math (14K+ samples):
 #   - Head process: 4 CPUs + 32GB (Nextflow JVM tracking all tasks)
 #   - Per-sample jobs: 8 CPUs + 32GB (submitted by Nextflow to SLURM)
-#   - queue_size=200: up to 200 concurrent sample jobs
+#   - -qs 200: up to 200 concurrent sample jobs (--queue_size 200 caps FILTER_MAF at 100)
 #   - Estimated: 14350 samples / 200 concurrent × ~1.5h each ≈ 3-4 days
 # ============================================================================
 

@@ -11,7 +11,8 @@ parameters, so a value given on the command line means what a `-params-file` wou
   (`--skip_pon` with no value), or an empty value (`--skip_pon ''`), is `true`, as Nextflow
   reads a flag with no value.
 - Any other value (`no`, `yes`, `1`) stops the run at launch, from the command line or a
-  `-params-file`.
+  `-params-file`. In a YAML params file, YAML itself reads an unquoted `no` as `false` and
+  `yes` as `true` before Nextflow sees them, so those two run; quoted (`'no'`), they stop it.
 - A number parameter (`--mapq`, `--minlen`, `--maxlen`, `--min_baseq`, `--bait_padding`,
   `--threads`, `--queue_size`, `--validate_min_samples`) takes a whole number; anything else
   stops the run at launch. For `--queue_size` the message is `Unable to parse config file`,
