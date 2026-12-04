@@ -415,6 +415,80 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`build-pon --from-outputs` refuses a donor with a table it cannot read, instead of leaving
+  that table out.** A table that existed but did not read (a damaged gzip, a Parquet damaged past
+  its footer, a record that is not text) was dropped only by the input that read it, and the donor
+  went into the rest: the cohort digest, `n_samples` and the baselines disagreed on which donors
+  were in the model. Each input dropped it its own way:
+  - The GC records, FSD frames, OCF, motif, TFBS/ATAC and FSC inputs dropped it with a warning. An
+    unreadable `.fsc_counts` left the donor out of `n_samples` and in the digest.
+  - The FSD and MDS.gene baselines were fitted from the tables that read, and named the others only
+    when none did. The MDS.exon baseline left one out with a warning, and the WPS background
+    baseline at DEBUG.
+  - A WPS table damaged past its footer reached the Rust WPS reader, which retried it without end,
+    so the build never finished.
+  - An MDS table that could not be read was recomputed from EndMotif, as an absent one is.
+  - A record (`{sample}.metadata`) that could not be read was taken for no record. The donor was
+    refused as written before the GC-lookup fix, and its blacklist and read filters as not
+    recorded, which sends its owner to re-run a sound extraction. A BED donor's record was read
+    the same way.
+
+  `collect` now reads whole every table a donor's baselines take, before any setup. A donor with
+  one it cannot read is refused whole, as `{file}: cannot be read ({error class})`: the file's
+  name and the error's class (`zlib.error`, `pyarrow.lib.ArrowInvalid`), never the error's message,
+  which can carry the sample folder's path. It is refused with the incomplete donors: the build
+  stops, or with `--allow-failures` builds without it, and it is then in no part of the model. Nor
+  has it a say in the blacklist: without `-x` the donors must agree on one, and they are now
+  compared after these refusals. A damaged donor extracted with another blacklist stopped the build
+  as two blacklists, even with `--allow-failures`, while the donors left agreed. The tables the
+  build passes on by path (WPS, panel WPS, WPS background, MDS.gene, MDS.exon) are now read once
+  more, in Python, and every donor is read before setup rather than after it.
+
+  The FSD, MDS.gene, MDS.exon and WPS background baseline builders, which the in-process build
+  shares, raise `UnreadableTableError` on a table they cannot read rather than fit the rest, and
+  the build stops. That includes a plain `.tsv` handed to Rust, which was passed on unread and
+  skipped at INFO. The Region-MDS baselines drop their block with a warning on any other failure,
+  and dropped it for this one too, so the build succeeded without gene- or exon-level MDS; it now
+  stops. `--from-outputs` refuses such a donor before then. The in-process build has no such
+  screen: one of its own tables those builders cannot read now stops it after extraction, with or
+  without `--allow-failures`, where before that donor was left out of that baseline. Its other
+  inputs (GC records, FSD frames, OCF, motifs, FSC) still leave out, at DEBUG, a table they
+  cannot read. The WPS background builder now reads its table by extension, as `collect` does: it
+  read every one as Parquet, so a `.tsv` or `.tsv.gz` that `collect` had read would have stopped
+  the build as unreadable. krewlyzer writes that table only as Parquet.
+
+  Each table is read from exactly the file the build resolves for it: the first of `.tsv`,
+  `.tsv.gz` and `.parquet` in the folder. That is the file each baseline is built from and the
+  file a refusal names. The reader was documented as Parquet-first, but it took the Parquet only
+  beside a bare `.tsv`, so in a folder written with `--output-format both` and no `--compress`
+  Python read the Parquet while Rust read the TSV. Every other layout reads the same file as
+  before: TSV only, `.tsv.gz`, and Parquet only (the Nextflow default). In a synthetic `both`
+  folder every table's TSV and Parquet held the same numbers. The record's empty fields read as
+  missing from the TSV, as in any TSV folder.
+
+  Not changed: an empty table, or one that reads but lacks the columns a baseline takes, is still
+  left out of that baseline. The Rust WPS reader still retries a table damaged past its footer
+  without end, and the in-process build hands it its own WPS tables, so a build there can still
+  hang on one. The screen reads a donor's on-target tables whatever
+  the build's mode, so a WGS build from panel outputs refuses a donor with an on-target table it
+  cannot read, though none of its baselines takes one. Tests:
+  `tests/unit/test_build_pon_from_outputs.py` (every screened table, in both layouts, each builder
+  through the build's own calls, and the blacklist compared after the refusals),
+  `tests/unit/test_rust_readers_take_plain_tsv.py` and
+  `tests/invariants/test_pon_bed_donor_gc_record.py`.
+
+- **A `build-pon` that failed while building the model left its temporary folder behind.**
+  Extraction ran under a cleanup that removed the build's `pon_build_*` folder (in `--temp-dir`,
+  or the system's temporary directory) on any error, and the model build after it ran under none.
+  So a build that stopped there, on a table a baseline could not read or a model it could not
+  save, left the folder with every donor's extracted outputs in it. `--from-outputs` makes the
+  folder too, and left it the same way. The cleanup now covers the model build as well. A
+  `--keep-sample-outputs` folder is still kept, and a failed model build now says so, as a failed
+  extraction did. Not changed: an interrupted build (Ctrl-C, or a job its scheduler ends) still
+  leaves the folder. Tests: `tests/invariants/test_pon_build_temp_folder.py` (in-process, with and
+  without `--keep-sample-outputs`) and `tests/unit/test_build_pon_from_outputs.py`
+  (`--from-outputs`).
+
 - **On Nextflow 26.04, a boolean given on the command line as `false` was read as true.**
   26.04's parser, its default, passes a command-line value as text unless the script types the
   param, and the text `"false"` is true and is not `== false`. Every boolean the pipeline reads
@@ -483,8 +557,8 @@ All notable changes to this project will be documented in this file.
   unless `--allow-failures` is given; before, one such table dropped the whole region-MDS baseline
   from the PON and the build still succeeded. A table no baseline reads (mFSD, UXM) is not checked,
   nor is the `.tsv.gz` the build reads in place of a Parquet in a run-all folder. A Parquet damaged
-  only in columns the check does not read passes it, and the build drops that table with a warning,
-  as it did every unreadable table before. A PON an older krewlyzer wrote with names as numbers is
+  only in columns the check does not read passes it, and reading the whole table refuses its donor
+  (the entry above). A PON an older krewlyzer wrote with names as numbers is
   refused by every reader, with "rebuild it with `build-pon`": the run's PON loader, so the run
   stops before any work, `validate-pon` (`PON.NAMES_AS_NUMBERS`) and `stamp-pon`. A sample's names,
   read as text, would match none of its keys, and its FSC and Region-MDS gene z-scores would come
@@ -596,10 +670,9 @@ All notable changes to this project will be documented in this file.
   that fails either check raises an error naming it: `EOFError` when the member is cut short,
   and `BadGzipFile` when anything else follows it (a second member cut short, a row appended as
   text), with pandas' own error kept as its context. Other damage (a bad CRC, corrupt data, an
-  empty file) raises pandas' error, naming the file (next entry). `build-pon --from-outputs` now
-  warns that the table is unreadable and builds without it, as it does for any unreadable table,
-  instead of using part of it. Files from 0.8.3 still read
-  (`tests/unit/test_read_table_comments.py`).
+  empty file) raises pandas' error, naming the file (next entry). `build-pon --from-outputs`
+  refuses the donor holding such a table instead of using part of it (the unreadable-table entry
+  above). Files from 0.8.3 still read (`tests/unit/test_read_table_comments.py`).
 - **A `.tsv` or `.tsv.gz` that cannot be read names the file.** pandas, gzip and zlib say what is
   wrong with the bytes and never which file holds them, so a run that met a damaged table
   stopped with `CRC check failed`, `Error -3 while decompressing data`, `No columns to parse from
