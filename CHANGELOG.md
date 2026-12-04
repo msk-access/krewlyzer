@@ -415,6 +415,29 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A failed `extract` rerun replaces nothing.** Rerun into a folder an earlier run wrote,
+  extraction removed that run's GC factor tables before the engine read anything, so a rerun that
+  then failed (a BAM damaged mid-file, a full disk, any error after the up-front BAM check) exited
+  1 and left the earlier BED, index and record without their tables. The record still said a table
+  was written, so run-all over the folder reused the BED and ran every stage uncorrected, with only
+  a warning (`gc_correction_computed=True` beside `gc_correction_applied_offtarget=False`). A
+  failure while the engine wrote truncated the earlier BED under its record, and one after it (an
+  interrupt while fitting, a full disk while writing the record) left the new BED under the
+  earlier record. The BED, its index, the
+  factor tables and the record are now written into a hidden folder inside the output folder
+  (`.{sample}.extracting.*`) and moved in only once all are written, so a failed rerun leaves the
+  earlier set byte-identical; the hidden folder is removed whatever happens. The earlier record is
+  removed before anything moves and the new one moved in last: a move that fails leaves no record,
+  so nothing vouches for what is left, and the error says to extract again. A successful rerun
+  still replaces every file, and removes the earlier tables and index whether or not it wrote its
+  own: an index that could not be made (a warning, not an error) used to leave the earlier BED's
+  `.tbi` beside the new BED. The earlier BED stays until the new one moves in, so the folder needs
+  room for both. A process killed outright leaves its hidden folder behind; nothing reads it, and
+  it can be deleted. run-all's re-extraction and the PON build's per-donor extraction take the same
+  path (`sample_processor.extract_to_folder`). Held by `tests/invariants/test_atomic_extract_outputs.py`,
+  which fails a rerun at five points (before the BED is written, while it is, after it, after a
+  table, while the record is written) and compares every file by SHA-256, through `extract` and
+  through run-all.
 - **On Nextflow 26.04, a boolean given on the command line as `false` was read as true.**
   26.04's parser, its default, passes a command-line value as text unless the script types the
   param, and the text `"false"` is true and is not `== false`. Every boolean the pipeline reads

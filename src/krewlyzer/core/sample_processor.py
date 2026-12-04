@@ -8,6 +8,8 @@ This module provides the core extraction infrastructure used by all commands:
   - krewlyzer build-pon: Multi-sample PON building
 
 Architecture:
+    extract_to_folder()       - Extract into a sample's folder: BED, index, tables and record,
+                                all or none (extract, run-all and the PON build)
     extract_sample()          - Core extraction, returns ExtractionResult
     write_motif_outputs()     - Write motif files from ExtractionResult
     write_extraction_outputs() - Write the record, BED index and GC factor tables (every path)
@@ -21,12 +23,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Dict, Any, Tuple
 import logging
+import os
+import shutil
+import tempfile
 import time
 from datetime import datetime
 
 import pandas as pd
 
 from .output_utils import (
+    TABLE_EXTENSIONS,
     read_exact_table,
     strip_table_extension,
     table_extensions,
@@ -343,7 +349,9 @@ def extract_sample(
         target_regions: BED file for panel mode (off-target GC only)
         exclude_regions: BED file for excluded regions (blacklist)
         write_bed: Whether to write BED.gz output (default: True)
-        output_dir: Directory for BED.gz (required if write_bed=True)
+        output_dir: Directory for BED.gz (required if write_bed=True). The engine writes
+            `{sample}.bed.gz` there and nothing else, over any BED already there: a sample's
+            folder gets its BED from `extract_to_folder`, which passes a staging folder here
         sample_name: Sample ID (derived from input filename if None)
         genome: Genome build for asset resolution (default: hg19)
 
@@ -431,9 +439,6 @@ def extract_sample(
         output_dir.mkdir(parents=True, exist_ok=True)
         bed_path = output_dir / f"{sample_name}.bed.gz"
         bed_output_arg = str(bed_path)
-        # A factor table belongs to the BED it was fitted on: clear the previous run's before this
-        # run writes a new BED, so a run that fits none (or another format) cannot reuse it.
-        remove_factor_tables(output_dir, sample_name)
 
     # The blacklist the engine applies, so the record names that one: the file given (refused
     # above if it is not there), or none.
@@ -844,6 +849,7 @@ def write_extraction_outputs(
     compute_gc_factors: bool = True,
     output_format: str = "tsv",  # "tsv" | "parquet" | "both"
     compress: bool = False,  # Gzip TSV when True
+    settings_from: Optional[Path] = None,
 ) -> Dict[str, Path]:
     """
     Write extraction outputs (BED index, metadata, GC factors).
@@ -873,6 +879,9 @@ def write_extraction_outputs(
         genome: Genome build for asset resolution
         assay: Assay code for metadata
         compute_gc_factors: Whether to compute GC correction (default: True)
+        settings_from: The folder whose record this one replaces, for the settings it carries
+            over (default ``output_dir``). `extract_to_folder` writes into a staging folder and
+            passes the sample's folder here
 
     Returns:
         Dict mapping output type to file path, naming a factor table only when one was written:
@@ -984,7 +993,10 @@ def write_extraction_outputs(
     from .output_provenance import recorded_settings
 
     for name, value in recorded_settings(
-        output_dir, sample, output_format=output_format, compress=compress
+        Path(settings_from) if settings_from is not None else output_dir,
+        sample,
+        output_format=output_format,
+        compress=compress,
     ).items():
         meta_flat.setdefault(name, value)
 
@@ -1027,6 +1039,118 @@ def write_extraction_outputs(
 
     logger.info(f"  Wrote {len(outputs)} extraction outputs")
     return outputs
+
+
+def extract_to_folder(
+    input_path: Path,
+    reference: Path,
+    output_dir: Path,
+    sample_name: str,
+    *,
+    mapq: int = 20,
+    minlen: int = 65,
+    maxlen: int = 1000,
+    kmer: int = 4,
+    threads: int = 4,
+    skip_duplicates: bool = True,
+    require_proper_pair: bool = True,
+    target_regions: Optional[Path] = None,
+    exclude_regions: Optional[Path] = None,
+    genome: str = "hg19",
+    assay: Optional[str] = None,
+    compute_gc_factors: bool = True,
+    output_format: str,
+    compress: bool,
+) -> Tuple[ExtractionResult, Dict[str, Path]]:
+    """Extract a BAM into a sample's folder: its BED, index, GC factor tables and record, or none.
+
+    The one way extract, run-all and the PON build put an extraction in a folder. The four are one
+    set: the record vouches for the BED's filters and for the tables fitted on it, and run-all
+    reuses the BED on the record's word. They were written in place, one after another, and the
+    earlier run's tables were removed before the engine read anything, so a rerun that failed (a
+    damaged BAM, a refused region BED, a full disk) left the earlier BED and record without their
+    tables, or a new or cut-short BED under the earlier record. run-all then reused that BED and
+    corrected nothing.
+
+    So everything is written into a staging folder inside ``output_dir`` (`extract_sample`, then
+    `write_extraction_outputs`, carrying the settings over from the folder's own record) and moved
+    in only once all of it is written (`_move_extraction_in`). A failure before then leaves the
+    folder as it was; the staging folder is removed whatever happens. While the new BED is staged
+    the earlier one is still there, so the folder briefly needs room for both.
+
+    Arguments are `extract_sample`'s and `write_extraction_outputs`'. Returns the result, its
+    ``bed_path`` in ``output_dir``, and what `write_extraction_outputs` wrote, by its paths in
+    ``output_dir``.
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=f".{sample_name}.extracting.", dir=output_dir))
+    try:
+        result = extract_sample(
+            input_path,
+            reference,
+            mapq=mapq,
+            minlen=minlen,
+            maxlen=maxlen,
+            kmer=kmer,
+            threads=threads,
+            skip_duplicates=skip_duplicates,
+            require_proper_pair=require_proper_pair,
+            target_regions=target_regions,
+            exclude_regions=exclude_regions,
+            write_bed=True,
+            output_dir=stage,
+            sample_name=sample_name,
+            genome=genome,
+        )
+        written = write_extraction_outputs(
+            result,
+            stage,
+            genome=genome,
+            assay=assay,
+            compute_gc_factors=compute_gc_factors,
+            output_format=output_format,
+            compress=compress,
+            settings_from=output_dir,
+        )
+        _move_extraction_in(stage, output_dir, sample_name)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    result.bed_path = output_dir / f"{sample_name}.bed.gz"
+    return result, {kind: output_dir / path.name for kind, path in written.items()}
+
+
+def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
+    """Replace the folder's extraction with the staged one: the earlier record first, the new last.
+
+    Every staged file moves in by `os.replace`, a rename within the folder, so each file is whole.
+    The set is not: the moves happen one at a time. So the earlier record, in every format, is
+    removed before anything moves, and the new record moves in after everything else. If a move
+    fails in between, the folder holds no record, and whatever of either extraction was moved or
+    left. Downstream then finds no completion marker; run-all extracts the BED again, or refuses a
+    folder holding feature tables; and the error says so. No record vouches for the mixture.
+
+    The earlier run's GC factor tables and index go too, whether or not this run wrote its own
+    (`remove_factor_tables`): a table belongs to the BED it was fitted on, so a run that fits none,
+    or writes another format, must not leave the earlier run's beside its own BED.
+    """
+    staged = sorted(stage.iterdir())
+    records = [p for p in staged if p.name.startswith(f"{sample}.metadata.")]
+    for ext in TABLE_EXTENSIONS:
+        (output_dir / f"{sample}.metadata{ext}").unlink(missing_ok=True)
+    try:
+        remove_factor_tables(output_dir, sample)
+        (output_dir / f"{sample}.bed.gz.tbi").unlink(missing_ok=True)
+        for path in [p for p in staged if p not in records] + records:
+            os.replace(path, output_dir / path.name)
+    except OSError as e:
+        raise RuntimeError(
+            f"{sample}'s extraction could not be moved into {output_dir.name}/ ({e}). The "
+            "earlier extraction's record was removed before anything moved, so the folder now "
+            "holds no record: nothing in it vouches for the BED or tables left there. Extract "
+            "it again."
+        ) from e
+    logger.debug(f"  Moved {len(staged)} extraction outputs into {output_dir.name}/")
 
 
 # =============================================================================
@@ -1125,10 +1249,16 @@ def process_sample(
         if reference is None:
             raise ValueError("Reference FASTA required for BAM/CRAM input")
 
-        # Use new extract_sample function
-        result = extract_sample(
+        # The BED and what extraction writes beside it -- the record, the GC factor tables and the
+        # index -- by the writer run-all and `extract` use, all or none. `run_features` below
+        # stamps this record, and `build-pon --from-outputs` judges a kept cache's donor by it.
+        # Without it every donor was refused as written before the GC-lookup fix, or an earlier
+        # extraction's record in the folder was stamped and disowned the tables written here.
+        result, _ = extract_to_folder(
             input_path,
             reference,
+            output_dir,
+            sample_name,
             mapq=params.mapq,
             minlen=params.minlen,
             maxlen=params.maxlen,
@@ -1138,10 +1268,10 @@ def process_sample(
             require_proper_pair=params.require_proper_pair,
             target_regions=target_regions,
             exclude_regions=params.exclude_regions,
-            write_bed=True,
-            output_dir=output_dir,
-            sample_name=sample_name,
             genome=params.genome,
+            assay=assay,
+            output_format=output_format,
+            compress=compress,
         )
 
         # Transfer to SampleOutputs — result fields come from Rust PyO3 ExtractionResult
@@ -1203,20 +1333,6 @@ def process_sample(
         current_mem = get_current_memory_gb()
         logger.info(
             f"[{short_id}] +{elapsed:.0f}s | Extract done | {result.fragment_count:,} frags | Mem: {current_mem:.1f}GB"
-        )
-
-        # === The record and GC factor tables, by the writer run-all and `extract` use ===
-        # `run_features` below stamps this record, and `build-pon --from-outputs` judges a kept
-        # cache's donor by it. Without it every donor was refused as written before the GC-lookup
-        # fix, or an earlier extraction's record in the folder was stamped and disowned the
-        # tables written here.
-        write_extraction_outputs(
-            result,
-            output_dir,
-            genome=params.genome,
-            assay=assay,
-            output_format=output_format,
-            compress=compress,
         )
     else:
         outputs.bed_path = input_path
