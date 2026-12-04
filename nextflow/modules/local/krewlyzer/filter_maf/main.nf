@@ -10,7 +10,7 @@
 process FILTER_MAF {
     tag "$meta.id"
     label 'process_low'
-    maxForks params.queue_size.intdiv(2)  // Cap at half of queueSize so RUNALL can stream concurrently
+    // maxForks, half of --queue_size, is set in nextflow.config, which reads the value as a number.
 
     input:
     tuple val(meta), path(maf)

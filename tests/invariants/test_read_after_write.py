@@ -123,7 +123,7 @@ def _read_after_write() -> list[tuple[str, str, list[str]]]:
             for n in ast.walk(tree)
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
         ]:
-            seq = sorted(
+            calls = (
                 (
                     c.lineno,
                     (
@@ -135,6 +135,10 @@ def _read_after_write() -> list[tuple[str, str, list[str]]]:
                 for c in ast.walk(fn)
                 if isinstance(c, ast.Call)
             )
+            # A call on a call's result, as in `raise type(exc)(...)`, has no name of its own, so it
+            # is neither a read nor a write. Kept, its None could not be sorted beside the name of
+            # another call on the same line, and the scan crashed with a TypeError.
+            seq = sorted((ln, nm) for ln, nm in calls if nm is not None)
             first_write = next((ln for ln, nm in seq if nm in _WRITERS), None)
             if first_write is None:
                 continue

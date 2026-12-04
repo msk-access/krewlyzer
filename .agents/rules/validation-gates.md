@@ -155,15 +155,29 @@ sigma, a mismatched baseline), not a shifted one.
 ## The local Nextflow gate
 
 ```bash
-KREWLYZER_NEXTFLOW=/path/to/nextflow NXF_VER=25.10.4 python -m pytest tests/nextflow_stub -q
-KREWLYZER_NEXTFLOW=/path/to/nextflow NXF_VER=26.04.6 python -m pytest tests/nextflow_stub -q
+KREWLYZER_NEXTFLOW=/path/to/nextflow NXF_VER=26.04.0 python -m pytest tests/nextflow_stub -q
 ```
 
 **Local only**, like the cohort gate: unset the variable and it skips, and CI
 has no Nextflow. It runs the pipeline with `-stub` on samplesheets of each kind
 of row and reads which tasks each sample reached, so it sees what the text tests
 on `nextflow/` cannot: what Nextflow actually builds from the files. Run it on
-both versions; 26.04 rejects scripts that 25.10 accepts.
+26.04.0, the pipeline's floor, and again with `NXF_VER` set to the release the
+launch environment installs: `scripts/run_krewlyzer_iris.sh` pins none, so that
+release is the one that runs. An older version is refused at launch, and one
+test asserts that with 25.10.4 when it is cached.
+
+`test_boolean_params.py` gives its params on the command line, where 26.04
+types a value only for a param `main.nf` types; the other module gives them in
+a `-params-file`, which is typed on every version and so could not see that.
+To read the flags each module put on its `krewlyzer` command line, it launches
+without `-stub`, with a stand-in `krewlyzer` that exits 3 and `errorStrategy
+'ignore'`, so each task created has the command in its `.command.sh`. A task fed
+by another task's output is not created, as the stand-in writes none: the
+tool-level BED tools after EXTRACT (a BED row covers them) and the cohort
+validation after run-all.
+Its institutional-profile test unsets `NXF_OFFLINE`, so the pipeline includes a
+simulated profile through `custom_config_base` as it includes the real one.
 
 It counts each sample's tasks, so a row sent to one tool twice fails it too.
 
@@ -178,3 +192,5 @@ staged at all. Nor does a stub tool open a BAM: htslib looks for an index
 beside the staged link, and run-all once staged no `meth_bam` index, so UXM
 counted nothing for every sample in the default mode while every stub run passed.
 The stub tests now assert each index is staged in the task that reads it.
+The stand-in launches show the command line a module built, not what the tool
+then did with each flag: that is for the tools' own tests.

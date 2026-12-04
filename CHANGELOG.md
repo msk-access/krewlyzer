@@ -76,6 +76,25 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **The Nextflow pipeline requires Nextflow 26.04.0 or later** (it said 22.10.1; nothing below
+  25.10 was tested). Its typed params (see *Fixed*) need 26.04's parser: 25.10's default
+  parser refuses a command-line param as not declared, and its strict parser reads the types
+  in `main.nf` but not in the modules, which would still read `--skip_pon false` as true.
+  Nextflow 25.10 now stops at launch, before any task: its default parser says a param given
+  "is not declared"; its strict parser that `isolated` is required or, given `--isolated` and
+  `--preemptable`, that the version does not match. A site's `NXF_SYNTAX_PARSER=v1` stops 26.04 too
+  (`docs/nextflow/index.md` gives each message and the remedy). `scripts/run_krewlyzer_iris.sh`
+  sets no `NXF_VER`: it runs the Nextflow its `nf-env` environment installs, so the version is
+  set in one place. The local Nextflow gate runs on 26.04.0, the floor, and on the release that
+  environment installs.
+- **`nextflow_schema.json` states every boolean with the config's default.**
+  `require_proper_pair` was `true` there and `false` in the pipeline, and `silent`,
+  `strict_validation` and `compress_tsv` were missing; `--silent` is now documented too. The
+  config holds every default, and `tests/unit/test_nextflow_booleans.py` holds the schema, the
+  parameters page and the help text to it. `monochrome_logs`, which nothing read, is removed,
+  so passing it stops the run; `partition`, which `run-all`'s queue reads, is declared. The
+  docs and the run-all refusal of a row without a `bam` say `--use_runall false`, which now
+  works on the command line, in place of a `-params-file`.
 - **mFSD applies the run's proper-pair filter, as extraction does.** run-all ran mFSD without the
   filter whatever `--require-proper-pair` said, while extraction applied it, so on a standard BAM
   the two counted different reads for one sample (and the record's new
@@ -429,6 +448,119 @@ All notable changes to this project will be documented in this file.
   still does with the new decoder; every caller already put the table's path in the message, and
   `load_tsv`'s own error now names it too. Held by `load_tsv_reads_every_gzip_member` and
   `load_tsv_names_a_truncated_table`.
+- **On Nextflow 26.04, a boolean given on the command line as `false` was read as true.**
+  26.04's parser, its default, passes a command-line value as text unless the script types the
+  param, and the text `"false"` is true and is not `== false`. Every boolean the pipeline reads
+  came out wrong, with exit 0: twelve turned on (`--skip_pon`, `--skip_target_regions`,
+  `--require_proper_pair`, `--no_tfbs`, `--no_atac`, `--disable_e1_aggregation`,
+  `--region_mds_e1_only`, `--verbose`, `--silent`, `--strict_validation`, `--compress_tsv`, and
+  `--help`, which printed the help and ran nothing) and five stayed on (`--use_runall`,
+  `--gc_correct`, `--skip_duplicates`, `--duplex`, `--generate_json`). `true`, the defaults and
+  a `-params-file` were right. `main.nf` now types every boolean, so `false` is false. Any other
+  value (`no`, `1`) stops the run at launch, on the command line or in a `-params-file`, except
+  an empty one, which Nextflow reads as true, as it does a bare `--skip_pon`, and an unquoted
+  `no` or `yes` in a YAML params file, which YAML itself reads as false or true; on 25.10 `no`
+  was read as true. A param the pipeline does not declare stops the run instead of being ignored,
+  on the command line or in a `-params-file`: a misspelling, `--skip-pon`, or a key a params
+  file kept from another pipeline. The institutional profile's `--isolated` and `--preemptable`
+  are typed as well: its queue closure read `--isolated false` as true and chose the isolated
+  queue. Runs made on Nextflow 26.04 with a boolean given as `false` on the command line used
+  the other value; `nextflow log` in the launch folder lists each run's command line. Rerun
+  those samples into a fresh `--outdir`: a rerun into the same one leaves whatever the first
+  run wrote and the rerun does not. Runs on 25.10 or earlier, and runs given their booleans in a
+  `-params-file`, are not affected (`tests/nextflow_stub/test_boolean_params.py`, local).
+- **On Nextflow 26.04, a number given on the command line reached the pipeline as text.** The
+  modules pass `--mapq`, `--minlen`, `--maxlen`, `--min-baseq` and `--bait-padding` only when
+  the value differs from the default, and text never equals a number, so `--mapq 20` put
+  `--mapq 20` on every task, which changed nothing. A value that is not a whole number
+  (`--mapq lots`, `--minlen 20.5`) was passed to every task, and each tool refused it (exit 2)
+  after the launch. `main.nf` now types the eight number params, so such a value stops the run
+  at launch, as an empty value or a bare `--mapq` does; for `--queue_size` the message is the
+  config's, `Unable to parse config file`, which does not name it. `nextflow_schema.json` now
+  lists `min_baseq`, `queue_size` and `validate_min_samples`. Runs on 25.10, and numbers given
+  in a `-params-file`, are not affected.
+- **On Nextflow 26.04, `--queue_size` on the command line stopped the launch**, before any
+  task: "Unknown method invocation `intdiv` on String type". `scripts/run_krewlyzer_iris.sh`
+  passes `--queue_size 200`. FILTER_MAF caps itself at half of it, in a directive its module
+  evaluated when the module was included, where 26.04 still has a command-line value as text.
+  The cap is now set in `nextflow.config`, which reads the value as a number. It is read as that
+  file is parsed, so it follows `--queue_size` given on the command line or in a
+  `-params-file`, and no longer one set in a `-c` config. 25.10 converted the value first and
+  was not affected (`tests/unit/test_nextflow_directives.py`).
+- **Label columns are read back as text, so no table fails to write for what its names look
+  like.** Every table krewlyzer converts or aggregates was read back with pandas' type inference,
+  which types a column by its contents and, in its C parser, separately for each chunk of tens of
+  thousands of rows. A column of names that looked like numbers went wrong three ways:
+  - *A crash.* Numbered chromosomes filling one chunk and `X` in the next came back as a mix of int
+    and str, and pyarrow refused it (`Could not convert '21' with type str`). This hit `region-mds`
+    on the default WGS gene BED (210k exons; Rust strips `chr`, so it happened with either naming)
+    or any `--gene-bed` past one chunk; `FSC.regions` on a gene BED of bare chromosome names past
+    one chunk (FSC keeps the BED's names; the bundled WGS gene BED is `chr`-prefixed, and the panel
+    gene BEDs, on bare names, fit in one chunk); and `mfsd --output-distributions` for a MAF on bare
+    chromosome names. run-all runs Region-MDS only with an assay, whose tables fit in one chunk, so
+    no run-all sample recorded `region_mds_status=failed` from this.
+  - *A schema that followed the data.* A smaller table on numbered chromosomes wrote `chrom` as
+    `int64`, beside a string wherever an X row was present; the same for numeric gene
+    identifiers, tissue or TF labels, and sample names.
+  - *Changed values.* A gene called `01017` was read as 1017. Its gene z-score, keyed on text,
+    then matched no PON baseline, and `build-pon --from-outputs` failed to save the model once
+    one column held both forms (`Could not convert '7157' with type str`).
+
+  `read_exact_table` and `read_table` now return the columns in `output_utils.LABEL_COLUMNS`
+  (`chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, `strand` and the other names) from a TSV as
+  text. A Parquet an earlier version wrote with names as numbers is refused
+  (`NamesStoredAsNumbersError`), with a message to re-run run-all for that sample: its leading zeros
+  are already gone, so `01017` would come back as `1017`. `build-pon --from-outputs` checks the
+  Parquet of every table it reads from a donor folder for this before it reads any table, lists each
+  folder holding one, or a Parquet whose schema or name columns it cannot read, by file, and stops
+  unless `--allow-failures` is given; before, one such table dropped the whole region-MDS baseline
+  from the PON and the build still succeeded. A table no baseline reads (mFSD, UXM) is not checked,
+  nor is the `.tsv.gz` the build reads in place of a Parquet in a run-all folder. A Parquet damaged
+  only in columns the check does not read passes it, and the build drops that table with a warning,
+  as it did every unreadable table before. A PON an older krewlyzer wrote with names as numbers is
+  refused by every reader, with "rebuild it with `build-pon`": the run's PON loader, so the run
+  stops before any work, `validate-pon` (`PON.NAMES_AS_NUMBERS`) and `stamp-pon`. A sample's names,
+  read as text, would match none of its keys, and its FSC and Region-MDS gene z-scores would come
+  out missing. Every TSV read goes through them: FSC counts, genes and regions, mFSD distributions,
+  MDS, OCF, TFBS/ATAC and region entropy, Region-MDS, and the PON build, whose aggregation loop read
+  nine tables with bare `pd.read_csv` and now uses `read_exact_table`. Parquet that Rust writes
+  directly (WPS) is read as it is; its name columns are text already.
+  `tests/unit/test_label_columns_read_as_text.py` fails on any new `read_csv`, or pandas'
+  `read_table`, outside `output_utils`, however it is imported.
+  Every table is now written with its name columns as text, an empty one included, which
+  pyarrow stored as an untyped or numeric column; an empty one of a nullable type (`Int64`,
+  `boolean`, `Float64`) reads back too. A name column holding numbers stops the
+  write with `NamesStoredAsNumbersError`, and nothing is written.
+  A name spelled `NA`, `None`, `null` or `nan` was read as a missing value, so a gene or TF of
+  that name lost its name; in a name column only an empty field is missing now, and every other
+  column keeps pandas' default list.
+  The PON's `arm` (its FSD region key) is now a name column; `gene_id` is not, since no table
+  krewlyzer writes has it. A test holds the list to the output contract: every column the
+  contract declares as text is a name column. `validate-output` checks every name column a table
+  has, not only the ones the contract declares (an undeclared `chrom` stored as numbers passed),
+  and its `WRONG_KIND` finding for one now says to re-run run-all for that sample.
+  `describe-output` and `report` no longer stop with a traceback on an older table that stores names
+  as numbers: both list it under Absent with the reason, not as a table that was not produced,
+  `report` draws no chart from it, and the verdict marks the axis that needs it not assessable, with
+  the same reason. No other table stands in for it: an off-target OCF table that cannot be read
+  leaves Tissue shedding not assessable, where the on-target table was read in its place under the
+  same label, and with the sample's record unreadable the GC curve is not drawn as the weight
+  applied. Nor is it reported as an input the run lacked: `report`'s console and run facts say an
+  mFSD or UXM table could not be read, where they said it "needs a variant list". Whether a PON was
+  used now comes from the sample's record (`pon_applied`), as `validate-output` reads it. The page
+  guessed from columns, so one unreadable table made it "unknown" for a sample recorded as unscored,
+  and a table `motif --skip-pon` rewrote without `mds_z` made it "none", with a remedy of re-running
+  with `--pon-model`, in a sample recorded as scored. That table is now named, with the column it
+  lacks, by `validate-output`'s own rule, and the page points to `validate-output`, which fails the
+  sample for it. Without a record it can read, the page still goes by columns: when no table read
+  shows a PON column but one that would could not be read, it says whether one was used cannot be
+  told, where it said none was. A reason carrying an exception's own text is printed as written. A
+  `.metadata.parquet` refused this way is still the completion marker, as it is downstream, so
+  neither says the sample has none. A table that cannot be read at all (a zero-byte or truncated
+  Parquet) is named the same way, with the error; before, it stopped `describe-output`, `report` and
+  the verdict with a traceback that named no file. That error reaches the HTML page of
+  `describe-output -o page.html` as written: pyarrow names a zero-byte file's source `'<Buffer>'`,
+  which the page passed through as a tag, so the browser dropped it.
 - **`pre-push` no longer refuses every push from Linux.** The commit-message scan made its
   temp file with `mktemp -t krewlyzer-commit-msgs`, which BSD `mktemp` (macOS) takes as a
   prefix and GNU `mktemp` refuses for having no X's. Under `set -e` the hook stopped there,
@@ -485,6 +617,43 @@ All notable changes to this project will be documented in this file.
   a MarkDuplicates-marked BAM run with `--no-skip-duplicates` now counts its duplicates in mFSD.
   Outputs made that way before this release hold mFSD tables that dropped the duplicates
   extraction kept, and nothing marks them: rerun mFSD for them.
+- **A truncated `.tsv.gz` is an error, not a shorter table.** `read_table`'s recovery path for
+  files written by <= 0.8.3 with `--compress` (a gzip member followed by a plain-text `#` footer,
+  added in 0.9.0) kept whatever zlib had decompressed when the bytes ran out. A file cut short by
+  a full disk or a killed run therefore came back as part of its table, with a warning that a
+  footer had been skipped. Every `read_table` caller that reached such a file took the partial
+  table: the run's `features.json`, and `build-pon --from-outputs`, where the donor entered the
+  baseline with part of its table. (`read_exact_table` has no recovery path and already raised.)
+  Recovery now takes only the 0.8.3 shape: a complete first member (zlib has read and checked its
+  CRC32 and length), then `#` lines and nothing else, which is all that 0.8.3 appended. A file
+  that fails either check raises an error naming it: `EOFError` when the member is cut short,
+  and `BadGzipFile` when anything else follows it (a second member cut short, a row appended as
+  text), with pandas' own error kept as its context. Other damage (a bad CRC, corrupt data, an
+  empty file) raises pandas' error, naming the file (next entry). `build-pon --from-outputs` now
+  warns that the table is unreadable and builds without it, as it does for any unreadable table,
+  instead of using part of it. Files from 0.8.3 still read
+  (`tests/unit/test_read_table_comments.py`).
+- **A `.tsv` or `.tsv.gz` that cannot be read names the file.** pandas, gzip and zlib say what is
+  wrong with the bytes and never which file holds them, so a run that met a damaged table
+  stopped with `CRC check failed`, `Error -3 while decompressing data`, `No columns to parse from
+  file` or a `UnicodeDecodeError`, and nothing to say which of its tables it was.
+  `read_table` and `read_exact_table` now put the file's name in the message. The exception type
+  is unchanged, because callers catch by it: `BadGzipFile` for a bad CRC, `zlib.error` for corrupt
+  data, `EmptyDataError` for an empty file, `EOFError` for a truncated one (which
+  `read_exact_table` raised unnamed), `UnicodeDecodeError` for text that is not UTF-8. pandas'
+  error is kept as its `__cause__`. An error that already names the file, such as the
+  truncated-gzip one above, is raised as it was. Parquet reads are not covered: a corrupt Parquet
+  still raises pyarrow's error without the file's name
+  (`tests/unit/test_table_failures_name_the_file.py`).
+- **The EndMotif1mer writer says when it cannot append its metric footer.** It writes the table,
+  then appends the `#` lines (`c_fraction`, `entropy`, `c_bias`, `sample`); under `--compress`
+  they go in a second gzip member. A failed append was logged at DEBUG and the run went on. Under
+  `--compress` an append cut short (a full disk) can leave a partial member after the table,
+  which `read_table` refuses (above), and the writer cannot tell how much reached the disk: it
+  now raises an error of the same type, naming the table, with the original as its `__cause__`.
+  A plain `.tsv` still reads after a partial footer, because `#` lines are comments and callers
+  take the metrics from the writer's return value, so there the failure is a WARNING naming the
+  table and the run goes on.
 - **`--gc_correct false` turns GC correction off for the whole sample, in both Nextflow modes.**
   In tool-level mode (`--use_runall false`) only `fsc`, `fsr`, `ocf` and `wps` were passed
   `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed

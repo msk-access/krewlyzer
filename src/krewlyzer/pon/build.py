@@ -115,6 +115,20 @@ from krewlyzer.core.output_provenance import blacklist_digest, filter_settings
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
 
 
+def _read_donor_table(path: Path) -> pd.DataFrame:
+    """One donor's table, exactly this file, with its label columns as text.
+
+    The aggregation loop checks each path exists first; a None here is a file that vanished
+    since, and raising lets the caller's handler log it like any other unreadable table.
+    """
+    from krewlyzer.core.output_utils import read_exact_table
+
+    frame = read_exact_table(path)
+    if frame is None:
+        raise FileNotFoundError(path)
+    return frame
+
+
 def _process_sample_subprocess(
     sample_path: Path,
     output_dir: Path,
@@ -135,10 +149,11 @@ def _process_sample_subprocess(
     NOTE on output format: process_sample() is always called with
     output_format="tsv" and compress=False here. The intermediate files
     written to temp_output_dir are read back by build-pon's aggregation
-    loop using pd.read_csv(sep="\t"). If output_format were "parquet",
-    Rust would write Parquet binary content into .FSD.tsv/.OCF.tsv paths
-    (paths are hardcoded with .tsv extension in unified_processor.py) and
-    pd.read_csv() would fail silently inside bare except blocks, causing
+    loop as TSV (read_exact_table goes by the extension). If output_format
+    were "parquet", Rust would write Parquet binary content into
+    .FSD.tsv/.OCF.tsv paths (paths are hardcoded with .tsv extension in
+    unified_processor.py) and those reads would fail silently inside bare
+    except blocks, causing
     the PON to be built from partial/zero data with no loud error.
 
     WPS outputs ({sample}.WPS.parquet etc.) are always Parquet regardless of
@@ -186,8 +201,7 @@ def _process_sample_subprocess(
 
     # Process sample — intermediate files written to temp_output_dir.
     # output_format is forced to "tsv" so FSD/OCF/FSC.gene outputs are always
-    # plain TSV, matching the pd.read_csv(sep="\t") calls in the aggregation
-    # loop. See docstring above for full failure-mode rationale.
+    # plain TSV, matching the TSV reads in the aggregation loop. See docstring above for full failure-mode rationale.
     proc_logger.debug(
         f"[{short_id}] Calling process_sample (output_format=tsv, pon_mode=True)"
     )
@@ -205,7 +219,7 @@ def _process_sample_subprocess(
         enable_wps=True,
         enable_ocf=True,
         pon_mode=True,  # Skip PON normalization (we're building it)
-        output_format="tsv",  # MUST be tsv — aggregation loop uses pd.read_csv()
+        output_format="tsv",  # MUST be tsv — aggregation loop reads TSV
         compress=False,  # Temp files only — no compression needed
         # Makes the kept cache readable by --from-outputs.
         #
@@ -955,7 +969,7 @@ def build_pon(
                 try:
                     # output_format forced to "tsv" — see _process_sample_subprocess
                     # docstring for full rationale. FSD/OCF/FSC.gene outputs must be
-                    # TSV so the aggregation loop's pd.read_csv(sep="\t") calls succeed.
+                    # TSV so the aggregation loop's TSV reads succeed.
                     outputs = process_sample(
                         input_path=sample_path,
                         output_dir=Path(temp_output_dir) / sample_name,
@@ -970,7 +984,7 @@ def build_pon(
                         enable_wps=True,
                         enable_ocf=True,
                         pon_mode=True,  # Skip PON normalization (we're building it)
-                        output_format="tsv",  # MUST be tsv — aggregation loop uses pd.read_csv()
+                        output_format="tsv",  # MUST be tsv — aggregation loop reads TSV
                         compress=False,  # Temp files only — no compression needed
                         # As in the subprocess path above: the cache is only
                         # re-aggregatable if it carries the motif tables.
@@ -1089,7 +1103,7 @@ def build_pon(
             # Collect GC data from FSC output
             if feat and feat.fsc_counts and feat.fsc_counts.exists():
                 try:
-                    fsc_df = pd.read_csv(feat.fsc_counts, sep="\t")
+                    fsc_df = _read_donor_table(feat.fsc_counts)
                     if all(
                         col in fsc_df.columns
                         for col in [
@@ -1123,7 +1137,7 @@ def build_pon(
             )
             if fsc_counts_on.exists():
                 try:
-                    fsc_on_df = pd.read_csv(fsc_counts_on, sep="\t")
+                    fsc_on_df = _read_donor_table(fsc_counts_on)
                     if all(
                         col in fsc_on_df.columns
                         for col in [
@@ -1160,7 +1174,7 @@ def build_pon(
                 if feat.fsd.exists():
                     fsd_paths.append(str(feat.fsd))  # Collect path for Rust baseline
                     try:
-                        fsd_df = pd.read_csv(feat.fsd, sep="\t")
+                        fsd_df = _read_donor_table(feat.fsd)
                         all_fsd_data.append(fsd_df)
                     except Exception as e:
                         logger.debug(f"  Could not read FSD for {sample_name}: {e}")
@@ -1173,7 +1187,7 @@ def build_pon(
                     str(feat.fsd_ontarget)
                 )  # Collect path for Rust baseline
                 try:
-                    fsd_on_df = pd.read_csv(feat.fsd_ontarget, sep="\t")
+                    fsd_on_df = _read_donor_table(feat.fsd_ontarget)
                     all_fsd_data_ontarget.append(fsd_on_df)
                 except Exception as e:
                     logger.debug(
@@ -1187,7 +1201,7 @@ def build_pon(
             # Collect OCF data
             if feat and feat.ocf and feat.ocf.exists():
                 try:
-                    ocf_df = pd.read_csv(feat.ocf, sep="\t")
+                    ocf_df = _read_donor_table(feat.ocf)
                     if "tissue" in ocf_df.columns and "OCF" in ocf_df.columns:
                         ocf_df = ocf_df.rename(
                             columns={"tissue": "region_id", "OCF": "ocf"}
@@ -1200,7 +1214,7 @@ def build_pon(
             # Collect on-target OCF data (panel mode)
             if feat and feat.ocf_ontarget and feat.ocf_ontarget.exists():
                 try:
-                    ocf_on_df = pd.read_csv(feat.ocf_ontarget, sep="\t")
+                    ocf_on_df = _read_donor_table(feat.ocf_ontarget)
                     if "tissue" in ocf_on_df.columns and "OCF" in ocf_on_df.columns:
                         ocf_on_df = ocf_on_df.rename(
                             columns={"tissue": "region_id", "OCF": "ocf"}
@@ -1216,7 +1230,7 @@ def build_pon(
             # Collect off-target OCF data (panel mode)
             if feat and feat.ocf_offtarget and feat.ocf_offtarget.exists():
                 try:
-                    ocf_off_df = pd.read_csv(feat.ocf_offtarget, sep="\t")
+                    ocf_off_df = _read_donor_table(feat.ocf_offtarget)
                     if "tissue" in ocf_off_df.columns and "OCF" in ocf_off_df.columns:
                         ocf_off_df = ocf_off_df.rename(
                             columns={"tissue": "region_id", "OCF": "ocf"}
@@ -1320,7 +1334,7 @@ def build_pon(
             # Collect FSC gene data (panel mode - normalized depth per gene)
             if feat and feat.fsc_gene and feat.fsc_gene.exists():
                 try:
-                    fsc_gene_df = pd.read_csv(feat.fsc_gene, sep="\t")
+                    fsc_gene_df = _read_donor_table(feat.fsc_gene)
                     if (
                         "gene" in fsc_gene_df.columns
                         and "normalized_depth" in fsc_gene_df.columns
@@ -1338,7 +1352,7 @@ def build_pon(
             # Collect FSC region data (panel mode - normalized depth per exon/probe)
             if feat and feat.fsc_region and feat.fsc_region.exists():
                 try:
-                    fsc_region_df = pd.read_csv(feat.fsc_region, sep="\t")
+                    fsc_region_df = _read_donor_table(feat.fsc_region)
                     if all(
                         c in fsc_region_df.columns
                         for c in ["chrom", "start", "end", "normalized_depth"]
@@ -3185,8 +3199,10 @@ def _save_pon_model(model: PonModel, output: Path) -> None:
     if not wps_background_df.empty:
         all_dfs.append(wps_background_df)
 
+    from krewlyzer.core.output_utils import write_parquet
+
     combined_df = pd.concat(all_dfs, ignore_index=True)
-    combined_df.to_parquet(output, index=False)
+    write_parquet(combined_df, output)
 
     # Log summary
     n_gc = len(gc_bias_rows)

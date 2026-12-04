@@ -97,6 +97,79 @@ def test_absent_tables_are_reported_not_skipped(sample_dir):
     assert "FSC" in {t.family for t in report.missing}
 
 
+def test_a_table_with_names_stored_as_numbers_is_reported_not_raised(sample_dir):
+    """An older krewlyzer's gene table, gene 01017 stored as 1017: named in the report, with
+    what to do, rather than a traceback that stops the whole report."""
+    pd.DataFrame({"gene": [1017, 7157], "total": [10.0, 20.0]}).to_parquet(
+        sample_dir / f"{SAMPLE}.FSC.gene.parquet"
+    )
+    report = describe_sample(sample_dir)
+
+    table = next(t for t in report.tables if t.family == "FSC.gene")
+    assert table not in report.present
+    assert "stored as numbers" in (table.error or "")
+    assert "stored as numbers" in render_markdown(report)
+
+
+def test_a_table_that_cannot_be_read_is_reported_not_raised(sample_dir):
+    """A zero-byte table stopped the whole report with an ``ArrowInvalid`` traceback that named
+    no file."""
+    (sample_dir / f"{SAMPLE}.ATAC.parquet").write_bytes(b"")
+    report = describe_sample(sample_dir)
+
+    table = next(t for t in report.tables if t.family == "ATAC")
+    assert table not in report.present
+    assert (table.error or "").startswith(f"{SAMPLE}.ATAC.parquet: cannot be read (")
+    assert "`ATAC`: not read." in render_markdown(report)
+
+
+def test_describe_output_does_not_count_an_unreadable_table_as_absent(sample_dir):
+    """Its console line counted a table on disk but unreadable among the absent ones."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    (sample_dir / f"{SAMPLE}.ATAC.parquet").write_bytes(b"")
+    result = CliRunner().invoke(app, ["describe-output", str(sample_dir)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "absent or could not be read" in " ".join(result.output.split())
+
+
+def test_a_read_failure_reaches_the_html_page_as_text(sample_dir, tmp_path):
+    """pyarrow names a zero-byte file's source `'<Buffer>'`. The rendered page passed that
+    through as a tag, so the browser showed the read failure with a gap where the source was.
+    Nothing in this report is meant as raw HTML, so all of it is text on the page."""
+    pytest.importorskip("markdown")
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    (sample_dir / f"{SAMPLE}.ATAC.parquet").write_bytes(b"")
+    out = tmp_path / "described.html"
+    result = CliRunner().invoke(
+        app, ["describe-output", str(sample_dir), "-o", str(out)]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    page = out.read_text(encoding="utf-8")
+    assert "Buffer" in page, "precondition: pyarrow no longer names the source <Buffer>"
+    assert "&lt;Buffer&gt;" in page
+    assert "<Buffer>" not in page
+
+
+def test_a_completion_marker_that_cannot_be_read_is_still_the_marker(sample_dir):
+    """Downstream counts a sample complete when its metadata file exists. One that stores a name
+    as a number is refused here and named under Absent; the report said the file was missing
+    and the sample dropped, which is false on both counts."""
+    pd.DataFrame({"sample_id": [123], "total_fragments": [8_200_000]}).to_parquet(
+        sample_dir / f"{SAMPLE}.metadata.parquet"
+    )
+    report = describe_sample(sample_dir)
+    assert report.has_completion_marker
+    text = render_markdown(report)
+    assert "This sample has no" not in text
+    assert "`metadata`: not read." in text and "stored as numbers" in text
+
+
 def test_shape_is_measured_from_the_file(sample_dir):
     report = describe_sample(sample_dir)
     fsd = next(t for t in report.present if t.family == "FSD")
@@ -303,6 +376,18 @@ def test_html_output_is_actually_rendered(request):
     assert "<h2" in page
     assert "|---|---|" not in page, "raw Markdown leaked into the rendered page"
     assert _BANNER not in page, "the missing-renderer banner must not appear"
+
+
+def test_the_rendered_page_shows_markup_in_its_text_as_text():
+    """Both of the renderer's raw-HTML handlers are off: the inline one (a tag inside a line, as
+    in a read failure) and the block one (a line that starts with a tag, as a multi-line exception
+    message can). The Markdown holds no HTML on purpose, so none is passed through."""
+    pytest.importorskip("markdown")
+    page = render_html_page(
+        _REPORT, "- not read: source '<Buffer>'\n\n<div>source</div>\n"
+    )
+    assert "&lt;Buffer&gt;" in page and "<Buffer>" not in page
+    assert "&lt;div&gt;" in page and "<div>" not in page
 
 
 def test_without_the_renderer_the_page_says_so(without_markdown):

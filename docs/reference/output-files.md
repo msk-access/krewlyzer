@@ -53,6 +53,16 @@ All tabular outputs support three formats controlled by `--output-format`:
 
 The file **content** (columns, rows, values) is identical across formats — only the encoding changes.
 
+!!! note "Name columns are text"
+    Columns that name something — `chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, and the
+    rest of `LABEL_COLUMNS` in `krewlyzer/core/output_utils.py` — are strings in Parquet whatever
+    their values look like: chromosome `1`, gene `01017`. A plain `pd.read_csv` types them by
+    their contents, so `01017` comes back as `1017`, and a long table can come back with a mix of
+    numbers and text in one column. Pass `dtype={"chrom": str, "gene": str}`, or read with
+    `krewlyzer.core.output_utils.read_table`, which does this for every name column. A Parquet an
+    earlier version wrote with names as numbers is refused, with a message to re-run run-all for
+    that sample: its leading zeros are already gone.
+
 ### TSV Compression (`--compress`)
 
 When `--compress` is set alongside `tsv` or `both` output format, every TSV file is
@@ -1186,7 +1196,7 @@ mean.
 | Column | Type | Description |
 |--------|------|-------------|
 | `krewlyzer_version` | str | The build that wrote this sample |
-| `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
+| `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, storing names as numbers, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
 | `pon_model` | str | The PON, by **basename** — never the full path |
 | `pon_cohort_digest` | str | The salted digest of the healthy cohort that PON was fitted to; answers "the same cohort?" without naming anyone |
 | `pon_digest` | str | sha256 of the PON's baseline rows: answers "the same baselines?". A PON rebuilt from the same donors keeps its name and cohort digest and gets a new `pon_digest`; `stamp-pon` leaves it unchanged. run-all reuses cached motif tables only under the same `pon_digest`, and a single tool refuses a PON with another one. Absent from directories written before this release |
