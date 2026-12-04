@@ -22,12 +22,13 @@ Design principles
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import io
 import zlib
 import logging
 from pathlib import Path
-from typing import List, Optional, TYPE_CHECKING
+from typing import Iterator, List, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -434,9 +435,10 @@ def _read_gzip_member_prefix(path: Path) -> "str | None":
     pandas' error, so that error stays attached as their ``__context__``.
 
     Returns the decoded text of the first member, or ``None``, in which case
-    ``read_table`` re-raises pandas' error as it was, when ``path`` is not gzip
-    at all, zlib rejects its data (a bad CRC), or nothing follows the member:
-    that file is not a 0.8.3 one, and pandas failed on it for another reason.
+    ``read_table`` raises pandas' error, naming the file, when ``path`` is not
+    gzip at all, zlib rejects its data (a bad CRC), or nothing follows the
+    member: that file is not a 0.8.3 one, and pandas failed on it for another
+    reason.
     """
     raw = path.read_bytes()
     if not raw.startswith(b"\x1f\x8b"):
@@ -460,6 +462,44 @@ def _read_gzip_member_prefix(path: Path) -> "str | None":
             "not a '#' metadata footer"
         )
     return data.decode("utf-8", errors="replace")
+
+
+#: What a failed read of a table raises: pandas' own errors (``EmptyDataError``,
+#: ``ParserError`` and ``UnicodeDecodeError`` are ``ValueError``) and those of
+#: the gzip and zlib layers under it (``BadGzipFile`` is an ``OSError``).
+_READ_ERRORS = (OSError, EOFError, ValueError, zlib.error)
+
+
+@contextlib.contextmanager
+def _naming_the_file(path: Path) -> Iterator[None]:
+    """Re-raise a failed read of ``path`` as the same type, saying which file it was.
+
+    pandas, gzip and zlib say what is wrong with the bytes (``CRC check
+    failed``, ``No columns to parse from file``) and never which file holds
+    them, so a run reading a table per feature, or a PON build reading
+    hundreds, stopped without saying which one was damaged.
+
+    The type is kept because callers catch by it: an empty table is
+    ``EmptyDataError``, damaged gzip an ``OSError``. The original is the new
+    error's ``__cause__``, and its message is kept beside the file's name. An error
+    that already names the file (the operating system's, or the truncated-gzip
+    one ``_read_gzip_member_prefix`` raises) passes through unchanged.
+    """
+    try:
+        yield
+    except _READ_ERRORS as exc:
+        if path.name in str(exc):
+            raise
+        if isinstance(exc, UnicodeDecodeError):
+            # Its constructor takes the bytes and the span, not a message.
+            raise UnicodeDecodeError(
+                exc.encoding,
+                exc.object,
+                exc.start,
+                exc.end,
+                f"{exc.reason} in {path.name}",
+            ) from exc
+        raise type(exc)(f"{path.name}: {exc}") from exc
 
 
 TABLE_EXTENSIONS = (".tsv", ".tsv.gz", ".parquet")
@@ -565,6 +605,8 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
     Raises ``ValueError`` when a row of a TSV has more fields than its header.
     Columns in :data:`LABEL_COLUMNS` come back from a TSV as text; a Parquet that stores them as
     numbers raises :class:`NamesStoredAsNumbersError`.
+    A TSV that cannot be read (empty, damaged gzip, not UTF-8) raises the type
+    pandas raised, with the file's name in its message.
     """
     import pandas as pd  # local import, as elsewhere in this module
 
@@ -575,11 +617,12 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
         return refuse_number_names(pd.read_parquet(path), path, REGENERATE_SAMPLE)
     csv_kwargs.setdefault("sep", "\t")
     csv_kwargs.setdefault("comment", "#")
-    try:
-        frame = _read_csv(lambda: path, **csv_kwargs)
-    except pd.errors.ParserError as e:
-        # pandas names the line, not the file: a too-wide row after the first one lands here.
-        raise ValueError(f"{path.name}: {e}".rstrip()) from e
+    with _naming_the_file(path):
+        try:
+            frame = _read_csv(lambda: path, **csv_kwargs)
+        except pd.errors.ParserError as e:
+            # pandas names the line, not the file: a too-wide row after the first one lands here.
+            raise ValueError(f"{path.name}: {e}".rstrip()) from e
     # A row with more fields than the header makes pandas take its first field(s) as the index and
     # shift the rest left, every column keeping its name: UXM's error rows came back with `region`
     # as the index and `M` empty, and were written to Parquet that way. No caller asks for an index.
@@ -615,6 +658,16 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
         The loaded DataFrame, or ``None`` if no candidate was found on disk.
         Columns in :data:`LABEL_COLUMNS` come back from a TSV as text; a Parquet
         that stores them as numbers raises :class:`NamesStoredAsNumbersError`.
+
+    Raises
+    ------
+    EOFError, OSError, ValueError, zlib.error
+        A TSV or ``.tsv.gz`` that cannot be read (damaged gzip, empty, not
+        UTF-8) raises the type pandas raised, the file's name in its message
+        and pandas' error as its ``__cause__``. A ``.tsv.gz`` cut short, or
+        with more than ``#`` lines after its table, raises the ``EOFError`` or
+        ``BadGzipFile`` of :func:`_read_gzip_member_prefix`, which names the
+        file itself and keeps pandas' error as its context.
 
     Examples
     --------
@@ -665,32 +718,34 @@ def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
             # the unified features JSON as junk keys with NaN values.
             # Callers may override by passing comment= explicitly.
             csv_kwargs.setdefault("comment", "#")
-            try:
-                df = _read_csv(
-                    lambda: candidate,
-                    sep="\t",
-                    compression=compression_arg,
-                    **csv_kwargs,
-                )
-            except (gzip.BadGzipFile, OSError, EOFError):
-                # Recovery path for files written by krewlyzer <= 0.8.3 with
-                # --compress: the metadata footer was appended as PLAIN text
-                # after the gzip member, so the file is a valid gzip member
-                # followed by raw bytes. gzip/pandas reject the whole file.
-                # zlib stops cleanly at the end of the first member and hands
-                # the trailing bytes back via unused_data, which is exactly
-                # the footer we want to skip anyway.
-                recovered = _read_gzip_member_prefix(candidate)
-                if recovered is None:
-                    raise
-                logger.warning(
-                    "read_table: %s has a plain-text footer appended after the "
-                    "gzip member (written by krewlyzer <= 0.8.3 with --compress); "
-                    "recovered the table and skipped the footer.",
-                    candidate.name,
-                )
-                text = recovered  # a str here; the lambda reads it twice
-                df = _read_csv(lambda: io.StringIO(text), sep="\t", **csv_kwargs)
+            # Any failure below, the recovery's included, names the file.
+            with _naming_the_file(candidate):
+                try:
+                    df = _read_csv(
+                        lambda: candidate,
+                        sep="\t",
+                        compression=compression_arg,
+                        **csv_kwargs,
+                    )
+                except (gzip.BadGzipFile, OSError, EOFError):
+                    # Recovery path for files written by krewlyzer <= 0.8.3 with
+                    # --compress: the metadata footer was appended as PLAIN text
+                    # after the gzip member, so the file is a valid gzip member
+                    # followed by raw bytes. gzip/pandas reject the whole file.
+                    # zlib stops cleanly at the end of the first member and hands
+                    # the trailing bytes back via unused_data, which is exactly
+                    # the footer we want to skip anyway.
+                    recovered = _read_gzip_member_prefix(candidate)
+                    if recovered is None:
+                        raise
+                    logger.warning(
+                        "read_table: %s has a plain-text footer appended after the "
+                        "gzip member (written by krewlyzer <= 0.8.3 with --compress); "
+                        "recovered the table and skipped the footer.",
+                        candidate.name,
+                    )
+                    text = recovered  # a str here; the lambda reads it twice
+                    df = _read_csv(lambda: io.StringIO(text), sep="\t", **csv_kwargs)
             logger.debug(
                 "read_table: loaded TSV %s (%d rows × %d cols)",
                 candidate.name,

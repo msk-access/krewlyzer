@@ -375,6 +375,13 @@ def write_end_motif_1mer(
     Returns:
         Dictionary of C-end fraction and related metrics
 
+    Raises:
+        OSError: Under ``compress``, the '#' metric lines could not be
+            appended to the .tsv.gz. It names the file: a partial second gzip
+            member may leave the table unreadable. For a plain .tsv the same
+            failure is logged as a WARNING naming the file, and the table,
+            whose '#' lines are comments, still reads.
+
     Output columns:
         base, count, fraction
     Note:
@@ -424,8 +431,21 @@ def write_end_motif_1mer(
                 f.write(f"# c_bias\t{metrics['c_bias']:.6f}\n")
                 if sample_name:
                     f.write(f"# sample\t{sample_name}\n")
-        except Exception as e:
-            logger.debug(f"  Could not append 1-mer metrics comment rows: {e}")
+        except OSError as e:
+            what = (
+                f"{tsv_path.name}: the table was written, but its '#' metric "
+                f"lines could not be appended after it ({e})"
+            )
+            if compress:
+                # Under --compress the footer is a second gzip member, and one
+                # cut short (a full disk) leaves a file that read_table refuses:
+                # only '#' lines may follow the table's member. How much reached
+                # the disk cannot be told from here, so the write stops.
+                raise type(e)(what) from e
+            # A plain .tsv with a partial footer still reads: '#' lines are
+            # comments to every reader, and callers take the metrics from the
+            # dict returned below, not from the file.
+            logger.warning(what)
 
     logger.debug(
         f"  C-end fraction: {metrics['c_fraction']:.4f} (bias: {metrics['c_bias']:+.4f})"
