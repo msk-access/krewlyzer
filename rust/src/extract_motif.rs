@@ -82,20 +82,26 @@ impl ChunkResult {
 /// match. Used for targets and for the blacklist; queries go through [`overlaps_region`], which
 /// normalises the same way. The bundled hg19 blacklist names `chr1` while MSK-ACCESS BAMs name `1`:
 /// with exact matching it matched nothing and was never applied.
-fn load_regions(path: &str) -> HashSet<(String, u64, u64)> {
+///
+/// A BED that cannot be opened, or read to its end, is an error naming it. This used to skip the
+/// first and stop quietly at the second, keeping the regions before the damage: a truncated target
+/// BED put on-target fragments off-target (an unopenable one turned panel mode off), and a
+/// truncated blacklist left in fragments it should remove.
+fn load_regions(path: &str) -> anyhow::Result<HashSet<(String, u64, u64)>> {
+    use anyhow::Context as _;
     let mut regions = HashSet::new();
     let path_buf = std::path::PathBuf::from(path);
-    if let Ok(reader) = crate::bed::get_reader(&path_buf) {
-        for line in reader.lines().map_while(Result::ok) {
-            let fields: Vec<&str> = line.split('\t').collect();
-            if fields.len() >= 3 {
-                if let (Ok(start), Ok(end)) = (fields[1].parse(), fields[2].parse()) {
-                    regions.insert((norm_chrom(fields[0]).to_string(), start, end));
-                }
+    let reader = crate::bed::get_reader(&path_buf)?;
+    for line in reader.lines() {
+        let line = line.with_context(|| format!("Failed to read region BED: {:?}", path_buf))?;
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() >= 3 {
+            if let (Ok(start), Ok(end)) = (fields[1].parse(), fields[2].parse()) {
+                regions.insert((norm_chrom(fields[0]).to_string(), start, end));
             }
         }
     }
-    regions
+    Ok(regions)
 }
 
 fn overlaps_region(chrom: &str, start: u64, end: u64, exclude: &HashSet<(String, u64, u64)>) -> bool {
@@ -158,9 +164,14 @@ pub fn process_bam_parallel(
         let _ = rayon::ThreadPoolBuilder::new().num_threads(threads).build_global();
     }
     
+    // A region BED that cannot be read to the end is an error (`{:#}` keeps the cause and the
+    // file's name), not the regions before the damage.
+    let load = |p: &str| load_regions(p)
+        .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("{:#}", e)));
+
     // Load blacklist (Main thread)
     let exclude_regions = match exclude_path {
-        Some(p) => load_regions(&p),
+        Some(p) => load(&p)?,
         None => HashSet::new(),
     };
     // To share with Rayon, we wrap in Arc
@@ -169,7 +180,7 @@ pub fn process_bam_parallel(
     // Load target regions for off-target GC model (panel data like MSK-ACCESS)
     let target_regions = match target_regions_path {
         Some(ref p) => {
-            let regions = load_regions(p);
+            let regions = load(p)?;
             info!("Panel mode: GC model will use off-target reads only ({} target regions)", regions.len());
             regions
         },
@@ -534,4 +545,41 @@ pub fn process_bam_parallel(
         ("gc_fetch_failed".to_string(), n_gc_fetch_failed),
     ].into_iter().collect();
     Ok((total_count, final_end_motifs, final_bp_motifs, final_gc_observations, final_end_motifs_on, final_bp_motifs_on, final_gc_observations_ontarget, guard))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bed::test_beds::{self, N_REGIONS};
+
+    #[test]
+    fn load_regions_reads_every_line_of_a_valid_bed() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in test_beds::valid(dir.path()) {
+            let regions = load_regions(path.to_str().unwrap()).unwrap();
+            assert_eq!(regions.len(), N_REGIONS, "{}", test_beds::name(&path));
+            // Contig names lose their `chr`, so a `1`-named BAM matches a `chr1` BED.
+            assert!(regions.contains(&("1".to_string(), 0, 150)));
+            assert!(regions.contains(&("2".to_string(), 1000, 1151)));
+        }
+    }
+
+    /// A target BED read short makes off-target fragments of on-target ones (and an empty one
+    /// turns panel mode off); a blacklist read short leaves fragments in that it should remove.
+    /// Both used to happen without a message.
+    #[test]
+    fn load_regions_refuses_a_bed_it_cannot_read_to_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let wrong: Vec<String> = test_beds::damaged(dir.path()).iter().filter_map(|path| {
+            let name = test_beds::name(path);
+            match load_regions(path.to_str().unwrap()) {
+                Ok(regions) => Some(format!("{}: read as {} of {} regions, without an error",
+                                            name, regions.len(), N_REGIONS)),
+                Err(e) if !format!("{:#}", e).contains(name) =>
+                    Some(format!("{}: the error does not name the file: {:#}", name, e)),
+                Err(_) => None,
+            }
+        }).collect();
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
 }
