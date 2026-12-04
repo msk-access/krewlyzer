@@ -132,15 +132,24 @@ def test_the_docs_state_the_nextflow_the_manifest_requires():
     assert {version for _, version in stated} == {_floor()}, stated
 
 
-def test_every_pinned_nextflow_is_one_version_at_the_floor_or_later():
-    """The launch script pins the version the local gate runs; the Nextflow page and the gate's
-    rule name it. A pin below the floor would stop every launch."""
-    paths = [_LAUNCH, _ROOT / ".agents" / "rules" / "validation-gates.md"]
-    pins = _stating(r"NXF_VER=([0-9]+\.[0-9]+\.[0-9]+)", [*paths, *_PAGES.glob("*.md")])
-    assert "scripts/run_krewlyzer_iris.sh" in dict(pins), "the launch script pins none"
-    assert len({pin for _, pin in pins}) == 1, sorted(pins)
-    (pin,) = {pin for _, pin in pins}
-    assert [int(n) for n in pin.split(".")] >= [int(n) for n in _floor().split(".")]
+def test_the_launch_script_runs_the_nextflow_its_environment_installs():
+    """The environment the launch script activates is the one place the version is set. A pin
+    in the script as well was a second record of it, and the two disagreed: the script asked for
+    a release the environment did not have, which Nextflow then downloads at launch. What stops
+    a Nextflow too old for the typed params is the manifest's floor, not a pin."""
+    pin = re.search(r"^\s*(?:export\s+)?NXF_VER=.*$", _LAUNCH.read_text(), re.M)
+    assert pin is None, pin.group(0)
+
+
+def test_every_nextflow_the_docs_name_is_at_the_floor_or_later():
+    """The Nextflow page and the gate's rule name versions to run. One below the floor is refused
+    at launch, so a page naming it sends the reader to a run that cannot start."""
+    paths = [_ROOT / ".agents" / "rules" / "validation-gates.md", *_PAGES.glob("*.md")]
+    named = _stating(r"NXF_VER=([0-9]+\.[0-9]+\.[0-9]+)", paths)
+    assert named, "the docs name no Nextflow to run"
+    floor = [int(n) for n in _floor().split(".")]
+    below = {(path, v) for path, v in named if [int(n) for n in v.split(".")] < floor}
+    assert not below, sorted(below)
 
 
 def _config_integers() -> Dict[str, int]:

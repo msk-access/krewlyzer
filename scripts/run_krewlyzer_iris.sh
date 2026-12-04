@@ -38,9 +38,8 @@ eval "$(micromamba shell hook --shell bash)"
 micromamba activate nf-env
 
 # The pipeline requires Nextflow 26.04.0 or later (manifest.nextflowVersion), and an older one
-# stops at launch. Pinned, so the version is the one the gate ran. NXF_SYNTAX_PARSER=v1 stops
-# it too ("Unknown method invocation `params`"): see docs/nextflow/index.md.
-export NXF_VER=26.04.6
+# stops at launch, as does NXF_SYNTAX_PARSER=v1 ("Unknown method invocation `params`"): see
+# docs/nextflow/index.md. The version is the one nf-env installs; nothing here sets another.
 
 # Optional: pass -resume if provided as argument
 RESUME_FLAG=""

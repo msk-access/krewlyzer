@@ -84,7 +84,9 @@ All notable changes to this project will be documented in this file.
   "is not declared"; its strict parser that `isolated` is required or, given `--isolated` and
   `--preemptable`, that the version does not match. A site's `NXF_SYNTAX_PARSER=v1` stops 26.04 too
   (`docs/nextflow/index.md` gives each message and the remedy). `scripts/run_krewlyzer_iris.sh`
-  pins `NXF_VER=26.04.6`, and the local Nextflow gate runs on 26.04 only.
+  sets no `NXF_VER`: it runs the Nextflow its `nf-env` environment installs, so the version is
+  set in one place. The local Nextflow gate runs on 26.04.0, the floor, and on the release that
+  environment installs.
 - **`nextflow_schema.json` states every boolean with the config's default.**
   `require_proper_pair` was `true` there and `false` in the pipeline, and `silent`,
   `strict_validation` and `compress_tsv` were missing; `--silent` is now documented too. The
