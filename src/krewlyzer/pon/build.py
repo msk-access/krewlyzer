@@ -562,8 +562,18 @@ def build_pon(
                 reasons[d] = _from_outputs.blacklist_reason(
                     digest, wanted, exclude_regions.name
                 )
-        elif len(set(blacklists.values())) > 1:
-            seen = Counter(blacklists.values())
+        # Every table the baselines take from each donor, read whole now and kept for the
+        # aggregation below. A donor with one that exists and cannot be read is refused here, as
+        # an incomplete one is, rather than left out of that table's baseline alone.
+        collected, unreadable = _from_outputs.collect(
+            [d for d, reason in reasons.items() if reason is None]
+        )
+        reasons.update(unreadable)
+        # Compared across the donors left, so after `collect`: a donor refused for a table it
+        # cannot read has no say in which blacklist the PON is for, as an incomplete one has none.
+        kept = {d: digest for d, digest in blacklists.items() if reasons[d] is None}
+        if exclude_regions is None and len(set(kept.values())) > 1:
+            seen = Counter(kept.values())
             console.print(
                 "[bold red]❌ ERROR:[/bold red] the donors were extracted with "
                 f"{len(seen)} different blacklists ("
@@ -572,13 +582,6 @@ def build_pon(
                 "are then refused."
             )
             raise typer.Exit(1)
-        # Every table the baselines take from each donor, read whole now and kept for the
-        # aggregation below. A donor with one that exists and cannot be read is refused here, as
-        # an incomplete one is, rather than left out of that table's baseline alone.
-        collected, unreadable = _from_outputs.collect(
-            [d for d, reason in reasons.items() if reason is None]
-        )
-        reasons.update(unreadable)
         from_output_dirs = [d for d, reason in reasons.items() if reason is None]
         refused = [(d, reason) for d, reason in reasons.items() if reason is not None]
         for directory, reason in refused:
@@ -2523,6 +2526,8 @@ def _compute_wps_background_baseline(
         WpsBackgroundBaseline with per-group NRL/periodicity mean/std, plus
         `n_at_band_limit` and `n_nrl_fitted` recording why an NRL is absent
     """
+    from krewlyzer.core.output_utils import read_exact_table
+
     from .model import WpsBackgroundBaseline
 
     if not wps_background_paths:
@@ -2541,13 +2546,16 @@ def _compute_wps_background_baseline(
         all_groups = []
         for path in valid_paths:
             try:
-                df = pd.read_parquet(path)
+                # By its extension, as `collect` read it: the file it resolved, which is a TSV
+                # when one is beside the Parquet.
+                df = read_exact_table(Path(path))
             except Exception as e:
                 # Stops the build (below), as a table it cannot read must: it was left out at
                 # DEBUG while the model's digest and n_samples counted its donor.
                 raise UnreadableTableError(Path(path), e) from e
-            # Expected columns: group_id, nrl, periodicity (or similar)
-            if "group_id" in df.columns:
+            # Expected columns: group_id, nrl, periodicity (or similar). None only for a file gone
+            # since the check above: missing, as one never written is.
+            if df is not None and "group_id" in df.columns:
                 all_groups.append(df)
 
         if not all_groups:

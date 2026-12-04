@@ -992,6 +992,29 @@ def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):
     assert np.isfinite(measured["nrl_mean"]) and measured["nrl_mean"] < 250.0
 
 
+def test_a_wps_background_the_build_resolves_to_a_tsv_is_read_as_one(corpus, tmp_path):
+    """`collect` reads the first of `.tsv`, `.tsv.gz` and `.parquet` and hands that file on. The
+    builder read it as Parquet whatever it was, so a TSV that `collect` had read stopped the build
+    as unreadable. krewlyzer writes this table only as Parquet, so a TSV of it was put there by
+    other means; the two readers take the same files all the same."""
+    parquet_only = tmp_path / "parquet.pon.parquet"
+    assert _build(corpus, parquet_only).exit_code == 0
+
+    for table in corpus.rglob("*.WPS_background.parquet"):
+        with gzip.open(
+            Path(str(table)[: -len(".parquet")] + ".tsv.gz"), "wt"
+        ) as handle:
+            pd.read_parquet(table).to_csv(handle, sep="\t", index=False)
+    with_tsv = tmp_path / "tsv.pon.parquet"
+    result = _build(corpus, with_tsv)
+    assert result.exit_code == 0, (result.output, result.exception)
+
+    pd.testing.assert_frame_equal(
+        _rows_in_a_fixed_order(pd.read_parquet(with_tsv)),
+        _rows_in_a_fixed_order(pd.read_parquet(parquet_only)),
+    )
+
+
 def test_giving_both_inputs_is_refused(corpus, tmp_path):
     """Which cohort would the digest then describe?"""
     from typer.testing import CliRunner
@@ -1180,6 +1203,29 @@ def test_donors_extracted_with_different_blacklists_stop_the_build(corpus, tmp_p
     assert result.exit_code == 1, result.output
     assert "different blacklists" in result.output, result.output
     assert not (tmp_path / "a.pon.parquet").exists()
+
+
+def test_a_donor_refused_for_a_table_it_cannot_read_has_no_say_in_the_blacklist(
+    corpus, tmp_path, caplog
+):
+    """It is refused with the incomplete donors, which the blacklists are not compared across. Its
+    record was: one with another blacklist stopped the build as two blacklists, so
+    --allow-failures could not build from the donors that agree, and without it the build named
+    the blacklists rather than the table."""
+    victim = sorted(corpus.iterdir())[0]
+    _set_blacklist(victim, "0" * 64)
+    damaged = _read_by_the_build(victim, ".FSD")
+    _damage(damaged)
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        stopped = _build(corpus, tmp_path / "a.pon.parquet")
+    assert stopped.exit_code == 1, stopped.output
+    assert "different blacklists" not in stopped.output, stopped.output
+    assert _refused(caplog) == [victim.name], caplog.text
+    assert f"{damaged.name}: cannot be read (" in caplog.text, caplog.text
+
+    built = _build(corpus, tmp_path / "b.pon.parquet", "--allow-failures")
+    assert built.exit_code == 0, (built.output, built.exception)
 
 
 def test_exclude_regions_names_the_blacklist_every_donor_must_carry(

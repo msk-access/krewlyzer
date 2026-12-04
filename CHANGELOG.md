@@ -437,9 +437,12 @@ All notable changes to this project will be documented in this file.
   one it cannot read is refused whole, as `{file}: cannot be read ({error class})`: the file's
   name and the error's class (`zlib.error`, `pyarrow.lib.ArrowInvalid`), never the error's message,
   which can carry the sample folder's path. It is refused with the incomplete donors: the build
-  stops, or with `--allow-failures` builds without it, and it is then in no part of the model. The
-  tables the build passes on by path (WPS, panel WPS, WPS background, MDS.gene, MDS.exon) are now
-  read once more, in Python, and every donor is read before setup rather than after it.
+  stops, or with `--allow-failures` builds without it, and it is then in no part of the model. Nor
+  has it a say in the blacklist: without `-x` the donors must agree on one, and they are now
+  compared after these refusals. A damaged donor extracted with another blacklist stopped the build
+  as two blacklists, even with `--allow-failures`, while the donors left agreed. The tables the
+  build passes on by path (WPS, panel WPS, WPS background, MDS.gene, MDS.exon) are now read once
+  more, in Python, and every donor is read before setup rather than after it.
 
   The FSD, MDS.gene, MDS.exon and WPS background baseline builders, which the in-process build
   shares, raise `UnreadableTableError` on a table they cannot read rather than fit the rest, and
@@ -450,7 +453,9 @@ All notable changes to this project will be documented in this file.
   screen: one of its own tables those builders cannot read now stops it after extraction, with or
   without `--allow-failures`, where before that donor was left out of that baseline. Its other
   inputs (GC records, FSD frames, OCF, motifs, FSC) still leave out, at DEBUG, a table they
-  cannot read.
+  cannot read. The WPS background builder now reads its table by extension, as `collect` does: it
+  read every one as Parquet, so a `.tsv` or `.tsv.gz` that `collect` had read would have stopped
+  the build as unreadable. krewlyzer writes that table only as Parquet.
 
   Each table is read from exactly the file the build resolves for it: the first of `.tsv`,
   `.tsv.gz` and `.parquet` in the folder. That is the file each baseline is built from and the
@@ -464,8 +469,12 @@ All notable changes to this project will be documented in this file.
   Not changed: an empty table, or one that reads but lacks the columns a baseline takes, is still
   left out of that baseline. The Rust WPS reader still retries a table damaged past its footer
   without end, and the in-process build hands it its own WPS tables, so a build there can still
-  hang on one. Tests: `tests/unit/test_build_pon_from_outputs.py` (every screened table, in both
-  layouts, and each builder through the build's own calls),
+  hang on one. An in-process build that stops after extraction leaves its temporary folder behind,
+  as one did whenever the model build failed. The screen reads a donor's on-target tables whatever
+  the build's mode, so a WGS build from panel outputs refuses a donor with an on-target table it
+  cannot read, though none of its baselines takes one. Tests:
+  `tests/unit/test_build_pon_from_outputs.py` (every screened table, in both layouts, each builder
+  through the build's own calls, and the blacklist compared after the refusals),
   `tests/unit/test_rust_readers_take_plain_tsv.py` and
   `tests/invariants/test_pon_bed_donor_gc_record.py`.
 

@@ -210,7 +210,8 @@ Each donor's record must also say which blacklist its extraction applied
 donor with none applied, or whose record does not say (one written before the
 blacklist was recorded), is refused. The donors must agree: if they name more than one
 blacklist the build stops, and `-x` names the one the PON is for, refusing the
-donors extracted with another.
+donors extracted with another. A donor refused for another reason (incomplete,
+read with other filters, or holding a table that cannot be read) has no say.
 
 The record must name the read filters too (the `filters_*` fields), and they
 must be the build's own: the mapq, length range and duplicate filter it extracts
