@@ -3853,9 +3853,31 @@ this release has none, and no later tool adds them: re-extract it before
   that fails either check raises an error naming it: <code>EOFError</code> when the member is cut short,
   and <code>BadGzipFile</code> when anything else follows it (a second member cut short, a row appended as
   text), with pandas' own error kept as its context. Other damage (a bad CRC, corrupt data, an
-  empty file) raises pandas' error, as before. <code>build-pon --from-outputs</code> now warns that the
-  table is unreadable and builds without it, as it does for any unreadable table, instead of
-  using part of it. Files from 0.8.3 still read (<code>tests/unit/test_read_table_comments.py</code>).
+  empty file) raises pandas' error, naming the file (next entry). <code>build-pon --from-outputs</code> now
+  warns that the table is unreadable and builds without it, as it does for any unreadable table,
+  instead of using part of it. Files from 0.8.3 still read
+  (<code>tests/unit/test_read_table_comments.py</code>).
+- <strong>A <code>.tsv</code> or <code>.tsv.gz</code> that cannot be read names the file.</strong> pandas, gzip and zlib say what is
+  wrong with the bytes and never which file holds them, so a run that met a damaged table
+  stopped with <code>CRC check failed</code>, <code>Error -3 while decompressing data</code>, <code>No columns to parse from
+  file</code> or a <code>UnicodeDecodeError</code>, and nothing to say which of its tables it was.
+  <code>read_table</code> and <code>read_exact_table</code> now put the file's name in the message. The exception type
+  is unchanged, because callers catch by it: <code>BadGzipFile</code> for a bad CRC, <code>zlib.error</code> for corrupt
+  data, <code>EmptyDataError</code> for an empty file, <code>EOFError</code> for a truncated one (which
+  <code>read_exact_table</code> raised unnamed), <code>UnicodeDecodeError</code> for text that is not UTF-8. pandas'
+  error is kept as its <code>__cause__</code>. An error that already names the file, such as the
+  truncated-gzip one above, is raised as it was. Parquet reads are not covered: a corrupt Parquet
+  still raises pyarrow's error without the file's name
+  (<code>tests/unit/test_table_failures_name_the_file.py</code>).
+- <strong>The EndMotif1mer writer says when it cannot append its metric footer.</strong> It writes the table,
+  then appends the <code>#</code> lines (<code>c_fraction</code>, <code>entropy</code>, <code>c_bias</code>, <code>sample</code>); under <code>--compress</code>
+  they go in a second gzip member. A failed append was logged at DEBUG and the run went on. Under
+  <code>--compress</code> an append cut short (a full disk) can leave a partial member after the table,
+  which <code>read_table</code> refuses (above), and the writer cannot tell how much reached the disk: it
+  now raises an error of the same type, naming the table, with the original as its <code>__cause__</code>.
+  A plain <code>.tsv</code> still reads after a partial footer, because <code>#</code> lines are comments and callers
+  take the metrics from the writer's return value, so there the failure is a WARNING naming the
+  table and the run goes on.
 - <strong><code>--gc_correct false</code> turns <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction off for the whole sample, in both Nextflow modes.</strong>
   In tool-level mode (<code>--use_runall false</code>) only <code>fsc</code>, <code>fsr</code>, <code>ocf</code> and <code>wps</code> were passed
   <code>--no-gc-correct</code>: <code>extract</code> still fitted its factor tables, so <code>fsd</code> and <code>region-entropy</code> stayed
