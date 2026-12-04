@@ -23,7 +23,7 @@
 # Resource math (14K+ samples):
 #   - Head process: 4 CPUs + 32GB (Nextflow JVM tracking all tasks)
 #   - Per-sample jobs: 8 CPUs + 32GB (submitted by Nextflow to SLURM)
-#   - queue_size=200: up to 200 concurrent sample jobs
+#   - -qs 200: up to 200 concurrent sample jobs (--queue_size 200 caps FILTER_MAF at 100)
 #   - Estimated: 14350 samples / 200 concurrent × ~1.5h each ≈ 3-4 days
 # ============================================================================
 
@@ -36,6 +36,10 @@ set -euo pipefail
 # Activate Nextflow environment
 eval "$(micromamba shell hook --shell bash)"
 micromamba activate nf-env
+
+# The pipeline requires Nextflow 26.04.0 or later (manifest.nextflowVersion), and an older one
+# stops at launch, as does NXF_SYNTAX_PARSER=v1 ("Unknown method invocation `params`"): see
+# docs/nextflow/index.md. The version is the one nf-env installs; nothing here sets another.
 
 # Optional: pass -resume if provided as argument
 RESUME_FLAG=""

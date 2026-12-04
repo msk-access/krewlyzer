@@ -76,6 +76,25 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **The Nextflow pipeline requires Nextflow 26.04.0 or later** (it said 22.10.1; nothing below
+  25.10 was tested). Its typed params (see *Fixed*) need 26.04's parser: 25.10's default
+  parser refuses a command-line param as not declared, and its strict parser reads the types
+  in `main.nf` but not in the modules, which would still read `--skip_pon false` as true.
+  Nextflow 25.10 now stops at launch, before any task: its default parser says a param given
+  "is not declared"; its strict parser that `isolated` is required or, given `--isolated` and
+  `--preemptable`, that the version does not match. A site's `NXF_SYNTAX_PARSER=v1` stops 26.04 too
+  (`docs/nextflow/index.md` gives each message and the remedy). `scripts/run_krewlyzer_iris.sh`
+  sets no `NXF_VER`: it runs the Nextflow its `nf-env` environment installs, so the version is
+  set in one place. The local Nextflow gate runs on 26.04.0, the floor, and on the release that
+  environment installs.
+- **`nextflow_schema.json` states every boolean with the config's default.**
+  `require_proper_pair` was `true` there and `false` in the pipeline, and `silent`,
+  `strict_validation` and `compress_tsv` were missing; `--silent` is now documented too. The
+  config holds every default, and `tests/unit/test_nextflow_booleans.py` holds the schema, the
+  parameters page and the help text to it. `monochrome_logs`, which nothing read, is removed,
+  so passing it stops the run; `partition`, which `run-all`'s queue reads, is declared. The
+  docs and the run-all refusal of a row without a `bam` say `--use_runall false`, which now
+  works on the command line, in place of a `-params-file`.
 - **mFSD applies the run's proper-pair filter, as extraction does.** run-all ran mFSD without the
   filter whatever `--require-proper-pair` said, while extraction applied it, so on a standard BAM
   the two counted different reads for one sample (and the record's new
@@ -450,6 +469,45 @@ All notable changes to this project will be documented in this file.
   `tests/unit/test_rust_readers_take_plain_tsv.py` and
   `tests/invariants/test_pon_bed_donor_gc_record.py`.
 
+- **On Nextflow 26.04, a boolean given on the command line as `false` was read as true.**
+  26.04's parser, its default, passes a command-line value as text unless the script types the
+  param, and the text `"false"` is true and is not `== false`. Every boolean the pipeline reads
+  came out wrong, with exit 0: twelve turned on (`--skip_pon`, `--skip_target_regions`,
+  `--require_proper_pair`, `--no_tfbs`, `--no_atac`, `--disable_e1_aggregation`,
+  `--region_mds_e1_only`, `--verbose`, `--silent`, `--strict_validation`, `--compress_tsv`, and
+  `--help`, which printed the help and ran nothing) and five stayed on (`--use_runall`,
+  `--gc_correct`, `--skip_duplicates`, `--duplex`, `--generate_json`). `true`, the defaults and
+  a `-params-file` were right. `main.nf` now types every boolean, so `false` is false. Any other
+  value (`no`, `1`) stops the run at launch, on the command line or in a `-params-file`, except
+  an empty one, which Nextflow reads as true, as it does a bare `--skip_pon`, and an unquoted
+  `no` or `yes` in a YAML params file, which YAML itself reads as false or true; on 25.10 `no`
+  was read as true. A param the pipeline does not declare stops the run instead of being ignored,
+  on the command line or in a `-params-file`: a misspelling, `--skip-pon`, or a key a params
+  file kept from another pipeline. The institutional profile's `--isolated` and `--preemptable`
+  are typed as well: its queue closure read `--isolated false` as true and chose the isolated
+  queue. Runs made on Nextflow 26.04 with a boolean given as `false` on the command line used
+  the other value; `nextflow log` in the launch folder lists each run's command line. Rerun
+  those samples into a fresh `--outdir`: a rerun into the same one leaves whatever the first
+  run wrote and the rerun does not. Runs on 25.10 or earlier, and runs given their booleans in a
+  `-params-file`, are not affected (`tests/nextflow_stub/test_boolean_params.py`, local).
+- **On Nextflow 26.04, a number given on the command line reached the pipeline as text.** The
+  modules pass `--mapq`, `--minlen`, `--maxlen`, `--min-baseq` and `--bait-padding` only when
+  the value differs from the default, and text never equals a number, so `--mapq 20` put
+  `--mapq 20` on every task, which changed nothing. A value that is not a whole number
+  (`--mapq lots`, `--minlen 20.5`) was passed to every task, and each tool refused it (exit 2)
+  after the launch. `main.nf` now types the eight number params, so such a value stops the run
+  at launch, as an empty value or a bare `--mapq` does; for `--queue_size` the message is the
+  config's, `Unable to parse config file`, which does not name it. `nextflow_schema.json` now
+  lists `min_baseq`, `queue_size` and `validate_min_samples`. Runs on 25.10, and numbers given
+  in a `-params-file`, are not affected.
+- **On Nextflow 26.04, `--queue_size` on the command line stopped the launch**, before any
+  task: "Unknown method invocation `intdiv` on String type". `scripts/run_krewlyzer_iris.sh`
+  passes `--queue_size 200`. FILTER_MAF caps itself at half of it, in a directive its module
+  evaluated when the module was included, where 26.04 still has a command-line value as text.
+  The cap is now set in `nextflow.config`, which reads the value as a number. It is read as that
+  file is parsed, so it follows `--queue_size` given on the command line or in a
+  `-params-file`, and no longer one set in a `-c` config. 25.10 converted the value first and
+  was not affected (`tests/unit/test_nextflow_directives.py`).
 - **Label columns are read back as text, so no table fails to write for what its names look
   like.** Every table krewlyzer converts or aggregates was read back with pandas' type inference,
   which types a column by its contents and, in its C parser, separately for each chunk of tens of
@@ -580,6 +638,21 @@ All notable changes to this project will be documented in this file.
   a MarkDuplicates-marked BAM run with `--no-skip-duplicates` now counts its duplicates in mFSD.
   Outputs made that way before this release hold mFSD tables that dropped the duplicates
   extraction kept, and nothing marks them: rerun mFSD for them.
+- **A truncated `.tsv.gz` is an error, not a shorter table.** `read_table`'s recovery path for
+  files written by <= 0.8.3 with `--compress` (a gzip member followed by a plain-text `#` footer,
+  added in 0.9.0) kept whatever zlib had decompressed when the bytes ran out. A file cut short by
+  a full disk or a killed run therefore came back as part of its table, with a warning that a
+  footer had been skipped. Every `read_table` caller that reached such a file took the partial
+  table: the run's `features.json`, and `build-pon --from-outputs`, where the donor entered the
+  baseline with part of its table. (`read_exact_table` has no recovery path and already raised.)
+  Recovery now takes only the 0.8.3 shape: a complete first member (zlib has read and checked its
+  CRC32 and length), then `#` lines and nothing else, which is all that 0.8.3 appended. A file
+  that fails either check raises an error naming it: `EOFError` when the member is cut short,
+  and `BadGzipFile` when anything else follows it (a second member cut short, a row appended as
+  text), with pandas' own error kept as its context. Other damage (a bad CRC, corrupt data, an
+  empty file) raises pandas' error, as before. `build-pon --from-outputs` refuses the donor
+  holding such a table instead of using part of it (the unreadable-table entry above). Files
+  from 0.8.3 still read (`tests/unit/test_read_table_comments.py`).
 - **`--gc_correct false` turns GC correction off for the whole sample, in both Nextflow modes.**
   In tool-level mode (`--use_runall false`) only `fsc`, `fsr`, `ocf` and `wps` were passed
   `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed

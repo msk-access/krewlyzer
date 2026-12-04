@@ -11,7 +11,7 @@ survived: the only signal was a version nobody had run yet.
 This pins the one construct we know 26 forbids. It is not a parser and cannot
 claim the file is 26-clean -- the parser stops at the first error, so there may
 be more behind any given one. The only way to know is to run
-`NXF_VER=26.04.6 nextflow ... -stub-run` on the cluster, and this test exists so
+`nextflow ... -stub-run` on each release the pipeline launches with, and this test exists so
 a fix already paid for is not quietly undone between those runs.
 """
 

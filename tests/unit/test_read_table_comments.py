@@ -1,8 +1,15 @@
 """Regression tests for metadata-footer handling in read_table()."""
 
+import gzip
+import re
+
 import pytest
 
 from krewlyzer.core.output_utils import read_table
+
+# 5000 data rows: big enough that half the compressed bytes stop mid-table.
+GENE_ROWS = [f"G{i}\t{i}\n" for i in range(5000)]
+GENE_HEADER = "gene\tdepth\n"
 
 
 def test_read_table_ignores_hash_footer_lines(tmp_path):
@@ -86,6 +93,76 @@ def test_read_table_recovers_gzip_with_plain_text_footer(tmp_path):
     assert len(df) == 4
     assert sorted(df["base"].tolist()) == ["A", "C", "G", "T"]
     assert not any(str(b).startswith("#") for b in df["base"])
+
+
+@pytest.mark.parametrize("cut", ["mid_table", "in_trailer"])
+def test_read_table_refuses_a_truncated_gzip(tmp_path, cut):
+    """A .tsv.gz cut short (a full disk, a killed run) is an error, not a smaller table.
+
+    The <= 0.8.3 footer recovery above used to accept whatever zlib had
+    decompressed when the bytes ran out: half the file came back as about half
+    the rows, with a warning that it had skipped a footer. read_table's callers
+    took that, the PON build's --from-outputs route included, where the donor
+    then entered a baseline with part of its table.
+
+    ``in_trailer`` drops only the last 4 bytes, inside the gzip trailer: every
+    row decompresses, but the CRC32 and length are never checked, so nothing
+    can say the rows are all there.
+    """
+    blob = gzip.compress((GENE_HEADER + "".join(GENE_ROWS)).encode())
+    keep = {"mid_table": len(blob) // 2, "in_trailer": len(blob) - 4}[cut]
+    path = tmp_path / "x.FSC.gene.tsv.gz"
+    path.write_bytes(blob[:keep])
+
+    with pytest.raises(EOFError, match=re.escape(path.name)) as raised:
+        read_table(path)
+    # pandas' own error is kept, not replaced, and shown in the traceback.
+    assert isinstance(raised.value.__context__, EOFError)
+    assert not raised.value.__suppress_context__
+
+
+@pytest.mark.parametrize(
+    "tail", ["truncated_second_member", "plain_text_row", "footer_then_row"]
+)
+def test_read_table_refuses_a_gzip_member_followed_by_anything_but_a_footer(
+    tmp_path, tail
+):
+    """Only a '#' footer may follow the member: anything else is part of the table.
+
+    A complete first member says nothing about what comes after it. Here more
+    of the table follows: a second gzip member cut short, a row appended in
+    plain text, or a row after a '#' line (so the first byte alone proves
+    nothing). Skipping it as a "footer" would return the first 2500 rows and
+    drop the rest without a word.
+    """
+    first = gzip.compress((GENE_HEADER + "".join(GENE_ROWS[:2500])).encode())
+    second = gzip.compress("".join(GENE_ROWS[2500:]).encode())
+    trailing = {
+        "truncated_second_member": second[: len(second) // 2],
+        "plain_text_row": GENE_ROWS[2500].encode(),
+        "footer_then_row": b"# c_fraction\t0.358953\n" + GENE_ROWS[2500].encode(),
+    }[tail]
+    path = tmp_path / "x.FSC.gene.tsv.gz"
+    path.write_bytes(first + trailing)
+
+    with pytest.raises(gzip.BadGzipFile, match=re.escape(path.name)):
+        read_table(path)
+
+
+def test_the_recovery_does_not_take_a_gzip_with_no_footer(tmp_path):
+    """A complete gzip with nothing after it is not a <= 0.8.3 file.
+
+    pandas reads such a file itself, so the recovery only sees one when that
+    read failed for some other reason (say, it raced the writer). Recovering it
+    would log that a plain-text footer was skipped when there was none; None
+    lets read_table raise pandas' own error instead.
+    """
+    from krewlyzer.core.output_utils import _read_gzip_member_prefix
+
+    path = tmp_path / "x.FSC.gene.tsv.gz"
+    path.write_bytes(gzip.compress((GENE_HEADER + "".join(GENE_ROWS)).encode()))
+
+    assert _read_gzip_member_prefix(path) is None
 
 
 def test_write_1mer_footer_is_written_through_gzip(tmp_path):
