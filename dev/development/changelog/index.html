@@ -3319,6 +3319,25 @@
   sufficient.</p>
 <h3 id="changed">Changed</h3>
 <ul>
+<li><strong>The Nextflow pipeline requires Nextflow 26.04.0 or later</strong> (it said 22.10.1; nothing below
+  25.10 was tested). Its typed params (see <em>Fixed</em>) need 26.04's parser: 25.10's default
+  parser refuses a command-line param as not declared, and its strict parser reads the types
+  in <code>main.nf</code> but not in the modules, which would still read <code>--skip_pon false</code> as true.
+  Nextflow 25.10 now stops at launch, before any task: its default parser says a param given
+  "is not declared"; its strict parser that <code>isolated</code> is required or, given <code>--isolated</code> and
+  <code>--preemptable</code>, that the version does not match. A site's <code>NXF_SYNTAX_PARSER=v1</code> stops 26.04 too
+  (<code>docs/nextflow/index.md</code> gives each message and the remedy). <code>scripts/run_krewlyzer_iris.sh</code>
+  sets no <code>NXF_VER</code>: it runs the Nextflow its <code>nf-env</code> environment installs, so the version is
+  set in one place. The local Nextflow gate runs on 26.04.0, the floor, and on the release that
+  environment installs.</li>
+<li><strong><code>nextflow_schema.json</code> states every boolean with the config's default.</strong>
+<code>require_proper_pair</code> was <code>true</code> there and <code>false</code> in the pipeline, and <code>silent</code>,
+  <code>strict_validation</code> and <code>compress_tsv</code> were missing; <code>--silent</code> is now documented too. The
+  config holds every default, and <code>tests/unit/test_nextflow_booleans.py</code> holds the schema, the
+  parameters page and the help text to it. <code>monochrome_logs</code>, which nothing read, is removed,
+  so passing it stops the run; <code>partition</code>, which <code>run-all</code>'s queue reads, is declared. The
+  docs and the run-all refusal of a row without a <code>bam</code> say <code>--use_runall false</code>, which now
+  works on the command line, in place of a <code>-params-file</code>.</li>
 <li><strong><abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> applies the run's proper-pair filter, as extraction does.</strong> run-all ran <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> without the
   filter whatever <code>--require-proper-pair</code> said, while extraction applied it, so on a standard <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>
   the two counted different reads for one sample (and the record's new
@@ -3653,6 +3672,45 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>On Nextflow 26.04, a boolean given on the command line as <code>false</code> was read as true.</strong>
+  26.04's parser, its default, passes a command-line value as text unless the script types the
+  param, and the text <code>"false"</code> is true and is not <code>== false</code>. Every boolean the pipeline reads
+  came out wrong, with exit 0: twelve turned on (<code>--skip_pon</code>, <code>--skip_target_regions</code>,
+  <code>--require_proper_pair</code>, <code>--no_tfbs</code>, <code>--no_atac</code>, <code>--disable_e1_aggregation</code>,
+  <code>--region_mds_e1_only</code>, <code>--verbose</code>, <code>--silent</code>, <code>--strict_validation</code>, <code>--compress_tsv</code>, and
+  <code>--help</code>, which printed the help and ran nothing) and five stayed on (<code>--use_runall</code>,
+  <code>--gc_correct</code>, <code>--skip_duplicates</code>, <code>--duplex</code>, <code>--generate_json</code>). <code>true</code>, the defaults and
+  a <code>-params-file</code> were right. <code>main.nf</code> now types every boolean, so <code>false</code> is false. Any other
+  value (<code>no</code>, <code>1</code>) stops the run at launch, on the command line or in a <code>-params-file</code>, except
+  an empty one, which Nextflow reads as true, as it does a bare <code>--skip_pon</code>, and an unquoted
+  <code>no</code> or <code>yes</code> in a YAML params file, which YAML itself reads as false or true; on 25.10 <code>no</code>
+  was read as true. A param the pipeline does not declare stops the run instead of being ignored,
+  on the command line or in a <code>-params-file</code>: a misspelling, <code>--skip-pon</code>, or a key a params
+  file kept from another pipeline. The institutional profile's <code>--isolated</code> and <code>--preemptable</code>
+  are typed as well: its queue closure read <code>--isolated false</code> as true and chose the isolated
+  queue. Runs made on Nextflow 26.04 with a boolean given as <code>false</code> on the command line used
+  the other value; <code>nextflow log</code> in the launch folder lists each run's command line. Rerun
+  those samples into a fresh <code>--outdir</code>: a rerun into the same one leaves whatever the first
+  run wrote and the rerun does not. Runs on 25.10 or earlier, and runs given their booleans in a
+  <code>-params-file</code>, are not affected (<code>tests/nextflow_stub/test_boolean_params.py</code>, local).</li>
+<li><strong>On Nextflow 26.04, a number given on the command line reached the pipeline as text.</strong> The
+  modules pass <code>--mapq</code>, <code>--minlen</code>, <code>--maxlen</code>, <code>--min-baseq</code> and <code>--bait-padding</code> only when
+  the value differs from the default, and text never equals a number, so <code>--mapq 20</code> put
+  <code>--mapq 20</code> on every task, which changed nothing. A value that is not a whole number
+  (<code>--mapq lots</code>, <code>--minlen 20.5</code>) was passed to every task, and each tool refused it (exit 2)
+  after the launch. <code>main.nf</code> now types the eight number params, so such a value stops the run
+  at launch, as an empty value or a bare <code>--mapq</code> does; for <code>--queue_size</code> the message is the
+  config's, <code>Unable to parse config file</code>, which does not name it. <code>nextflow_schema.json</code> now
+  lists <code>min_baseq</code>, <code>queue_size</code> and <code>validate_min_samples</code>. Runs on 25.10, and numbers given
+  in a <code>-params-file</code>, are not affected.</li>
+<li><strong>On Nextflow 26.04, <code>--queue_size</code> on the command line stopped the launch</strong>, before any
+  task: "Unknown method invocation <code>intdiv</code> on String type". <code>scripts/run_krewlyzer_iris.sh</code>
+  passes <code>--queue_size 200</code>. FILTER_MAF caps itself at half of it, in a directive its module
+  evaluated when the module was included, where 26.04 still has a command-line value as text.
+  The cap is now set in <code>nextflow.config</code>, which reads the value as a number. It is read as that
+  file is parsed, so it follows <code>--queue_size</code> given on the command line or in a
+  <code>-params-file</code>, and no longer one set in a <code>-c</code> config. 25.10 converted the value first and
+  was not affected (<code>tests/unit/test_nextflow_directives.py</code>).</li>
 <li><strong>Label columns are read back as text, so no table fails to write for what its names look
   like.</strong> Every table krewlyzer converts or aggregates was read back with pandas' type inference,
   which types a column by its contents and, in its C parser, separately for each chunk of tens of
