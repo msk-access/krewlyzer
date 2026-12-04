@@ -419,22 +419,36 @@ All notable changes to this project will be documented in this file.
   name and the error's class (`zlib.error`, `pyarrow.lib.ArrowInvalid`), never the error's message,
   which can carry the sample folder's path. It is refused with the incomplete donors: the build
   stops, or with `--allow-failures` builds without it, and it is then in no part of the model. The
-  baseline builders stop on a table they cannot read rather than fit the rest. The tables Rust
-  reads by path (WPS, panel WPS, WPS background, MDS.gene, MDS.exon) are now read once more, in
-  Python, and every donor is read before setup rather than after it.
+  tables the build passes on by path (WPS, panel WPS, WPS background, MDS.gene, MDS.exon) are now
+  read once more, in Python, and every donor is read before setup rather than after it.
+
+  The FSD, MDS.gene, MDS.exon and WPS background baseline builders, which the in-process build
+  shares, raise `UnreadableTableError` on a table they cannot read rather than fit the rest, and
+  the build stops. That includes a plain `.tsv` handed to Rust, which was passed on unread and
+  skipped at INFO. The Region-MDS baselines drop their block with a warning on any other failure,
+  and dropped it for this one too, so the build succeeded without gene- or exon-level MDS; it now
+  stops. `--from-outputs` refuses such a donor before then. The in-process build has no such
+  screen: one of its own tables those builders cannot read now stops it after extraction, with or
+  without `--allow-failures`, where before that donor was left out of that baseline. Its other
+  inputs (GC records, FSD frames, OCF, motifs, FSC) still leave out, at DEBUG, a table they
+  cannot read.
 
   Each table is read from exactly the file the build resolves for it: the first of `.tsv`,
-  `.tsv.gz` and `.parquet` in the folder. That is the file Rust is handed and the file a refusal
-  names. The reader was documented as Parquet-first, but it took the Parquet only beside a bare
-  `.tsv`, so in a folder written with `--output-format both` and no `--compress` Python read the
-  Parquet while Rust read the TSV. Every other layout reads the same file as before: TSV only,
-  `.tsv.gz`, and Parquet only (the Nextflow default). In a synthetic `both` folder every table's
-  TSV and Parquet held the same numbers. The record's empty fields read as missing from the TSV,
-  as in any TSV folder.
+  `.tsv.gz` and `.parquet` in the folder. That is the file each baseline is built from and the
+  file a refusal names. The reader was documented as Parquet-first, but it took the Parquet only
+  beside a bare `.tsv`, so in a folder written with `--output-format both` and no `--compress`
+  Python read the Parquet while Rust read the TSV. Every other layout reads the same file as
+  before: TSV only, `.tsv.gz`, and Parquet only (the Nextflow default). In a synthetic `both`
+  folder every table's TSV and Parquet held the same numbers. The record's empty fields read as
+  missing from the TSV, as in any TSV folder.
 
   Not changed: an empty table, or one that reads but lacks the columns a baseline takes, is still
-  left out of that baseline. Tests: `tests/unit/test_build_pon_from_outputs.py` (every screened
-  table, in both layouts) and `tests/invariants/test_pon_bed_donor_gc_record.py`.
+  left out of that baseline. The Rust WPS reader still retries a table damaged past its footer
+  without end, and the in-process build hands it its own WPS tables, so a build there can still
+  hang on one. Tests: `tests/unit/test_build_pon_from_outputs.py` (every screened table, in both
+  layouts, and each builder through the build's own calls),
+  `tests/unit/test_rust_readers_take_plain_tsv.py` and
+  `tests/invariants/test_pon_bed_donor_gc_record.py`.
 
 - **Label columns are read back as text, so no table fails to write for what its names look
   like.** Every table krewlyzer converts or aggregates was read back with pandas' type inference,

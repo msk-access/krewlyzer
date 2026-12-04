@@ -7,7 +7,7 @@ This module provides the CLI and logic for building unified PON models.
 import typer
 from collections import Counter
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, List, Dict, Tuple
+from typing import Optional, List, Dict, Tuple
 from datetime import datetime
 import logging
 import tempfile
@@ -114,8 +114,7 @@ from krewlyzer.core.output_provenance import blacklist_digest, filter_settings
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
 
-if TYPE_CHECKING:
-    from krewlyzer.pon.from_outputs import CollectedInputs
+from krewlyzer.pon.from_outputs import CollectedInputs, UnreadableTableError
 
 
 def _read_donor_table(path: Path) -> pd.DataFrame:
@@ -529,7 +528,7 @@ def build_pon(
     # `from_output_dirs` is resolved here rather than later so an incomplete
     # directory fails in seconds, before any setup work.
     from_output_dirs: List[Path] = []
-    collected: Optional["CollectedInputs"] = None
+    collected: Optional[CollectedInputs] = None
     if from_outputs is not None:
         from krewlyzer.pon import from_outputs as _from_outputs
 
@@ -1645,6 +1644,10 @@ def build_pon(
         logger.info("  Computing Region MDS baseline...")
         try:
             region_mds_baseline = _compute_region_mds_baseline(mds_gene_paths)
+        except UnreadableTableError:
+            # Stops the build, as it does the FSD baseline's, rather than drop the block with a
+            # warning: the file is named, and a build without that donor keeps the block.
+            raise
         except Exception as e:
             logger.warning(f"  Region MDS baseline failed: {e}")
 
@@ -1654,6 +1657,9 @@ def build_pon(
         logger.info("  Computing Region MDS exon baseline...")
         try:
             region_mds_exon_baseline = _compute_region_mds_exon_baseline(mds_exon_paths)
+        except UnreadableTableError:
+            # As for the gene baseline above.
+            raise
         except Exception as e:
             logger.warning(f"  Region MDS exon baseline failed: {e}")
 
@@ -2002,9 +2008,7 @@ def _compute_gc_bias_model(all_gc_data: List[dict]) -> GcBiasModel:
     )
 
 
-def _as_plain_tsv(
-    paths: List[str], staging: Path
-) -> Tuple[List[str], List[str], List[str]]:
+def _as_plain_tsv(paths: List[str], staging: Path) -> Tuple[List[str], List[str]]:
     """Return every input as a plain TSV, materialising the ones that are not.
 
     Parquet and gzipped tables are read with ``read_exact_table`` and written
@@ -2015,37 +2019,34 @@ def _as_plain_tsv(
     which file it wants, and ``read_table`` is parquet-first, so it would
     happily return a stale sibling instead of the file named here.
 
-    Returns ``(readable, empty, unreadable)`` -- nothing is dropped without a
-    reason the caller can print. An unreadable table is named by its file and
-    the error's class (`unreadable_reason`), never the error's message, which
-    can carry the path; a caller stops on one rather than fit the rest.
+    Every input is read whole, a plain TSV too, which is then passed on as it
+    is. Returns ``(readable, empty)``: a missing or empty table is left out, by
+    name. One that cannot be read raises `UnreadableTableError`, named by its
+    file and the error's class, never the error's message, which can carry the
+    path: a baseline is not fitted from the rest of the donors the model counts.
+    Passed on unread, a plain TSV the Rust reader could not read was skipped at
+    INFO.
     """
     from krewlyzer.core.output_utils import read_exact_table
-    from krewlyzer.pon.from_outputs import unreadable_reason
 
     readable: List[str] = []
     empty: List[str] = []
-    unreadable: List[str] = []
     for raw in paths:
         path = Path(raw)
-        if path.suffix == ".tsv":
-            readable.append(raw)
-            continue
         try:
             frame = read_exact_table(path)
         except Exception as exc:
-            # Reported, never dropped. Silently shrinking the cohort is the
-            # failure this function exists to prevent, not an acceptable
-            # response to one bad file.
-            unreadable.append(unreadable_reason(path, exc))
-            continue
+            raise UnreadableTableError(path, exc) from exc
         if frame is None or frame.empty:
-            empty.append(f"{path.name}: empty")
+            empty.append(f"{path.name}: {'missing' if frame is None else 'empty'}")
+            continue
+        if path.suffix == ".tsv":
+            readable.append(raw)
             continue
         materialised = staging / f"{len(readable):04d}.{path.name}.tsv"
         frame.to_csv(materialised, sep="\t", index=False)
         readable.append(str(materialised))
-    return readable, empty, unreadable
+    return readable, empty
 
 
 def _compute_fsd_baseline(
@@ -2083,15 +2084,10 @@ def _compute_fsd_baseline(
     # Normalising here rather than in each caller keeps the constraint in the
     # one place that knows about it.
     with tempfile.TemporaryDirectory(prefix="krewlyzer-fsd-") as staging:
-        readable, empty, unreadable = _as_plain_tsv(fsd_paths, Path(staging))
-        if unreadable:
-            # Not fitted from the rest: a baseline without these donors would sit in a model
-            # whose digest and n_samples count them. `--from-outputs` refuses such a donor
-            # before this is reached (`from_outputs.collect`).
-            raise RuntimeError(
-                f"{len(unreadable)} of the {len(fsd_paths)} FSD tables cannot be read: "
-                f"{unreadable[0]}"
-            )
+        # A table that cannot be read raises: a baseline without its donor would sit in a model
+        # whose digest and n_samples count it. `--from-outputs` refuses such a donor before
+        # this is reached (`from_outputs.collect`).
+        readable, empty = _as_plain_tsv(fsd_paths, Path(staging))
         if not readable:
             raise RuntimeError(
                 f"None of the {len(fsd_paths)} FSD tables could be read: "
@@ -2324,8 +2320,6 @@ def _compute_region_mds_exon_baseline(
     # kept cache and fitted the baseline from that run's values.
     from krewlyzer.core.output_utils import read_exact_table
 
-    from krewlyzer.pon.from_outputs import unreadable_reason
-
     frames = []
     for path in valid_paths:
         try:
@@ -2333,7 +2327,7 @@ def _compute_region_mds_exon_baseline(
         except Exception as exc:
             # Stopped on, not left out: the model's digest and n_samples count this donor.
             # `--from-outputs` refuses such a donor before this is reached.
-            raise ValueError(unreadable_reason(Path(path), exc)) from exc
+            raise UnreadableTableError(Path(path), exc) from exc
         if frame is None:
             continue
         missing = [c for c in ("gene", "name", "mds") if c not in frame.columns]
@@ -2427,13 +2421,8 @@ def _compute_region_mds_baseline(
         # `region_mds` block at all. `validate-pon` skips absent blocks, so
         # nothing downstream would have said so.
         with tempfile.TemporaryDirectory(prefix="krewlyzer-mdsgene-") as staging:
-            readable, empty, unreadable = _as_plain_tsv(valid_paths, Path(staging))
-            if unreadable:
-                # As for FSD: never fitted from the rest of the donors the model counts.
-                raise RuntimeError(
-                    f"{len(unreadable)} of the {len(valid_paths)} MDS.gene tables "
-                    f"cannot be read: {unreadable[0]}"
-                )
+            # As for FSD: never fitted from the rest of the donors the model counts.
+            readable, empty = _as_plain_tsv(valid_paths, Path(staging))
             if not readable:
                 raise RuntimeError(
                     f"none of the {len(valid_paths)} MDS.gene tables could be "
@@ -2470,6 +2459,9 @@ def _compute_region_mds_baseline(
 
         return RegionMdsBaseline(gene_baseline=gene_baseline)
 
+    except UnreadableTableError:
+        # Kept as itself: the build's caller lets it through and drops the block on any other.
+        raise
     except Exception as e:
         logger.error(f"Region-MDS baseline computation failed: {e}")
         raise RuntimeError(f"Region-MDS baseline computation failed: {e}")
@@ -2545,17 +2537,15 @@ def _compute_wps_background_baseline(
     logger.info(f"Computing WPS background baseline from {len(valid_paths)} samples...")
 
     try:
-        from krewlyzer.pon.from_outputs import unreadable_reason
-
         # Load and aggregate WPS background data across samples
         all_groups = []
         for path in valid_paths:
             try:
                 df = pd.read_parquet(path)
             except Exception as e:
-                # A ValueError stops the build (below), as a table it cannot read must: it was
-                # left out at DEBUG while the model's digest and n_samples counted its donor.
-                raise ValueError(unreadable_reason(Path(path), e)) from e
+                # Stops the build (below), as a table it cannot read must: it was left out at
+                # DEBUG while the model's digest and n_samples counted its donor.
+                raise UnreadableTableError(Path(path), e) from e
             # Expected columns: group_id, nrl, periodicity (or similar)
             if "group_id" in df.columns:
                 all_groups.append(df)
@@ -2660,8 +2650,8 @@ def _compute_wps_background_baseline(
 
         return WpsBackgroundBaseline(groups=groups_df)
 
-    except ValueError:
-        # A refusal above is a build-stopping condition, not a read error --
+    except (ValueError, UnreadableTableError):
+        # A refusal above, or a table that cannot be read, stops the build --
         # returning None here would drop the block and let the build report
         # success, which is the failure mode this refusal exists to prevent.
         raise

@@ -223,7 +223,7 @@ build in proper pairs alone is told so, with the setting that takes it.
 
 Every table a donor's baselines take is read whole before the build starts, from
 the file the build resolves for it: the first of `.tsv`, `.tsv.gz` and
-`.parquet` in the folder, which is the file the Rust builders are handed. A
+`.parquet` in the folder, which is the file each baseline is built from. A
 donor with a table that exists but cannot be read is refused by that file and
 the error's class, for example `{sample}.FSD.tsv.gz: cannot be read
 (zlib.error)`, rather than left out of that table's baseline while the rest of

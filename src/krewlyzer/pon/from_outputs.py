@@ -94,7 +94,8 @@ class UnreadableTableError(Exception):
     the donor (an optional table it never wrote, a record from before a field was recorded). A
     donor with such a table is refused whole, as one missing a table is: left out of one input and
     counted in the rest, it made the cohort digest, `n_samples` and the baselines disagree on which
-    donors went in.
+    donors went in. The baseline builders, which the in-process build shares,
+    raise it too, and stop the build.
     """
 
     def __init__(self, path: Path, exc: BaseException) -> None:
@@ -630,11 +631,13 @@ def collect(sample_dirs: List[Path]) -> Tuple[CollectedInputs, List[Tuple[Path, 
     with the reason. Callers decide whether a refusal is fatal; nothing is
     dropped without being reported.
 
-    A donor goes in whole or not at all. One with a table that exists and
-    cannot be read is refused, by the file's name and the error's class
-    (`UnreadableTableError`), and gives no input: the cohort digest
-    (`sample_ids`), `n_samples` (the GC records) and every baseline count the
-    same donors.
+    A table that exists and cannot be read refuses its donor whole, by the
+    file's name and the error's class (`UnreadableTableError`), and the donor
+    gives no input. Left out of that table's input alone, it was counted by
+    the cohort digest (`sample_ids`) and the inputs whose tables did read, and
+    `n_samples` (the GC records) and the baselines disagreed on who went in.
+    An empty table, or one without the columns an input takes, still leaves
+    its donor out of that input alone.
     """
     collected = CollectedInputs()
     skipped: List[Tuple[Path, str]] = []
@@ -685,9 +688,10 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     # `.FSD.tsv.gz` and no plain `.tsv` at all.
     #
     # Each is read whole here first, the FSD tables as the frames below. The
-    # Rust WPS reader skips a file it cannot read with an INFO line, and the
-    # Python builders left one out with a warning or less, so a damaged table
-    # left its donor out of that one baseline and in every other.
+    # Rust WPS reader skips a file it cannot open with an INFO line, and
+    # retries one damaged past its footer without end; the Python builders left
+    # one out with a warning or less. A damaged table left its donor out of that
+    # one baseline and in every other, or the build never finished.
     read_as_frames = {".FSD", ".FSD.ontarget"}
     for suffix, path_bucket in path_targets:
         resolved = resolve_table_path(path(suffix))

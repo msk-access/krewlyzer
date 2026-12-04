@@ -938,10 +938,42 @@ def test_a_baseline_given_a_table_it_cannot_read_stops_rather_than_leaving_it_ou
     ]
     _damage(Path(paths[0]))
     with pytest.raises(
-        (RuntimeError, ValueError),
+        from_outputs.UnreadableTableError,
         match=re.escape(f"{Path(paths[0]).name}: cannot be read ("),
     ):
         _baseline_from(builder, paths)
+
+
+@pytest.mark.parametrize(
+    "suffix", [".FSD", ".MDS.gene", ".MDS.exon", ".WPS_background"]
+)
+def test_a_table_that_cannot_be_read_when_its_baseline_is_built_stops_the_build(
+    corpus, tmp_path, monkeypatch, suffix
+):
+    """The line behind `collect`, through the calls `build_pon` makes to the builders. The
+    Region-MDS baselines' callers drop their block with a warning on any other failure, and so
+    dropped it for this one: the build succeeded without gene- or exon-level MDS. Reached when a
+    table is damaged after `collect` read it, as here, and in-process, where no screen reads a
+    donor's tables before its baselines."""
+    victim = from_outputs.discover_samples(corpus)[0]
+    damaged = _read_by_the_build(victim, suffix)
+    collect = from_outputs.collect
+
+    def collect_then_damage(sample_dirs):
+        collected = collect(sample_dirs)
+        _damage(damaged)
+        return collected
+
+    monkeypatch.setattr(from_outputs, "collect", collect_then_damage)
+    output = tmp_path / "a.pon.parquet"
+    result = _build(corpus, output)
+
+    assert isinstance(result.exception, from_outputs.UnreadableTableError), (
+        result.output,
+        result.exception,
+    )
+    assert str(result.exception).startswith(f"{damaged.name}: cannot be read (")
+    assert not output.exists()
 
 
 def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):
