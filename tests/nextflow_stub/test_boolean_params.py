@@ -139,8 +139,11 @@ def _launch(
     tasks = frozenset(f"{m.group(1)} ({m.group(2) or ''})" for m in _TASK.finditer(log))
     commands, staged = {}, {}
     for run in (folder / "work").glob("*/*/.command.run"):
+        # The header quotes the name with ' under 26.04 and with " under 26.10.
         name = re.search(
-            r"^### name: '(?:\w+:)*(\w+)(?: \(([^)]*)\))?'", run.read_text(), re.M
+            r"^### name: ['\"](?:\w+:)*(\w+)(?: \(([^)]*)\))?['\"]",
+            run.read_text(),
+            re.M,
         )
         assert name, run
         task = f"{name.group(1)} ({name.group(2) or ''})"
