@@ -650,9 +650,30 @@ All notable changes to this project will be documented in this file.
   that fails either check raises an error naming it: `EOFError` when the member is cut short,
   and `BadGzipFile` when anything else follows it (a second member cut short, a row appended as
   text), with pandas' own error kept as its context. Other damage (a bad CRC, corrupt data, an
-  empty file) raises pandas' error, as before. `build-pon --from-outputs` refuses the donor
-  holding such a table instead of using part of it (the unreadable-table entry above). Files
-  from 0.8.3 still read (`tests/unit/test_read_table_comments.py`).
+  empty file) raises pandas' error, naming the file (next entry). `build-pon --from-outputs`
+  refuses the donor holding such a table instead of using part of it (the unreadable-table entry
+  above). Files from 0.8.3 still read (`tests/unit/test_read_table_comments.py`).
+- **A `.tsv` or `.tsv.gz` that cannot be read names the file.** pandas, gzip and zlib say what is
+  wrong with the bytes and never which file holds them, so a run that met a damaged table
+  stopped with `CRC check failed`, `Error -3 while decompressing data`, `No columns to parse from
+  file` or a `UnicodeDecodeError`, and nothing to say which of its tables it was.
+  `read_table` and `read_exact_table` now put the file's name in the message. The exception type
+  is unchanged, because callers catch by it: `BadGzipFile` for a bad CRC, `zlib.error` for corrupt
+  data, `EmptyDataError` for an empty file, `EOFError` for a truncated one (which
+  `read_exact_table` raised unnamed), `UnicodeDecodeError` for text that is not UTF-8. pandas'
+  error is kept as its `__cause__`. An error that already names the file, such as the
+  truncated-gzip one above, is raised as it was. Parquet reads are not covered: a corrupt Parquet
+  still raises pyarrow's error without the file's name
+  (`tests/unit/test_table_failures_name_the_file.py`).
+- **The EndMotif1mer writer says when it cannot append its metric footer.** It writes the table,
+  then appends the `#` lines (`c_fraction`, `entropy`, `c_bias`, `sample`); under `--compress`
+  they go in a second gzip member. A failed append was logged at DEBUG and the run went on. Under
+  `--compress` an append cut short (a full disk) can leave a partial member after the table,
+  which `read_table` refuses (above), and the writer cannot tell how much reached the disk: it
+  now raises an error of the same type, naming the table, with the original as its `__cause__`.
+  A plain `.tsv` still reads after a partial footer, because `#` lines are comments and callers
+  take the metrics from the writer's return value, so there the failure is a WARNING naming the
+  table and the run goes on.
 - **`--gc_correct false` turns GC correction off for the whole sample, in both Nextflow modes.**
   In tool-level mode (`--use_runall false`) only `fsc`, `fsr`, `ocf` and `wps` were passed
   `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed
