@@ -424,9 +424,11 @@ All notable changes to this project will be documented in this file.
   off and left region entropy's on with no targets at all. A blacklist read short left in the
   fragments it should have removed. Each now fails with the file's name and the cause. Extract's
   engine raises `OSError`, which `extract_sample` (behind extract, motif, run-all and build-pon)
-  re-raises as `RuntimeError`; the extract CLI exits 1, leaving an earlier run's outputs in the
-  same directory as they were. Region entropy raises `RuntimeError`. The TFBS/ATAC region
-  BED already stopped at a read error, but its message (`unexpected end of file`) did not say
+  re-raises as `RuntimeError`; the extract CLI exits 1. A rerun into an earlier run's folder,
+  with the same settings, leaves that run's BED, index and record as they were but not its GC
+  factor tables: extraction removes them before the engine reads the region BEDs, so a tool run
+  on that BED afterwards finds none to correct with. Region entropy raises `RuntimeError`. The
+  TFBS/ATAC region BED already stopped at a read error, but its message (`unexpected end of file`) did not say
   which file; it now does. A valid BED loads the same regions as before, plain, gzip or BGZF; an
   empty plain file and `/dev/null` still exclude nothing, but a zero-byte file named `.gz` is not
   gzip and is now refused. Held by `cargo test --lib -- load_regions target_tests` over six
