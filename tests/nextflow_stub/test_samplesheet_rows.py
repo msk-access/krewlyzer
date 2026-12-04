@@ -8,9 +8,9 @@ duplicate's bookkeeping deleted, records counted in place of lines), and every
 text test then passed on all four. These run the pipeline and assert on what it
 did.
 
-Set ``KREWLYZER_NEXTFLOW`` to a ``nextflow`` executable to run them, once with
-``NXF_VER`` set to each supported line (25.10 and 26.04 parse differently).
-Unset, they skip. ``-stub`` runs no tool, so the inputs are empty files.
+Set ``KREWLYZER_NEXTFLOW`` to a ``nextflow`` executable to run them, with
+``NXF_VER`` 26.04 or later, the pipeline's floor. Unset, they skip. ``-stub``
+runs no tool, so the inputs are empty files.
 """
 
 from __future__ import annotations
@@ -23,10 +23,6 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Set
-
-import pytest
-
-ENV_VAR = "KREWLYZER_NEXTFLOW"
 
 _ROOT = Path(__file__).resolve().parents[2]
 _MAIN = _ROOT / "nextflow" / "main.nf"
@@ -57,43 +53,6 @@ class Run:
     repeats: List[str]  # `sample: process` submitted more than once
     refusals: List[str]  # the samplesheet refusal's lines, in order
     log: str
-
-
-@pytest.fixture(scope="module")
-def nextflow() -> str:
-    exe = os.environ.get(ENV_VAR)
-    if not exe:
-        pytest.skip(f"{ENV_VAR} is not set (local-only gate; see this module)")
-    if not os.access(exe, os.X_OK):
-        pytest.skip(f"{ENV_VAR}={exe} is not executable")
-    return exe
-
-
-@pytest.fixture(scope="module")
-def inputs(tmp_path_factory) -> Path:
-    folder = tmp_path_factory.mktemp("inputs")
-    (folder / "ref.fa").write_text(">chr1\nACGT\n")
-    (folder / "d.bam").mkdir()  # a folder whose name holds `.bam`
-    for name in (
-        "s.bam",
-        "s.bam.bai",
-        "m.bam",
-        "m.bam.bai",
-        "n.bam",  # no index
-        "k.bam",
-        "k.bai",  # the index's other name
-        "d.bam/k.bam",
-        "d.bam/k.bai",
-        "g[1].bam",  # a glob character in the name
-        "g[1].bam.bai",
-        "f.bed.gz",
-        "v.maf",
-        "v.vcf",
-    ):
-        (folder / name).write_bytes(b"")
-    (folder / "t.bed").write_text("chr1\t0\t4\n")
-    (folder / "pon.parquet").write_bytes(b"")
-    return folder
 
 
 def _run(
@@ -523,4 +482,4 @@ def test_run_all_names_the_shipped_samplesheet_s_bed_row(nextflow, inputs, tmp_p
     run = _run(nextflow, inputs, tmp_path / "run", lines, runall=True)
     assert run.exit != 0 and not run.tasks, (run.exit, run.tasks)
     assert _lines_named(run) == [f"line {bed_row}"], run.refusals
-    assert "use_runall to false" in run.refusals[0]
+    assert "--use_runall false" in run.refusals[0]

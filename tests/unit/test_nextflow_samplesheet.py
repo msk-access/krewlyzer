@@ -441,9 +441,11 @@ def test_a_refusal_names_the_line_a_person_sees():
 
 def test_the_check_reads_the_mode_as_the_workflow_does():
     """The check refuses a BAM-less row in run-all mode, so it must agree with
-    the workflow on the mode. On 26.04 a command-line ``--use_runall false``
-    arrives as the String "false", which is true: a check reading it as false
-    while the workflow ran run-all would pass the row, and it would vanish."""
+    the workflow on the mode. Untyped, a command-line ``--use_runall false``
+    arrived on 26.04 as the String "false", which is true: a check reading it
+    as false while the workflow ran run-all would pass the row, and it would
+    vanish. ``main.nf`` types it now; reading it one way still keeps the two
+    together."""
     mode = re.search(r"if\s*\(\s*(params\.use_runall\b[^)]*?)\s*\)\s*\{", _workflow())
     assert mode, "the workflow no longer picks its mode with if (params.use_runall)"
     # With any negation in front: `!params.use_runall` reads the mode inverted.

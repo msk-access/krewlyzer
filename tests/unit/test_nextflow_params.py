@@ -55,6 +55,15 @@ def _referenced() -> Dict[str, Set[str]]:
     return out
 
 
+def test_every_param_the_config_reads_is_declared():
+    """The config reads params too, in closures a profile or a task evaluates later. Under the
+    typed block in ``main.nf`` a param neither the config nor the script declares is refused at
+    launch, so ``--partition``, which RUNALL's queue reads, must be declared."""
+    declared = _declared()
+    read = set(re.findall(r"params\.(\w+)", _CONFIG.read_text()))
+    assert not read - declared, sorted(read - declared)
+
+
 def test_every_referenced_param_is_declared():
     declared = _declared()
     missing = {n: sorted(f) for n, f in _referenced().items() if n not in declared}
@@ -74,12 +83,12 @@ def test_user_facing_params_are_documented():
     internal = {
         "custom_config_base",
         "custom_config_version",
-        "monochrome_logs",
         "test_data_base",
         "help",
     }
     docs = (_ROOT / "docs" / "nextflow" / "parameters.md").read_text()
-    undocumented = sorted(p for p in _declared() - internal if p not in docs)
+    # As the option, not the word: "silent" was found in "Both failures are silent".
+    undocumented = sorted(p for p in _declared() - internal if f"`--{p}`" not in docs)
     assert (
         not undocumented
     ), f"declared but undocumented in docs/nextflow/parameters.md: {undocumented}"

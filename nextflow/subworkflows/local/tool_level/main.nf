@@ -47,7 +47,7 @@ workflow TOOL_LEVEL {
     // Any record in the folder, by suffix rather than by `meta.id`: run-all names it by its
     // `task.ext.prefix`. `glob: false`, since `publishDir` takes the path literally and a `[` in
     // a sample id would otherwise make `file()` a pattern. `eachFile`, because 26.04 deprecates
-    // `listFiles()` and its replacement does not exist in the 22.10 the pipeline accepts.
+    // `listFiles()`.
     def refuse_a_published_record = { row ->
         def meta = row[0]
         def folder = file("${params.outdir}/${meta.id}", glob: false)

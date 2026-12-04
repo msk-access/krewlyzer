@@ -64,8 +64,7 @@ run stops the run with one error that names every such row by its line:
   into the wrong column;
 - a row with no `sample`, or a sample on a second row (give each sample one
   row, holding all its inputs);
-- in run-all mode, a row without a `bam`. To run it, set `use_runall: false`
-  in a `-params-file`;
+- in run-all mode, a row without a `bam`. To run it, give `--use_runall false`;
 - a row with nothing to run: no `bam`, `bed` or `meth_bam`, and no `mfsd_bam`
   with a `vcf` or `maf`;
 - a row with a `vcf` or `maf` and neither a `bam` nor an `mfsd_bam` for mFSD

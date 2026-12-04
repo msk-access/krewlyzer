@@ -2,6 +2,28 @@
 
 All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for defaults.
 
+## Values on the command line
+
+The pipeline requires Nextflow 26.04.0 or later ([why](index.md#requirements)), and types its
+parameters, so a value given on the command line means what a `-params-file` would:
+
+- A boolean takes `true` or `false` (`True`, `TRUE`, `False` and `FALSE` too). A bare flag
+  (`--skip_pon` with no value), or an empty value (`--skip_pon ''`), is `true`, as Nextflow
+  reads a flag with no value.
+- Any other value (`no`, `yes`, `1`) stops the run at launch, from the command line or a
+  `-params-file`. In a YAML params file, YAML itself reads an unquoted `no` as `false` and
+  `yes` as `true` before Nextflow sees them, so those two run; quoted (`'no'`), they stop it.
+- A number parameter (`--mapq`, `--minlen`, `--maxlen`, `--min_baseq`, `--bait_padding`,
+  `--threads`, `--queue_size`, `--validate_min_samples`) takes a whole number; anything else
+  stops the run at launch. For `--queue_size` the message is `Unable to parse config file`,
+  which does not name it, as the config reads it.
+- So does a parameter neither the pipeline nor the profile's config declares: a misspelling, or
+  `--skip-pon` for `--skip_pon`. Each was ignored before, with exit 0.
+
+`--isolated` and `--preemptable` belong to the institutional profile (`-profile iris`), which
+reads them to choose each task's queue. The pipeline types them as booleans, so they take `true`
+or `false` too.
+
 ## Required Parameters
 
 | Parameter | Description |
@@ -19,6 +41,7 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
 | `--verbose` | `false` | Enable verbose logging |
+| `--silent` | `false` | Suppress progress bars. Read only by tool-level `region-mds` |
 
 ## Mode Selection
 
@@ -52,7 +75,7 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--min_baseq` | `20` | Minimum base quality for mFSD variant calling |
 | `--duplex` | `true` | Enable duplex weighting for mFSD (graceful fallback) |
 | `--skip_duplicates` | `true` | Skip duplicate reads |
-| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs). Applied to extraction, motif and mFSD, in run-all and tool-level mode alike (before this release, tool-level mFSD never applied it) |
+| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs). `false` passes `--no-require-proper-pair` to run-all and to tool-level `extract`, `motif` and `mfsd`; `true` passes nothing, so each tool keeps its own default, which is to require them (before this release, tool-level mFSD never applied it) |
 | `--exclude_regions` | | BED file of regions to exclude |
 
 None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed filters
@@ -78,7 +101,8 @@ None of these read filters reaches UXM, which reads the bisulfite BAM with its o
 | `--strict_validation` | `false` | Fail a sample when its output violates the contract. The report and fingerprint are written either way; this only controls whether a violation stops the run. |
 | `--validate_min_samples` | `3` | Minimum samples before cross-sample degeneracy checks are meaningful. Below this the cohort step reports SKIP, never PASS. |
 | `--gc_correct` | `true` | Apply GC bias correction. `false` passes `--no-gc-correct` to run-all, or in tool-level mode (`--use_runall false`) to `extract` and every tool that takes it: no factor table is fitted and no table is corrected, mFSD included. A PON's baselines are GC-corrected, and an assay loads its bundled PON unasked, so `false` without `--skip_pon` stops the pipeline at launch, for a run with no PON too. |
-| `--queue_size` | `100` | Maximum concurrent executor jobs; also derives `FILTER_MAF` maxForks. |
+| `--queue_size` | `100` | `FILTER_MAF` runs at most half this many tasks at once. Give it on the command line or in a `-params-file`: a `-c` config's value does not reach it. The executor's limit is `-qs` (default 100). |
+| `--partition` | `null` | Partition for `run-all` tasks (their retries go to `--long_partition` when it is set). The institutional profile reads it too, for the other tasks |
 | `--long_partition` | `null` | Partition for **retried** `run-all` tasks whose grown time request no longer fits the shortest partition in `--partition`. See below. |
 
 ### `--long_partition` and partition lists
