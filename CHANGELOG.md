@@ -469,14 +469,25 @@ All notable changes to this project will be documented in this file.
   Not changed: an empty table, or one that reads but lacks the columns a baseline takes, is still
   left out of that baseline. The Rust WPS reader still retries a table damaged past its footer
   without end, and the in-process build hands it its own WPS tables, so a build there can still
-  hang on one. An in-process build that stops after extraction leaves its temporary folder behind,
-  as one did whenever the model build failed. The screen reads a donor's on-target tables whatever
+  hang on one. The screen reads a donor's on-target tables whatever
   the build's mode, so a WGS build from panel outputs refuses a donor with an on-target table it
   cannot read, though none of its baselines takes one. Tests:
   `tests/unit/test_build_pon_from_outputs.py` (every screened table, in both layouts, each builder
   through the build's own calls, and the blacklist compared after the refusals),
   `tests/unit/test_rust_readers_take_plain_tsv.py` and
   `tests/invariants/test_pon_bed_donor_gc_record.py`.
+
+- **A `build-pon` that failed while building the model left its temporary folder behind.**
+  Extraction ran under a cleanup that removed the build's `pon_build_*` folder (in `--temp-dir`,
+  or the system's temporary directory) on any error, and the model build after it ran under none.
+  So a build that stopped there, on a table a baseline could not read or a model it could not
+  save, left the folder with every donor's extracted outputs in it. `--from-outputs` makes the
+  folder too, and left it the same way. The cleanup now covers the model build as well. A
+  `--keep-sample-outputs` folder is still kept, and a failed model build now says so, as a failed
+  extraction did. Not changed: an interrupted build (Ctrl-C, or a job its scheduler ends) still
+  leaves the folder. Tests: `tests/invariants/test_pon_build_temp_folder.py` (in-process, with and
+  without `--keep-sample-outputs`) and `tests/unit/test_build_pon_from_outputs.py`
+  (`--from-outputs`).
 
 - **On Nextflow 26.04, a boolean given on the command line as `false` was read as true.**
   26.04's parser, its default, passes a command-line value as text unless the script types the

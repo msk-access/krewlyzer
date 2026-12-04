@@ -191,7 +191,9 @@ Both BAM/CRAM and BED.gz inputs are supported:
     `build-pon` always uses **TSV format** for per-sample intermediate scratch files written
     to `--temp-dir`, regardless of any global `--output-format` setting. This is by design:
     the aggregation loop reads these files with `pd.read_csv(sep="\t")` and they are deleted
-    after aggregation completes. The final output (`*.pon.parquet`) is always Parquet.
+    when the build ends, whether it succeeds or stops with an error, unless
+    `--keep-sample-outputs` names a folder to keep them in. The final output (`*.pon.parquet`)
+    is always Parquet.
 
 The output is a Parquet file containing:
 

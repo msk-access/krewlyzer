@@ -976,6 +976,36 @@ def test_a_table_that_cannot_be_read_when_its_baseline_is_built_stops_the_build(
     assert not output.exists()
 
 
+def test_a_build_that_fails_building_the_model_leaves_no_temporary_folder(
+    corpus, tmp_path, monkeypatch, caplog
+):
+    """This route makes the build's `pon_build_*` folder too, and the model build both routes
+    share was under no cleanup: a build that stopped there left the folder in `--temp-dir`. The
+    in-process half is in tests/invariants/test_pon_build_temp_folder.py."""
+    victim = from_outputs.discover_samples(corpus)[0]
+    damaged = _read_by_the_build(victim, ".FSD")
+    collect = from_outputs.collect
+
+    def collect_then_damage(sample_dirs):
+        collected = collect(sample_dirs)
+        _damage(damaged)
+        return collected
+
+    monkeypatch.setattr(from_outputs, "collect", collect_then_damage)
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    with caplog.at_level(logging.INFO, logger="build-pon"):
+        result = _build(corpus, tmp_path / "a.pon.parquet", "--temp-dir", str(temp))
+
+    assert isinstance(result.exception, from_outputs.UnreadableTableError), (
+        result.output,
+        result.exception,
+    )
+    made = re.search(r"Temporary output directory: (\S+)", caplog.text)
+    assert made and Path(made.group(1)).parent == temp, caplog.text
+    assert not list(temp.iterdir()), [p.name for p in temp.iterdir()]
+
+
 def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):
     """Part A, reached through the whole command rather than the builder."""
     output = tmp_path / "synthetic.pon.parquet"
