@@ -552,7 +552,7 @@ def refuse_links_where_extraction_writes(output_dir: Path, sample: str) -> None:
     links, and so can a person (`ln -s`): over `b/S.bed.gz -> a/S.bed.gz`, `extract -o b
     --minlen 150` rewrote a's BED under a's record, which says 65, and nothing in b could see it.
     A linked record is read as b's by every check, and stamped. Checked: the BED and its index,
-    every copy of the record, and every GC factor table (removed before a run writes its own).
+    every copy of the record, and every GC factor table (removed as a run moves its own in).
 
     Called first by `extract` and run-all, before any check reads the folder. Raises
     `LinkedOutput` naming each link; the files they point to are left as they are.

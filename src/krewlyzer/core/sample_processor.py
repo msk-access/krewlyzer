@@ -1075,8 +1075,11 @@ def extract_to_folder(
     So everything is written into a staging folder inside ``output_dir`` (`extract_sample`, then
     `write_extraction_outputs`, carrying the settings over from the folder's own record) and moved
     in only once all of it is written (`_move_extraction_in`). A failure before then leaves the
-    folder as it was; the staging folder is removed whatever happens. While the new BED is staged
-    the earlier one is still there, so the folder briefly needs room for both.
+    folder as it was. The staging folder is removed however Python stops the run, an error or an
+    interrupt, and a warning names it if it cannot be. A process ended by a signal (a scheduler's
+    time limit or cancellation, `kill`) runs no Python on its way out and leaves it behind;
+    nothing reads it. While the new BED is staged the earlier one is still there, so the folder
+    briefly needs room for both.
 
     Arguments are `extract_sample`'s and `write_extraction_outputs`'. Returns the result, its
     ``bed_path`` in ``output_dir``, and what `write_extraction_outputs` wrote, by its paths in
@@ -1116,6 +1119,11 @@ def extract_to_folder(
         _move_extraction_in(stage, output_dir, sample_name)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+        if stage.exists():
+            logger.warning(
+                f"Could not remove the staging folder {stage.name} in {output_dir.name}/; "
+                "nothing reads it, and it can be deleted"
+            )
     result.bed_path = output_dir / f"{sample_name}.bed.gz"
     return result, {kind: output_dir / path.name for kind, path in written.items()}
 
@@ -1125,10 +1133,13 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
 
     Every staged file moves in by `os.replace`, a rename within the folder, so each file is whole.
     The set is not: the moves happen one at a time. So the earlier record, in every format, is
-    removed before anything moves, and the new record moves in after everything else. If a move
-    fails in between, the folder holds no record, and whatever of either extraction was moved or
-    left. Downstream then finds no completion marker; run-all extracts the BED again, or refuses a
-    folder holding feature tables; and the error says so. No record vouches for the mixture.
+    removed before anything moves, and the new record's copies move in after everything else: a
+    copy of the record is in the folder only once every other file of its run is. If a move fails
+    before the first copy, the folder holds no record and whatever of either extraction was moved
+    or left: downstream finds no completion marker, run-all extracts the BED again or refuses a
+    folder holding feature tables, and the error says a fresh folder is what works. No record
+    vouches for the mixture. If one fails between copies (`--output-format both`), the new set is
+    whole and the error names the copies that are in.
 
     The earlier run's GC factor tables and index go too, whether or not this run wrote its own
     (`remove_factor_tables`): a table belongs to the BED it was fitted on, so a run that fits none,
@@ -1138,19 +1149,27 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
     records = [p for p in staged if p.name.startswith(f"{sample}.metadata.")]
     for ext in TABLE_EXTENSIONS:
         (output_dir / f"{sample}.metadata{ext}").unlink(missing_ok=True)
+    moved: list = []
     try:
         remove_factor_tables(output_dir, sample)
         (output_dir / f"{sample}.bed.gz.tbi").unlink(missing_ok=True)
         for path in [p for p in staged if p not in records] + records:
             os.replace(path, output_dir / path.name)
+            moved.append(path.name)
     except OSError as e:
+        copies = [p.name for p in records if p.name in moved]
+        left = (
+            f"every other file was moved in, but its record only as {', '.join(copies)}. "
+            "Run the same command again to write the rest."
+            if copies
+            else "the earlier extraction's record was removed before anything moved, so the "
+            "folder now holds no record: nothing in it vouches for the files left there. Run "
+            "again into a fresh output folder, or remove this one."
+        )
         raise RuntimeError(
-            f"{sample}'s extraction could not be moved into {output_dir.name}/ ({e}). The "
-            "earlier extraction's record was removed before anything moved, so the folder now "
-            "holds no record: nothing in it vouches for the BED or tables left there. Extract "
-            "it again."
+            f"{sample}'s extraction could not be moved into {output_dir.name}/ ({e}): {left}"
         ) from e
-    logger.debug(f"  Moved {len(staged)} extraction outputs into {output_dir.name}/")
+    logger.info(f"  Moved {len(staged)} extraction outputs into {output_dir.name}/")
 
 
 # =============================================================================

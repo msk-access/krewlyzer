@@ -43,7 +43,7 @@ def samples(tmp_path_factory):
     return make_sample(root / "a", GC_FIT), make_sample(root / "b", GC_FIT_OTHER)
 
 
-def _extract(bam_sample, out, assets, *extra):
+def _extract(bam_sample, out, assets, *extra, fmt="parquet"):
     """`extract` in panel mode, so the set holds both factor tables when they fit. The targets and
     blacklist are always the first sample's, so the configuration guard passes every rerun.
     """
@@ -66,7 +66,7 @@ def _extract(bam_sample, out, assets, *extra):
                 "-T",
                 assets.targets,
                 "-F",
-                "parquet",
+                fmt,
                 "-t",
                 1,
                 *extra,
@@ -85,10 +85,10 @@ def _state(out: Path) -> dict:
     }
 
 
-def _earlier_run(samples, out) -> dict:
+def _earlier_run(samples, out, fmt="parquet") -> dict:
     """The first sample extracted into ``out``; returns its state, checked to be a whole set."""
     first, _ = samples
-    result = _extract(first, out, first.assets)
+    result = _extract(first, out, first.assets, fmt=fmt)
     assert result.exit_code == 0, result.output
     state = _state(out)
     for name in (
@@ -223,16 +223,8 @@ def test_a_rerun_whose_bed_could_not_be_indexed_keeps_no_earlier_index(
     assert f"{SAMPLE}.bed.gz.tbi" not in after, "the earlier BED's index outlived it"
 
 
-@pytest.mark.parametrize("refused", [f"{SAMPLE}.bed.gz", f"{SAMPLE}.metadata.parquet"])
-def test_a_rerun_interrupted_while_moving_its_files_in_leaves_no_record(
-    samples, tmp_path, monkeypatch, caplog, refused
-):
-    """The one point a rerun can fail with part of the folder replaced: moving its files in. The
-    record moves last and the earlier one goes first, so nothing then vouches for the mixture,
-    whichever move fails."""
-    first, second = samples
-    out = tmp_path / "out"
-    _earlier_run(samples, out)
+def _refuse_moving(monkeypatch, refused: str) -> None:
+    """Make `os.replace` fail for the one file named ``refused`` as it moves into the folder."""
     real_replace = os.replace
 
     def refuse_one(src, dst, *args, **kwargs):
@@ -241,6 +233,25 @@ def test_a_rerun_interrupted_while_moving_its_files_in_leaves_no_record(
         return real_replace(src, dst, *args, **kwargs)
 
     monkeypatch.setattr(os, "replace", refuse_one)
+
+
+def _errors(caplog) -> list:
+    return [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+
+
+@pytest.mark.parametrize("refused", [f"{SAMPLE}.bed.gz", f"{SAMPLE}.metadata.parquet"])
+def test_a_rerun_interrupted_while_moving_its_files_in_leaves_no_record(
+    samples, tmp_path, monkeypatch, caplog, refused
+):
+    """The one point a rerun can fail with part of the folder replaced: moving its files in. The
+    record moves last and the earlier one goes first, so nothing then vouches for the mixture,
+    whichever move fails. The error says so, and what works: a fresh folder (a run-all folder
+    holds feature tables, so `extract` or run-all into it is then refused)."""
+    first, second = samples
+    out = tmp_path / "out"
+    _earlier_run(samples, out)
+
+    _refuse_moving(monkeypatch, refused)
     result = _extract(second, out, first.assets)
 
     assert result.exit_code == 1, result.output
@@ -248,8 +259,64 @@ def test_a_rerun_interrupted_while_moving_its_files_in_leaves_no_record(
     records = [name for name in after if ".metadata" in name]
     assert records == [], f"a record vouches for a part-replaced folder: {records}"
     assert [name for name in after if name.startswith(".")] == []
-    failure = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
-    assert any("holds no record" in message for message in failure), failure
+    failure = _errors(caplog)
+    assert any(
+        "holds no record" in m and "fresh output folder" in m for m in failure
+    ), failure
+
+
+def test_a_move_failing_between_two_record_copies_says_which_is_in(
+    samples, tmp_path, monkeypatch, caplog
+):
+    """`--output-format both` writes the record twice. Records move last, so a copy in the folder
+    means every other file of the new run is in: the error must name the copy, not say none.
+    """
+    first, second = samples
+    out = tmp_path / "out"
+    before = _earlier_run(samples, out, fmt="both")
+    assert f"{SAMPLE}.metadata.tsv" in before
+
+    _refuse_moving(monkeypatch, f"{SAMPLE}.metadata.tsv")
+    result = _extract(second, out, first.assets, fmt="both")
+
+    assert result.exit_code == 1, result.output
+    after = _state(out)
+    assert sorted(n for n in after if ".metadata" in n) == [
+        f"{SAMPLE}.metadata.parquet"
+    ]
+    replaced = [n for n in after if n in before and after[n] != before[n]]
+    assert sorted(replaced) == sorted(
+        n for n in after if not n.startswith(".")
+    ), "a record copy is in, but not every file of its run"
+    failure = _errors(caplog)
+    assert any(f"only as {SAMPLE}.metadata.parquet" in m for m in failure), failure
+
+
+def test_a_failed_extraction_by_the_pon_build_leaves_the_earlier_set(
+    samples, tmp_path, monkeypatch
+):
+    """The PON build extracts each donor into its folder by the same writer (`process_sample`)."""
+    from krewlyzer.core.sample_processor import SampleParams, process_sample
+
+    first, second = samples
+    out = tmp_path / "out"
+    before = _earlier_run(samples, out)
+
+    _engine_fails_while_writing(monkeypatch)
+    with pytest.raises(RuntimeError, match="simulated"):
+        process_sample(
+            second.bam,
+            out,
+            SAMPLE,
+            reference=second.reference,
+            params=SampleParams(exclude_regions=first.assets.blacklist, threads=1),
+            target_regions=first.assets.targets,
+            pon_mode=True,
+            output_format="parquet",
+            compress=False,
+        )
+
+    assert _state(out) == before
 
 
 def test_a_failed_re_extraction_by_run_all_leaves_the_earlier_set(

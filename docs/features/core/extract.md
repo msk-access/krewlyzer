@@ -93,17 +93,20 @@ filters are refused like any other setting. run-all reuses a BED `extract` wrote
 filters match; with others it is refused. Both refuse a folder where the BED, its index, the record
 or a GC factor table is a link to a file elsewhere, which writing would rewrite.
 
-A rerun replaces the earlier run's BED, index, GC factor tables and record together, or none of
-them. It writes all four into a hidden folder inside the output folder (`.{sample}.extracting.*`)
-and moves them in only once every one is written, so a rerun that fails (a BAM damaged mid-file,
-a full disk) exits 1 and leaves the earlier files byte-identical, still matching each other. The
-earlier record is removed before anything moves and the new one moves in last: if a move itself
-fails, the folder holds no record, so nothing vouches for what is left, and the error says to
-extract again. A successful rerun removes the earlier tables and index whether or not it wrote its
-own, since a table belongs to the BED it was fitted on. The earlier BED stays until the new one is
-moved in, so the folder needs room for both. A process killed outright while extracting leaves its
-hidden folder behind; nothing reads it, and it can be deleted. run-all's extraction, and the PON
-build's for each donor, work the same way.
+A rerun writes its BED, index, GC factor tables and record into a hidden folder inside the output
+folder (`.{sample}.extracting.*`) and moves them in only once every one is written, so a rerun
+that fails before then (a BAM damaged mid-file, a full disk) exits 1 and leaves the earlier files
+byte-identical, still matching each other. The earlier record is removed before anything moves and
+the new one moves in last, so a record is in the folder only once every other file of its run is.
+If a move itself fails, the folder holds no record, so nothing vouches for what is left, and the error says to run again into a fresh output
+folder (a folder holding feature tables refuses `extract` and run-all without a record). With
+`--output-format both`, a move failing between the record's two copies leaves the new set whole,
+and the error names the copy that is in. A successful rerun removes the earlier tables and index
+whether or not it wrote its own, since a table belongs to the BED it was fitted on. The earlier BED
+stays until the new one is moved in, so the folder needs room for both. The hidden folder is
+removed however the run fails, unless the process is ended by a signal (a scheduler's time limit or
+cancellation, `kill`): then it is left behind; nothing reads it, and it can be deleted. run-all's
+extraction, and the PON build's for each donor, work the same way.
 
 `--chromosomes` was removed. It was accepted and ignored, so a run asking for one chromosome
 wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:
