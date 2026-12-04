@@ -583,6 +583,21 @@ All notable changes to this project will be documented in this file.
   a MarkDuplicates-marked BAM run with `--no-skip-duplicates` now counts its duplicates in mFSD.
   Outputs made that way before this release hold mFSD tables that dropped the duplicates
   extraction kept, and nothing marks them: rerun mFSD for them.
+- **A truncated `.tsv.gz` is an error, not a shorter table.** `read_table`'s recovery path for
+  files written by <= 0.8.3 with `--compress` (a gzip member followed by a plain-text `#` footer,
+  added in 0.9.0) kept whatever zlib had decompressed when the bytes ran out. A file cut short by
+  a full disk or a killed run therefore came back as part of its table, with a warning that a
+  footer had been skipped. Every `read_table` caller that reached such a file took the partial
+  table: the run's `features.json`, and `build-pon --from-outputs`, where the donor entered the
+  baseline with part of its table. (`read_exact_table` has no recovery path and already raised.)
+  Recovery now takes only the 0.8.3 shape: a complete first member (zlib has read and checked its
+  CRC32 and length), then `#` lines and nothing else, which is all that 0.8.3 appended. A file
+  that fails either check raises an error naming it: `EOFError` when the member is cut short,
+  and `BadGzipFile` when anything else follows it (a second member cut short, a row appended as
+  text), with pandas' own error kept as its context. Other damage (a bad CRC, corrupt data, an
+  empty file) raises pandas' error, as before. `build-pon --from-outputs` now warns that the
+  table is unreadable and builds without it, as it does for any unreadable table, instead of
+  using part of it. Files from 0.8.3 still read (`tests/unit/test_read_table_comments.py`).
 - **`--gc_correct false` turns GC correction off for the whole sample, in both Nextflow modes.**
   In tool-level mode (`--use_runall false`) only `fsc`, `fsr`, `ocf` and `wps` were passed
   `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed
