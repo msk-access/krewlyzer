@@ -1163,6 +1163,7 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
     staged = sorted(stage.iterdir())
     records = [p for p in staged if p.name.startswith(f"{sample}.metadata.")]
     copies = [f"{sample}.metadata{ext}" for ext in TABLE_EXTENSIONS]
+    had_record = any((output_dir / name).exists() for name in copies)
     cleared = False
     try:
         for name in copies:
@@ -1176,7 +1177,7 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
         failure = (
             f"{sample}'s extraction could not be moved into {output_dir.name}/ "
             f"({str(e) or type(e).__name__}): "
-            + _what_a_failed_move_left(output_dir, copies, records, cleared)
+            + _what_a_failed_move_left(output_dir, copies, records, cleared, had_record)
         )
         if isinstance(e, Exception):
             raise RuntimeError(failure) from e
@@ -1186,17 +1187,22 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
 
 
 def _what_a_failed_move_left(
-    output_dir: Path, copies: list, records: list, cleared: bool
+    output_dir: Path, copies: list, records: list, cleared: bool, had_record: bool
 ) -> str:
     """What `_move_extraction_in` left when it stopped, read from the folder: an interrupt can land
     between a move and any note of it. ``cleared`` says every copy of the earlier record was
-    removed; until it was, nothing had moved."""
+    removed; until it was, nothing had moved. ``had_record`` says the folder held one before.
+    """
     present = [name for name in copies if (output_dir / name).exists()]
     if not present:
+        before = (
+            "the earlier extraction's record was removed before anything moved, so the folder now"
+            if had_record
+            else "the folder held no record before this run, and it still"
+        )
         return (
-            "the earlier extraction's record was removed before anything moved, so the folder "
-            "now holds no record: nothing in it vouches for the files left there. Run again into "
-            "a fresh output folder, or remove this one."
+            f"{before} holds no record: nothing in it vouches for the files left there. Run again "
+            "into a fresh output folder, or remove this one."
         )
     if not cleared:
         return (
@@ -1253,7 +1259,9 @@ def process_sample(
     GC factor tables and the index) by their writer, `extract_to_folder`, then the features. A BED input
     is not extracted, so nothing is written for it before the features.
 
-    For extraction-only use cases, use extract_sample() directly.
+    To extract alone into a sample's folder, use `extract_to_folder`. `extract_sample` writes a
+    BED in place and removes no earlier factor table, so it suits a folder of its own, not one an
+    earlier extraction wrote.
 
     Args:
         input_path: BAM, CRAM, or BED.gz file

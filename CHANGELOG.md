@@ -417,37 +417,38 @@ All notable changes to this project will be documented in this file.
 
 - **A failed `extract` rerun replaces nothing.** Rerun into a folder an earlier run wrote,
   extraction removed that run's GC factor tables before the engine read anything, so a rerun that
-  then failed (a BAM damaged mid-file, a full disk, any error after the up-front BAM check) exited
-  1 and left the earlier BED, index and record without their tables. The record still said a table
-  was written, so run-all over the folder reused the BED and ran every stage uncorrected, with only
-  a warning (`gc_correction_computed=True` beside `gc_correction_applied_offtarget=False`). A
-  failure while the engine wrote truncated the earlier BED under its record, and one after it (an
-  interrupt while fitting, a full disk while writing the record) left the new BED under the
-  earlier record. The BED, its index, the factor tables and the record are now written into a
-  hidden folder inside the output folder (`.{sample}.extracting.*`) and moved in only once all are
-  written, so a rerun that fails before then leaves the earlier set byte-identical. The earlier
-  record is removed before anything moves and the new one moved in last, so a record is in the
-  folder only once every other file of its run is. If a move itself fails, or is interrupted, the
-  folder holds no record and the error says to run again into a fresh output folder; with
-  `--output-format both`, a move failing between the record's two copies leaves the new set whole,
-  and the error names the copy that is in; if a copy of the earlier record cannot be removed,
-  nothing has moved, and the error names the copies left. A successful rerun still replaces every
-  file, and removes the earlier tables and index whether or not it wrote its own: an index that
-  could not be made (a warning, not an error) used to leave the earlier BED's `.tbi` beside the new
-  BED. The earlier BED stays until the new one moves in, so the folder needs room for both. The
-  hidden folder is removed however the run fails, unless the process is ended by a signal (a
-  scheduler's time limit or cancellation, `kill`): then it is left behind, a BED among what it
-  holds, and nothing reads it; the next extraction of the sample into the folder names it in a
-  warning, and it can be deleted once none is running. run-all's re-extraction and the PON build's
-  per-donor extraction take the same path (`sample_processor.extract_to_folder`). Extraction no
-  longer writes through a link, so the refusal of a link where it writes now gives the reason that
-  holds: every check reads the link as the folder's own, and the record is stamped through it.
-  Held by `tests/invariants/test_atomic_extract_outputs.py`, which compares every file by SHA-256
-  after a rerun fails through `extract` at five points (before the BED is written, while it is, an
-  interrupt after it, an interrupt after a table, while the record is written), and through run-all
-  and the PON build while the BED is written, checking each failure was reached; it also fails or
-  interrupts the move itself, and checks a successful re-extraction by each of the three replaces
-  every file.
+  then failed (a BAM damaged mid-file, a full disk, any error after the up-front BAM check) exited 1
+  and left the earlier BED, index and record without their tables. The record still said a table was
+  written, so run-all over the folder reused the BED and ran every stage uncorrected, with only a
+  warning (`gc_correction_computed=True` beside `gc_correction_applied_offtarget=False`). A failure
+  while the engine wrote truncated the earlier BED under its record, and one after it (an interrupt
+  while fitting, a full disk while writing the record) left the new BED under the earlier record.
+  The BED, its index, the factor tables and the record are now written into a hidden folder inside
+  the output folder (`.{sample}.extracting.*`) and moved in only once all are written, so a rerun
+  that fails before then leaves the earlier set byte-identical. A factor table or index that cannot
+  be written (a full disk among the causes) is still a warning, not a failure: the rerun goes on
+  without it and removes the earlier one, as any rerun that writes none does. The earlier record is
+  removed before anything moves and the new one moved in last, so a record is in the folder only
+  once every other file of its run is. If a move itself fails, or is interrupted, the folder holds
+  no record and the error says to run again into a fresh output folder; with `--output-format both`,
+  a move failing between the record's two copies leaves the new set whole, and the error names the
+  copy that is in; if a copy of the earlier record cannot be removed, nothing has moved, and the
+  error names the copies left. A successful rerun still replaces every file, and removes the earlier
+  tables and index whether or not it wrote its own: an index that could not be made (a warning, not
+  an error) used to leave the earlier BED's `.tbi` beside the new BED. The earlier BED stays until
+  the new one moves in, so the folder needs room for both. The hidden folder is removed however the
+  run fails, unless the process is ended by a signal (a scheduler's time limit or cancellation,
+  `kill`): then it is left behind, a BED among what it holds, and nothing reads it; the next
+  extraction of the sample into the folder names it in a warning, and it can be deleted once none is
+  running. run-all's re-extraction and the PON build's per-donor extraction take the same path
+  (`sample_processor.extract_to_folder`). Extraction no longer writes through a link, so the refusal
+  of a link where it writes now gives the reason that holds: every check reads the link as the
+  folder's own, and the record is stamped through it. Held by
+  `tests/invariants/test_atomic_extract_outputs.py`, which compares every file by SHA-256 after a
+  rerun fails through `extract` at five points (before the BED is written, while it is, an interrupt
+  after it, an interrupt after a table, while the record is written), and through run-all and the
+  PON build while the BED is written, checking each failure was reached; it also fails or interrupts
+  the move itself, and checks a successful re-extraction by each of the three replaces every file.
 - **On Nextflow 26.04, a boolean given on the command line as `false` was read as true.**
   26.04's parser, its default, passes a command-line value as text unless the script types the
   param, and the text `"false"` is true and is not `== false`. Every boolean the pipeline reads

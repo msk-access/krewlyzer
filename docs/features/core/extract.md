@@ -96,10 +96,13 @@ and the record is stamped in place, through the link into the other folder.
 
 A rerun writes its BED, index, GC factor tables and record into a hidden folder inside the output
 folder (`.{sample}.extracting.*`) and moves them in only once every one is written, so a rerun
-that fails before then (a BAM damaged mid-file, a full disk, Ctrl-C) exits non-zero and leaves the
-earlier files byte-identical, still matching each other. The earlier record is removed before
-anything moves and the new one moves in last, so a record is in the folder only once every other
-file of its run is. If a move itself fails, or is interrupted, the folder holds no record, so
+that fails before then (a BAM damaged mid-file, a full disk while the BED or record is written,
+Ctrl-C) exits non-zero and leaves the earlier files byte-identical, still matching each other. A
+GC factor table or index that cannot be written, a full disk among the causes, is a warning and
+not a failure, as before: the rerun goes on without it and, like any rerun that writes none,
+removes the earlier one. The earlier record is removed before anything moves and the new one
+moves in last, so a record is in the folder only once every other file of its run is. If a move
+itself fails, or is interrupted, the folder holds no record, so
 nothing vouches for what is left, and the error says to run again into a fresh output folder (a
 folder holding feature tables refuses `extract` and run-all without a record). With
 `--output-format both`, a move failing between the record's two copies leaves the new set whole,

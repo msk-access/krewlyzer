@@ -33,6 +33,9 @@ from .synth import BASELINE, GC_FIT, make_sample
 pytestmark = [pytest.mark.invariant, requires_data]
 
 SAMPLE = "S"
+#: What every successful extraction leaves, tables or none: a check that only compares digests
+#: passes a file that was removed rather than replaced.
+WHOLE_SET = (f"{SAMPLE}.bed.gz", f"{SAMPLE}.bed.gz.tbi", f"{SAMPLE}.metadata.parquet")
 #: Another GC-fittable sample: its BED, index, tables and record all differ from GC_FIT's.
 GC_FIT_OTHER = dataclasses.replace(GC_FIT, name="gc_fit_other", seed=12)
 
@@ -327,6 +330,23 @@ def test_a_rerun_interrupted_while_moving_its_files_in_leaves_no_record(
     ), failure
 
 
+def test_a_failed_move_into_a_fresh_folder_names_no_earlier_record(
+    samples, tmp_path, monkeypatch, caplog
+):
+    """A folder no extraction wrote (the PON build's per-donor one, always) held no record, so
+    the error must not say an earlier one was removed."""
+    first, _ = samples
+    out = tmp_path / "out"
+
+    _refuse_moving(monkeypatch, f"{SAMPLE}.bed.gz")
+    result = _extract(first, out, first.assets)
+
+    assert result.exit_code == 1, result.output
+    failure = _errors(caplog)
+    assert any("holds no record" in m for m in failure), failure
+    assert not any("earlier extraction" in m for m in failure), failure
+
+
 def test_a_move_failing_between_two_record_copies_says_which_is_in(
     samples, tmp_path, monkeypatch, caplog
 ):
@@ -429,6 +449,8 @@ def test_a_re_extraction_by_the_pon_build_replaces_every_file(samples, tmp_path)
     _pon_build_extracts(second, out, first.assets, panel=False)
 
     after = _state(out)
+    # The second sample fits no table, so the earlier tables go rather than being replaced.
+    assert [name for name in WHOLE_SET if name not in after] == []
     kept = [name for name, digest in before.items() if after.get(name) == digest]
     assert kept == [], f"the PON build's extraction did not replace {kept}"
     assert [name for name in after if name.startswith(".")] == []
@@ -490,6 +512,7 @@ def test_a_re_extraction_by_run_all_replaces_every_file(samples, tmp_path):
 
     assert code is None
     after = _state(out)
+    assert [name for name in WHOLE_SET if name not in after] == []
     kept = [name for name, digest in before.items() if after.get(name) == digest]
     assert kept == [], f"run-all's extraction did not replace {kept}"
     assert [name for name in after if name.startswith(".")] == []
