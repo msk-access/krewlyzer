@@ -91,22 +91,27 @@ replacing that record would drop its provenance and stage columns. Rerunning `ex
 folder it wrote alone is allowed, with the same genome, assay, targets, format and filters; other
 filters are refused like any other setting. run-all reuses a BED `extract` wrote only when the
 filters match; with others it is refused. Both refuse a folder where the BED, its index, the record
-or a GC factor table is a link to a file elsewhere, which writing would rewrite.
+or a GC factor table is a link to a file elsewhere: every check would read it as this folder's own,
+and the record is stamped in place, through the link into the other folder.
 
 A rerun writes its BED, index, GC factor tables and record into a hidden folder inside the output
 folder (`.{sample}.extracting.*`) and moves them in only once every one is written, so a rerun
-that fails before then (a BAM damaged mid-file, a full disk) exits 1 and leaves the earlier files
-byte-identical, still matching each other. The earlier record is removed before anything moves and
-the new one moves in last, so a record is in the folder only once every other file of its run is.
-If a move itself fails, the folder holds no record, so nothing vouches for what is left, and the error says to run again into a fresh output
-folder (a folder holding feature tables refuses `extract` and run-all without a record). With
+that fails before then (a BAM damaged mid-file, a full disk, Ctrl-C) exits non-zero and leaves the
+earlier files byte-identical, still matching each other. The earlier record is removed before
+anything moves and the new one moves in last, so a record is in the folder only once every other
+file of its run is. If a move itself fails, or is interrupted, the folder holds no record, so
+nothing vouches for what is left, and the error says to run again into a fresh output folder (a
+folder holding feature tables refuses `extract` and run-all without a record). With
 `--output-format both`, a move failing between the record's two copies leaves the new set whole,
-and the error names the copy that is in. A successful rerun removes the earlier tables and index
-whether or not it wrote its own, since a table belongs to the BED it was fitted on. The earlier BED
-stays until the new one is moved in, so the folder needs room for both. The hidden folder is
-removed however the run fails, unless the process is ended by a signal (a scheduler's time limit or
-cancellation, `kill`): then it is left behind; nothing reads it, and it can be deleted. run-all's
-extraction, and the PON build's for each donor, work the same way.
+and the error names the copy that is in; if a copy of the earlier record cannot be removed, nothing
+has moved, and the error names the copies left. A successful rerun removes the earlier tables and
+index whether or not it wrote its own, since a table belongs to the BED it was fitted on. The
+earlier BED stays until the new one is moved in, so the folder needs room for both. The hidden
+folder is removed however the run fails, unless the process is ended by a signal (a scheduler's
+time limit or cancellation, `kill`): then it is left behind, with what it held, a BED among it.
+Nothing reads it, and the next extraction of the sample into the folder names it in a warning;
+once no extraction is running into the folder, it can be deleted. run-all's extraction, and the
+PON build's for each donor, work the same way.
 
 `--chromosomes` was removed. It was accepted and ignored, so a run asking for one chromosome
 wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:

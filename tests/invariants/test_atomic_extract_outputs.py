@@ -102,70 +102,105 @@ def _earlier_run(samples, out, fmt="parquet") -> dict:
 
 
 # ── How a rerun fails ───────────────────────────────────────────────────────────────────────
-# Each takes pytest's monkeypatch and breaks the rerun at one point. The engine's eighth
-# positional argument (index 7) is the path it writes the BED to.
+# Each takes pytest's monkeypatch, breaks the rerun at one point, and returns a list appended to
+# when it does. A rerun a guard refuses also exits 1 and leaves the folder as it was: it must not
+# pass for one that failed where the test says. The engine's eighth positional argument (index 7)
+# is the path it writes the BED to.
 
 FIT = sample_processor.write_gc_factor_table
+WRITE_TABLE = sample_processor.write_table
 
 
-def _engine_refuses_before_writing(monkeypatch):
+def _engine_refuses_before_writing(monkeypatch) -> list:
+    fired: list = []
+
     def refuse(*args, **kwargs):
+        fired.append(True)
         raise OSError("simulated: the engine refused an input before writing")
 
     monkeypatch.setattr(_core.extract_motif, "process_bam_parallel", refuse)
+    return fired
 
 
-def _engine_fails_while_writing(monkeypatch):
+def _engine_fails_while_writing(monkeypatch) -> list:
+    fired: list = []
+
     def cut_short(*args, **kwargs):
         Path(args[7]).write_bytes(gzip.compress(b"chr1\t100\t267\n" * 50)[:20])
+        fired.append(True)
         raise OSError("simulated: the engine failed while writing the BED")
 
     monkeypatch.setattr(_core.extract_motif, "process_bam_parallel", cut_short)
+    return fired
 
 
-def _fit_fails_before_any_table(monkeypatch):
-    def fail(*args, **kwargs):
-        raise MemoryError("simulated: fitting failed")
+def _interrupt_before_any_table(monkeypatch) -> list:
+    """The fit catches every `Exception` and writes no table: what stops a run here is an
+    interrupt (Ctrl-C), not an error."""
+    fired: list = []
 
-    monkeypatch.setattr(sample_processor, "write_gc_factor_table", fail)
+    def interrupt(*args, **kwargs):
+        fired.append(True)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sample_processor, "write_gc_factor_table", interrupt)
+    return fired
 
 
-def _fails_after_a_table(monkeypatch):
-    def fit_then_fail(*args, **kwargs):
+def _interrupt_after_a_table(monkeypatch) -> list:
+    fired: list = []
+
+    def fit_then_interrupt(*args, **kwargs):
         FIT(*args, **kwargs)
-        raise MemoryError("simulated: failed after writing a factor table")
+        fired.append(True)
+        raise KeyboardInterrupt
 
-    monkeypatch.setattr(sample_processor, "write_gc_factor_table", fit_then_fail)
+    monkeypatch.setattr(sample_processor, "write_gc_factor_table", fit_then_interrupt)
+    return fired
 
 
-def _record_write_fails(monkeypatch):
-    def fail(*args, **kwargs):
+def _record_write_fails(monkeypatch) -> list:
+    """A full disk while the record is written: part of it is on disk when the write fails."""
+    fired: list = []
+
+    def write_part(frame, base, *args, **kwargs):
+        if not Path(base).name.endswith(".metadata"):
+            return WRITE_TABLE(frame, base, *args, **kwargs)
+        Path(f"{base}.parquet").write_bytes(b"PAR1\x15\x04")
+        fired.append(True)
         raise OSError("simulated: no space left to write the record")
 
-    monkeypatch.setattr(sample_processor, "write_table", fail)
+    monkeypatch.setattr(sample_processor, "write_table", write_part)
+    return fired
 
 
 FAILURES = {
     "before the BED is written": _engine_refuses_before_writing,
     "while the BED is written": _engine_fails_while_writing,
-    "after the BED, before any table": _fit_fails_before_any_table,
-    "after a table, before the record": _fails_after_a_table,
+    "an interrupt after the BED, before any table": _interrupt_before_any_table,
+    "an interrupt after a table, before the record": _interrupt_after_a_table,
     "while the record is written": _record_write_fails,
 }
 
 
-@pytest.mark.parametrize("fail", FAILURES.values(), ids=FAILURES.keys())
+#: The CLI's exit code for an interrupt (128 + SIGINT), as for an error 1.
+INTERRUPTED = 130
+
+
+@pytest.mark.parametrize("point", FAILURES)
 def test_a_failed_rerun_leaves_the_earlier_set_byte_identical(
-    samples, tmp_path, monkeypatch, fail
+    samples, tmp_path, monkeypatch, point
 ):
     first, second = samples
     out = tmp_path / "out"
     before = _earlier_run(samples, out)
 
-    fail(monkeypatch)
+    fired = FAILURES[point](monkeypatch)
     result = _extract(second, out, first.assets)
 
-    assert result.exit_code == 1, result.output
+    assert fired, f"the rerun stopped before the failure: {result.output}"
+    expected = INTERRUPTED if point.startswith("an interrupt") else 1
+    assert result.exit_code == expected, result.output
     assert _state(out) == before
 
 
@@ -181,6 +216,31 @@ def test_a_rerun_that_succeeds_replaces_every_file(samples, tmp_path):
     assert sorted(after) == sorted(before), "the rerun left another set of files"
     kept = [name for name, digest in before.items() if after[name] == digest]
     assert kept == [], f"the rerun did not replace {kept}"
+
+
+def test_a_staging_folder_a_stopped_run_left_is_named_by_the_next(
+    samples, tmp_path, caplog
+):
+    """A run ended by a signal leaves its staging folder, a BED and all, and nothing reads it.
+    Hidden, it would go unseen through every later run: the next extraction names it. It is not
+    removed: an extraction still running into the folder may be writing it."""
+    first, second = samples
+    out = tmp_path / "out"
+    _earlier_run(samples, out)
+    left = out / f".{SAMPLE}.extracting.stopped"
+    left.mkdir()
+    (left / f"{SAMPLE}.bed.gz").write_bytes(b"part of a BED")
+    other = out / f".{SAMPLE}2.extracting.stopped"
+    other.mkdir()
+
+    result = _extract(second, out, first.assets)
+
+    assert result.exit_code == 0, result.output
+    assert left.exists()
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    named = [m for m in warned if left.name in m]
+    assert named and "can be deleted" in named[0], warned
+    assert not any(other.name in m for m in warned), "named another sample's folder"
 
 
 def test_a_rerun_that_fits_no_table_leaves_none_of_the_earlier_ones(
@@ -223,13 +283,13 @@ def test_a_rerun_whose_bed_could_not_be_indexed_keeps_no_earlier_index(
     assert f"{SAMPLE}.bed.gz.tbi" not in after, "the earlier BED's index outlived it"
 
 
-def _refuse_moving(monkeypatch, refused: str) -> None:
-    """Make `os.replace` fail for the one file named ``refused`` as it moves into the folder."""
+def _refuse_moving(monkeypatch, refused: str, stop: type = OSError) -> None:
+    """Make `os.replace` raise ``stop`` for the one file named ``refused`` as it moves in."""
     real_replace = os.replace
 
     def refuse_one(src, dst, *args, **kwargs):
         if Path(dst).name == refused:
-            raise OSError(f"simulated: {refused} could not be moved in")
+            raise stop(f"simulated: {refused} could not be moved in")
         return real_replace(src, dst, *args, **kwargs)
 
     monkeypatch.setattr(os, "replace", refuse_one)
@@ -239,22 +299,24 @@ def _errors(caplog) -> list:
     return [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
 
 
+@pytest.mark.parametrize("stop", [OSError, KeyboardInterrupt])
 @pytest.mark.parametrize("refused", [f"{SAMPLE}.bed.gz", f"{SAMPLE}.metadata.parquet"])
 def test_a_rerun_interrupted_while_moving_its_files_in_leaves_no_record(
-    samples, tmp_path, monkeypatch, caplog, refused
+    samples, tmp_path, monkeypatch, caplog, refused, stop
 ):
     """The one point a rerun can fail with part of the folder replaced: moving its files in. The
     record moves last and the earlier one goes first, so nothing then vouches for the mixture,
     whichever move fails. The error says so, and what works: a fresh folder (a run-all folder
-    holds feature tables, so `extract` or run-all into it is then refused)."""
+    holds feature tables, so `extract` or run-all into it is then refused). An interrupt (Ctrl-C)
+    there leaves the same mixture, and says so too."""
     first, second = samples
     out = tmp_path / "out"
     _earlier_run(samples, out)
 
-    _refuse_moving(monkeypatch, refused)
+    _refuse_moving(monkeypatch, refused, stop)
     result = _extract(second, out, first.assets)
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == (INTERRUPTED if stop is KeyboardInterrupt else 1)
     after = _state(out)
     records = [name for name in after if ".metadata" in name]
     assert records == [], f"a record vouches for a part-replaced folder: {records}"
@@ -292,39 +354,88 @@ def test_a_move_failing_between_two_record_copies_says_which_is_in(
     assert any(f"only as {SAMPLE}.metadata.parquet" in m for m in failure), failure
 
 
+def test_a_rerun_that_cannot_remove_the_earlier_record_says_what_is_left(
+    samples, tmp_path, monkeypatch, caplog
+):
+    """The earlier record goes before anything moves, a copy at a time. If one cannot be removed,
+    nothing of the new run is in, but a copy may be gone: the error names the copies left, so a
+    record left only as TSV (which downstream does not read) is not taken for a whole one.
+    """
+    first, second = samples
+    out = tmp_path / "out"
+    before = _earlier_run(samples, out, fmt="both")
+    real_unlink = Path.unlink
+    fired: list = []
+
+    def refuse(self, *args, **kwargs):
+        if self == out / f"{SAMPLE}.metadata.parquet":
+            fired.append(True)
+            raise OSError("simulated: the earlier record could not be removed")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    result = _extract(second, out, first.assets, fmt="both")
+
+    assert fired, result.output
+    assert result.exit_code == 1, result.output
+    after = _state(out)
+    assert all(after[n] == before[n] for n in after), "a file of the new run is in"
+    left = sorted(n for n in after if ".metadata" in n)
+    failure = _errors(caplog)
+    assert any(
+        "nothing of this run was moved in" in m and f"left as {', '.join(left)}" in m
+        for m in failure
+    ), failure
+
+
+def _pon_build_extracts(sample, out, assets, *, panel=True):
+    from krewlyzer.core.sample_processor import SampleParams, process_sample
+
+    return process_sample(
+        sample.bam,
+        out,
+        SAMPLE,
+        reference=sample.reference,
+        params=SampleParams(exclude_regions=assets.blacklist, threads=1),
+        target_regions=assets.targets if panel else None,
+        pon_mode=True,
+        output_format="parquet",
+        compress=False,
+    )
+
+
 def test_a_failed_extraction_by_the_pon_build_leaves_the_earlier_set(
     samples, tmp_path, monkeypatch
 ):
     """The PON build extracts each donor into its folder by the same writer (`process_sample`)."""
-    from krewlyzer.core.sample_processor import SampleParams, process_sample
-
     first, second = samples
     out = tmp_path / "out"
     before = _earlier_run(samples, out)
 
     _engine_fails_while_writing(monkeypatch)
     with pytest.raises(RuntimeError, match="simulated"):
-        process_sample(
-            second.bam,
-            out,
-            SAMPLE,
-            reference=second.reference,
-            params=SampleParams(exclude_regions=first.assets.blacklist, threads=1),
-            target_regions=first.assets.targets,
-            pon_mode=True,
-            output_format="parquet",
-            compress=False,
-        )
+        _pon_build_extracts(second, out, first.assets)
 
     assert _state(out) == before
 
 
-def test_a_failed_re_extraction_by_run_all_leaves_the_earlier_set(
-    samples, tmp_path, monkeypatch
-):
-    """run-all extracts again over a BED extracted without GC correction: the same writer."""
-    first, _ = samples
+def test_a_re_extraction_by_the_pon_build_replaces_every_file(samples, tmp_path):
+    """Whole-genome: a panel PON build refuses a donor without an on-target table after its
+    extraction, and the second sample fits none."""
+    first, second = samples
     out = tmp_path / "out"
+    before = _earlier_run(samples, out)
+
+    _pon_build_extracts(second, out, first.assets, panel=False)
+
+    after = _state(out)
+    kept = [name for name, digest in before.items() if after.get(name) == digest]
+    assert kept == [], f"the PON build's extraction did not replace {kept}"
+    assert [name for name in after if name.startswith(".")] == []
+
+
+def _extracted_without_gc(sample, out) -> dict:
+    """`extract --no-gc-correct` into ``out``: run-all extracts such a BED again."""
     result = CliRunner().invoke(
         app,
         [
@@ -332,15 +443,15 @@ def test_a_failed_re_extraction_by_run_all_leaves_the_earlier_set(
             for a in (
                 "extract",
                 "-i",
-                first.bam,
+                sample.bam,
                 "-r",
-                first.reference,
+                sample.reference,
                 "-o",
                 out,
                 "-s",
-                "S",
+                SAMPLE,
                 "-x",
-                first.assets.blacklist,
+                sample.assets.blacklist,
                 "--skip-target-regions",
                 "-F",
                 "parquet",
@@ -349,14 +460,39 @@ def test_a_failed_re_extraction_by_run_all_leaves_the_earlier_set(
         ],
     )
     assert result.exit_code == 0, result.output
-    before = _state(out)
-    assert "S.bed.gz" in before and "S.metadata.parquet" in before
+    state = _state(out)
+    assert f"{SAMPLE}.bed.gz" in state and f"{SAMPLE}.metadata.parquet" in state
+    return state
 
-    _engine_fails_while_writing(monkeypatch)
+
+def test_a_failed_re_extraction_by_run_all_leaves_the_earlier_set(
+    samples, tmp_path, monkeypatch
+):
+    """run-all extracts again over a BED extracted without GC correction: the same writer."""
+    first, _ = samples
+    out = tmp_path / "out"
+    before = _extracted_without_gc(first, out)
+
+    fired = _engine_fails_while_writing(monkeypatch)
     code = synth_run_all(first, out)
 
+    assert fired, "run-all stopped before it extracted"
     assert code == 1
     assert _state(out) == before
+
+
+def test_a_re_extraction_by_run_all_replaces_every_file(samples, tmp_path):
+    first, second = samples
+    out = tmp_path / "out"
+    before = _extracted_without_gc(first, out)
+
+    code = synth_run_all(second, out, exclude_regions=first.assets.blacklist)
+
+    assert code is None
+    after = _state(out)
+    kept = [name for name, digest in before.items() if after.get(name) == digest]
+    assert kept == [], f"run-all's extraction did not replace {kept}"
+    assert [name for name in after if name.startswith(".")] == []
 
 
 def test_a_staged_record_keeps_the_settings_extraction_does_not_decide(

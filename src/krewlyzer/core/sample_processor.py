@@ -1078,15 +1078,27 @@ def extract_to_folder(
     folder as it was. The staging folder is removed however Python stops the run, an error or an
     interrupt, and a warning names it if it cannot be. A process ended by a signal (a scheduler's
     time limit or cancellation, `kill`) runs no Python on its way out and leaves it behind;
-    nothing reads it. While the new BED is staged the earlier one is still there, so the folder
-    briefly needs room for both.
+    nothing reads it, and the next extraction of the sample into the folder names it in a warning
+    rather than removing it, since another may still be writing it. While the new BED is staged
+    the earlier one is still there, so the folder briefly needs room for both.
 
     Arguments are `extract_sample`'s and `write_extraction_outputs`'. Returns the result, its
-    ``bed_path`` in ``output_dir``, and what `write_extraction_outputs` wrote, by its paths in
-    ``output_dir``.
+    ``bed_path`` in ``output_dir``, and what `write_extraction_outputs` wrote, by its names in
+    ``output_dir`` (a GC factor table by `factor_table_path`'s, whose extension the writer sets).
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    stale = sorted(
+        p.name
+        for p in output_dir.iterdir()
+        if p.name.startswith(f".{sample_name}.extracting.")
+    )
+    if stale:
+        logger.warning(
+            f"{output_dir.name}/ holds {len(stale)} staging folder(s) of an extraction of "
+            f"{sample_name} that was stopped, or is still running: {', '.join(stale)}. Nothing "
+            "reads them; once no extraction is running into this folder, they can be deleted"
+        )
     stage = Path(tempfile.mkdtemp(prefix=f".{sample_name}.extracting.", dir=output_dir))
     try:
         result = extract_sample(
@@ -1139,7 +1151,10 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
     or left: downstream finds no completion marker, run-all extracts the BED again or refuses a
     folder holding feature tables, and the error says a fresh folder is what works. No record
     vouches for the mixture. If one fails between copies (`--output-format both`), the new set is
-    whole and the error names the copies that are in.
+    whole and the error names the copies that are in. If a copy of the earlier record cannot be
+    removed, nothing has moved, and the error names the copies left: a record left only as TSV,
+    which downstream does not read, is not a whole one. An interrupt anywhere in here leaves the
+    same states, so its message is logged as an error before the interrupt goes on.
 
     The earlier run's GC factor tables and index go too, whether or not this run wrote its own
     (`remove_factor_tables`): a table belongs to the BED it was fitted on, so a run that fits none,
@@ -1147,29 +1162,54 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
     """
     staged = sorted(stage.iterdir())
     records = [p for p in staged if p.name.startswith(f"{sample}.metadata.")]
-    for ext in TABLE_EXTENSIONS:
-        (output_dir / f"{sample}.metadata{ext}").unlink(missing_ok=True)
-    moved: list = []
+    copies = [f"{sample}.metadata{ext}" for ext in TABLE_EXTENSIONS]
+    cleared = False
     try:
+        for name in copies:
+            (output_dir / name).unlink(missing_ok=True)
+        cleared = True
         remove_factor_tables(output_dir, sample)
         (output_dir / f"{sample}.bed.gz.tbi").unlink(missing_ok=True)
         for path in [p for p in staged if p not in records] + records:
             os.replace(path, output_dir / path.name)
-            moved.append(path.name)
-    except OSError as e:
-        copies = [p.name for p in records if p.name in moved]
-        left = (
-            f"every other file was moved in, but its record only as {', '.join(copies)}. "
-            "Run the same command again to write the rest."
-            if copies
-            else "the earlier extraction's record was removed before anything moved, so the "
-            "folder now holds no record: nothing in it vouches for the files left there. Run "
-            "again into a fresh output folder, or remove this one."
+    except BaseException as e:
+        failure = (
+            f"{sample}'s extraction could not be moved into {output_dir.name}/ "
+            f"({str(e) or type(e).__name__}): "
+            + _what_a_failed_move_left(output_dir, copies, records, cleared)
         )
-        raise RuntimeError(
-            f"{sample}'s extraction could not be moved into {output_dir.name}/ ({e}): {left}"
-        ) from e
+        if isinstance(e, Exception):
+            raise RuntimeError(failure) from e
+        logger.error(failure)
+        raise
     logger.info(f"  Moved {len(staged)} extraction outputs into {output_dir.name}/")
+
+
+def _what_a_failed_move_left(
+    output_dir: Path, copies: list, records: list, cleared: bool
+) -> str:
+    """What `_move_extraction_in` left when it stopped, read from the folder: an interrupt can land
+    between a move and any note of it. ``cleared`` says every copy of the earlier record was
+    removed; until it was, nothing had moved."""
+    present = [name for name in copies if (output_dir / name).exists()]
+    if not present:
+        return (
+            "the earlier extraction's record was removed before anything moved, so the folder "
+            "now holds no record: nothing in it vouches for the files left there. Run again into "
+            "a fresh output folder, or remove this one."
+        )
+    if not cleared:
+        return (
+            "nothing of this run was moved in, and the earlier extraction's record is left as "
+            f"{', '.join(present)}, beside the rest of its files; a copy of it in another format "
+            "may be gone. Run the same command again."
+        )
+    if all(p.name in present for p in records):
+        return "every file of this run was moved in."
+    return (
+        f"every other file was moved in, but its record only as {', '.join(present)}. Run the "
+        "same command again to write the rest."
+    )
 
 
 # =============================================================================
@@ -1209,8 +1249,8 @@ def process_sample(
     This is the high-level orchestrator that combines extraction with
     all feature extraction. It is used by pon/build.py (build-pon), once per donor.
 
-    From a BAM it writes what run-all and `extract` write beside the BED (the record, the GC
-    factor tables and the index, `write_extraction_outputs`), then the features. A BED input
+    From a BAM it writes the BED and what run-all and `extract` write beside it (the record, the
+    GC factor tables and the index) by their writer, `extract_to_folder`, then the features. A BED input
     is not extracted, so nothing is written for it before the features.
 
     For extraction-only use cases, use extract_sample() directly.
