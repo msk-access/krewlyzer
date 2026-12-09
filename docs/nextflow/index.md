@@ -73,18 +73,26 @@ time than they allow, or that is sent to a partition the account may not use, su
 ([nextflow-io/nextflow#7893](https://github.com/nextflow-io/nextflow/issues/7893)), fixed in
 26.11.0-edge ([nextflow-io/nextflow#7894](https://github.com/nextflow-io/nextflow/pull/7894)).
 Tested on 26.04.0, 26.04.4, 26.04.6 and 26.10.7, which all wait, and on 26.11.0-edge, which ends.
+The same fix returns a slot the refused submission held: before it, each refusal keeps one of
+the process's `maxForks` slots for good, even when a retry is accepted, so a process with a
+`maxForks` limit, such as `FILTER_MAF` (half of `--queue_size`), stops starting tasks once
+enough of its submissions have been refused.
 
-The console shows the refusals, then nothing more:
+On 26.10.7 the console shows the refusals, then nothing more:
 
 ```
-[8c/f5ca59] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (1)
-...
-[8c/f5ca59] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Error is ignored
+[e3/4ed8cf] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (1)
+[31/618107] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (2)
+[f6/d3502f] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (3)
+[94/058f4f] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Error is ignored
 ```
 
 and some minutes later `.nextflow.log` says `No more task to compute -- The following nodes are
-still active`. Neither log gives Slurm's reason. In the refused task's work directory (`work/8c/f5ca59...`),
-`sbatch --test-only .command.run` prints it without queuing a job.
+still active`. Neither log gives Slurm's reason. `sbatch --test-only .command.run` prints it
+without queuing a job, run in the last attempt's work directory: the one in brackets on the
+`Error is ignored` line (`work/94/058f4f...` above). An earlier attempt may have asked for
+less, and pass. On 26.11.0-edge every attempt shows the same hash, and the last attempt's
+directory is the one with the highest `-N` suffix.
 
 Bioconda packages no edge releases. Set `NXF_VER=26.11.0-edge` and the Nextflow launcher
 downloads that release the first time it runs, which needs network access. In the environment
@@ -94,12 +102,18 @@ downloads that release the first time it runs, which needs network access. In th
 micromamba env config vars set NXF_VER=26.11.0-edge -n nf-env   # conda: conda env config vars set
 ```
 
+It then overrides the release the environment installs. Once that environment installs a stable
+release with the fix, remove it: `micromamba env config vars unset NXF_VER -n nf-env`.
+
 On 26.11.0-edge such a run ends, with exit status 0, and the tasks after the refused one never
 run for that sample. **Exit status 0 does not mean every sample ran.** Each refused attempt is a
 row in `{outdir}/pipeline_info/execution_trace.txt` with status `FAILED` and no Slurm job id
-(`native_id` is `-`). `krewlyzer validate-output {outdir} --expect samplesheet.csv` reports each
-sample in the samplesheet that has no output directory (`EXPECTED.NO_OUTPUT_DIRECTORY`); without
-`--expect`, a sample that produced nothing is not seen.
+(`native_id` is `-`); a refused attempt whose retry was accepted leaves such a row too.
+`krewlyzer validate-output {outdir} --expect samplesheet.csv` reports each sample in the
+samplesheet that has no output directory (`EXPECTED.NO_OUTPUT_DIRECTORY`) or a directory with no
+tables (`EXPECTED.DIRECTORY_HAS_NO_TABLES`); without `--expect`, a sample that produced nothing is
+not seen. A refused cohort-level task, such as `KREWLYZER_VALIDATE_COHORT`, leaves every sample in
+place: only the trace shows it.
 
 ## Workflow Architecture
 

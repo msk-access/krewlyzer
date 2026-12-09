@@ -39,7 +39,8 @@ micromamba activate nf-env
 
 # The pipeline requires Nextflow 26.04.0 or later (manifest.nextflowVersion), and an older one
 # stops at launch, as does NXF_SYNTAX_PARSER=v1 ("Unknown method invocation `params`"): see
-# docs/nextflow/index.md. The version is the one nf-env installs; nothing here sets another.
+# docs/nextflow/index.md. The version is the one nf-env runs: the release it installs, or the
+# NXF_VER set in it (on a Slurm cluster, 26.11.0-edge: see that page). Nothing here sets another.
 
 # Optional: pass -resume if provided as argument
 RESUME_FLAG=""
