@@ -127,17 +127,20 @@ If you see this warning, rerun the same command with `--no-require-proper-pair`.
 
 ## GC Correction Issues {#gc-correction}
 
-### "GC correction assets not found"
-**Cause**: Missing GC reference files for the specified genome.
+### "Asset 'gc_reference' not found" or "Failed to load GC reference"
+**Cause**: Extraction (`extract`, run-all, `build-pon`) fits GC correction factors with the
+genome's GC reference, and the data folder has none for that genome, or has only its unfetched
+Git LFS pointer. The extraction fails rather than writing no factor table.
 
 **Solutions**:
-1. Verify genome build matches bundled assets:
+1. Point `KREWLYZER_DATA_DIR` at a data clone with the LFS files fetched (a pip install carries
+   no data folder), and check the genome build:
    ```bash
    krewlyzer extract -i sample.bam -r hg19.fa -o output/ -G hg19
    ```
-2. Use `--no-gc-correct` to skip GC correction:
+2. Use `--no-gc-correct` to extract without GC correction:
    ```bash
-   krewlyzer fsc -i sample.bed.gz -o output/ --no-gc-correct
+   krewlyzer extract -i sample.bam -r hg19.fa -o output/ --no-gc-correct
    ```
 
 ### Correction factors look wrong

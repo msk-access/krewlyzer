@@ -75,8 +75,13 @@ def write_gc_factor_table(
     reading the folder take the table they find beside the BED, and a line naming one that was not
     ("Wrote 0 on-target GC factors") sends a reader after a table that does not exist. A population
     with no observations, or none Rust can fit (it returns 0 and writes nothing), is warned about
-    with that reason. ``assets`` is an `AssetManager` or a genome name; a failure to resolve it is
-    a failed computation like any other, warned about, never raised: the record says no table.
+    with that reason: the only two ways to write no table.
+
+    Anything else raises, failing the extraction: ``assets`` (an `AssetManager` or a genome name)
+    that does not resolve, a GC reference Rust cannot read (an LFS pointer), a table it cannot
+    write (a full disk). Each was warned about and the run went on: a rerun exited 0 without its
+    tables, having removed the earlier run's, and every feature ran uncorrected. A failed
+    extraction leaves the earlier run's files as they were (`extract_to_folder`).
 
     No other writer exists: the feature step only reads the table beside the BED, so with none
     written here every feature that corrects with it runs uncorrected, which run_features warns
@@ -89,22 +94,16 @@ def write_gc_factor_table(
             f"No {label} fragments to fit GC factors for {sample}; {none_written}"
         )
         return False
-    try:
-        if isinstance(assets, str):
-            assets = AssetManager(assets)
-        n_factors = _core.gc.compute_and_write_gc_factors(
-            observations,
-            str(assets.resolve("gc_reference")),
-            str(assets.resolve("valid_regions")),
-            str(factor_table_path(output_dir, sample, population)),
-            output_format=output_format,
-            compress=compress,
-        )
-    except Exception as e:
-        logger.warning(
-            f"{label} GC factor computation failed for {sample}: {e}; {none_written}"
-        )
-        return False
+    if isinstance(assets, str):
+        assets = AssetManager(assets)
+    n_factors = _core.gc.compute_and_write_gc_factors(
+        observations,
+        str(assets.resolve("gc_reference")),
+        str(assets.resolve("valid_regions")),
+        str(factor_table_path(output_dir, sample, population)),
+        output_format=output_format,
+        compress=compress,
+    )
     if n_factors > 0:
         logger.info(
             f"Wrote {n_factors} {label} GC factors: "
@@ -888,7 +887,10 @@ def write_extraction_outputs(
         {'tbi': Path, 'metadata': Path, 'gc_factors': Path, 'gc_factors_ontarget': Path}
 
     Raises:
-        ValueError: If result.bed_path is None
+        ValueError: If result.bed_path is None, or GC correction is asked of a genome with no
+            GC assets
+        OSError, RuntimeError: If the index or a GC factor table cannot be written, or the GC
+            reference cannot be found or read (`write_gc_factor_table`)
     """
     if result.bed_path is None:
         raise ValueError("ExtractionResult has no bed_path - was write_bed=False?")
@@ -916,17 +918,15 @@ def write_extraction_outputs(
 
     logger.info(f"Writing extraction outputs for {sample}")
 
-    # Index BED.gz with tabix
+    # Index BED.gz with tabix. An index that cannot be written (a full disk) fails the extraction,
+    # as a factor table does: warned about, it left a rerun that exited 0 with no index.
     if result.bed_path.exists():
-        try:
-            import pysam
+        import pysam
 
-            pysam.tabix_index(str(result.bed_path), preset="bed", force=True)
-            tbi_path = result.bed_path.with_suffix(".gz.tbi")
-            outputs["tbi"] = tbi_path
-            logger.debug(f"  Created tabix index: {tbi_path.name}")
-        except Exception as e:
-            logger.warning(f"  Tabix indexing failed: {e}")
+        pysam.tabix_index(str(result.bed_path), preset="bed", force=True)
+        tbi_path = result.bed_path.with_suffix(".gz.tbi")
+        outputs["tbi"] = tbi_path
+        logger.debug(f"  Created tabix index: {tbi_path.name}")
 
     # Write metadata as flat TSV/Parquet row (replaces legacy .metadata.json)
     # Using a flat dict so write_table can produce TSV or Parquet at source

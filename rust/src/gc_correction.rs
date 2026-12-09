@@ -667,6 +667,8 @@ pub fn compute_and_write_gc_factors(
 /// `compute_and_write_gc_factors` (no other step fits one). With "both", a TSV written before
 /// the Parquet write failed was left behind, and every tool reading the folder used it while the
 /// caller recorded no table: on any failure the tables this call had started are removed first.
+/// The error carries the whole chain (`{:#}`): the writers add their own context ("Finalizing
+/// Parquet file"), and the OS's reason under it (a full disk) is what the extraction's error says.
 pub(crate) fn write_factor_tables(
     factors: &CorrectionFactors,
     stem: &str,
@@ -680,13 +682,13 @@ pub(crate) fn write_factor_tables(
         if should_write_tsv(fmt) {
             let tsv_out = PathBuf::from(format!("{}{}", stem, if compress { ".tsv.gz" } else { ".tsv" }));
             started.push(tsv_out.clone());
-            factors.write_tsv(&tsv_out, compress).map_err(|e| format!("Failed to write TSV: {}", e))?;
+            factors.write_tsv(&tsv_out, compress).map_err(|e| format!("Failed to write TSV: {:#}", e))?;
             info!("gc_correction: wrote {:?}", tsv_out);
         }
         if should_write_parquet(fmt) {
             let parquet_out = PathBuf::from(format!("{}.parquet", stem));
             started.push(parquet_out.clone());
-            factors.write_parquet(&parquet_out).map_err(|e| format!("Failed to write Parquet: {}", e))?;
+            factors.write_parquet(&parquet_out).map_err(|e| format!("Failed to write Parquet: {:#}", e))?;
             info!("gc_correction: wrote {:?}", parquet_out);
         }
         Ok(())
@@ -761,6 +763,20 @@ mod tests {
         let written = write_factor_tables(&one_bin(), stem, "both", false).unwrap();
         assert_eq!(written.len(), 2);
         assert!(written.iter().all(|p| p.is_file()));
+    }
+
+    #[test]
+    fn a_factor_table_that_cannot_be_written_says_why() {
+        // A failed write stops the extraction, and this message is all its error says: the OS's
+        // reason (a full disk, a permission) must be in it, not only the writer's own context.
+        let dir = tempfile::tempdir().unwrap();
+        let stem = dir.path().join("s.correction_factors");
+        let stem = stem.to_str().unwrap();
+        for (fmt, ext) in [("tsv", "tsv"), ("parquet", "parquet")] {
+            std::fs::create_dir(format!("{}.{}", stem, ext)).unwrap();
+            let msg = write_factor_tables(&one_bin(), stem, fmt, false).unwrap_err();
+            assert!(msg.contains("os error"), "{fmt}: no OS reason in {msg:?}");
+        }
     }
 
     #[test]

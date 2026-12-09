@@ -415,6 +415,28 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A GC factor table, index or GC reference that cannot be written or read fails the
+  extraction.** `extract`, run-all's extraction and the PON build's per-donor extraction caught
+  every error from the factor-table writer (`write_gc_factor_table`) and from tabix indexing, and
+  logged it as a warning. A full disk while a table or the index was written left a rerun that
+  exited 0 without them, having removed the earlier run's, under a record saying no table was
+  written, so every feature then ran uncorrected. A data folder without the genome's GC reference,
+  or with only its unfetched LFS pointer, did the same on every run. Each now fails the extraction
+  (`extract` and run-all exit 1), and the earlier run's files stay byte-identical, as for any
+  failure before the move (see the next entry). With `--gc-correct` (the default) the GC reference
+  is required, as the blacklist already is; `--no-gc-correct` extracts without one. A population
+  with no fragments, or none that can be fitted, still writes no table and warns. The Rust writer's
+  error now carries the OS's reason (`No space left on device`) instead of only its own context
+  (`Finalizing Parquet file`): it is all the extraction's error says. A PON donor whose table or
+  index cannot be written now fails at its extraction, with the cause, before its features are
+  computed; `build-pon` stops, or drops it with `--allow-failures`, as it did when such a donor
+  reached the GC gate later as having "no off-target GC factor table", which named no cause. Held
+  by `tests/invariants/test_atomic_extract_outputs.py` (a full disk injected into the Rust writer
+  for each population and into tabix, a table Rust cannot create, a missing GC reference and an LFS
+  pointer in its place, each checked by exit code and every file of the earlier run by SHA-256
+  through `extract`, and the writer and index failures through run-all and the PON build too), by
+  `tests/invariants/test_extract_record.py` (a genome with no GC assets raises and writes no
+  record) and by `gc_correction::tests::a_factor_table_that_cannot_be_written_says_why`.
 - **A failed `extract` rerun replaces nothing.** Rerun into a folder an earlier run wrote,
   extraction removed that run's GC factor tables before the engine read anything, so a rerun that
   then failed (a BAM damaged mid-file, a full disk, any error after the up-front BAM check) exited 1
@@ -425,17 +447,15 @@ All notable changes to this project will be documented in this file.
   while fitting, a full disk while writing the record) left the new BED under the earlier record.
   The BED, its index, the factor tables and the record are now written into a hidden folder inside
   the output folder (`.{sample}.extracting.*`) and moved in only once all are written, so a rerun
-  that fails before then leaves the earlier set byte-identical. A factor table or index that cannot
-  be written (a full disk among the causes) is still a warning, not a failure: the rerun goes on
-  without it and removes the earlier one, as any rerun that writes none does. The earlier record is
+  that fails before then leaves the earlier set byte-identical; a factor table or index that cannot
+  be written is such a failure (see the entry above). The earlier record is
   removed before anything moves and the new one moved in last, so a record is in the folder only
   once every other file of its run is. If a move itself fails, or is interrupted, the folder holds
   no record and the error says to run again into a fresh output folder; with `--output-format both`,
   a move failing between the record's two copies leaves the new set whole, and the error names the
   copy that is in; if a copy of the earlier record cannot be removed, nothing has moved, and the
   error names the copies left. A successful rerun still replaces every file, and removes the earlier
-  tables and index whether or not it wrote its own: an index that could not be made (a warning, not
-  an error) used to leave the earlier BED's `.tbi` beside the new BED. The earlier BED stays until
+  tables whether or not it fitted its own. The earlier BED stays until
   the new one moves in, so the folder needs room for both. The hidden folder is removed however the
   run fails, unless the process is ended by a signal (a scheduler's time limit or cancellation,
   `kill`): then it is left behind, a BED among what it holds, and nothing reads it; the next

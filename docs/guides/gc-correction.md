@@ -139,7 +139,9 @@ tools on the unified pipeline (`fsc`, `fsr`, `fsd`, `wps`, `ocf`) and `region-en
 features that correct with it uncorrected, and warn, saying whether re-extracting can give one; a
 single tool whose sample record names a table stops instead (below). A panel with no on-target
 table corrects panel WPS, TFBS and ATAC with the off-target one, runs gene FSC uncorrected, and
-warns. Extraction records it (`gc_correction_applied_offtarget=False`). A table
+warns. Extraction records it (`gc_correction_applied_offtarget=False`). Extraction never goes on
+without a table it could not write, or without the genome's GC reference: either fails it, and a
+rerun's earlier files stay as they were ([extract](../features/core/extract.md)). A table
 that cannot be read stops the run before any feature that corrects with it is computed. A table
 elsewhere, such as in the folder a tool writes to, is never used: it may be another extraction's.
 Nor is one beside the BED when extraction's record says it wrote none
