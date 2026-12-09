@@ -184,18 +184,38 @@ impl CorrectionFactors {
     /// the file is real gzip (not plain text with a `.gz` extension).
     pub fn write_tsv<P: AsRef<Path>>(&self, path: P, compress: bool) -> Result<()> {
         use std::io::BufWriter;
-        use flate2::{write::GzEncoder, Compression as GzCompression};
         let path = path.as_ref();
         debug!("gc_correction: writing TSV (compress={}) → {:?}", compress, path);
         let file = File::create(path)
             .with_context(|| format!("Failed to create correction factors TSV: {:?}", path))?;
+        let rows = self.write_tsv_to(&mut BufWriter::new(file), compress)?;
+        info!("gc_correction: wrote {} factor rows → {:?}", rows, path);
+        Ok(())
+    }
 
-        let mut w: Box<dyn Write> = if compress {
-            Box::new(GzEncoder::new(BufWriter::new(file), GzCompression::default()))
+    /// `write_tsv`'s table, written to `w`. Returns the number of rows.
+    ///
+    /// Gzip ends with a trailer, written by `finish`: flushing does not write it, and an encoder
+    /// dropped unfinished writes it then and ignores the error, so a full disk there left a
+    /// `.tsv.gz` cut short that was reported as written.
+    fn write_tsv_to<W: Write>(&self, w: &mut W, compress: bool) -> Result<usize> {
+        use flate2::{write::GzEncoder, Compression as GzCompression};
+        if compress {
+            let mut gz = GzEncoder::new(w, GzCompression::default());
+            let rows = self.write_tsv_rows(&mut gz)?;
+            gz.finish()
+                .context("Finishing the gzip stream of the correction factors TSV")?
+                .flush()
+                .context("Flushing correction factors TSV writer")?;
+            Ok(rows)
         } else {
-            Box::new(BufWriter::new(file))
-        };
+            let rows = self.write_tsv_rows(w)?;
+            w.flush().context("Flushing correction factors TSV writer")?;
+            Ok(rows)
+        }
+    }
 
+    fn write_tsv_rows<W: Write>(&self, w: &mut W) -> Result<usize> {
         writeln!(w, "length_bin_min\tlength_bin_max\tgc_percent\tobserved\texpected\tcorrection_factor")?;
         let mut keys: Vec<_> = self.data.keys().collect();
         keys.sort();
@@ -206,10 +226,7 @@ impl CorrectionFactors {
             writeln!(w, "{}\t{}\t{}\t{}\t{}\t{}",
                 min, max, gc, stats.observed, stats.expected, stats.factor)?;
         }
-        // Flush to finalize gzip stream before dropping
-        w.flush().context("Flushing correction factors TSV writer")?;
-        info!("gc_correction: wrote {} factor rows → {:?}", keys.len(), path);
-        Ok(())
+        Ok(keys.len())
     }
 
     /// Write correction factors to a Parquet file using the shared utility.
@@ -629,8 +646,7 @@ pub fn compute_and_write_gc_factors(
     }
 
     // Load reference data
-    let ref_data = ReferenceData::load(Path::new(gc_ref_path))
-        .map_err(|e| PyRuntimeError::new_err(format!("Failed to load GC reference: {}", e)))?;
+    let ref_data = load_gc_reference(Path::new(gc_ref_path)).map_err(PyRuntimeError::new_err)?;
     debug!("gc_correction: GC reference loaded ({} entries)", ref_data.counts.len());
 
     // Compute factors
@@ -659,6 +675,13 @@ pub fn compute_and_write_gc_factors(
     write_factor_tables(&factors, stem, fmt, compress).map_err(PyRuntimeError::new_err)?;
 
     Ok(n_factors)
+}
+
+/// The GC reference `compute_and_write_gc_factors` fits against, or why it cannot be read: the
+/// whole chain (`{:#}`), since the OS's reason under the reader's own context (a missing file, a
+/// permission) is all the extraction's error says.
+pub(crate) fn load_gc_reference(path: &Path) -> std::result::Result<ReferenceData, String> {
+    ReferenceData::load(path).map_err(|e| format!("Failed to load GC reference: {:#}", e))
 }
 
 /// Write a factor table at `stem` in every format `fmt` asks for, or in none.
@@ -776,6 +799,54 @@ mod tests {
             std::fs::create_dir(format!("{}.{}", stem, ext)).unwrap();
             let msg = write_factor_tables(&one_bin(), stem, fmt, false).unwrap_err();
             assert!(msg.contains("os error"), "{fmt}: no OS reason in {msg:?}");
+        }
+    }
+
+    #[test]
+    fn a_gc_reference_that_cannot_be_read_says_why() {
+        // As for a table that cannot be written: the error is all the extraction says.
+        let dir = tempfile::tempdir().unwrap();
+        let msg = match load_gc_reference(&dir.path().join("ref_genome_GC_hg19.parquet")) {
+            Err(msg) => msg,
+            Ok(_) => panic!("a GC reference that is not there was read"),
+        };
+        assert!(msg.contains("os error"), "no OS reason in {msg:?}");
+    }
+
+    /// A sink with room for `room` bytes, which then fails as a full disk does.
+    struct Full {
+        room: usize,
+        taken: Vec<u8>,
+    }
+
+    impl Write for Full {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.taken.len() + buf.len() > self.room {
+                return Err(std::io::Error::from_raw_os_error(28)); // ENOSPC
+            }
+            self.taken.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_table_cut_short_by_a_full_disk_is_an_error() {
+        // The gzip trailer was written as the encoder was dropped, where an error is ignored: a
+        // `.tsv.gz` cut short there was reported as written, and moved in with the extraction.
+        for compress in [false, true] {
+            let mut whole = Full { room: usize::MAX, taken: Vec::new() };
+            one_bin().write_tsv_to(&mut whole, compress).unwrap();
+            let size = whole.taken.len();
+            for room in 0..size {
+                let mut full = Full { room, taken: Vec::new() };
+                assert!(
+                    one_bin().write_tsv_to(&mut full, compress).is_err(),
+                    "compress={compress}: {room} of {size} bytes reported as a table"
+                );
+            }
         }
     }
 

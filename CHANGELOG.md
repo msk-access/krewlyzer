@@ -426,8 +426,12 @@ All notable changes to this project will be documented in this file.
   failure before the move (see the next entry). With `--gc-correct` (the default) the GC reference
   is required, as the blacklist already is; `--no-gc-correct` extracts without one. A population
   with no fragments, or none that can be fitted, still writes no table and warns. The Rust writer's
-  error now carries the OS's reason (`No space left on device`) instead of only its own context
-  (`Finalizing Parquet file`): it is all the extraction's error says. A PON donor whose table or
+  error, and the GC reference's, now carry the OS's reason (`No space left on device`) instead of
+  only their own context (`Finalizing Parquet file`): it is all the extraction's error says. A
+  compressed TSV table (`--compress`) whose gzip trailer could not be written was reported as
+  written, cut short, since the trailer was written as the encoder was dropped and its error
+  ignored; with `-F both` only the Parquet table is read back, so it was moved in and the run
+  exited 0. The trailer is now written, and its error raised, before the table counts. A PON donor whose table or
   index cannot be written now fails at its extraction, with the cause, before its features are
   computed; `build-pon` stops, or drops it with `--allow-failures`, as it did when such a donor
   reached the GC gate later as having "no off-target GC factor table", which named no cause. Held
@@ -436,7 +440,8 @@ All notable changes to this project will be documented in this file.
   pointer in its place, each checked by exit code and every file of the earlier run by SHA-256
   through `extract`, and the writer and index failures through run-all and the PON build too), by
   `tests/invariants/test_extract_record.py` (a genome with no GC assets raises and writes no
-  record) and by `gc_correction::tests::a_factor_table_that_cannot_be_written_says_why`.
+  record) and by `gc_correction::tests::a_factor_table_that_cannot_be_written_says_why`,
+  `a_gc_reference_that_cannot_be_read_says_why` and `a_table_cut_short_by_a_full_disk_is_an_error`.
 - **A failed `extract` rerun replaces nothing.** Rerun into a folder an earlier run wrote,
   extraction removed that run's GC factor tables before the engine read anything, so a rerun that
   then failed (a BAM damaged mid-file, a full disk, any error after the up-front BAM check) exited 1
