@@ -19,7 +19,7 @@ At cohort scale, scatter and gather instead:
 
 ```bash
 krewlyzer validate-output SAMPLE_DIR --fingerprint-out fp/SAMPLE.json   # per sample
-krewlyzer validate-cohort fp/ --json-report cohort.json                 # once
+krewlyzer validate-cohort fp/ --json-report cohort.json --expect samplesheet.csv  # once
 ```
 
 The fingerprint is ~20 KB — a hash and two counts per column. A 14k-sample

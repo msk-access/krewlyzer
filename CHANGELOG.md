@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`validate-cohort --expect` names every expected sample that has no fingerprint.** The cohort
+  check reads one fingerprint per sample whose output was checked, so a sample whose run did not
+  finish was simply absent from it, and the cohort passed on the rest. `--expect`, read as
+  `validate-output --expect` reads it (a samplesheet's `sample` column, or a list of ids), now
+  reports each one as `EXPECTED.NO_FINGERPRINT` (ERROR), and a fingerprint for a sample not
+  expected as `EXPECTED.UNEXPECTED_SAMPLE` (WARN). Two options are for a pipeline step that
+  reports rather than gates: `--warnings-out FILE` writes the ERROR and WARN findings as at most
+  ten lines of text naming at most five samples each, for the pipeline to print, and
+  `--exit-zero` exits 0 once the reports are written, with the verdict kept in the report's
+  `exit_code`. The CLI reference and README now also document `validate-output --expect` and
+  its `EXPECTED.*` findings, which they lacked.
 - **What each optional stage did is recorded in `{sample}.metadata`.** run-all carries on past a
   failed optional stage by design, so one stage cannot cost a sample its other features; the
   outcome was in the log only, and "not requested" (no `--variants`, no `--assay`) left the same

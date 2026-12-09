@@ -19,8 +19,17 @@ from pathlib import Path
 
 import pytest
 
+import json
+
+from typer.testing import CliRunner
+
+from krewlyzer.cli import app
 from krewlyzer.validate.cli import read_expected
-from krewlyzer.validate.gate import reconcile_expected
+from krewlyzer.validate.gate import (
+    Fingerprint,
+    reconcile_expected,
+    reconcile_fingerprints,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -152,3 +161,118 @@ def test_a_csv_without_a_sample_column_is_an_error(tmp_path: Path):
     sheet.write_text("sample_id,bam\nsample_01,/x/a.bam\n")
     with pytest.raises(Exception, match="no 'sample' column"):
         read_expected(sheet)
+
+
+def test_reconcile_expected_unexpected_text_is_unchanged(tmp_path: Path):
+    """Regression guard: the UNEXPECTED finding is now built by a helper shared with the
+    fingerprint reconciliation, and its id, severity and words must not move with it."""
+    findings = reconcile_expected(tmp_path, SAMPLES[:1], [SAMPLES[0], "sample_99"])
+    (unexpected,) = [f for f in findings if f.id == "EXPECTED.UNEXPECTED_SAMPLE"]
+    assert unexpected.severity.value == "warn"
+    assert unexpected.category.value == "completion"
+    assert unexpected.message == (
+        "1 sample(s) produced output but are not in the expected list. Usually an "
+        "identifier that does not round-trip between the samplesheet and the pipeline, "
+        "which makes the missing count above unreliable"
+    )
+    assert unexpected.evidence == {"unexpected": 1}
+
+
+# -- The cohort step's half: fingerprints, not folders ----------------------------------
+#
+# The pipeline's cohort check never sees the results folder. It sees one fingerprint per
+# sample whose run-all finished, so a sample whose run-all was refused, failed or ignored
+# is simply absent from its inputs -- and the cohort passed without it.
+
+
+def test_a_cohort_missing_a_fingerprint_names_it():
+    findings = reconcile_fingerprints(SAMPLES[:2], [SAMPLES[0]])
+    (missing,) = [f for f in findings if f.id == "EXPECTED.NO_FINGERPRINT"]
+    assert missing.severity.value == "error"
+    assert missing.category.value == "completion"
+    assert missing.samples == [SAMPLES[1]]
+    assert missing.evidence == {"expected": 2, "missing": 1}
+
+
+def test_a_complete_cohort_has_no_fingerprint_finding():
+    """With the test above, the invariant-1 pair: a short and a complete cohort differ."""
+    assert reconcile_fingerprints(SAMPLES[:2], SAMPLES[:2]) == []
+
+
+def test_a_fingerprint_not_expected_is_a_warning():
+    findings = reconcile_fingerprints(SAMPLES[:1], [SAMPLES[0], "sample_99"])
+    (unexpected,) = [f for f in findings if f.id == "EXPECTED.UNEXPECTED_SAMPLE"]
+    assert unexpected.severity.value == "warn"
+    assert unexpected.samples == ["sample_99"]
+    assert not [f for f in findings if f.id == "EXPECTED.NO_FINGERPRINT"]
+
+
+def test_a_repeated_expected_id_is_counted_once():
+    findings = reconcile_fingerprints([SAMPLES[0], SAMPLES[0], SAMPLES[1]], [])
+    (missing,) = [f for f in findings if f.id == "EXPECTED.NO_FINGERPRINT"]
+    assert missing.samples == SAMPLES[:2]
+    assert missing.evidence == {"expected": 2, "missing": 2}
+
+
+def _cohort(tmp_path: Path, fingerprinted, expected):
+    folder = tmp_path / "fingerprints"
+    folder.mkdir()
+    for sample in fingerprinted:
+        Fingerprint(sample=sample).save(folder / f"{sample}.fingerprint.json")
+    listing = tmp_path / "expected.txt"
+    listing.write_text("\n".join(expected) + "\n")
+    return folder, listing
+
+
+def _validate_cohort(*args):
+    outcome = CliRunner().invoke(app, ["validate-cohort", *map(str, args)])
+    return outcome
+
+
+def _report_ids(report: Path):
+    payload = json.loads(report.read_text())
+    return payload, {f["id"]: f["samples_affected"] for f in payload["findings"]}
+
+
+def test_validate_cohort_expect_reports_the_missing_sample(tmp_path: Path):
+    folder, listing = _cohort(tmp_path, SAMPLES[:2], SAMPLES[:3])
+    report = tmp_path / "cohort.json"
+    outcome = _validate_cohort(folder, "--expect", listing, "--json-report", report)
+    assert outcome.exit_code == 1, outcome.output
+    _, ids = _report_ids(report)
+    assert ids["EXPECTED.NO_FINGERPRINT"] == [SAMPLES[2]]
+
+
+def test_validate_cohort_exit_zero_keeps_the_verdict_in_the_report(tmp_path: Path):
+    folder, listing = _cohort(tmp_path, SAMPLES[:2], SAMPLES[:3])
+    report = tmp_path / "cohort.json"
+    outcome = _validate_cohort(
+        folder, "--expect", listing, "--json-report", report, "--exit-zero"
+    )
+    assert outcome.exit_code == 0, outcome.output
+    payload, ids = _report_ids(report)
+    assert payload["exit_code"] == 1
+    assert ids["EXPECTED.NO_FINGERPRINT"] == [SAMPLES[2]]
+
+
+def test_validate_cohort_with_no_fingerprints_and_expect_names_every_sample(
+    tmp_path: Path,
+):
+    """Every run-all failed: the step still runs, and the report names every sample rather
+    than saying only that it found no fingerprints."""
+    folder, listing = _cohort(tmp_path, [], SAMPLES[:2])
+    report = tmp_path / "cohort.json"
+    outcome = _validate_cohort(folder, "--expect", listing, "--json-report", report)
+    assert outcome.exit_code == 2, outcome.output  # FINGERPRINT.NONE is structural
+    _, ids = _report_ids(report)
+    assert "FINGERPRINT.NONE" in ids
+    assert ids["EXPECTED.NO_FINGERPRINT"] == SAMPLES[:2]
+
+
+def test_validate_cohort_without_expect_is_unchanged(tmp_path: Path):
+    """Regression guard: without --expect, nothing is reconciled."""
+    folder, _ = _cohort(tmp_path, SAMPLES[:2], SAMPLES[:3])
+    report = tmp_path / "cohort.json"
+    _validate_cohort(folder, "--json-report", report)
+    _, ids = _report_ids(report)
+    assert not [i for i in ids if i.startswith("EXPECTED.")]

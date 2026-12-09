@@ -111,9 +111,12 @@ before pushing the branch, or the push is rejected for unknown LFS objects.
 ## Before blessing a cohort
 
 ```bash
-krewlyzer validate-output RESULTS_DIR     # one sample, or a directory of them
-krewlyzer validate-cohort FINGERPRINTS    # cross-sample degeneracy
+krewlyzer validate-output RESULTS_DIR --expect SAMPLESHEET    # one sample, or a directory of them
+krewlyzer validate-cohort FINGERPRINTS --expect SAMPLESHEET   # cross-sample degeneracy
 ```
+
+Without `--expect`, a sample that produced nothing is not seen: there is no folder
+or fingerprint to find, so the cohort is simply smaller than intended.
 
 Exit `0` satisfied, `1` contract violation, `2` structural. A workflow should
 retry on 2 and escalate on 1.
