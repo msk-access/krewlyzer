@@ -441,13 +441,16 @@ All notable changes to this project will be documented in this file.
   reference would otherwise have required them too. A PON donor whose table or
   index cannot be written now fails at its extraction, with the cause, before its features are
   computed; `build-pon` stops, or drops it with `--allow-failures`, as it did when such a donor
-  reached the GC gate later as having "no off-target GC factor table", which named no cause. Held
-  by `tests/invariants/test_atomic_extract_outputs.py` (a full disk injected into the Rust writer
-  for each population and into tabix, a table Rust cannot create, a missing GC reference and an LFS
-  pointer in its place, each checked by exit code and every file of the earlier run by SHA-256
-  through `extract`, and the writer and index failures through run-all and the PON build too), by
-  `tests/invariants/test_extract_record.py` (a genome with no GC assets raises and writes no
-  record) and by `gc_correction::tests::a_factor_table_that_cannot_be_written_says_why`,
+  reached the GC gate later as having "no off-target GC factor table", which named no cause. An
+  index pysam cannot build says so, with the BED's name, but not why: pysam gives no reason. Held
+  by `tests/invariants/test_atomic_extract_outputs.py` (a full disk raised in place of the Rust
+  writer for each population, a table the Rust writer itself cannot create, an index pysam itself
+  cannot build, a missing GC reference and an LFS pointer in its place, each checked by exit code
+  and every file of the earlier run by SHA-256 through `extract`; the real writer and index
+  failures through run-all and the PON build too, and the GC reference found before any BAM is
+  read on all three), by `tests/invariants/test_extract_record.py` (a data folder without the GC
+  reference raises and writes no record) and by
+  `gc_correction::tests::a_factor_table_that_cannot_be_written_says_why`,
   `a_gc_reference_that_cannot_be_read_says_why` and `a_table_cut_short_by_a_full_disk_is_an_error`.
 - **A failed `extract` rerun replaces nothing.** Rerun into a folder an earlier run wrote,
   extraction removed that run's GC factor tables before the engine read anything, so a rerun that

@@ -255,19 +255,25 @@ def test_extract_refuses_chromosomes_rather_than_ignoring_it(sample, tmp_path):
     assert not (out / f"{SAMPLE}.bed.gz").exists()
 
 
-def test_a_failed_gc_computation_fails_and_writes_no_record(tmp_path):
-    """A factor computation that raises (a genome without assets, an unreadable GC reference) was
-    logged at debug only, then warned about, and the record said `gc_correction_computed=False`:
-    either way the run looked like one that had fitted nothing, and every feature ran uncorrected.
-    It raises now, before the record is written: no record marks the sample complete."""
+def test_a_failed_gc_computation_fails_and_writes_no_record(tmp_path, monkeypatch):
+    """A factor computation that raises (a data folder without the genome's GC reference, one
+    Rust cannot read) was logged at debug only, then warned about, and the record said
+    `gc_correction_computed=False`: either way the run looked like one that had fitted nothing,
+    and every feature ran uncorrected. It raises now, before the record is written: no record
+    marks the sample complete."""
     from krewlyzer.core.sample_processor import write_extraction_outputs
 
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv("KREWLYZER_DATA_DIR", str(data))
+    out = tmp_path / "out"
+    out.mkdir()
     dense = {(b, gc): 10_000 for b in range(188) for gc in range(101)}
-    with pytest.raises(ValueError, match="hg99"):
+    with pytest.raises(FileNotFoundError, match="gc_reference"):
         write_extraction_outputs(
-            _extraction(tmp_path, dense),
-            tmp_path,
-            genome="hg99",
+            _extraction(out, dense),
+            out,
+            genome="hg19",
             output_format="parquet",
         )
-    assert list(tmp_path.glob(f"{SAMPLE}.metadata.*")) == []
+    assert list(out.glob(f"{SAMPLE}.metadata.*")) == []

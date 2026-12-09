@@ -885,10 +885,12 @@ def write_extraction_outputs(
         {'tbi': Path, 'metadata': Path, 'gc_factors': Path, 'gc_factors_ontarget': Path}
 
     Raises:
-        ValueError: If result.bed_path is None, or GC correction is asked of a genome with no
-            GC assets
-        OSError, RuntimeError: If the index or a GC factor table cannot be written, or the GC
-            reference cannot be found or read (`write_gc_factor_table`)
+        ValueError: If result.bed_path is None, or the genome is not one krewlyzer has assets
+            for
+        FileNotFoundError: If the GC reference is missing, or a Git LFS pointer
+            (`require_gc_reference`)
+        OSError, RuntimeError: If the index or a GC factor table cannot be written, or Rust
+            cannot read the GC reference (`write_gc_factor_table`)
     """
     if result.bed_path is None:
         raise ValueError("ExtractionResult has no bed_path - was write_bed=False?")

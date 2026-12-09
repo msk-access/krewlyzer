@@ -188,16 +188,23 @@ def _rust_cannot_create_a_table(monkeypatch) -> list:
 
 
 def _index_write_fails(monkeypatch) -> list:
-    """A full disk while the BED's tabix index is written."""
+    """The real tabix indexer fails: a folder stands where the BED's index goes. pysam's error
+    says only that building the index failed, with no errno, whatever the cause (a full disk
+    too). Fired only once pysam has raised."""
     import pysam
 
     fired: list = []
+    real_index = pysam.tabix_index
 
-    def fail(*args, **kwargs):
-        fired.append(True)
-        raise _full_disk()
+    def obstructed(path, *args, **kwargs):
+        Path(f"{path}.tbi").mkdir()
+        try:
+            return real_index(path, *args, **kwargs)
+        except OSError:
+            fired.append(True)
+            raise
 
-    monkeypatch.setattr(pysam, "tabix_index", fail)
+    monkeypatch.setattr(pysam, "tabix_index", obstructed)
     return fired
 
 
@@ -334,7 +341,8 @@ def test_a_rerun_whose_bed_cannot_be_indexed_fails_and_keeps_the_earlier_set(
     samples, tmp_path, monkeypatch, caplog
 ):
     """An index that cannot be written (a full disk) was a warning: the rerun exited 0 with a BED
-    and no index. It fails the rerun now, which replaces nothing, and says why."""
+    and no index. It fails the rerun now, which replaces nothing, with pysam's error: that the
+    index could not be built, though not why, which pysam does not say."""
     first, second = samples
     out = tmp_path / "out"
     before = _earlier_run(samples, out)
@@ -346,7 +354,7 @@ def test_a_rerun_whose_bed_cannot_be_indexed_fails_and_keeps_the_earlier_set(
     assert result.exit_code == 1, result.output
     assert _state(out) == before
     failure = _errors(caplog)
-    assert any("No space left on device" in m for m in failure), failure
+    assert any("index" in m and f"{SAMPLE}.bed.gz" in m for m in failure), failure
 
 
 def test_a_table_rust_cannot_write_fails_the_rerun_with_the_os_reason(
@@ -592,10 +600,12 @@ def _pon_build_extracts(sample, out, assets, *, panel=True):
     )
 
 
-#: Where a re-extraction by run-all or the PON build is made to fail.
+#: Where a re-extraction by run-all or the PON build is made to fail. The table and the index fail
+#: in the real writers, so each caller sees the error type it would (RuntimeError from Rust,
+#: OSError from pysam).
 CALLER_FAILURES = {
     "while the BED is written": _engine_fails_while_writing,
-    "while a table is written": _table_write_fails("off_target"),
+    "while a table is written": _rust_cannot_create_a_table,
     "while the BED is indexed": _index_write_fails,
 }
 
@@ -612,10 +622,10 @@ def test_a_failed_extraction_by_the_pon_build_leaves_the_earlier_set(
     before = _earlier_run(samples, out)
 
     fired = CALLER_FAILURES[point](monkeypatch)
-    with pytest.raises((RuntimeError, OSError), match="simulated"):
+    with pytest.raises((RuntimeError, OSError)):
         _pon_build_extracts(second, out, first.assets)
 
-    assert fired
+    assert fired, "the donor's extraction stopped before the failure it was given"
     assert _state(out) == before
 
 
