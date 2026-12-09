@@ -210,7 +210,8 @@ Each donor's record must also say which blacklist its extraction applied
 donor with none applied, or whose record does not say (one written before the
 blacklist was recorded), is refused. The donors must agree: if they name more than one
 blacklist the build stops, and `-x` names the one the PON is for, refusing the
-donors extracted with another.
+donors extracted with another. A donor refused for another reason (incomplete,
+read with other filters, or holding a table that cannot be read) has no say.
 
 The record must name the read filters too (the `filters_*` fields), and they
 must be the build's own: the mapq, length range and duplicate filter it extracts
@@ -220,6 +221,16 @@ refused by name, so the donors also agree with each other. `run-all` requires
 proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` read
 with its defaults with `--require-proper-pair`. A donor that differs from the
 build in proper pairs alone is told so, with the setting that takes it.
+
+Every table a donor's baselines take is read whole before the build starts, from
+the file the build resolves for it: the first of `.tsv`, `.tsv.gz` and
+`.parquet` in the folder, which is the file each baseline is built from. A
+donor with a table that exists but cannot be read is refused by that file and
+the error's class, for example `{sample}.FSD.tsv.gz: cannot be read
+(zlib.error)`, rather than left out of that table's baseline while the rest of
+the model counts it. The build stops, or with `--allow-failures` builds without
+the donor. A record that cannot be read is named the same way, not taken for a
+record that does not say.
 
 > [!NOTE]
 > The cohort digest is computed from the sample list, so re-aggregating the same

@@ -67,6 +67,26 @@ def test_a_bed_donor_is_refused_by_its_gc_record_before_any_donor_is_read(
     ).exists(), "a refused build extracted a donor"
 
 
+def test_a_bed_donor_whose_record_cannot_be_read_is_refused_by_the_file_not_as_unrecorded(
+    sample, tmp_path, caplog
+):
+    """A record that exists but cannot be read was read as no record at all: the donor was refused
+    for a blacklist its extraction never recorded, which sends its owner to re-extract it.
+    """
+    bed = bed_donor(sample, tmp_path / "bed", sample.assets.blacklist)
+    record = bed.parent / "BEDDONOR.metadata.tsv"
+    record.write_bytes(record.read_bytes() + b"\xff\xfe\xfa\n")
+
+    result, logged = build_with_a_bed_donor(sample, tmp_path, bed, caplog)
+
+    assert result.exit_code == 1, result.output
+    assert (
+        "skipping BEDDONOR.bed.gz: BEDDONOR.metadata.tsv: cannot be read "
+        "(UnicodeDecodeError)" in logged
+    ), logged
+    assert "no record" not in logged, logged
+
+
 def test_a_bed_donor_whose_record_says_extraction_fitted_its_table_goes_on(
     sample, tmp_path, caplog
 ):
