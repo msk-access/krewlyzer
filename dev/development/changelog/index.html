@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3672,7 +3672,80 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
-<li><strong>On Nextflow 26.04, a boolean given on the command line as <code>false</code> was read as true.</strong>
+<li><strong><code>build-pon --from-outputs</code> refuses a donor with a table it cannot read, instead of leaving
+  that table out.</strong> A table that existed but did not read (a damaged gzip, a Parquet damaged past
+  its footer, a record that is not text) was dropped only by the input that read it, and the donor
+  went into the rest: the cohort digest, <code>n_samples</code> and the baselines disagreed on which donors
+  were in the model. Each input dropped it its own way:</li>
+<li>The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> records, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> frames, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, motif, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>/<abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> and <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> inputs dropped it with a warning. An
+    unreadable <code>.fsc_counts</code> left the donor out of <code>n_samples</code> and in the digest.</li>
+<li>The <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> and <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>.gene baselines were fitted from the tables that read, and named the others only
+    when none did. The <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>.exon baseline left one out with a warning, and the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> background
+    baseline at DEBUG.</li>
+<li>A <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> table damaged past its footer reached the Rust <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> reader, which retried it without end,
+    so the build never finished.</li>
+<li>An <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> table that could not be read was recomputed from EndMotif, as an absent one is.</li>
+<li>A record (<code>{sample}.metadata</code>) that could not be read was taken for no record. The donor was
+    refused as written before the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-lookup fix, and its blacklist and read filters as not
+    recorded, which sends its owner to re-run a sound extraction. A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor's record was read
+    the same way.</li>
+</ul>
+<p><code>collect</code> now reads whole every table a donor's baselines take, before any setup. A donor with
+  one it cannot read is refused whole, as <code>{file}: cannot be read ({error class})</code>: the file's
+  name and the error's class (<code>zlib.error</code>, <code>pyarrow.lib.ArrowInvalid</code>), never the error's message,
+  which can carry the sample folder's path. It is refused with the incomplete donors: the build
+  stops, or with <code>--allow-failures</code> builds without it, and it is then in no part of the model. Nor
+  has it a say in the blacklist: without <code>-x</code> the donors must agree on one, and they are now
+  compared after these refusals. A damaged donor extracted with another blacklist stopped the build
+  as two blacklists, even with <code>--allow-failures</code>, while the donors left agreed. The tables the
+  build passes on by path (<abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> background, <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>.gene, <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>.exon) are now read once
+  more, in Python, and every donor is read before setup rather than after it.</p>
+<p>The <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>.gene, <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>.exon and <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> background baseline builders, which the in-process build
+  shares, raise <code>UnreadableTableError</code> on a table they cannot read rather than fit the rest, and
+  the build stops. That includes a plain <code>.tsv</code> handed to Rust, which was passed on unread and
+  skipped at INFO. The Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> baselines drop their block with a warning on any other failure,
+  and dropped it for this one too, so the build succeeded without gene- or exon-level <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>; it now
+  stops. <code>--from-outputs</code> refuses such a donor before then. The in-process build has no such
+  screen: one of its own tables those builders cannot read now stops it after extraction, with or
+  without <code>--allow-failures</code>, where before that donor was left out of that baseline. Its other
+  inputs (<abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> records, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> frames, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, motifs, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>) still leave out, at DEBUG, a table they
+  cannot read. The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> background builder now reads its table by extension, as <code>collect</code> does: it
+  read every one as Parquet, so a <code>.tsv</code> or <code>.tsv.gz</code> that <code>collect</code> had read would have stopped
+  the build as unreadable. krewlyzer writes that table only as Parquet.</p>
+<p>Each table is read from exactly the file the build resolves for it: the first of <code>.tsv</code>,
+  <code>.tsv.gz</code> and <code>.parquet</code> in the folder. That is the file each baseline is built from and the
+  file a refusal names. The reader was documented as Parquet-first, but it took the Parquet only
+  beside a bare <code>.tsv</code>, so in a folder written with <code>--output-format both</code> and no <code>--compress</code>
+  Python read the Parquet while Rust read the <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>. Every other layout reads the same file as
+  before: <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> only, <code>.tsv.gz</code>, and Parquet only (the Nextflow default). In a synthetic <code>both</code>
+  folder every table's <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> and Parquet held the same numbers. The record's empty fields read as
+  missing from the <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>, as in any <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> folder.</p>
+<p>Not changed: an empty table, or one that reads but lacks the columns a baseline takes, is still
+  left out of that baseline. The Rust <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> reader still retries a table damaged past its footer
+  without end, and the in-process build hands it its own <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> tables, so a build there can still
+  hang on one. The screen reads a donor's on-target tables whatever
+  the build's mode, so a WGS build from panel outputs refuses a donor with an on-target table it
+  cannot read, though none of its baselines takes one. Tests:
+  <code>tests/unit/test_build_pon_from_outputs.py</code> (every screened table, in both layouts, each builder
+  through the build's own calls, and the blacklist compared after the refusals),
+  <code>tests/unit/test_rust_readers_take_plain_tsv.py</code> and
+  <code>tests/invariants/test_pon_bed_donor_gc_record.py</code>.</p>
+<ul>
+<li>
+<p><strong>A <code>build-pon</code> that failed while building the model left its temporary folder behind.</strong>
+  Extraction ran under a cleanup that removed the build's <code>pon_build_*</code> folder (in <code>--temp-dir</code>,
+  or the system's temporary directory) on any error, and the model build after it ran under none.
+  So a build that stopped there, on a table a baseline could not read or a model it could not
+  save, left the folder with every donor's extracted outputs in it. <code>--from-outputs</code> makes the
+  folder too, and left it the same way. The cleanup now covers the model build as well. A
+  <code>--keep-sample-outputs</code> folder is still kept, and a failed model build now says so, as a failed
+  extraction did. Not changed: an interrupted build (Ctrl-C, or a job its scheduler ends) still
+  leaves the folder. Tests: <code>tests/invariants/test_pon_build_temp_folder.py</code> (in-process, with and
+  without <code>--keep-sample-outputs</code>) and <code>tests/unit/test_build_pon_from_outputs.py</code>
+  (<code>--from-outputs</code>).</p>
+</li>
+<li>
+<p><strong>On Nextflow 26.04, a boolean given on the command line as <code>false</code> was read as true.</strong>
   26.04's parser, its default, passes a command-line value as text unless the script types the
   param, and the text <code>"false"</code> is true and is not <code>== false</code>. Every boolean the pipeline reads
   came out wrong, with exit 0: twelve turned on (<code>--skip_pon</code>, <code>--skip_target_regions</code>,
@@ -3692,7 +3765,8 @@ this release has none, and no later tool adds them: re-extract it before
   the other value; <code>nextflow log</code> in the launch folder lists each run's command line. Rerun
   those samples into a fresh <code>--outdir</code>: a rerun into the same one leaves whatever the first
   run wrote and the rerun does not. Runs on 25.10 or earlier, and runs given their booleans in a
-  <code>-params-file</code>, are not affected (<code>tests/nextflow_stub/test_boolean_params.py</code>, local).</li>
+  <code>-params-file</code>, are not affected (<code>tests/nextflow_stub/test_boolean_params.py</code>, local).</p>
+</li>
 <li><strong>On Nextflow 26.04, a number given on the command line reached the pipeline as text.</strong> The
   modules pass <code>--mapq</code>, <code>--minlen</code>, <code>--maxlen</code>, <code>--min-baseq</code> and <code>--bait-padding</code> only when
   the value differs from the default, and text never equals a number, so <code>--mapq 20</code> put
@@ -3740,8 +3814,8 @@ this release has none, and no later tool adds them: re-extract it before
   unless <code>--allow-failures</code> is given; before, one such table dropped the whole region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> baseline
   from the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> and the build still succeeded. A table no baseline reads (<abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>, <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>) is not checked,
   nor is the <code>.tsv.gz</code> the build reads in place of a Parquet in a run-all folder. A Parquet damaged
-  only in columns the check does not read passes it, and the build drops that table with a warning,
-  as it did every unreadable table before. A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> an older krewlyzer wrote with names as numbers is
+  only in columns the check does not read passes it, and reading the whole table refuses its donor
+  (the entry above). A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> an older krewlyzer wrote with names as numbers is
   refused by every reader, with "rebuild it with <code>build-pon</code>": the run's <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> loader, so the run
   stops before any work, <code>validate-pon</code> (<code>PON.NAMES_AS_NUMBERS</code>) and <code>stamp-pon</code>. A sample's names,
   read as text, would match none of its keys, and its <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> gene z-scores would come
@@ -3853,10 +3927,9 @@ this release has none, and no later tool adds them: re-extract it before
   that fails either check raises an error naming it: <code>EOFError</code> when the member is cut short,
   and <code>BadGzipFile</code> when anything else follows it (a second member cut short, a row appended as
   text), with pandas' own error kept as its context. Other damage (a bad CRC, corrupt data, an
-  empty file) raises pandas' error, naming the file (next entry). <code>build-pon --from-outputs</code> now
-  warns that the table is unreadable and builds without it, as it does for any unreadable table,
-  instead of using part of it. Files from 0.8.3 still read
-  (<code>tests/unit/test_read_table_comments.py</code>).
+  empty file) raises pandas' error, naming the file (next entry). <code>build-pon --from-outputs</code>
+  refuses the donor holding such a table instead of using part of it (the unreadable-table entry
+  above). Files from 0.8.3 still read (<code>tests/unit/test_read_table_comments.py</code>).
 - <strong>A <code>.tsv</code> or <code>.tsv.gz</code> that cannot be read names the file.</strong> pandas, gzip and zlib say what is
   wrong with the bytes and never which file holds them, so a run that met a damaged table
   stopped with <code>CRC check failed</code>, <code>Error -3 while decompressing data</code>, <code>No columns to parse from
