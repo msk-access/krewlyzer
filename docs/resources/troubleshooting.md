@@ -78,6 +78,16 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output/ --threads 4
 
 ---
 
+### Nextflow run on Slurm never ends
+**Issue**: The console shows `NOTE: Error submitting process ... -- Error is ignored`, then nothing more.
+
+**Solution**: Nextflow 26.04 and 26.10 wait for good once Slurm refuses a task that is then
+ignored. Run the pipeline on 26.11.0-edge or later, and check that every sample ran, since such a
+run then ends with exit status 0: see
+[On a Slurm cluster](../nextflow/index.md#refused-submissions).
+
+---
+
 ## Duplex/Consensus BAM Issues {#duplex-bam}
 
 ### "FILTER COMPATIBILITY WARNING: 0% of reads pass"

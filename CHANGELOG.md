@@ -87,6 +87,17 @@ All notable changes to this project will be documented in this file.
   sets no `NXF_VER`: it runs the Nextflow its `nf-env` environment installs, so the version is
   set in one place. The local Nextflow gate runs on 26.04.0, the floor, and on the release that
   environment installs.
+- **On a Slurm cluster, run the pipeline on Nextflow 26.11.0-edge or later.** On 26.04 and
+  26.10 a run never ends once Slurm refuses a task that is then ignored, as `-profile iris`
+  does after three retries: the ignored task never closes its outputs, so every task after it
+  waits (Nextflow bug nextflow-io/nextflow#7893, fixed in 26.11.0-edge). Reproduced with a
+  submitter that refuses every job on 26.04.0, 26.04.4, 26.04.6 and 26.10.7, and on 26.10.7 with
+  the pipeline under `-profile iris` on a cluster; 26.11.0-edge ends both. It then exits 0 with the
+  refused sample's later tasks not run, so `docs/nextflow/index.md` (*On a Slurm cluster*) says
+  how to find such a sample -- `FAILED` rows with no Slurm job id in the execution trace, and
+  `krewlyzer validate-output --expect samplesheet.csv` -- how to see Slurm's reason, which
+  neither log gives, and how to set `NXF_VER` in `nf-env`, since Bioconda has no edge release.
+  The IRIS example and the troubleshooting page point there. No code changes.
 - **`nextflow_schema.json` states every boolean with the config's default.**
   `require_proper_pair` was `true` there and `false` in the pipeline, and `silent`,
   `strict_validation` and `compress_tsv` were missing; `--silent` is now documented too. The

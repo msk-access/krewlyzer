@@ -97,7 +97,8 @@ To submit a whole run as one Slurm job, `scripts/run_krewlyzer_iris.sh` runs the
 checkout of this repository. It names no site path: set the pipeline and the reference first, in
 the shell you submit from. Submit from the run folder, which holds `samplesheet.csv` and receives
 `results/`. It runs the Nextflow its `nf-env` micromamba environment installs, which must be
-Nextflow 26.04.0 or later; the script sets no `NXF_VER`.
+Nextflow 26.04.0 or later; the script sets no `NXF_VER`. Use 26.11.0-edge there: on 26.04 and
+26.10 a run never ends once Slurm refuses a task ([why, and how to set it](index.md#refused-submissions)).
 
 ```bash
 export KREWLYZER_PIPELINE=/path/to/krewlyzer/nextflow/main.nf

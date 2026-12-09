@@ -8350,7 +8350,8 @@ To submit a whole run as one Slurm job, `scripts/run_krewlyzer_iris.sh` runs the
 checkout of this repository. It names no site path: set the pipeline and the reference first, in
 the shell you submit from. Submit from the run folder, which holds `samplesheet.csv` and receives
 `results/`. It runs the Nextflow its `nf-env` micromamba environment installs, which must be
-Nextflow 26.04.0 or later; the script sets no `NXF_VER`.
+Nextflow 26.04.0 or later; the script sets no `NXF_VER`. Use 26.11.0-edge there: on 26.04 and
+26.10 a run never ends once Slurm refuses a task ([why, and how to set it](index.md#refused-submissions)).
 
 ```bash
 export KREWLYZER_PIPELINE=/path/to/krewlyzer/nextflow/main.nf
@@ -8432,7 +8433,8 @@ Given them, the version floor stops it:
 Nextflow version 25.10.4 does not match workflow required version: >=26.04.0
 ```
 
-Run it with `NXF_VER=26.04.6 nextflow run ...`, or install Nextflow 26.04.0 or later.
+Run it with `NXF_VER=26.04.6 nextflow run ...`, or install Nextflow 26.04.0 or later. On a
+Slurm cluster, use 26.11.0-edge instead: see [below](#refused-submissions).
 
 A site that sets `NXF_SYNTAX_PARSER=v1`, which brings back the older parser, stops every launch
 too, since that parser cannot read the types:
@@ -8443,6 +8445,45 @@ Unknown method invocation `params`
 
 Unset it for this pipeline (`unset NXF_SYNTAX_PARSER`); 26.04's default parser is the one the
 types need.
+
+### On a Slurm cluster: Nextflow 26.11.0-edge or later {#refused-submissions}
+
+On Nextflow 26.04 and 26.10, a run never ends once Slurm refuses one of its tasks and the
+task's error strategy ignores the failure, as `-profile iris` does after three retries.
+The ignored task never closes its outputs, so every task waiting on them waits for good. Slurm
+can refuse a task whose request breaks a limit of its partitions, such as a retry asking for more
+time than they allow, or that is sent to a partition the account may not use, such as
+`--preemptable true` from an account without access to it. This is a Nextflow bug
+([nextflow-io/nextflow#7893](https://github.com/nextflow-io/nextflow/issues/7893)), fixed in
+26.11.0-edge ([nextflow-io/nextflow#7894](https://github.com/nextflow-io/nextflow/pull/7894)).
+Tested on 26.04.0, 26.04.4, 26.04.6 and 26.10.7, which all wait, and on 26.11.0-edge, which ends.
+
+The console shows the refusals, then nothing more:
+
+```
+[8c/f5ca59] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (1)
+...
+[8c/f5ca59] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Error is ignored
+```
+
+and some minutes later `.nextflow.log` says `No more task to compute -- The following nodes are
+still active`. Neither log gives Slurm's reason. In the refused task's work directory (`work/8c/f5ca59...`),
+`sbatch --test-only .command.run` prints it without queuing a job.
+
+Bioconda packages no edge releases. Set `NXF_VER=26.11.0-edge` and the Nextflow launcher
+downloads that release the first time it runs, which needs network access. In the environment
+`scripts/run_krewlyzer_iris.sh` activates, set it once:
+
+```bash
+micromamba env config vars set NXF_VER=26.11.0-edge -n nf-env   # conda: conda env config vars set
+```
+
+On 26.11.0-edge such a run ends, with exit status 0, and the tasks after the refused one never
+run for that sample. **Exit status 0 does not mean every sample ran.** Each refused attempt is a
+row in `{outdir}/pipeline_info/execution_trace.txt` with status `FAILED` and no Slurm job id
+(`native_id` is `-`). `krewlyzer validate-output {outdir} --expect samplesheet.csv` reports each
+sample in the samplesheet that has no output directory (`EXPECTED.NO_OUTPUT_DIRECTORY`); without
+`--expect`, a sample that produced nothing is not seen.
 
 ## Workflow Architecture
 
@@ -12162,6 +12203,16 @@ Or use the Docker image for a complete environment.
 ```bash
 krewlyzer extract -i sample.bam -r hg19.fa -o output/ --threads 4
 ```
+
+---
+
+### Nextflow run on Slurm never ends
+**Issue**: The console shows `NOTE: Error submitting process ... -- Error is ignored`, then nothing more.
+
+**Solution**: Nextflow 26.04 and 26.10 wait for good once Slurm refuses a task that is then
+ignored. Run the pipeline on 26.11.0-edge or later, and check that every sample ran, since such a
+run then ends with exit status 0: see
+[On a Slurm cluster](../nextflow/index.md#refused-submissions).
 
 ---
 
