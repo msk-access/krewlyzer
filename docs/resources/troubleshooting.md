@@ -129,10 +129,10 @@ If you see this warning, rerun the same command with `--no-require-proper-pair`.
 
 ### "Asset 'gc_reference' not found", "GC reference ... is a Git LFS pointer" or "Failed to load GC reference"
 **Cause**: Extraction (`extract`, run-all, `build-pon`) fits GC correction factors with the
-genome's GC reference, and the data folder has none for that genome, or has only its unfetched
-Git LFS pointer: the extraction fails before it reads the BAM, rather than writing no factor
-table. "Failed to load GC reference" is a file there that cannot be read as one; the message
-ends with the reason.
+genome's GC reference, and the data folder has none for that genome, has only its unfetched Git
+LFS pointer, or has a file the fit cannot read ("Failed to load GC reference", then the reason:
+a download cut short, say). The extraction fails before its pass over the BAM, rather than
+writing no factor table.
 
 **Solutions**:
 1. Point `KREWLYZER_DATA_DIR` at a data clone with the LFS files fetched (a pip install carries
@@ -140,7 +140,8 @@ ends with the reason.
    ```bash
    krewlyzer extract -i sample.bam -r hg19.fa -o output/ -G hg19
    ```
-2. Use `--no-gc-correct` to extract without GC correction:
+2. Use `--no-gc-correct` to extract without GC correction (`extract` and `run-all` only: a PON
+   is built from GC-corrected features, so `build-pon` needs the reference):
    ```bash
    krewlyzer extract -i sample.bam -r hg19.fa -o output/ --no-gc-correct
    ```

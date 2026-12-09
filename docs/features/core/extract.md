@@ -56,7 +56,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for auto-loading bundled targets. A named assay whose bundled targets are missing is an error, not WGS; `wgs` has none by design |
 | `--target-regions` | `-T` | PATH | | Target BED (panel mode: GC from off-target) |
 | `--skip-target-regions` | | FLAG | | Disable panel mode even when --assay is specified |
-| `--gc-correct` | | FLAG | True | Compute GC correction factors. The genome's GC reference must then be in the data folder (`KREWLYZER_DATA_DIR`, or the copy in the package): a missing one, or an unfetched LFS pointer, fails the run before the BAM is read. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
+| `--gc-correct` | | FLAG | True | Compute GC correction factors. The genome's GC reference must then be in the data folder (`KREWLYZER_DATA_DIR`, or the copy in the package): a missing one, an unfetched LFS pointer, or a file the fit cannot read, fails the run before the pass over the BAM. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
 | `--exclude-regions` | `-x` | PATH | bundled blacklist | BED file of regions to exclude (default: the genome's bundled blacklist, with or without `--gc-correct`; if it is missing, that is an error). To exclude nothing, pass an empty file or `/dev/null`. A directory is refused, and so is anything else not a regular file (a pipe, as process substitution gives, or a device): its bytes are read for the record's digest and again by the filter |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |

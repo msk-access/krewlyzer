@@ -139,6 +139,14 @@ class gc:
         ...
 
     @staticmethod
+    def validate_gc_reference(gc_ref_path: str) -> int:
+        """Load a GC reference exactly as the fit does and return its number of entries.
+
+        Raises RuntimeError ("Failed to load GC reference: ...") when the fit could not read it.
+        """
+        ...
+
+    @staticmethod
     def validate_factor_table(path: str) -> int:
         """Load a GC factor table exactly as consumers do (.parquet, .tsv.gz or .tsv; columns by
         name; strict) and return its row count. Raises ValueError when it cannot be loaded.

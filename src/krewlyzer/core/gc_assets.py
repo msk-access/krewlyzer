@@ -47,29 +47,50 @@ def check_reference_contigs(n_missing: int, n_fetch_failed: int, n_total: int) -
     return share
 
 
-def require_gc_reference(assets) -> Path:
-    """The genome's GC reference, which extraction fits its factor tables against: present, and
-    not a Git LFS pointer. ``assets`` is an `AssetManager` or a genome name.
+#: The ways past a GC reference that is missing or cannot be used. Only extract and run-all can go
+#: without one: a PON is built from GC-corrected features.
+GC_REFERENCE_WAYS_OUT = (
+    "Point KREWLYZER_DATA_DIR at a data clone that has it, with its LFS files fetched, or run "
+    "extract or run-all with --no-gc-correct (a PON build needs GC correction)."
+)
 
-    Checked by `extract_to_folder` before the BAM is read, as the blacklist is
+
+def require_gc_reference(assets) -> Path:
+    """The genome's GC reference, which extraction fits its factor tables against: present, not
+    a Git LFS pointer, and one the fit can read (`_core.gc.validate_gc_reference`, the fit's own
+    loader, so the two cannot disagree). ``assets`` is an `AssetManager` or a genome name.
+
+    Checked by `extract_to_folder` before its pass over the BAM, as the blacklist is
     (`require_blacklist_file`), and by `write_gc_factor_table` where it is used. Found only there,
-    a data folder without it failed each sample after the whole pass over its BAM, and a parallel
+    a reference that could not be used failed each sample after the whole pass, and a parallel
     `build-pon` every donor's; an LFS pointer failed as a corrupt Parquet file.
 
     Raises:
         ValueError: the genome is not one krewlyzer has assets for.
         FileNotFoundError: the GC reference is missing, or is a Git LFS pointer.
+        RuntimeError: the fit could not read it (a download cut short).
     """
+    from krewlyzer import _core
     from krewlyzer.assets import AssetManager, is_lfs_pointer
 
     if isinstance(assets, str):
         assets = AssetManager(assets)
-    path = assets.resolve("gc_reference")
+    try:
+        path = assets.resolve("gc_reference")
+    except FileNotFoundError as e:
+        reason = assets.missing_data_reason()
+        raise FileNotFoundError(
+            f"{e}" + (f" ({reason})" if reason else "") + f". {GC_REFERENCE_WAYS_OUT}"
+        ) from None
     if is_lfs_pointer(path):
         raise FileNotFoundError(
             f"GC reference {path} is a Git LFS pointer, not the file: run `git lfs pull` in the "
-            "data clone, or extract with --no-gc-correct"
+            f"data clone. {GC_REFERENCE_WAYS_OUT}"
         )
+    try:
+        _core.gc.validate_gc_reference(str(path))
+    except RuntimeError as e:
+        raise RuntimeError(f"{e}. {GC_REFERENCE_WAYS_OUT}") from None
     return path
 
 

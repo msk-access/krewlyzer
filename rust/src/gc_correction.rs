@@ -747,6 +747,18 @@ pub fn validate_factor_table(path: &str) -> PyResult<usize> {
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{:#}", e)))
 }
 
+/// Validate a GC reference by loading it exactly as the fit does ([`load_gc_reference`]), and
+/// return its number of entries. Extraction calls this (`require_gc_reference`) before its pass
+/// over the BAM, so a reference the fit could not read (a download cut short) fails the run then,
+/// not after the pass; the same loader, so the check and the fit cannot disagree. It raises the
+/// fit's error, a RuntimeError.
+#[pyfunction]
+pub fn validate_gc_reference(gc_ref_path: &str) -> PyResult<usize> {
+    load_gc_reference(Path::new(gc_ref_path))
+        .map(|r| r.counts.len())
+        .map_err(PyRuntimeError::new_err)
+}
+
 #[cfg(test)]
 fn variance(data: &[f64]) -> f64 {
     let n = data.len() as f64;

@@ -78,9 +78,8 @@ def write_gc_factor_table(
     with that reason: the only two ways to write no table.
 
     Anything else raises, failing the extraction: ``assets`` (an `AssetManager` or a genome name)
-    without a GC reference, or with only its LFS pointer (`require_gc_reference`, which
-    `extract_to_folder` checks before the BAM is read), a GC reference Rust cannot read, a table
-    it cannot write (a full disk). Each was warned about and the run went on: a rerun exited 0
+    without a GC reference the fit can read (`require_gc_reference`, which `extract_to_folder`
+    checks before its pass over the BAM), a table Rust cannot write (a full disk). Each was warned about and the run went on: a rerun exited 0
     without its tables, having removed the earlier run's, and every feature ran uncorrected. A
     failed extraction leaves the earlier run's files as they were (`extract_to_folder`).
 
@@ -1086,8 +1085,8 @@ def extract_to_folder(
     ``bed_path`` in ``output_dir``, and what `write_extraction_outputs` wrote, by its names in
     ``output_dir`` (a GC factor table by `factor_table_path`'s, whose extension the writer sets).
     """
-    # A GC reference that cannot be used fails the extraction. Checked here, before the BAM is
-    # read, and not only where the factors are fitted, after the whole pass over it.
+    # A GC reference that cannot be used fails the extraction. Checked here, before the pass over
+    # the BAM, and not only where the factors are fitted, after the whole pass.
     if compute_gc_factors:
         require_gc_reference(genome)
     output_dir = Path(output_dir)

@@ -424,12 +424,14 @@ All notable changes to this project will be documented in this file.
   or with only its unfetched LFS pointer, did the same on every run. Each now fails the extraction
   (`extract` and run-all exit 1), and the earlier run's files stay byte-identical, as for any
   failure before the move (see the next entry). With `--gc-correct` (the default) the GC reference
-  is required, as the blacklist already is, and checked as it is, before the BAM is read
-  (`require_gc_reference`): found only where the factors are fitted, it failed each sample after
-  the whole pass over its BAM, a parallel `build-pon` every donor's, and an LFS pointer as a
-  corrupt Parquet file rather than with `git lfs pull`. `--no-gc-correct` extracts without one. A
-  population
-  with no fragments, or none that can be fitted, still writes no table and warns. The Rust writer's
+  is required, as the blacklist already is, and checked as it is, before the pass over the BAM
+  (`require_gc_reference`, which loads it with the fit's own loader,
+  `_core.gc.validate_gc_reference`): found only where the factors are fitted, a reference that
+  could not be used failed each sample after the whole pass, a parallel `build-pon` every
+  donor's, and an LFS pointer as a corrupt Parquet file rather than with `git lfs pull`. Each
+  error names the ways out: `KREWLYZER_DATA_DIR`, or `--no-gc-correct` for `extract` and run-all
+  (a PON build needs GC correction). A population with no fragments, or none that can be fitted,
+  still writes no table and warns. The Rust writer's
   error, and the GC reference's, now carry the OS's reason (`No space left on device`) instead of
   only their own context (`Finalizing Parquet file`): it is all the extraction's error says. A
   compressed TSV table (`--compress`) whose gzip trailer could not be written was reported as
@@ -438,17 +440,20 @@ All notable changes to this project will be documented in this file.
   exited 0. The trailer is now written, and its error raised, before the table counts. Extraction
   no longer resolves the genome's valid regions, which the fit never read (Rust took the path as a
   reserved argument, now dropped from `_core.gc.compute_and_write_gc_factors`): requiring the GC
-  reference would otherwise have required them too. A PON donor whose table or
-  index cannot be written now fails at its extraction, with the cause, before its features are
-  computed; `build-pon` stops, or drops it with `--allow-failures`, as it did when such a donor
-  reached the GC gate later as having "no off-target GC factor table", which named no cause. An
-  index pysam cannot build says so, with the BED's name, but not why: pysam gives no reason. Held
+  reference would otherwise have required them too. A PON donor whose table cannot be written
+  now fails at its extraction, with the cause, before its features are computed; `build-pon`
+  stops, or drops it with `--allow-failures`, as it did when such a donor reached the GC gate
+  later as having "no off-target GC factor table", which named no cause. A donor whose index
+  cannot be written is now stopped or dropped the same way: it was kept, since the PON build
+  reads no index. An index pysam cannot build says so, with the BED's name, but not why: pysam
+  gives no reason. Held
   by `tests/invariants/test_atomic_extract_outputs.py` (a full disk raised in place of the Rust
   writer for each population, a table the Rust writer itself cannot create, an index pysam itself
-  cannot build, a missing GC reference and an LFS pointer in its place, each checked by exit code
-  and every file of the earlier run by SHA-256 through `extract`; the real writer and index
-  failures through run-all and the PON build too, and the GC reference found before any BAM is
-  read on all three), by `tests/invariants/test_extract_record.py` (a data folder without the GC
+  cannot build, a missing GC reference, an LFS pointer and a file the fit cannot read in its
+  place, each checked by exit code and every file of the earlier run by SHA-256 through `extract`;
+  the real writer and index failures through run-all and the PON build too, the PON build's
+  error being the one injected and not a later one, and the GC reference refused before any
+  extraction pass on all three), by `tests/invariants/test_extract_record.py` (a data folder without the GC
   reference raises and writes no record) and by
   `gc_correction::tests::a_factor_table_that_cannot_be_written_says_why`,
   `a_gc_reference_that_cannot_be_read_says_why` and `a_table_cut_short_by_a_full_disk_is_an_error`.
