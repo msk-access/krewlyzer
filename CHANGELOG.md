@@ -439,22 +439,23 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.**
-  A sample whose run-all was refused, failed, or ignored after its retries emits no fingerprint,
-  and the cohort check, given only the fingerprints, passed on the rest: the run ended with exit
-  status 0 and nothing said the cohort was short. The check is now given the samplesheet's
-  samples (`validate-cohort --expect`) and names each one with no fingerprint
-  (`EXPECTED.NO_FINGERPRINT`), including one `--strict_validation` failed. It reports and never
-  fails the run, under `--strict_validation` too: its ERROR and WARN findings are printed as
-  `WARN` lines, and the report, never published before although the docs listed it, is now in
-  `{outdir}/pipeline_info/cohort.validation.json`. Its own failure is retried three times and
-  then ignored in every profile, where under `-profile local` it ended the run, and the run says
-  it wrote no report. It now runs with no fingerprints at all, to name every sample, and only
-  where run-all writes them: run-all mode with `--output_format parquet` or `both`. The
-  `output_format` warning, given before only for `tsv`, now covers every other value, which
-  run-all reads as `tsv`, and tool-level mode warns that no cohort check runs.
-  Container runs use the last release's image, which lacks the new options, so until the next
-  release the cohort task fails there and the run says it wrote no report.
+- **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
+  sample whose run-all was refused or failed and then ignored, as the institutional profile does
+  after its retries, emits no fingerprint, and the cohort check, given only the fingerprints, passed
+  on the rest: the run ended with exit status 0 and nothing said the cohort was short. The check is
+  now given the samplesheet's samples (`validate-cohort --expect`) and names each one with no
+  fingerprint (`EXPECTED.NO_FINGERPRINT`), including one `--strict_validation` failed where a failed
+  task is ignored, as the institutional profile does, and one whose run-all finished but whose
+  output check did not run. It reports and never fails the run, under `--strict_validation` too: its
+  ERROR and WARN findings are printed as `WARN` lines, and the report, never published before
+  although the docs listed it, is now in `{outdir}/pipeline_info/cohort.validation.json`. Its own
+  failure is retried three times and then ignored in every profile, where under `-profile local` it
+  ended the run, and the run says it wrote no report. It now runs with no fingerprints at all, to
+  name every sample, and only where run-all writes them: run-all mode with `--output_format parquet`
+  or `both`. The `output_format` warning, given before only for `tsv`, now covers every other value,
+  which run-all reads as `tsv`, and tool-level mode warns that no cohort check runs. Container runs
+  use the last release's image, which lacks the new options, so until the next release the cohort
+  task fails there and the run says it wrote no report.
 
 - **`build-pon --from-outputs` refuses a donor with a table it cannot read, instead of leaving
   that table out.** A table that existed but did not read (a damaged gzip, a Parquet damaged past

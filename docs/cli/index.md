@@ -252,8 +252,10 @@ fingerprint written by another version of the check is refused
 
 A sample with no fingerprint is simply absent from the cohort. `--expect`, read as
 `validate-output` reads it, reports each expected sample with none as
-`EXPECTED.NO_FINGERPRINT` (ERROR): its run did not finish or failed, or its
-fingerprint could not be read. A fingerprint for a sample not expected is
+`EXPECTED.NO_FINGERPRINT` (ERROR): its run did not finish or failed, its run
+finished but the output check that writes the fingerprint did not run (the run's
+log says `Output validation failed to run`), or its fingerprint could not be read.
+A fingerprint for a sample not expected is
 `EXPECTED.UNEXPECTED_SAMPLE` (WARN).
 
 Two options are for a pipeline step that reports rather than gates, as the

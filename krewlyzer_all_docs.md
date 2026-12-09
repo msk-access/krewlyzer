@@ -267,8 +267,10 @@ fingerprint written by another version of the check is refused
 
 A sample with no fingerprint is simply absent from the cohort. `--expect`, read as
 `validate-output` reads it, reports each expected sample with none as
-`EXPECTED.NO_FINGERPRINT` (ERROR): its run did not finish or failed, or its
-fingerprint could not be read. A fingerprint for a sample not expected is
+`EXPECTED.NO_FINGERPRINT` (ERROR): its run did not finish or failed, its run
+finished but the output check that writes the fingerprint did not run (the run's
+log says `Output validation failed to run`), or its fingerprint could not be read.
+A fingerprint for a sample not expected is
 `EXPECTED.UNEXPECTED_SAMPLE` (WARN).
 
 Two options are for a pipeline step that reports rather than gates, as the
@@ -8703,11 +8705,15 @@ re-reading tables.
 
 The gather step is also the one step that sees the whole cohort, so it is given
 the samplesheet's samples and reports each one with no fingerprint as
-`EXPECTED.NO_FINGERPRINT` (ERROR): a sample whose run-all was refused, failed, or
-ignored after its retries, including one that `--strict_validation` failed after
-its fingerprint was written. Without it, such a sample is simply absent and the
-run ends with exit status 0. A fingerprint for a sample not in the samplesheet is
-`EXPECTED.UNEXPECTED_SAMPLE` (WARN).
+`EXPECTED.NO_FINGERPRINT` (ERROR). That is a sample whose run-all was refused or
+failed and then ignored, as the institutional profile does after its retries,
+including one that `--strict_validation` failed after its fingerprint was written;
+or one whose run-all finished but whose output check did not run (its log says
+`Output validation failed to run`). Without it, such a sample is simply absent and
+the run ends with exit status 0. Under a profile that does not ignore a failed
+task, such as `local` or `slurm` here, a failed run-all stops the run instead. A
+fingerprint for a sample not in the samplesheet is `EXPECTED.UNEXPECTED_SAMPLE`
+(WARN).
 
 The step reports; it never fails the run. Its ERROR and WARN findings are printed
 as `WARN` lines on the console and in `.nextflow.log`, the first few of them, and
@@ -8908,7 +8914,7 @@ None of these read filters reaches UXM, which reads the bisulfite BAM with its o
 | `--generate_json` | `true` | Generate unified `features.json` for ML pipelines |
 | `--output_format` | `parquet` | Feature output format: `tsv`, `parquet`, or `both`; any other value is read as `tsv`. **Default changed from `tsv` in 0.9.0.** WPS outputs are always Parquet regardless of this setting. |
 | `--compress_tsv` | `false` | Gzip-compress all TSV outputs (`.tsv.gz`). Applies only when `output_format` is `tsv` or `both`. Maps to the `--compress` flag in the Python CLI. |
-| `--strict_validation` | `false` | Fail a sample's run-all task when its output violates the contract. The report and fingerprint are still written, but a failed task passes nothing on, so the cohort check reports the sample under `EXPECTED.NO_FINGERPRINT`. The cohort check itself only reports, with or without this flag. |
+| `--strict_validation` | `false` | Fail a sample's run-all task when its output violates the contract. The report and fingerprint are still written, but a failed task passes nothing on. Where a failed task is ignored, as the institutional profile does after its retries, the run goes on and the cohort check reports the sample under `EXPECTED.NO_FINGERPRINT`; under `local` or `slurm` the run stops at that sample. The cohort check itself only reports, with or without this flag. |
 | `--validate_min_samples` | `3` | Minimum samples before cross-sample degeneracy checks are meaningful. Below this the cohort step reports SKIP, never PASS. |
 | `--gc_correct` | `true` | Apply GC bias correction. `false` passes `--no-gc-correct` to run-all, or in tool-level mode (`--use_runall false`) to `extract` and every tool that takes it: no factor table is fitted and no table is corrected, mFSD included. A PON's baselines are GC-corrected, and an assay loads its bundled PON unasked, so `false` without `--skip_pon` stops the pipeline at launch, for a run with no PON too. |
 | `--queue_size` | `100` | `FILTER_MAF` runs at most half this many tasks at once. Give it on the command line or in a `-params-file`: a `-c` config's value does not reach it. The executor's limit is `-qs` (default 100). |

@@ -907,9 +907,11 @@ def reconcile_fingerprints(
                     f"{len(missing)} of {len(want)} expected sample(s) have no "
                     "readable fingerprint: the task that writes it did not finish "
                     "or failed (under --strict-validation, a sample with contract "
-                    "errors fails after writing it), or its fingerprint could not "
-                    "be read (see FINGERPRINT.UNREADABLE). Their tables are in none "
-                    "of this cohort's checks"
+                    "errors fails after writing it), the task finished but its "
+                    "output check did not run (its log says 'Output validation "
+                    "failed to run'), or its fingerprint could not be read (see "
+                    "FINGERPRINT.UNREADABLE). Their tables are in none of this "
+                    "cohort's checks"
                 ),
                 samples=missing,
                 evidence={"expected": len(want), "missing": len(missing)},

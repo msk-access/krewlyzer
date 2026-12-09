@@ -194,6 +194,17 @@ def test_a_cohort_missing_a_fingerprint_names_it():
     assert missing.evidence == {"expected": 2, "missing": 1}
 
 
+def test_the_missing_fingerprint_message_names_every_cause():
+    """No fingerprint does not mean the task failed. run-all catches a crash of its own output
+    check, logs it and exits 0 with every table written, so a broken checker names every
+    sample while the trace shows every task COMPLETED. The message must send the reader to
+    that log line too, or a cohort-wide checker bug reads as a cohort-wide failure."""
+    (missing,) = reconcile_fingerprints(SAMPLES[:2], [SAMPLES[0]])
+    assert "did not finish or failed" in missing.message
+    assert "Output validation failed to run" in missing.message
+    assert "FINGERPRINT.UNREADABLE" in missing.message
+
+
 def test_a_complete_cohort_has_no_fingerprint_finding():
     """With the test above, the invariant-1 pair: a short and a complete cohort differ."""
     assert reconcile_fingerprints(SAMPLES[:2], SAMPLES[:2]) == []

@@ -11,8 +11,8 @@
     compares fingerprints across the cohort and reports a metric that never
     varies. Given the samples that were meant to run (`expected`, one id per
     line), it also reports each one with no fingerprint: its run-all did not
-    finish, or its fingerprint could not be read. Nothing else in the run
-    says so.
+    finish, finished without its output check, or wrote a fingerprint that
+    could not be read. Nothing else names the samples the cohort lacks.
 
     It reports; it never fails the run (--exit-zero here, and a retry-then-
     ignore policy in nextflow.config). The workflow prints what it found as

@@ -105,11 +105,15 @@ re-reading tables.
 
 The gather step is also the one step that sees the whole cohort, so it is given
 the samplesheet's samples and reports each one with no fingerprint as
-`EXPECTED.NO_FINGERPRINT` (ERROR): a sample whose run-all was refused, failed, or
-ignored after its retries, including one that `--strict_validation` failed after
-its fingerprint was written. Without it, such a sample is simply absent and the
-run ends with exit status 0. A fingerprint for a sample not in the samplesheet is
-`EXPECTED.UNEXPECTED_SAMPLE` (WARN).
+`EXPECTED.NO_FINGERPRINT` (ERROR). That is a sample whose run-all was refused or
+failed and then ignored, as the institutional profile does after its retries,
+including one that `--strict_validation` failed after its fingerprint was written;
+or one whose run-all finished but whose output check did not run (its log says
+`Output validation failed to run`). Without it, such a sample is simply absent and
+the run ends with exit status 0. Under a profile that does not ignore a failed
+task, such as `local` or `slurm` here, a failed run-all stops the run instead. A
+fingerprint for a sample not in the samplesheet is `EXPECTED.UNEXPECTED_SAMPLE`
+(WARN).
 
 The step reports; it never fails the run. Its ERROR and WARN findings are printed
 as `WARN` lines on the console and in `.nextflow.log`, the first few of them, and

@@ -243,8 +243,9 @@ workflow KREWLYZER {
     //
     // It is also the one place that sees the whole cohort, so it is given the
     // samples meant to run and names each one with no fingerprint: a sample
-    // whose run-all was refused, failed or ignored otherwise leaves the cohort
-    // short, with exit status 0 and nothing to say so. The ids are the rows'
+    // whose failed run-all was ignored (as the institutional profile does), or
+    // whose run-all finished without its output check, otherwise leaves the
+    // cohort short, with exit status 0 and nothing to say so. The ids are the rows'
     // own `sample` values, which run-all is given as --sample-name.
     //
     // It reports; it never fails the run (--exit-zero, and its retry-then-
