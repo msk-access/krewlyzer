@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3672,6 +3672,41 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>A region <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> that cannot be read to its end is an error naming it, not a shorter region
+  set.</strong> Extract's target and blacklist loader and region entropy's target loader skipped a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
+  they could not open, and stopped without a word at the first line they could not read (a gzip
+  or BGZF file cut short, a line that is not UTF-8), keeping the regions before it. A target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
+  read short put on-target fragments off-target, in extract's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> observations and in every
+  <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>/<abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> on- and off-target table; one that could not be opened turned extract's panel mode
+  off and left region entropy's on with no targets at all. A blacklist read short left in the
+  fragments it should have removed. Each now fails with the file's name and the cause. Extract's
+  engine raises <code>OSError</code>, which <code>extract_sample</code> (behind extract, motif, run-all and build-pon)
+  re-raises as <code>RuntimeError</code>; the extract CLI exits 1. A rerun into an earlier run's folder,
+  with the same settings, leaves that run's <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, index and record as they were but not its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
+  factor tables: extraction removes them before the engine reads the region BEDs, so a tool run
+  on that <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> afterwards finds none to correct with. Region entropy raises <code>RuntimeError</code>. The
+  <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>/<abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> region <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> already stopped at a read error, but its message (<code>unexpected end of file</code>) did not say
+  which file; it now does. A valid <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> loads the same regions as before, plain, gzip or BGZF; an
+  empty plain file and <code>/dev/null</code> still exclude nothing, but a zero-byte file named <code>.gz</code> is not
+  gzip and is now refused. Held by <code>cargo test --lib -- load_regions target_tests</code> over six
+  damaged copies of a 20,000-region <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (missing, zero bytes, gzip cut mid-stream and inside its
+  trailer, BGZF cut mid-block, a line that is not UTF-8), which the old loaders read as 0, 0,
+  9,938, 20,000, 9,826 and 10,555 regions; and through <code>_core</code> and <code>extract_sample</code> by
+  <code>tests/invariants/test_region_bed_reads.py</code>. One gap is left: a BGZF file cut exactly at a
+  block boundary, or inside a block's 18-byte header, reads as complete, because
+  <code>noodles::bgzf</code> takes either as the end of the file and <code>bed::get_reader</code> does not check for
+  the end-of-file marker. This affects every <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> read in the Rust core, the
+  fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> included.</li>
+<li><strong>A <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table in several gzip members loads every row.</strong> <code>CorrectionFactors::load_tsv</code>
+  read a <code>.tsv.gz</code> with flate2's <code>GzDecoder</code>, which ends quietly after the first gzip member. krewlyzer's own writer (<code>write_tsv</code>) writes one member, so
+  no table it wrote was read short. But a table recompressed with <code>bgzip</code> is still a valid <code>.gz</code>,
+  and Python's <code>read_table</code> reads all of it, while the Rust loader read its first ~64 KiB of
+  rows: 2,882 of 6,868 in the test. <code>get_factor</code> returns 1.0 for a bin it does not have, so the
+  rest went uncorrected without a message. It now uses <code>MultiGzDecoder</code>, as <code>bed::get_reader</code> and
+  <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>'s reader do; a single-member table reads the same. A table cut short failed before and
+  still does with the new decoder; every caller already put the table's path in the message, and
+  <code>load_tsv</code>'s own error now names it too. Held by <code>load_tsv_reads_every_gzip_member</code> and
+  <code>load_tsv_names_a_truncated_table</code>.</li>
 <li><strong><code>build-pon --from-outputs</code> refuses a donor with a table it cannot read, instead of leaving
   that table out.</strong> A table that existed but did not read (a damaged gzip, a Parquet damaged past
   its footer, a record that is not text) was dropped only by the input that read it, and the donor
