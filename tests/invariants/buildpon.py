@@ -21,10 +21,15 @@ from .synth import SynthSample
 
 
 def synth_build_pon(
-    sample: SynthSample, workdir: Path, *extra, donors: Sequence[Path] = ()
+    sample: SynthSample,
+    workdir: Path,
+    *extra,
+    donors: Sequence[Path] = (),
+    keep: bool = True,
 ):
     """`build-pon` on the sample's BAM, and any further ``donors``, as WGS, with the synthetic
-    bins and anchors."""
+    bins and anchors, keeping the sample outputs in ``workdir / "kept"`` unless ``keep`` is
+    False."""
     workdir.mkdir(parents=True, exist_ok=True)
     sample_list = workdir / "samples.txt"
     sample_list.write_text("".join(f"{d}\n" for d in (sample.bam, *donors)))
@@ -42,8 +47,7 @@ def synth_build_pon(
         sample.assets.bins,
         "--wps-anchors",
         sample.assets.anchors,
-        "--keep-sample-outputs",
-        workdir / "kept",
+        *(["--keep-sample-outputs", workdir / "kept"] if keep else []),
         "--threads",
         1,
         *extra,

@@ -22,6 +22,7 @@ know about it, rather than at each call site.
 from __future__ import annotations
 
 import gzip
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -32,6 +33,7 @@ from krewlyzer.pon.build import (
     _compute_fsd_baseline,
     _compute_region_mds_baseline,
 )
+from krewlyzer.pon.from_outputs import UnreadableTableError
 
 SIZE_BINS = [f"{s}-{s + 4}" for s in range(65, 105, 5)]
 
@@ -115,9 +117,9 @@ def test_an_unreadable_fsd_cohort_says_so_instead_of_returning_empty(tmp_path):
 
 def test_plain_tsv_is_passed_through_untouched(tmp_path, fsd_formats):
     """The in-process path is the common case and must copy nothing."""
-    readable, complaints = _as_plain_tsv(fsd_formats["tsv"], tmp_path / "staging")
+    readable, empty = _as_plain_tsv(fsd_formats["tsv"], tmp_path / "staging")
     assert readable == fsd_formats["tsv"]
-    assert not complaints
+    assert not empty
 
 
 def test_other_formats_are_materialised_into_the_staging_directory(tmp_path):
@@ -127,8 +129,8 @@ def test_other_formats_are_materialised_into_the_staging_directory(tmp_path):
     source = tmp_path / "s.FSD.parquet"
     _fsd_frame(1.0).to_parquet(source)
 
-    readable, complaints = _as_plain_tsv([str(source)], staging)
-    assert not complaints
+    readable, empty = _as_plain_tsv([str(source)], staging)
+    assert not empty
     assert len(readable) == 1
     written = Path(readable[0])
     assert written.parent == staging and written.suffix == ".tsv"
@@ -143,9 +145,25 @@ def test_an_unreadable_input_is_reported_not_dropped(tmp_path):
     bad = tmp_path / "bad.FSD.parquet"
     bad.write_bytes(b"this is not parquet")
 
-    readable, complaints = _as_plain_tsv([str(good), str(bad)], tmp_path / "st")
-    assert len(readable) == 1
-    assert len(complaints) == 1 and "bad.FSD.parquet" in complaints[0]
+    with pytest.raises(
+        UnreadableTableError,
+        match=re.escape("bad.FSD.parquet: cannot be read (pyarrow.lib.ArrowInvalid)"),
+    ):
+        _as_plain_tsv([str(good), str(bad)], tmp_path / "st")
+
+
+def test_a_plain_tsv_that_cannot_be_read_is_not_passed_on(tmp_path):
+    """Passed on unread, it reached a Rust reader that skipped it at INFO and fitted the rest."""
+    good = tmp_path / "good.FSD.tsv"
+    _fsd_frame(1.0).to_csv(good, sep="\t", index=False)
+    bad = tmp_path / "bad.FSD.tsv"
+    bad.write_bytes(b"\xff\xfe\xfa\n")
+
+    with pytest.raises(
+        UnreadableTableError,
+        match=re.escape("bad.FSD.tsv: cannot be read (UnicodeDecodeError)"),
+    ):
+        _as_plain_tsv([str(good), str(bad)], tmp_path / "st")
 
 
 # ---------------------------------------------------------------------------

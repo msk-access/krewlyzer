@@ -176,9 +176,9 @@ Both BAM/CRAM and BED.gz inputs are supported:
     one) nor its read filters (the mapq, length range and duplicate filter it extracts BAM donors
     with, and `--require-proper-pair`) ever reach one. Each BED.gz is held instead to the record
     its extraction wrote beside it (`{sample}.metadata.*`). A donor is refused, by name and
-    before any donor is read, if its record is missing, says no blacklist was applied, names
-    another blacklist than the build's, does not name every read filter (a record written
-    before they were recorded), or names other read filters than the build's. The build stops,
+    before any donor is read, if its record is missing or cannot be read, says no blacklist was
+    applied, names another blacklist than the build's, does not name every read filter (a record
+    written before they were recorded), or names other read filters than the build's. The build stops,
     or with `--allow-failures` builds without it. This is the rule `--from-outputs` holds a
     donor folder to. A BED.gz given as a link is judged by the record beside the BED it reaches,
     where its GC factor tables are found too. Extract BED donors with the blacklist and read
@@ -191,7 +191,9 @@ Both BAM/CRAM and BED.gz inputs are supported:
     `build-pon` always uses **TSV format** for per-sample intermediate scratch files written
     to `--temp-dir`, regardless of any global `--output-format` setting. This is by design:
     the aggregation loop reads these files with `pd.read_csv(sep="\t")` and they are deleted
-    after aggregation completes. The final output (`*.pon.parquet`) is always Parquet.
+    when the build ends, whether it succeeds or stops with an error, unless
+    `--keep-sample-outputs` names a folder to keep them in. The final output (`*.pon.parquet`)
+    is always Parquet.
 
 The output is a Parquet file containing:
 
