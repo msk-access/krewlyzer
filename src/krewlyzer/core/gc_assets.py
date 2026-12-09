@@ -47,6 +47,32 @@ def check_reference_contigs(n_missing: int, n_fetch_failed: int, n_total: int) -
     return share
 
 
+def require_gc_reference(assets) -> Path:
+    """The genome's GC reference, which extraction fits its factor tables against: present, and
+    not a Git LFS pointer. ``assets`` is an `AssetManager` or a genome name.
+
+    Checked by `extract_to_folder` before the BAM is read, as the blacklist is
+    (`require_blacklist_file`), and by `write_gc_factor_table` where it is used. Found only there,
+    a data folder without it failed each sample after the whole pass over its BAM, and a parallel
+    `build-pon` every donor's; an LFS pointer failed as a corrupt Parquet file.
+
+    Raises:
+        ValueError: the genome is not one krewlyzer has assets for.
+        FileNotFoundError: the GC reference is missing, or is a Git LFS pointer.
+    """
+    from krewlyzer.assets import AssetManager, is_lfs_pointer
+
+    if isinstance(assets, str):
+        assets = AssetManager(assets)
+    path = assets.resolve("gc_reference")
+    if is_lfs_pointer(path):
+        raise FileNotFoundError(
+            f"GC reference {path} is a Git LFS pointer, not the file: run `git lfs pull` in the "
+            "data clone, or extract with --no-gc-correct"
+        )
+    return path
+
+
 #: The populations a GC factor table is fitted on. Panel runs fit both.
 POPULATIONS = ("off_target", "on_target")
 #: Search order for an existing table: full-precision Parquet first, then compressed TSV, then TSV.

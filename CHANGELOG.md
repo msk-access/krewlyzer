@@ -424,7 +424,11 @@ All notable changes to this project will be documented in this file.
   or with only its unfetched LFS pointer, did the same on every run. Each now fails the extraction
   (`extract` and run-all exit 1), and the earlier run's files stay byte-identical, as for any
   failure before the move (see the next entry). With `--gc-correct` (the default) the GC reference
-  is required, as the blacklist already is; `--no-gc-correct` extracts without one. A population
+  is required, as the blacklist already is, and checked as it is, before the BAM is read
+  (`require_gc_reference`): found only where the factors are fitted, it failed each sample after
+  the whole pass over its BAM, a parallel `build-pon` every donor's, and an LFS pointer as a
+  corrupt Parquet file rather than with `git lfs pull`. `--no-gc-correct` extracts without one. A
+  population
   with no fragments, or none that can be fitted, still writes no table and warns. The Rust writer's
   error, and the GC reference's, now carry the OS's reason (`No space left on device`) instead of
   only their own context (`Finalizing Parquet file`): it is all the extraction's error says. A

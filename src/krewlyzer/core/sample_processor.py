@@ -45,13 +45,13 @@ from .unified_processor import run_features, FeatureOutputs
 from .output_provenance import TABLE_FORMATS, Outcome, blacklist_digest, gc_fields
 from .motif_processor import compute_mds
 from .asset_resolution import require_blacklist_file
-from ..assets import AssetManager
 from .gc_assets import (
     check_reference_contigs,
     factor_table_base,
     factor_table_path,
     remove_factor_tables,
     require_gc_for_pon,
+    require_gc_reference,
     resolve_feature_gc_tables,
 )
 
@@ -78,10 +78,11 @@ def write_gc_factor_table(
     with that reason: the only two ways to write no table.
 
     Anything else raises, failing the extraction: ``assets`` (an `AssetManager` or a genome name)
-    that does not resolve, a GC reference Rust cannot read (an LFS pointer), a table it cannot
-    write (a full disk). Each was warned about and the run went on: a rerun exited 0 without its
-    tables, having removed the earlier run's, and every feature ran uncorrected. A failed
-    extraction leaves the earlier run's files as they were (`extract_to_folder`).
+    without a GC reference, or with only its LFS pointer (`require_gc_reference`, which
+    `extract_to_folder` checks before the BAM is read), a GC reference Rust cannot read, a table
+    it cannot write (a full disk). Each was warned about and the run went on: a rerun exited 0
+    without its tables, having removed the earlier run's, and every feature ran uncorrected. A
+    failed extraction leaves the earlier run's files as they were (`extract_to_folder`).
 
     No other writer exists: the feature step only reads the table beside the BED, so with none
     written here every feature that corrects with it runs uncorrected, which run_features warns
@@ -94,11 +95,9 @@ def write_gc_factor_table(
             f"No {label} fragments to fit GC factors for {sample}; {none_written}"
         )
         return False
-    if isinstance(assets, str):
-        assets = AssetManager(assets)
     n_factors = _core.gc.compute_and_write_gc_factors(
         observations,
-        str(assets.resolve("gc_reference")),
+        str(require_gc_reference(assets)),
         str(factor_table_path(output_dir, sample, population)),
         output_format=output_format,
         compress=compress,
@@ -1085,6 +1084,10 @@ def extract_to_folder(
     ``bed_path`` in ``output_dir``, and what `write_extraction_outputs` wrote, by its names in
     ``output_dir`` (a GC factor table by `factor_table_path`'s, whose extension the writer sets).
     """
+    # A GC reference that cannot be used fails the extraction. Checked here, before the BAM is
+    # read, and not only where the factors are fitted, after the whole pass over it.
+    if compute_gc_factors:
+        require_gc_reference(genome)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     stale = sorted(

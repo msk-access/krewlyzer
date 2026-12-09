@@ -127,10 +127,12 @@ If you see this warning, rerun the same command with `--no-require-proper-pair`.
 
 ## GC Correction Issues {#gc-correction}
 
-### "Asset 'gc_reference' not found" or "Failed to load GC reference"
+### "Asset 'gc_reference' not found", "GC reference ... is a Git LFS pointer" or "Failed to load GC reference"
 **Cause**: Extraction (`extract`, run-all, `build-pon`) fits GC correction factors with the
 genome's GC reference, and the data folder has none for that genome, or has only its unfetched
-Git LFS pointer. The extraction fails rather than writing no factor table.
+Git LFS pointer: the extraction fails before it reads the BAM, rather than writing no factor
+table. "Failed to load GC reference" is a file there that cannot be read as one; the message
+ends with the reason.
 
 **Solutions**:
 1. Point `KREWLYZER_DATA_DIR` at a data clone with the LFS files fetched (a pip install carries

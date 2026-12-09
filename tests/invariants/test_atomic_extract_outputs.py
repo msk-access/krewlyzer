@@ -30,7 +30,7 @@ from krewlyzer.cli import app
 from krewlyzer.core import sample_processor
 from krewlyzer.core.gc_assets import factor_table_path
 
-from .runall import record, synth_run_all
+from .runall import lfs_pointer, record, synth_run_all
 from .synth import BASELINE, GC_FIT, make_sample
 
 pytestmark = [pytest.mark.invariant, requires_data]
@@ -367,34 +367,91 @@ def test_a_table_rust_cannot_write_fails_the_rerun_with_the_os_reason(
     assert any("correction_factors" in m and "os error" in m for m in failure), failure
 
 
-@pytest.mark.parametrize("reference", ["missing", "an LFS pointer"])
+#: A data folder whose GC reference is missing, or only its LFS pointer (a clone that skipped the
+#: LFS fetch).
+GC_REFERENCES = pytest.mark.parametrize("reference", ["missing", "an LFS pointer"])
+
+
+def _no_usable_gc_reference(tmp_path, monkeypatch, reference: str) -> None:
+    from krewlyzer.assets import AssetManager
+
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv("KREWLYZER_DATA_DIR", str(data))
+    if reference == "an LFS pointer":
+        gc_reference = AssetManager("hg19").gc_reference  # every route's default genome
+        gc_reference.parent.mkdir(parents=True)
+        lfs_pointer(gc_reference)
+
+
+def _bam_reads(monkeypatch) -> list:
+    """Every pass the engine makes over a BAM, which it still makes."""
+    reads: list = []
+    real_pass = _core.extract_motif.process_bam_parallel
+
+    def read(*args, **kwargs):
+        reads.append(True)
+        return real_pass(*args, **kwargs)
+
+    monkeypatch.setattr(_core.extract_motif, "process_bam_parallel", read)
+    return reads
+
+
+def _says_why_the_gc_reference_is_unusable(messages: list, reference: str) -> bool:
+    named = any(re.search("gc.reference", m, re.I) for m in messages)
+    if reference == "an LFS pointer":
+        return named and any("git lfs pull" in m for m in messages)
+    return named
+
+
+@GC_REFERENCES
 def test_a_rerun_without_a_usable_gc_reference_fails_and_keeps_the_earlier_set(
     samples, tmp_path, monkeypatch, caplog, reference
 ):
     """With `--gc-correct` (the default), a data folder without the genome's GC reference, or
-    with only its LFS pointer (a clone that skipped the LFS fetch), is a configuration error, as a
-    missing blacklist is. It was a warning: the rerun exited 0, wrote no table and removed the
-    earlier ones. `--no-gc-correct` extracts without one."""
-    from krewlyzer.assets import AssetManager
-
+    with only its LFS pointer, is a configuration error, as a missing blacklist is, and is found
+    as the blacklist is: before the BAM is read. It was a warning, and the rerun exited 0, wrote no
+    table and removed the earlier ones; then an error found where the factors are fitted, after
+    the whole pass over the BAM. `--no-gc-correct` extracts without one."""
     first, second = samples
     out = tmp_path / "out"
     before = _earlier_run(samples, out)
-    (tmp_path / "data").mkdir()
-    monkeypatch.setenv("KREWLYZER_DATA_DIR", str(tmp_path / "data"))
-    if reference == "an LFS pointer":
-        assets = AssetManager("hg19")  # `_extract`'s genome, extract's default
-        assets.gc_reference.parent.mkdir(parents=True)
-        assets.gc_reference.write_text(
-            "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n"
-        )
+    _no_usable_gc_reference(tmp_path, monkeypatch, reference)
+    reads = _bam_reads(monkeypatch)
 
     result = _extract(second, out, first.assets)
 
     assert result.exit_code == 1, result.output
+    assert reads == [], "the BAM was read before the GC reference was found unusable"
     failure = _errors(caplog)
-    assert any(re.search("gc.reference", m, re.I) for m in failure), failure
+    assert _says_why_the_gc_reference_is_unusable(failure, reference), failure
     assert _state(out) == before
+
+
+@GC_REFERENCES
+def test_run_all_and_the_pon_build_find_an_unusable_gc_reference_before_the_bam(
+    samples, tmp_path, monkeypatch, caplog, reference
+):
+    """The other two routes that extract, through the same writer: a parallel `build-pon` read
+    every donor's BAM, and run-all each sample's, before failing on the GC reference."""
+    first, second = samples
+    run_all_out, pon_out = tmp_path / "run_all", tmp_path / "pon"
+    run_all_before = _extracted_without_gc(first, run_all_out)
+    pon_before = _earlier_run(samples, pon_out)
+    _no_usable_gc_reference(tmp_path, monkeypatch, reference)
+    reads = _bam_reads(monkeypatch)
+
+    assert synth_run_all(first, run_all_out) == 1
+    run_all_failure = _errors(caplog)
+    with pytest.raises(FileNotFoundError) as raised:
+        _pon_build_extracts(second, pon_out, first.assets)
+
+    assert reads == [], "a BAM was read before the GC reference was found unusable"
+    said = _says_why_the_gc_reference_is_unusable
+    assert said(run_all_failure, reference), run_all_failure
+    assert said([str(raised.value)], reference), raised.value
+    assert _state(run_all_out) == run_all_before
+    assert _state(pon_out) == pon_before
 
 
 def _refuse_moving(monkeypatch, refused: str, stop: type = OSError) -> None:
