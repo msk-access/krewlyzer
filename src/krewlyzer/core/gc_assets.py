@@ -72,7 +72,10 @@ def factor_table_base(directory: Path, sample: str, population: str) -> Path:
 
 
 def remove_factor_tables(directory: Path, sample: str) -> list:
-    """Remove a sample's factor tables, in every format, before a run writes its own.
+    """Remove a sample's factor tables, in every format, before a run's own take their place.
+
+    Called as an extraction moves its BED in (`sample_processor._move_extraction_in`), not
+    before it starts: a run that fails leaves the earlier tables with the BED they were fitted on.
 
     A table belongs to the BED it was fitted on. The resolver finds one in any format, Parquet
     first, so a table an earlier run left here was reused whenever this run wrote none (no

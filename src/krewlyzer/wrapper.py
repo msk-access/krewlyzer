@@ -722,8 +722,8 @@ def run_all(
         # ═══════════════════════════════════════════════════════════════════
         from .core.sample_processor import (
             extract_sample,
+            extract_to_folder,
             write_motif_tables,
-            write_extraction_outputs,
             ExtractionResult,
         )
 
@@ -851,38 +851,48 @@ def run_all(
             progress.update(task_extract, description="[1/5] Extract + Motif  ...")
 
             try:
-                # Use unified extract_sample() for all extraction
-                extraction_result = extract_sample(
-                    input_path=bam_input,
-                    reference=reference,
-                    mapq=mapq,
-                    minlen=minlen,
-                    maxlen=maxlen,
-                    kmer=4,
-                    threads=threads,
-                    skip_duplicates=skip_duplicates,
-                    require_proper_pair=require_proper_pair,
-                    target_regions=resolved_target_path,
-                    exclude_regions=resolved_exclude_regions,
-                    write_bed=should_run_extract,
-                    output_dir=output if should_run_extract else None,
-                    sample_name=sample,
-                    genome=genome,
-                )
-
-                # Write extraction outputs (BED index, metadata, GC factors)
-                if should_run_extract and extraction_result.bed_path:
-                    resolved_assay = assay if isinstance(assay, str) else None
-                    write_extraction_outputs(
-                        result=extraction_result,
-                        output_dir=output,
+                if should_run_extract:
+                    # The BED, its index, the record and the GC factor tables, all or none: a
+                    # failure leaves an earlier extraction in this folder as it was. The BED
+                    # ends up at `bedgz_file`, where the feature pass below reads it.
+                    extraction_result, _ = extract_to_folder(
+                        bam_input,
+                        reference,
+                        output,
+                        sample,
+                        mapq=mapq,
+                        minlen=minlen,
+                        maxlen=maxlen,
+                        kmer=4,
+                        threads=threads,
+                        skip_duplicates=skip_duplicates,
+                        require_proper_pair=require_proper_pair,
+                        target_regions=resolved_target_path,
+                        exclude_regions=resolved_exclude_regions,
                         genome=genome,
-                        assay=resolved_assay,
+                        assay=assay if isinstance(assay, str) else None,
                         compute_gc_factors=resolved_gc_correct,
                         output_format=resolved_output_format,
                         compress=resolved_compress,
                     )
-                    bedgz_file = extraction_result.bed_path
+                else:
+                    # The BED is reused: the engine runs for the motif tables only.
+                    extraction_result = extract_sample(
+                        input_path=bam_input,
+                        reference=reference,
+                        mapq=mapq,
+                        minlen=minlen,
+                        maxlen=maxlen,
+                        kmer=4,
+                        threads=threads,
+                        skip_duplicates=skip_duplicates,
+                        require_proper_pair=require_proper_pair,
+                        target_regions=resolved_target_path,
+                        exclude_regions=resolved_exclude_regions,
+                        write_bed=False,
+                        sample_name=sample,
+                        genome=genome,
+                    )
 
                 # Write motif outputs (EDM, BPM, MDS with z-score)
                 _, motif_outcomes = write_motif_tables(

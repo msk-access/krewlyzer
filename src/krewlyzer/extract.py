@@ -287,15 +287,15 @@ def extract(
                 f"Panel mode: GC model will use off-target reads only (targets: {resolved_target_path.name})"
             )
 
-        # Use unified extract_sample() for extraction
-        from .core.sample_processor import (
-            extract_sample,
-            write_extraction_outputs,
-        )
+        # The BED, its index, the record and the GC factor tables (on-target ones too, for a
+        # panel), all or none: a failure leaves an earlier run's in this folder as they were.
+        from .core.sample_processor import extract_to_folder
 
-        result = extract_sample(
-            input_path=bam_input,
-            reference=genome_reference,
+        result, written = extract_to_folder(
+            bam_input,
+            genome_reference,
+            output,
+            sample_name,
             mapq=mapq,
             minlen=minlen,
             maxlen=maxlen,
@@ -305,24 +305,14 @@ def extract(
             require_proper_pair=require_proper_pair,
             target_regions=resolved_target_path,
             exclude_regions=exclude_regions,
-            write_bed=True,
-            output_dir=output,
-            sample_name=sample_name,
-            genome=genome,
-        )
-
-        logger.info(f"Extracted {result.fragment_count:,} fragments")
-
-        # Write extraction outputs (BED index, metadata, GC factors, on-target ones for a panel)
-        written = write_extraction_outputs(
-            result=result,
-            output_dir=output,
             genome=genome,
             assay=assay,
             compute_gc_factors=gc_correct,
             output_format=output_format,
             compress=compress,
         )
+
+        logger.info(f"Extracted {result.fragment_count:,} fragments")
 
         # Name only what was written: `written` holds a factor table only when one exists.
         logger.info(f"Output: {result.bed_path}")
