@@ -72,20 +72,21 @@ def empty_data_dir(tmp_path, monkeypatch) -> Path:
 
 
 @pytest.fixture(scope="module")
-def gc_reference_files() -> tuple:
-    """The genome's GC reference and valid regions, from the real data folder. Module scope sets
-    it up before `empty_data_dir` points `KREWLYZER_DATA_DIR` elsewhere."""
+def gc_reference_file() -> Path:
+    """The genome's GC reference, from the real data folder. Module scope sets it up before
+    `empty_data_dir` points `KREWLYZER_DATA_DIR` elsewhere."""
     from krewlyzer.assets import AssetManager
 
-    assets = AssetManager("hg19")
-    return assets.resolve("gc_reference"), assets.resolve("valid_regions")
+    return AssetManager("hg19").resolve("gc_reference")
 
 
 @pytest.fixture
-def gc_only_data_dir(empty_data_dir, gc_reference_files) -> Path:
-    """`empty_data_dir` with the genome's GC reference and nothing else."""
-    for path in gc_reference_files:
-        shutil.copy(path, empty_data_dir / "gc" / "GRCh37" / path.name)
+def gc_only_data_dir(empty_data_dir, gc_reference_file) -> Path:
+    """`empty_data_dir` with the genome's GC reference and nothing else: not the valid regions
+    beside it, which the fit does not read (and which were once required with it)."""
+    shutil.copy(
+        gc_reference_file, empty_data_dir / "gc" / "GRCh37" / gc_reference_file.name
+    )
     return empty_data_dir
 
 

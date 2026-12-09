@@ -152,9 +152,9 @@ def _table_write_fails(population: str):
         fired: list = []
         table = factor_table_path(Path("."), SAMPLE, population).name
 
-        def write(observations, gc_ref, valid, output_path, **kwargs):
+        def write(observations, gc_ref, output_path, **kwargs):
             if Path(output_path).name != table:
-                return GC_WRITER(observations, gc_ref, valid, output_path, **kwargs)
+                return GC_WRITER(observations, gc_ref, output_path, **kwargs)
             fired.append(True)
             raise _full_disk()
 
@@ -173,12 +173,12 @@ def _rust_cannot_create_a_table(monkeypatch) -> list:
     fired: list = []
     table = factor_table_path(Path("."), SAMPLE, "off_target").name
 
-    def obstructed(observations, gc_ref, valid, output_path, **kwargs):
+    def obstructed(observations, gc_ref, output_path, **kwargs):
         if Path(output_path).name != table:
-            return GC_WRITER(observations, gc_ref, valid, output_path, **kwargs)
+            return GC_WRITER(observations, gc_ref, output_path, **kwargs)
         Path(f"{str(output_path).removesuffix('.tsv')}.parquet").mkdir()
         try:
-            return GC_WRITER(observations, gc_ref, valid, output_path, **kwargs)
+            return GC_WRITER(observations, gc_ref, output_path, **kwargs)
         except RuntimeError:
             fired.append(True)
             raise
@@ -388,7 +388,6 @@ def test_a_rerun_without_a_usable_gc_reference_fails_and_keeps_the_earlier_set(
         assets.gc_reference.write_text(
             "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n"
         )
-        assets.valid_regions.write_bytes(b"")
 
     result = _extract(second, out, first.assets)
 

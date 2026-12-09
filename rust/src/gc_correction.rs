@@ -612,8 +612,9 @@ use pyo3::exceptions::PyRuntimeError;
 /// * `observations` - `HashMap<(u8, u8), u64>` from `extract_motif`
 ///   where the key is `(length_bin_index, gc_percent_0_100)` and the value is the
 ///   fragment count.
-/// * `gc_ref_path` - Path to the pre-computed GC reference Parquet file.
-/// * `_valid_regions_path` - Reserved; not currently used (passed for API symmetry).
+/// * `gc_ref_path` - Path to the pre-computed GC reference Parquet file. The valid regions it
+///   was built from are not an argument: the fit never read them, and once a GC reference was
+///   required, a reserved path to them made a data folder without them fail.
 /// * `output_path` - Base output path **without** extension.  Extensions are appended
 ///   automatically based on `output_format`/`compress`.
 /// * `output_format` - `"tsv"`, `"parquet"`, or `"both"`.  Defaults to `"tsv"`.
@@ -622,12 +623,10 @@ use pyo3::exceptions::PyRuntimeError;
 /// # Returns
 /// Number of correction factor bins written.
 #[pyfunction]
-#[pyo3(signature = (observations, gc_ref_path, valid_regions_path, output_path, output_format="tsv", compress=false))]
-#[allow(unused_variables)] // valid_regions_path reserved for API symmetry; not used in Rust body
+#[pyo3(signature = (observations, gc_ref_path, output_path, output_format="tsv", compress=false))]
 pub fn compute_and_write_gc_factors(
     observations: HashMap<(u8, u8), u64>,
     gc_ref_path: &str,
-    valid_regions_path: &str,
     output_path: &str,
     output_format: &str,
     compress: bool,

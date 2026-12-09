@@ -7644,11 +7644,12 @@ pub fn correct_gc_bias(
 ```python
 from krewlyzer import _core
 
-# Compute and save correction factors
+# Fit and write a sample's correction factors: extraction does this, and no other step fits one.
+# Returns the number of bins written (0, and no file, when none could be fitted).
 _core.gc.compute_and_write_gc_factors(
-    bed_path="sample.bed.gz",
-    gc_reference_path="gc_reference.parquet",
-    output_path="correction_factors.tsv",
+    observations,                  # {(length_bin, gc_percent): count}, from extraction
+    "ref_genome_GC_hg19.parquet",  # the genome's GC reference
+    "sample.correction_factors",   # base path; the format sets the extension
     output_format="both",   # "tsv", "parquet", or "both"
     compress=True,           # gzip-compress TSV output
 )
@@ -9278,7 +9279,7 @@ print(assets.file_prefix)      # "hg19"
 | `wps_background` | `WpsBackground/{genome}/{prefix}.alu_consensus.bed.gz` | WPS |
 | `ocf_regions` | `OpenChromatinRegion/{genome}/7specificTissue.all.OC.bed.gz` | OCF |
 | `gc_ref` | `gc/{genome}/ref_genome_GC_{prefix}.parquet` | GC correction |
-| `valid_regions` | `gc/{genome}/valid_regions_{prefix}.bed.gz` | GC correction |
+| `valid_regions` | `gc/{genome}/valid_regions_{prefix}.bed.gz` | Building the GC reference (`gc_ref` is built from it); correction does not read it |
 | `exclude_regions` | `exclude-regions/{genome}/{prefix}-blacklist.v2.bed.gz` | Extract |
 
 ### Assay-Specific Assets

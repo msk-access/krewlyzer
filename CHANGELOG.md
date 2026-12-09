@@ -431,7 +431,10 @@ All notable changes to this project will be documented in this file.
   compressed TSV table (`--compress`) whose gzip trailer could not be written was reported as
   written, cut short, since the trailer was written as the encoder was dropped and its error
   ignored; with `-F both` only the Parquet table is read back, so it was moved in and the run
-  exited 0. The trailer is now written, and its error raised, before the table counts. A PON donor whose table or
+  exited 0. The trailer is now written, and its error raised, before the table counts. Extraction
+  no longer resolves the genome's valid regions, which the fit never read (Rust took the path as a
+  reserved argument, now dropped from `_core.gc.compute_and_write_gc_factors`): requiring the GC
+  reference would otherwise have required them too. A PON donor whose table or
   index cannot be written now fails at its extraction, with the cause, before its features are
   computed; `build-pon` stops, or drops it with `--allow-failures`, as it did when such a donor
   reached the GC gate later as having "no off-target GC factor table", which named no cause. Held

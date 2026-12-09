@@ -124,7 +124,6 @@ class gc:
     def compute_and_write_gc_factors(
         observations: dict[tuple[int, int], int],
         gc_ref_path: str,
-        valid_regions_path: str,
         output_path: str,
         output_format: str = "tsv",
         compress: bool = False,

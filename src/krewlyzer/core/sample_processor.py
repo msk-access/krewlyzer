@@ -99,7 +99,6 @@ def write_gc_factor_table(
     n_factors = _core.gc.compute_and_write_gc_factors(
         observations,
         str(assets.resolve("gc_reference")),
-        str(assets.resolve("valid_regions")),
         str(factor_table_path(output_dir, sample, population)),
         output_format=output_format,
         compress=compress,
