@@ -12,9 +12,10 @@ Two kinds of launch. A stand-in launch runs without ``-stub``, with a ``krewlyze
 that exits 3 and ``errorStrategy 'ignore'``. Each task created has, in ``.command.sh``, the
 ``krewlyzer`` command line its module built (a stub task's holds the stub). A task fed by
 another task's output is not created, as the stand-in writes none: in tool-level mode the BED
-tools after EXTRACT, so the tool-level samplesheet has a BED row for them, and the cohort
-validation after run-all. A boolean read only there would compare nothing. A stub launch is
-enough for a refusal, and its trace records each task's queue.
+tools after EXTRACT, so the tool-level samplesheet has a BED row for them. A boolean read only
+there would compare nothing. The cohort validation after run-all is created with no
+fingerprints (``test_cohort_validation`` runs it). A stub launch is enough for a refusal, and
+its trace records each task's queue.
 
 Blind spot: what the pipeline put on each command line, staged and submitted, not what a tool
 then did with a flag. That the tools honour their flags is for their own tests.
@@ -101,11 +102,13 @@ def _launch(
     stand_in: Optional[Path] = None,
     profile: str = "local",
     env: Optional[Dict[str, Optional[str]]] = None,
+    again: bool = False,
 ) -> Launch:
     """Launch the pipeline on ``sheet`` (``{i}`` standing for the inputs folder) from its own
     folder, with ``-stub`` unless ``stand_in`` names the stand-in's folder. In ``env``, None
-    removes a variable."""
-    folder.mkdir()
+    removes a variable. ``again`` launches in a folder an earlier launch made, as ``-resume``
+    needs; otherwise an existing folder is an error, so no two launches share one."""
+    folder.mkdir(exist_ok=again)
     (folder / "samplesheet.csv").write_text(
         "\n".join(sheet).replace("{i}", str(inputs)) + "\n"
     )

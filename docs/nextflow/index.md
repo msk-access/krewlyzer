@@ -113,7 +113,13 @@ row in `{outdir}/pipeline_info/execution_trace.txt` with status `FAILED` and no 
 samplesheet that has no output directory (`EXPECTED.NO_OUTPUT_DIRECTORY`) or a directory with no
 tables (`EXPECTED.DIRECTORY_HAS_NO_TABLES`); without `--expect`, a sample that produced nothing is
 not seen. A refused cohort-level task, such as `KREWLYZER_VALIDATE_COHORT`, leaves every sample in
-place: only the trace shows it.
+place.
+
+In run-all mode with Parquet output, the run also says so itself: its cohort check names each
+sample that produced no fingerprint (`EXPECTED.NO_FINGERPRINT`) in a `WARN` line, and in
+`{outdir}/pipeline_info/cohort.validation.json`. If the cohort check is itself refused, the run
+says that it wrote no report. Both are said as the run ends, so on Slurm both need 26.11.0-edge.
+See [Outputs](outputs.md).
 
 ## Workflow Architecture
 

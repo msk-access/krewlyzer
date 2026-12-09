@@ -26,15 +26,21 @@ workflow KREWLYZER {
     main:
     ch_versions = Channel.empty()
 
+    // run-all writes Parquet, and with it the fingerprint the cohort check
+    // reads, only for these two values; it treats any other as 'tsv'.
+    def writes_parquet = params.output_format in ['parquet', 'both']
+
     // Parquet is the default as of 0.9.0, so this only fires when someone has
-    // deliberately excluded it. Both consequences are silent downstream --
-    // every reader there swallows exceptions and yields an empty feature dict
-    // -- so they are worth saying once, where they can still be changed.
-    if (!params.output_format || params.output_format == 'tsv') {
-        log.warn "output_format is '${params.output_format}': this cohort will " +
-                 "contain no Parquet, which is the only format the downstream " +
-                 "consumer reads, and per-sample output validation will be " +
-                 "skipped. Use 'parquet' or 'both' for data destined for modelling."
+    // deliberately excluded it, or misspelled it. Both consequences are silent
+    // downstream -- every reader there swallows exceptions and yields an empty
+    // feature dict -- so they are worth saying once, where they can still be
+    // changed.
+    if (!writes_parquet) {
+        log.warn "output_format is '${params.output_format}': run-all writes Parquet only for " +
+                 "'parquet' or 'both', so this cohort will contain no Parquet, which is the " +
+                 "only format the downstream consumer reads, and output validation, per " +
+                 "sample and across the cohort, will be skipped. Use 'parquet' or 'both' " +
+                 "for data destined for modelling."
     }
 
     // =====================================================
@@ -199,7 +205,12 @@ workflow KREWLYZER {
         // Tool-level mode has no run-all step to emit fingerprints. Cohort
         // validation is skipped rather than run on a partial set, which would
         // report degeneracy findings that are artefacts of the missing samples.
+        // That also leaves a sample that produced nothing unreported, so say so.
         ch_fingerprints = Channel.empty()
+        log.warn "use_runall is false: tool-level mode runs no cohort validation, so a sample " +
+                 "that produced nothing is not reported. After the run, " +
+                 "`krewlyzer validate-output ${params.outdir} --expect ${params.samplesheet}` " +
+                 "names each one."
     }
 
     // =====================================================
@@ -229,8 +240,51 @@ workflow KREWLYZER {
     // while a metric is constant across all of them. This is the gather half
     // of that check, and it was never wired up -- the module existed and
     // nothing called it.
-    KREWLYZER_VALIDATE_COHORT(ch_fingerprints.collect(sort: true))
-    ch_versions = ch_versions.mix(KREWLYZER_VALIDATE_COHORT.out.versions)
+    //
+    // It is also the one place that sees the whole cohort, so it is given the
+    // samples meant to run and names each one with no fingerprint: a sample
+    // whose run-all was refused, failed or ignored otherwise leaves the cohort
+    // short, with exit status 0 and nothing to say so. The ids are the rows'
+    // own `sample` values, which run-all is given as --sample-name.
+    //
+    // It reports; it never fails the run (--exit-zero, and its retry-then-
+    // ignore policy in nextflow.config). What it found is printed below as
+    // WARNs, and every finding is in pipeline_info/cohort.validation.json.
+    //
+    // Only where run-all writes fingerprints: run-all mode, Parquet output.
+    ch_cohort_report = Channel.empty()
+    if (params.use_runall && writes_parquet) {
+        ch_expected = rows
+            .map { row -> row.sample }
+            .collectFile(name: 'expected_samples.txt', newLine: true, sort: true)
+        // ifEmpty: with no fingerprint at all the step still runs, to name every sample.
+        KREWLYZER_VALIDATE_COHORT(ch_fingerprints.collect(sort: true).ifEmpty([]), ch_expected)
+        ch_versions      = ch_versions.mix(KREWLYZER_VALIDATE_COHORT.out.versions)
+        ch_cohort_report = KREWLYZER_VALIDATE_COHORT.out.report
+
+        // The lines are made by validate-cohort (--warnings-out), capped and
+        // ready to print, rather than parsed from the report here: an exception
+        // in a subscribe closure ends the run, which this step must not do.
+        KREWLYZER_VALIDATE_COHORT.out.warnings.subscribe { lines ->
+            try {
+                lines.readLines().findAll { line -> line.trim() }.each { line ->
+                    log.warn "Cohort validation: ${line}"
+                }
+            } catch (Exception e) {
+                log.warn "Cohort validation: could not read its findings " +
+                         "(${e.getClass().getSimpleName()}); every one is in " +
+                         "${params.outdir}/pipeline_info/cohort.validation.json"
+            }
+        }
+        // An ignored task emits nothing at all; say so rather than nothing.
+        ch_cohort_report.count().subscribe { n ->
+            if (n == 0) {
+                log.warn "Cohort validation wrote no report in this run (its task failed; see " +
+                         "the execution trace). Any cohort.validation.json in pipeline_info is " +
+                         "from an earlier run."
+            }
+        }
+    }
 
     emit:
     fsc           = ch_fsc
@@ -241,7 +295,7 @@ workflow KREWLYZER {
     mds           = ch_mds
     features_json = ch_features_json
     fingerprints  = ch_fingerprints
-    cohort_report = KREWLYZER_VALIDATE_COHORT.out.report
+    cohort_report = ch_cohort_report
     pon_report    = ch_pon_report
     versions      = ch_versions
 }

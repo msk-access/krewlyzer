@@ -96,20 +96,36 @@ Written per sample by `run-all`, and gathered once per cohort:
 |------|-------|----------|
 | `{sample}.validation.json` | sample | Contract findings for that sample |
 | `{sample}.fingerprint.json` | sample | ~20 KB summary — a hash and two counts per column |
-| `cohort.validation.json` | cohort | Cross-sample degeneracy findings |
+| `cohort.validation.json` | cohort | Cross-sample degeneracy findings, and each expected sample with no fingerprint. In `{outdir}/pipeline_info/` |
 
 The split exists because **degeneracy is inherently cross-sample**: every sample
 can pass on its own while a metric is constant across all of them. A sample
 directory is ~1.5 GB, so the gather step compares fingerprints rather than
 re-reading tables.
 
-Skipped entirely for tsv-only runs — see `--output_format` in
+The gather step is also the one step that sees the whole cohort, so it is given
+the samplesheet's samples and reports each one with no fingerprint as
+`EXPECTED.NO_FINGERPRINT` (ERROR): a sample whose run-all was refused, failed, or
+ignored after its retries, including one that `--strict_validation` failed after
+its fingerprint was written. Without it, such a sample is simply absent and the
+run ends with exit status 0. A fingerprint for a sample not in the samplesheet is
+`EXPECTED.UNEXPECTED_SAMPLE` (WARN).
+
+The step reports; it never fails the run. Its ERROR and WARN findings are printed
+as `WARN` lines on the console and in `.nextflow.log`, the first few of them, and
+every one is in `cohort.validation.json`. If the step itself fails, it is retried
+three times and then ignored, and the run says that it wrote no report: a
+`cohort.validation.json` already in `pipeline_info` is then from an earlier run.
+
+Skipped entirely unless `--output_format` is `parquet` or `both` — see
 [Parameters](parameters.md#output-parameters).
 
 !!! note "Tool-level mode"
     `--use_runall false` produces no fingerprints, so cohort validation is
     skipped rather than run on a partial set, which would report degeneracy
-    findings that are artefacts of the missing samples.
+    findings that are artefacts of the missing samples. Nor is a sample that
+    produced nothing reported; the run warns so. Check completion after the run
+    with `krewlyzer validate-output {outdir} --expect samplesheet.csv`.
 
 ## Tool-level mode (`--use_runall false`)
 

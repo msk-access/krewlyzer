@@ -12,8 +12,8 @@ All notable changes to this project will be documented in this file.
   `validate-output --expect` reads it (a samplesheet's `sample` column, or a list of ids), now
   reports each one as `EXPECTED.NO_FINGERPRINT` (ERROR), and a fingerprint for a sample not
   expected as `EXPECTED.UNEXPECTED_SAMPLE` (WARN). Two options are for a pipeline step that
-  reports rather than gates: `--warnings-out FILE` writes the ERROR and WARN findings as at most
-  ten lines of text naming at most five samples each, for the pipeline to print, and
+  reports rather than gates: `--warnings-out FILE` writes the ERROR and WARN findings as a few
+  capped lines of text, each naming a capped number of samples, for the pipeline to print, and
   `--exit-zero` exits 0 once the reports are written, with the verdict kept in the report's
   `exit_code`. The CLI reference and README now also document `validate-output --expect` and
   its `EXPECTED.*` findings, which they lacked.
@@ -438,6 +438,23 @@ All notable changes to this project will be documented in this file.
   and a variable directly below one; the guard allows both, since neither names anyone.
 
 ### Fixed
+
+- **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.**
+  A sample whose run-all was refused, failed, or ignored after its retries emits no fingerprint,
+  and the cohort check, given only the fingerprints, passed on the rest: the run ended with exit
+  status 0 and nothing said the cohort was short. The check is now given the samplesheet's
+  samples (`validate-cohort --expect`) and names each one with no fingerprint
+  (`EXPECTED.NO_FINGERPRINT`), including one `--strict_validation` failed. It reports and never
+  fails the run, under `--strict_validation` too: its ERROR and WARN findings are printed as
+  `WARN` lines, and the report, never published before although the docs listed it, is now in
+  `{outdir}/pipeline_info/cohort.validation.json`. Its own failure is retried three times and
+  then ignored in every profile, where under `-profile local` it ended the run, and the run says
+  it wrote no report. It now runs with no fingerprints at all, to name every sample, and only
+  where run-all writes them: run-all mode with `--output_format parquet` or `both`. The
+  `output_format` warning, given before only for `tsv`, now covers every other value, which
+  run-all reads as `tsv`, and tool-level mode warns that no cohort check runs.
+  Container runs use the last release's image, which lacks the new options, so until the next
+  release the cohort task fails there and the run says it wrote no report.
 
 - **`build-pon --from-outputs` refuses a donor with a table it cannot read, instead of leaving
   that table out.** A table that existed but did not read (a damaged gzip, a Parquet damaged past

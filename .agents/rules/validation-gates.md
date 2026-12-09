@@ -178,8 +178,14 @@ To read the flags each module put on its `krewlyzer` command line, it launches
 without `-stub`, with a stand-in `krewlyzer` that exits 3 and `errorStrategy
 'ignore'`, so each task created has the command in its `.command.sh`. A task fed
 by another task's output is not created, as the stand-in writes none: the
-tool-level BED tools after EXTRACT (a BED row covers them) and the cohort
-validation after run-all.
+tool-level BED tools after EXTRACT (a BED row covers them). The cohort
+validation after run-all is created with no fingerprints, and fails.
+`test_cohort_validation.py` launches with another stand-in, whose `run-all`
+writes a fingerprint or fails for the samples named, and whose `validate-cohort`
+is the real command from this checkout, under the institutional profile's
+retry-then-ignore policy. It sees what the run says of a dropped sample, a
+complete cohort, a crashed check, an unreadable lines file and a `-resume`; not a
+container run, whose image is the last release's, nor Slurm.
 Its institutional-profile test unsets `NXF_OFFLINE`, so the pipeline includes a
 simulated profile through `custom_config_base` as it includes the real one.
 
