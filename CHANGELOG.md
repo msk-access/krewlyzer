@@ -449,6 +449,41 @@ All notable changes to this project will be documented in this file.
   after it, an interrupt after a table, while the record is written), and through run-all and the
   PON build while the BED is written, checking each failure was reached; it also fails or interrupts
   the move itself, and checks a successful re-extraction by each of the three replaces every file.
+- **A region BED that cannot be read to its end is an error naming it, not a shorter region
+  set.** Extract's target and blacklist loader and region entropy's target loader skipped a BED
+  they could not open, and stopped without a word at the first line they could not read (a gzip
+  or BGZF file cut short, a line that is not UTF-8), keeping the regions before it. A target BED
+  read short put on-target fragments off-target, in extract's GC observations and in every
+  TFBS/ATAC on- and off-target table; one that could not be opened turned extract's panel mode
+  off and left region entropy's on with no targets at all. A blacklist read short left in the
+  fragments it should have removed. Each now fails with the file's name and the cause. Extract's
+  engine raises `OSError`, which `extract_sample` (behind extract, motif, run-all and build-pon)
+  re-raises as `RuntimeError`; the extract CLI exits 1. A rerun into an earlier run's folder
+  leaves every file of that run byte-identical, its GC factor tables included, as any failed
+  rerun now does (see "A failed `extract` rerun replaces nothing"). Region entropy raises
+  `RuntimeError`. The
+  TFBS/ATAC region BED already stopped at a read error, but its message (`unexpected end of file`) did not say
+  which file; it now does. A valid BED loads the same regions as before, plain, gzip or BGZF; an
+  empty plain file and `/dev/null` still exclude nothing, but a zero-byte file named `.gz` is not
+  gzip and is now refused. Held by `cargo test --lib -- load_regions target_tests` over six
+  damaged copies of a 20,000-region BED (missing, zero bytes, gzip cut mid-stream and inside its
+  trailer, BGZF cut mid-block, a line that is not UTF-8), which the old loaders read as 0, 0,
+  9,938, 20,000, 9,826 and 10,555 regions; and through `_core` and `extract_sample` by
+  `tests/invariants/test_region_bed_reads.py`. One gap is left: a BGZF file cut exactly at a
+  block boundary, or inside a block's 18-byte header, reads as complete, because
+  `noodles::bgzf` takes either as the end of the file and `bed::get_reader` does not check for
+  the end-of-file marker. This affects every BED read in the Rust core, the
+  fragment BED included.
+- **A GC factor table in several gzip members loads every row.** `CorrectionFactors::load_tsv`
+  read a `.tsv.gz` with flate2's `GzDecoder`, which ends quietly after the first gzip member. krewlyzer's own writer (`write_tsv`) writes one member, so
+  no table it wrote was read short. But a table recompressed with `bgzip` is still a valid `.gz`,
+  and Python's `read_table` reads all of it, while the Rust loader read its first ~64 KiB of
+  rows: 2,882 of 6,868 in the test. `get_factor` returns 1.0 for a bin it does not have, so the
+  rest went uncorrected without a message. It now uses `MultiGzDecoder`, as `bed::get_reader` and
+  mFSD's reader do; a single-member table reads the same. A table cut short failed before and
+  still does with the new decoder; every caller already put the table's path in the message, and
+  `load_tsv`'s own error now names it too. Held by `load_tsv_reads_every_gzip_member` and
+  `load_tsv_names_a_truncated_table`.
 - **`build-pon --from-outputs` refuses a donor with a table it cannot read, instead of leaving
   that table out.** A table that existed but did not read (a damaged gzip, a Parquet damaged past
   its footer, a record that is not text) was dropped only by the input that read it, and the donor
