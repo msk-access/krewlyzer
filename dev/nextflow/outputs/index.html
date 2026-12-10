@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -2734,7 +2734,7 @@
 <tr>
 <td><code>cohort.validation.json</code></td>
 <td>cohort</td>
-<td>Cross-sample degeneracy findings</td>
+<td>Cross-sample degeneracy findings, and each expected sample with no fingerprint. In <code>{outdir}/pipeline_info/</code></td>
 </tr>
 </tbody>
 </table>
@@ -2742,13 +2742,31 @@
 can pass on its own while a metric is constant across all of them. A sample
 directory is ~1.5 GB, so the gather step compares fingerprints rather than
 re-reading tables.</p>
-<p>Skipped entirely for tsv-only runs — see <code>--output_format</code> in
+<p>The gather step is also the one step that sees the whole cohort, so it is given
+the samplesheet's samples and reports each one with no fingerprint as
+<code>EXPECTED.NO_FINGERPRINT</code> (ERROR). That is a sample whose run-all was refused or
+failed and then ignored, as the institutional profile does after its retries,
+including one that <code>--strict_validation</code> failed after its fingerprint was written;
+or one whose run-all finished but whose output check did not run (its log says
+<code>Output validation failed to run</code>). Without it, such a sample is simply absent and
+the run ends with exit status 0. Under a profile that does not ignore a failed
+task, such as <code>local</code> or <code>slurm</code> here, a failed run-all stops the run instead. A
+fingerprint for a sample not in the samplesheet is <code>EXPECTED.UNEXPECTED_SAMPLE</code>
+(WARN).</p>
+<p>The step reports; it never fails the run. Its ERROR and WARN findings are printed
+as <code>WARN</code> lines on the console and in <code>.nextflow.log</code>, the first few of them, and
+every one is in <code>cohort.validation.json</code>. If the step itself fails, it is retried
+three times and then ignored, and the run says that it wrote no report: a
+<code>cohort.validation.json</code> already in <code>pipeline_info</code> is then from an earlier run.</p>
+<p>Skipped entirely unless <code>--output_format</code> is <code>parquet</code> or <code>both</code> — see
 <a href="../parameters/#output-parameters">Parameters</a>.</p>
 <div class="admonition note">
 <p class="admonition-title">Tool-level mode</p>
 <p><code>--use_runall false</code> produces no fingerprints, so cohort validation is
 skipped rather than run on a partial set, which would report degeneracy
-findings that are artefacts of the missing samples.</p>
+findings that are artefacts of the missing samples. Nor is a sample that
+produced nothing reported; the run warns so. Check completion after the run
+with <code>krewlyzer validate-output {outdir} --expect samplesheet.csv</code>.</p>
 </div>
 <h2 id="tool-level-mode-use_runall-false">Tool-level mode (<code>--use_runall false</code>)</h2>
 <p>Each tool runs as its own task. It is given the sample's assay, targets, <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> and <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> anchors,
@@ -2918,7 +2936,7 @@ rebuilt.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 02:28:51 UTC"><span class="timeago" datetime="2026-12-03T02:28:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 02:28:51 UTC">2026-12-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 20:22:57 UTC"><span class="timeago" datetime="2026-12-10T20:22:57+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 20:22:57 UTC">2026-12-10</span>
   </span>
 
     

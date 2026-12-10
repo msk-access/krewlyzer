@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3250,6 +3250,20 @@
 <h2 id="unreleased">[Unreleased]</h2>
 <h3 id="added">Added</h3>
 <ul>
+<li><strong><code>validate-cohort --expect</code> names every expected sample that has no fingerprint.</strong> The cohort
+  check reads one fingerprint per sample whose output was checked, so a sample whose run did not
+  finish was simply absent from it, and the cohort passed on the rest. <code>--expect</code>, read as
+  <code>validate-output --expect</code> reads it (a samplesheet's <code>sample</code> column, or a list of ids), now
+  reports each one as <code>EXPECTED.NO_FINGERPRINT</code> (ERROR), and a fingerprint for a sample not
+  expected as <code>EXPECTED.UNEXPECTED_SAMPLE</code> (WARN). Two options are for a pipeline step that
+  reports rather than gates: <code>--warnings-out FILE</code> writes the ERROR and WARN findings as a few
+  capped lines of text, each naming a capped number of samples, for the pipeline to print, and
+  <code>--exit-zero</code> exits 0 once the reports are written, with the verdict kept in the report's
+  <code>exit_code</code>. The CLI reference and README now also document <code>validate-output --expect</code> and
+  its <code>EXPECTED.*</code> findings, which they lacked. Both commands now trim each id as the pipeline
+  trims a samplesheet value (Groovy's <code>trim()</code>: the characters at or below U+0020 and no others);
+  Python's <code>strip()</code> took a trailing non-breaking space off an id the pipeline ran under, and
+  reported the sample missing beside an unexpected one.</li>
 <li><strong>What each optional stage did is recorded in <code>{sample}.metadata</code>.</strong> run-all carries on past a
   failed optional stage by design, so one stage cannot cost a sample its other features; the
   outcome was in the log only, and "not requested" (no <code>--variants</code>, no <code>--assay</code>) left the same
@@ -3686,7 +3700,27 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
-<li><strong>A failed <code>extract</code> rerun replaces nothing.</strong> Rerun into a folder an earlier run wrote,
+<li>
+<p><strong>The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.</strong> A
+  sample whose run-all was refused or failed and then ignored, as the institutional profile does
+  after its retries, emits no fingerprint, and the cohort check, given only the fingerprints, passed
+  on the rest: the run ended with exit status 0 and nothing said the cohort was short. The check is
+  now given the samplesheet's samples (<code>validate-cohort --expect</code>) and names each one with no
+  fingerprint (<code>EXPECTED.NO_FINGERPRINT</code>), including one <code>--strict_validation</code> failed where a failed
+  task is ignored, as the institutional profile does, and one whose run-all finished but whose
+  output check did not run. It reports and never fails the run, under <code>--strict_validation</code> too: its
+  ERROR and WARN findings are printed as <code>WARN</code> lines, and the report, never published before
+  although the docs listed it, is now in <code>{outdir}/pipeline_info/cohort.validation.json</code>. Its own
+  failure is retried three times and then ignored in every profile, where under <code>-profile local</code> it
+  ended the run, and the run says it wrote no report. It now runs with no fingerprints at all, to
+  name every sample, and only where run-all writes them: run-all mode with <code>--output_format parquet</code>
+  or <code>both</code>. The <code>output_format</code> warning, given before only for <code>tsv</code>, now covers every other value,
+  which run-all reads as <code>tsv</code>, and tool-level mode warns that no cohort check runs. Container runs
+  use the last release's image, which lacks the new options, so until the next release the cohort
+  task fails there and the run says it wrote no report.</p>
+</li>
+<li>
+<p><strong>A failed <code>extract</code> rerun replaces nothing.</strong> Rerun into a folder an earlier run wrote,
   extraction removed that run's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables before the engine read anything, so a rerun that
   then failed (a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> damaged mid-file, a full disk, any error after the up-front <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> check) exited 1
   and left the earlier <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, index and record without their tables. The record still said a table was
@@ -3719,7 +3753,8 @@ this release has none, and no later tool adds them: re-extract it before
   rerun fails through <code>extract</code> at five points (before the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is written, while it is, an interrupt
   after it, an interrupt after a table, while the record is written), and through run-all and the
   <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> build while the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is written, checking each failure was reached; it also fails or interrupts
-  the move itself, and checks a successful re-extraction by each of the three replaces every file.</li>
+  the move itself, and checks a successful re-extraction by each of the three replaces every file.</p>
+</li>
 <li><strong>A region <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> that cannot be read to its end is an error naming it, not a shorter region
   set.</strong> Extract's target and blacklist loader and region entropy's target loader skipped a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
   they could not open, and stopped without a word at the first line they could not read (a gzip
