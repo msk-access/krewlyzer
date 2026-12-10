@@ -111,7 +111,7 @@ row in `{outdir}/pipeline_info/execution_trace.txt` with status `FAILED` and no 
 (`native_id` is `-`); a refused attempt whose retry was accepted leaves such a row too.
 `krewlyzer validate-output {outdir} --expect samplesheet.csv` reports each sample in the
 samplesheet that has no output directory (`EXPECTED.NO_OUTPUT_DIRECTORY`) or a directory with no
-tables (`EXPECTED.DIRECTORY_HAS_NO_TABLES`); without `--expect`, a sample that produced nothing is
+Parquet tables (`EXPECTED.DIRECTORY_HAS_NO_TABLES`); without `--expect`, a sample that produced nothing is
 not seen. A refused cohort-level task, such as `KREWLYZER_VALIDATE_COHORT`, leaves every sample in
 place: only the trace shows it.
 
