@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3327,9 +3327,23 @@
   "is not declared"; its strict parser that <code>isolated</code> is required or, given <code>--isolated</code> and
   <code>--preemptable</code>, that the version does not match. A site's <code>NXF_SYNTAX_PARSER=v1</code> stops 26.04 too
   (<code>docs/nextflow/index.md</code> gives each message and the remedy). <code>scripts/run_krewlyzer_iris.sh</code>
-  sets no <code>NXF_VER</code>: it runs the Nextflow its <code>nf-env</code> environment installs, so the version is
-  set in one place. The local Nextflow gate runs on 26.04.0, the floor, and on the release that
-  environment installs.</li>
+  sets no <code>NXF_VER</code>: it runs the Nextflow its <code>nf-env</code> environment runs -- the release it
+  installs, or the <code>NXF_VER</code> set in it -- so the version is set in one place. The local Nextflow
+  gate runs on 26.04.0, the floor, and on the release that environment runs.</li>
+<li><strong>On a Slurm cluster, run the pipeline on Nextflow 26.11.0-edge or later.</strong> On 26.04 and
+  26.10 a run never ends once Slurm refuses a task that is then ignored, as <code>-profile iris</code>
+  does after three retries: the ignored task never closes its outputs, so every task after it
+  waits (Nextflow bug nextflow-io/nextflow#7893, fixed in 26.11.0-edge). Reproduced with a
+  submitter that refuses every job on 26.04.0, 26.04.4, 26.04.6 and 26.10.7, and on 26.10.7 with
+  the pipeline under <code>-profile iris</code> on a cluster; 26.11.0-edge ends both. It then exits 0 with the
+  refused sample's later tasks not run, so <code>docs/nextflow/index.md</code> (<em>On a Slurm cluster</em>) says
+  how to find the refused tasks (<code>FAILED</code> rows with no Slurm job id in the execution trace) and
+  the samples that produced nothing (<code>krewlyzer validate-output --expect samplesheet.csv</code>), how
+  to see Slurm's reason, which neither log gives, and how to set <code>NXF_VER</code> in <code>nf-env</code>, since
+  Bioconda has no edge release and, as of this entry, no stable release has the fix. The same
+  Nextflow fix returns the <code>maxForks</code> slot each refused submission held, which before it could
+  stop <code>FILTER_MAF</code> even when retries were accepted.
+  The IRIS example and the troubleshooting page point there. No behaviour changes.</li>
 <li><strong><code>nextflow_schema.json</code> states every boolean with the config's default.</strong>
 <code>require_proper_pair</code> was <code>true</code> there and <code>false</code> in the pipeline, and <code>silent</code>,
   <code>strict_validation</code> and <code>compress_tsv</code> were missing; <code>--silent</code> is now documented too. The
