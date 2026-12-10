@@ -6,8 +6,10 @@ no table of its own (no fittable length bin, no observations, a failed fit) or w
 format (an old `.parquet` beside a new `.tsv` wins). The metadata then recorded the correction as
 applied. Review of PR #89.
 
-Only extraction writes a table, so only extraction removes one. A table in a feature step's output
-folder is never read (`test_factor_table_writes.py`), so that step leaves it alone.
+Only extraction writes a table, so only extraction removes one: `extract_to_folder`, as it moves
+its own BED in (a failed one removes nothing, `test_atomic_extract_outputs.py`). A table in a
+feature step's output folder is never read (`test_factor_table_writes.py`), so that step leaves it
+alone.
 """
 
 from pathlib import Path
@@ -15,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from krewlyzer.core.gc_assets import FACTOR_KINDS, POPULATIONS, factor_table_base
-from krewlyzer.core.sample_processor import extract_sample
+from krewlyzer.core.sample_processor import extract_sample, extract_to_folder
 
 from .synth import make_sample
 
@@ -38,8 +40,14 @@ def test_a_fresh_extraction_removes_the_earlier_runs_factor_tables(tmp_path):
     sample = make_sample(tmp_path / "s")
     out = tmp_path / "out"
     planted = _plant_stale_tables(out, "s")
-    extract_sample(
-        sample.bam, sample.reference, output_dir=out, sample_name="s", threads=1
+    extract_to_folder(
+        sample.bam,
+        sample.reference,
+        out,
+        "s",
+        threads=1,
+        output_format="tsv",
+        compress=False,
     )
     assert (out / "s.bed.gz").exists()
     assert [p.name for p in planted if p.exists()] == []

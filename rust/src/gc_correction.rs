@@ -297,19 +297,22 @@ impl CorrectionFactors {
     /// correction" and carry on, which is how gene FSC ran uncorrected for a year.
     pub fn load_tsv<P: AsRef<Path>>(path: P) -> Result<Self> {
         use std::io::BufReader;
-        use flate2::read::GzDecoder;
+        // Every member, not just the first: `write_tsv` writes one, but a table recompressed with
+        // `bgzip` has many, and `GzDecoder` ends quietly after the first (about 64 KiB of rows).
+        use flate2::read::MultiGzDecoder;
         let path = path.as_ref();
         debug!("gc_correction: loading TSV → {:?}", path);
         let file = File::open(path)
             .with_context(|| format!("Failed to open correction factors TSV: {:?}", path))?;
         let boxed_reader: Box<dyn std::io::Read> = if path.extension().is_some_and(|e| e == "gz") {
-            Box::new(GzDecoder::new(file))
+            Box::new(MultiGzDecoder::new(file))
         } else {
             Box::new(file)
         };
         let mut reader = BufReader::new(boxed_reader);
         let mut header = String::new();
-        reader.read_line(&mut header)?;
+        let unreadable = || format!("cannot read correction factor table {:?}", path);
+        reader.read_line(&mut header).with_context(unreadable)?;
         let delim = if header.contains('\t') { '\t' } else { ',' };
         let names: Vec<&str> = header.trim_end().split(delim).map(str::trim).collect();
         let col = |name: &str| names.iter().position(|n| *n == name)
@@ -321,7 +324,7 @@ impl CorrectionFactors {
                    col(Self::COLUMNS[4])?, col(Self::COLUMNS[5])?];
         let mut data = HashMap::new();
         for (i, line) in reader.lines().enumerate() {
-            let line = line?;
+            let line = line.with_context(unreadable)?;
             if line.trim().is_empty() { continue; }
             let row = i + 2; // 1-based, after the header
             let fields: Vec<&str> = line.split(delim).collect();
@@ -826,6 +829,50 @@ mod tests {
         two_factors().write_tsv(&p, false).unwrap();
         let back = CorrectionFactors::load_tsv(&p).unwrap();
         assert_eq!(back.data[&(LengthBin(22), 50)].factor, 1.234_567_891_234_5);
+    }
+
+    /// A full-size table (60-400 bp, every GC: the shape extract writes) and its TSV text.
+    fn full_table(dir: &Path) -> (CorrectionFactors, String) {
+        let mut data = HashMap::new();
+        for bin in 0..68u8 {
+            for gc in 0..=100u8 {
+                data.insert((LengthBin(bin), gc), CorrectionBinStats {
+                    observed: 100 + gc as u64, expected: 90, factor: 1.0 + bin as f64 / 100.0 });
+            }
+        }
+        let table = CorrectionFactors { data };
+        let plain = dir.join("full.correction_factors.tsv");
+        table.write_tsv(&plain, false).unwrap();
+        let text = std::fs::read_to_string(&plain).unwrap();
+        (table, text)
+    }
+
+    /// A `.tsv.gz` in several gzip members, as `bgzip` writes one, loads every row. `write_tsv`
+    /// writes a single member, but a table recompressed with `bgzip` is still a valid `.gz`, and
+    /// Python's `read_table` reads every member of it. A decoder that stops after the first
+    /// member loaded about 64 KiB of rows, and `get_factor` gives 1.0 for every bin it lost.
+    #[test]
+    fn load_tsv_reads_every_gzip_member() {
+        let dir = tempfile::tempdir().unwrap();
+        let (table, text) = full_table(dir.path());
+        let bgzipped = dir.path().join("s.correction_factors.tsv.gz");
+        std::fs::write(&bgzipped, crate::bed::test_beds::bgzf(&text)).unwrap();
+
+        let back = CorrectionFactors::load_tsv(&bgzipped).unwrap();
+        assert_eq!(back.data.len(), table.data.len(), "rows loaded from a bgzipped table");
+        assert_eq!(back.get_factor(395, 100), table.get_factor(395, 100));
+    }
+
+    /// Cut short (a full disk, a killed copy), a `.tsv.gz` is an error that says which table.
+    #[test]
+    fn load_tsv_names_a_truncated_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, text) = full_table(dir.path());
+        let gz = crate::bed::test_beds::gzip(&text);
+        let cut = dir.path().join("cut.correction_factors.tsv.gz");
+        std::fs::write(&cut, &gz[..gz.len() / 2]).unwrap();
+        let msg = format!("{:#}", CorrectionFactors::load_tsv(&cut).expect_err("a truncated table"));
+        assert!(msg.contains("cut.correction_factors.tsv.gz"), "message was {msg:?}");
     }
 
     #[test]

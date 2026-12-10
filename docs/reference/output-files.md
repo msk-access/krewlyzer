@@ -1238,8 +1238,10 @@ or a git-annex, DataLad or DVC object in a store that holds no record) holds the
 own folder, read with the table beside the link; a renamed file in another folder holding any
 record is refused as not named for the sample. Into a folder without a record the BED tool runs.
 `extract` and run-all refuse a folder where a file extraction writes -- the BED, its index, the
-record, a GC factor table -- is a link (as Nextflow stages inputs, or `ln -s`): written through, it
-would rewrite the file it points to in another folder. A link to a feature table is not refused: a
+record, a GC factor table -- is a link (as Nextflow stages inputs, or `ln -s`): every check would
+read it as this folder's own, and the record is stamped in place, through a link into the file it
+points to in another folder. Extraction itself moves its files in, replacing a link rather than
+writing through it. A link to a feature table is not refused: a
 tool that writes the table writes through it.
 
 **`extract` rewrites this table only in a folder it wrote alone.** It refuses, before writing

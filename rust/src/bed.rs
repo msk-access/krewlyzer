@@ -158,3 +158,80 @@ impl ChromosomeMap {
 //   - fsc.rs: calc_fsc() - fragment size coverage with GC correction
 //   - fsr.rs: calc_fsr() - fragment size ratios
 //   - fsd.rs: calculate_fsd() - fragment size distributions
+
+/// BED files for the region readers' tests: a valid one in each encoding [`get_reader`] accepts,
+/// and damaged ones a reader must refuse rather than read as a shorter region set.
+#[cfg(test)]
+pub(crate) mod test_beds {
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+
+    /// Enough lines that a BGZF copy spans several blocks and half the compressed bytes stop
+    /// mid-file.
+    pub const N_REGIONS: usize = 20_000;
+
+    /// `n` region lines, four columns, over `chr1` and `chr2`. Line `i` is
+    /// `chr{1 + i % 2}  i*1000  i*1000 + 150 + i % 50  R{i}`.
+    pub fn lines(n: usize) -> String {
+        (0..n)
+            .map(|i| format!("chr{}\t{}\t{}\tR{}\n", 1 + i % 2, i * 1000, i * 1000 + 150 + i % 50, i))
+            .collect()
+    }
+
+    pub fn gzip(text: &str) -> Vec<u8> {
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(text.as_bytes()).unwrap();
+        enc.finish().unwrap()
+    }
+
+    pub fn bgzf(text: &str) -> Vec<u8> {
+        let mut w = noodles::bgzf::io::Writer::new(Vec::new());
+        w.write_all(text.as_bytes()).unwrap();
+        w.finish().unwrap()
+    }
+
+    pub fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    /// The same regions as plain text, gzip and BGZF: each must load in full.
+    pub fn valid(dir: &Path) -> Vec<PathBuf> {
+        let text = lines(N_REGIONS);
+        vec![
+            write(dir, "regions.bed", text.as_bytes()),
+            write(dir, "regions.gzip.bed.gz", &gzip(&text)),
+            write(dir, "regions.bgzf.bed.gz", &bgzf(&text)),
+        ]
+    }
+
+    /// Files a reader cannot read to the end, each with a distinct name so an error that names
+    /// the file can be checked. Every one but the missing and the zero-byte file holds the first
+    /// regions intact, which is what a reader that stops at the first error returns.
+    pub fn damaged(dir: &Path) -> Vec<PathBuf> {
+        let text = lines(N_REGIONS);
+        let gz = gzip(&text);
+        let bgz = bgzf(&text);
+        // A line that is not UTF-8 halfway down a plain BED: `lines()` cannot decode it.
+        let mut not_utf8 = text.as_bytes()[..text.len() / 2].to_vec();
+        not_utf8.extend_from_slice(b"chr1\t5\t9\t\xff\xfe\n");
+        not_utf8.extend_from_slice(&text.as_bytes()[text.len() / 2..]);
+        vec![
+            dir.join("missing.bed.gz"),
+            // Cut before its first byte, as a disk that filled at once leaves it: not gzip.
+            write(dir, "zero-bytes.bed.gz", b""),
+            write(dir, "gzip-cut-mid-stream.bed.gz", &gz[..gz.len() / 2]),
+            // Only the last 4 bytes (the length in the trailer) are gone: every line
+            // decompresses, but nothing checks that they all arrived.
+            write(dir, "gzip-cut-in-trailer.bed.gz", &gz[..gz.len() - 4]),
+            write(dir, "bgzf-cut-mid-block.bed.gz", &bgz[..bgz.len() / 2]),
+            write(dir, "plain-not-utf8.bed", &not_utf8),
+        ]
+    }
+
+    /// The file name, for checking that an error names the file it could not read.
+    pub fn name(path: &Path) -> &str {
+        path.file_name().unwrap().to_str().unwrap()
+    }
+}
