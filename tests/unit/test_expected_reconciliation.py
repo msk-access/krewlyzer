@@ -150,6 +150,29 @@ def test_reads_a_plain_list_ignoring_comments(tmp_path: Path):
     assert read_expected(listing) == SAMPLES
 
 
+@pytest.mark.parametrize(
+    "layout",
+    ["{ids}", "sample,bam\n{rows}"],
+    ids=["plain list", "samplesheet"],
+)
+def test_ids_are_trimmed_as_the_pipeline_trims_them(tmp_path: Path, layout: str):
+    """The pipeline trims each value with Groovy's `trim()`, which drops every
+    character at or below U+0020 and nothing else, and runs the sample under what is
+    left. Trimmed any other way, a sample that ran is reported missing beside an
+    unexpected one: Python's `strip()` takes a non-breaking space off the end of an id
+    and leaves a control character on it."""
+    ids = ["\x01 S_ONE\t", "S_TWO "]
+    listing = tmp_path / "ids.txt"
+    listing.write_text(
+        layout.format(
+            ids="\n".join(ids) + "\n",
+            rows="".join(f"{s},/x/a.bam\n" for s in ids),
+        ),
+        encoding="utf-8",
+    )
+    assert read_expected(listing) == ["S_ONE", "S_TWO "]
+
+
 def test_a_csv_without_a_sample_column_is_an_error(tmp_path: Path):
     """Never guess at the first column.
 

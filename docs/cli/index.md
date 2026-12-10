@@ -215,7 +215,9 @@ found by `validate-output` or `validate-cohort` over the cohort.
 Everything above checks the samples the directory holds; a sample that produced
 nothing is not seen. `--expect` names the samples that were meant to run, as a
 Nextflow samplesheet (its `sample` column) or a list of ids, one per line, and
-reports each one the directory does not hold:
+reports each one the directory does not hold. Each id is trimmed as the pipeline
+trims a samplesheet value, of the characters at or below U+0020 only, so a
+non-breaking space stays part of it:
 
 | Finding | Severity | When |
 |---------|----------|------|

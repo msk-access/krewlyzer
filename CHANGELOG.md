@@ -16,7 +16,10 @@ All notable changes to this project will be documented in this file.
   capped lines of text, each naming a capped number of samples, for the pipeline to print, and
   `--exit-zero` exits 0 once the reports are written, with the verdict kept in the report's
   `exit_code`. The CLI reference and README now also document `validate-output --expect` and
-  its `EXPECTED.*` findings, which they lacked.
+  its `EXPECTED.*` findings, which they lacked. Both commands now trim each id as the pipeline
+  trims a samplesheet value (Groovy's `trim()`: the characters at or below U+0020 and no others);
+  Python's `strip()` took a trailing non-breaking space off an id the pipeline ran under, and
+  reported the sample missing beside an unexpected one.
 - **What each optional stage did is recorded in `{sample}.metadata`.** run-all carries on past a
   failed optional stage by design, so one stage cannot cost a sample its other features; the
   outcome was in the log only, and "not requested" (no `--variants`, no `--assay`) left the same

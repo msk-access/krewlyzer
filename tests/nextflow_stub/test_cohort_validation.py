@@ -94,6 +94,7 @@ def _run(
     cohort: str = "",
     params: Optional[dict] = None,
     resume: bool = False,
+    sheet: List[str] = _SHEET,
 ) -> Launch:
     env: Dict[str, Optional[str]] = {
         "STANDIN_FAIL": fail,
@@ -104,7 +105,7 @@ def _run(
         nextflow,
         inputs,
         folder,
-        _SHEET,
+        sheet,
         params=params,
         stand_in=stand_in,
         env=env,
@@ -156,6 +157,21 @@ def test_every_sample_failing_still_writes_the_report(
     report = _report(tmp_path / "run")
     assert "FINGERPRINT.NONE" in report
     assert report["EXPECTED.NO_FINGERPRINT"] == ["S_ONE", "S_TWO"]
+
+
+def test_a_sample_id_holding_a_comma_never_reaches_the_cohort_step(
+    nextflow, inputs, stand_in, tmp_path
+):
+    """The cohort step is handed its ids one per line, and `read_expected` takes a
+    first line holding a comma for a CSV header. That is safe only because no id can
+    hold a comma: the samplesheet is read with `splitCsv` and no `quote`, so a quoted
+    comma splits the field, and the row is refused for its width before any task runs.
+    Reading quotes there would need an unambiguous list for the cohort step first."""
+    sheet = [_HEADER, '"A,B",{i}/s.bam,,,,,,,,,', "S_TWO,{i}/m.bam,,,,,,,,,"]
+    run = _run(nextflow, inputs, stand_in, tmp_path / "run", sheet=sheet)
+    assert run.exit == 1, run.log
+    assert "line 2: 12 fields under a header of 11" in run.log
+    assert not run.tasks
 
 
 def test_a_crashed_cohort_check_is_reported(nextflow, inputs, stand_in, tmp_path):

@@ -16,6 +16,10 @@ from .gate import Fingerprint, Result, evaluate_cohort, reconcile_fingerprints, 
 console = Console(stderr=True)
 
 
+#: What Groovy's `String.trim()` removes, as the pipeline trims every samplesheet value.
+_GROOVY_TRIMS = "".join(map(chr, range(0x21)))
+
+
 def read_expected(path: Path) -> List[str]:
     """Sample ids from a Nextflow samplesheet or a plain one-per-line list.
 
@@ -33,8 +37,16 @@ def read_expected(path: Path) -> List[str]:
     fields are not rows, before the header too, and a UTF-8 byte-order mark and
     spaces around a column name are dropped (``samplesheetRows`` and
     ``notARow`` in ``nextflow/subworkflows/local/input_check/main.nf``).
+
+    Every value is trimmed as the pipeline trims it, with Groovy's ``trim()``:
+    the characters at or below U+0020 and no others. The pipeline runs a sample
+    under what is left, a non-breaking space included, so an id trimmed any other
+    way is reported missing beside an unexpected one.
     """
     import csv
+
+    def trim(value: str) -> str:
+        return value.strip(_GROOVY_TRIMS)
 
     text = path.read_text(encoding="utf-8-sig").splitlines()
     if not text:
@@ -42,19 +54,19 @@ def read_expected(path: Path) -> List[str]:
 
     def a_row(line: str) -> bool:
         fields = line.split(",")
-        return not fields[0].strip().startswith("#") and any(f.strip() for f in fields)
+        return not trim(fields[0]).startswith("#") and any(trim(f) for f in fields)
 
     text = [line for line in text if a_row(line)]
     header = text[0] if text else ""
     if "," in header:
         reader = csv.DictReader(text)
         if reader.fieldnames:
-            reader.fieldnames = [name.strip() for name in reader.fieldnames]
+            reader.fieldnames = [trim(name) for name in reader.fieldnames]
         if reader.fieldnames and "sample" in reader.fieldnames:
             ids = [
-                row["sample"].strip()
+                trim(row["sample"])
                 for row in reader
-                if row.get("sample") and row["sample"].strip()
+                if row.get("sample") and trim(row["sample"])
             ]
             if not ids:
                 raise typer.BadParameter(f"{path} has a 'sample' column but no rows")
@@ -65,7 +77,7 @@ def read_expected(path: Path) -> List[str]:
             "Pass a plain list of ids instead, one per line."
         )
 
-    ids = [line.strip() for line in text]
+    ids = [trim(line) for line in text]
     if not ids:
         raise typer.BadParameter(f"{path} contains no sample ids")
     return ids
