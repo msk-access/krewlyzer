@@ -94,9 +94,14 @@ without queuing a job, run in the last attempt's work directory: the one in brac
 less, and pass. On 26.11.0-edge every attempt shows the same hash, and the last attempt's
 directory is the one with the highest `-N` suffix.
 
-Bioconda packages no edge releases. Set `NXF_VER=26.11.0-edge` and the Nextflow launcher
-downloads that release the first time it runs, which needs network access. In the environment
-`scripts/run_krewlyzer_iris.sh` activates, set it once:
+26.11.0-edge is an edge release, not a stable one. No stable release has the fix yet (26.10.7,
+the latest when this was written, still waits), so until one does, "or later" means a later edge
+release. Bioconda packages no edge releases. Set `NXF_VER=26.11.0-edge` and the Nextflow launcher
+downloads that release into `$NXF_HOME/framework` (by default `~/.nextflow`) the first time it
+runs, on the machine it runs on, which needs network access there. `scripts/run_krewlyzer_iris.sh`
+runs inside a Slurm job, so that is a compute node; where compute nodes have no network access,
+run `nextflow -version` once with `NXF_VER` set on a machine that has it and shares `$NXF_HOME`.
+In the environment `scripts/run_krewlyzer_iris.sh` activates, set it once:
 
 ```bash
 micromamba env config vars set NXF_VER=26.11.0-edge -n nf-env   # conda: conda env config vars set
@@ -108,12 +113,18 @@ release with the fix, remove it: `micromamba env config vars unset NXF_VER -n nf
 On 26.11.0-edge such a run ends, with exit status 0, and the tasks after the refused one never
 run for that sample. **Exit status 0 does not mean every sample ran.** Each refused attempt is a
 row in `{outdir}/pipeline_info/execution_trace.txt` with status `FAILED` and no Slurm job id
-(`native_id` is `-`); a refused attempt whose retry was accepted leaves such a row too.
+(`native_id` is `-`); a refused attempt whose retry was accepted leaves such a row too. Each
+launch replaces that file, so copy it before relaunching with `-resume`, or the earlier launch's
+rows are gone.
 `krewlyzer validate-output {outdir} --expect samplesheet.csv` reports each sample in the
 samplesheet that has no output directory (`EXPECTED.NO_OUTPUT_DIRECTORY`) or a directory with no
-tables (`EXPECTED.DIRECTORY_HAS_NO_TABLES`); without `--expect`, a sample that produced nothing is
-not seen. A refused cohort-level task, such as `KREWLYZER_VALIDATE_COHORT`, leaves every sample in
-place.
+Parquet tables (`EXPECTED.DIRECTORY_HAS_NO_TABLES`); without `--expect`, a sample that produced nothing is
+not seen. A sample whose folder holds some tables and lacks others, as a refused tool leaves in
+tool-level mode (`--use_runall false`), is reported table by table (`<TABLE>.ABSENT`), with or
+without `--expect`. `--expect` counts every folder in `{outdir}` as present, one another run left
+included, so give each run its own `--outdir`, as the warning at the top of this page advises
+(a relaunch with `-resume` is the same run). A refused cohort-level task, such as
+`KREWLYZER_VALIDATE_COHORT`, leaves every sample in place.
 
 In run-all mode with Parquet output, the run also says so itself: its cohort check names each
 sample that produced no fingerprint (`EXPECTED.NO_FINGERPRINT`) in a `WARN` line, and in
