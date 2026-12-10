@@ -135,6 +135,13 @@ impl ReferenceData {
             }
         }
         
+        // With none, the fit expects nothing and blames the sample ("no factor could be fitted").
+        if counts.is_empty() {
+            return Err(anyhow!(
+                "{:?} has no entries in the length bins the fit uses, so nothing can be corrected against it",
+                path
+            ));
+        }
         info!("Loaded GC reference data: {} entries", counts.len());
         Ok(Self { counts })
     }
@@ -676,9 +683,10 @@ pub fn compute_and_write_gc_factors(
     Ok(n_factors)
 }
 
-/// The GC reference `compute_and_write_gc_factors` fits against, or why it cannot be read: the
+/// The GC reference `compute_and_write_gc_factors` fits against, or why it cannot be used: the
 /// whole chain (`{:#}`), since the OS's reason under the reader's own context (a missing file, a
-/// permission) is all the extraction's error says.
+/// permission) is all the extraction's error says. A reference with no entries in the fit's
+/// length bins is refused too.
 pub(crate) fn load_gc_reference(path: &Path) -> std::result::Result<ReferenceData, String> {
     ReferenceData::load(path).map_err(|e| format!("Failed to load GC reference: {:#}", e))
 }
@@ -749,7 +757,7 @@ pub fn validate_factor_table(path: &str) -> PyResult<usize> {
 
 /// Validate a GC reference by loading it exactly as the fit does ([`load_gc_reference`]), and
 /// return its number of entries. Extraction calls this (`require_gc_reference`) before its pass
-/// over the BAM, so a reference the fit could not read (a download cut short) fails the run then,
+/// over the BAM, so a reference the fit could not use (a download cut short, no entries) fails the run then,
 /// not after the pass; the same loader, so the check and the fit cannot disagree. It raises the
 /// fit's error, a RuntimeError.
 #[pyfunction]
@@ -822,6 +830,48 @@ mod tests {
             Ok(_) => panic!("a GC reference that is not there was read"),
         };
         assert!(msg.contains("os error"), "no OS reason in {msg:?}");
+    }
+
+    /// A GC reference in the bundled one's schema, one entry per `length_bin_min`.
+    fn gc_reference_with(dir: &Path, bin_mins: Vec<u32>) -> std::path::PathBuf {
+        use arrow::array::{ArrayRef, UInt32Array, UInt64Array, UInt8Array};
+        use arrow::datatypes::{DataType, Field, Schema};
+        use std::sync::Arc;
+        let n = bin_mins.len();
+        let bin_maxs: Vec<u32> = bin_mins.iter().map(|min| min + 4).collect();
+        let schema = Schema::new(vec![
+            Field::new("length_bin_min", DataType::UInt32, false),
+            Field::new("length_bin_max", DataType::UInt32, false),
+            Field::new("gc_percent", DataType::UInt8, false),
+            Field::new("expected_count", DataType::UInt64, false),
+        ]);
+        let arrays: Vec<ArrayRef> = vec![
+            Arc::new(UInt32Array::from(bin_mins)),
+            Arc::new(UInt32Array::from(bin_maxs)),
+            Arc::new(UInt8Array::from(vec![40u8; n])),
+            Arc::new(UInt64Array::from(vec![100u64; n])),
+        ];
+        let path = dir.join("ref_genome_GC_hg19.parquet");
+        crate::output_utils::write_parquet_batch(&path, Arc::new(schema), arrays).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_gc_reference_with_no_entry_the_fit_can_use_is_refused() {
+        // Read as valid, it left the fit nothing to expect, and the fit blamed the sample (no
+        // factor could be fitted): the run exited 0 uncorrected. No rows, and rows only outside
+        // the length bins the fit uses, are the same reference.
+        let dir = tempfile::tempdir().unwrap();
+        let usable = load_gc_reference(&gc_reference_with(dir.path(), vec![60]));
+        assert_eq!(usable.map(|r| r.counts.len()), Ok(1));
+        for bin_mins in [vec![], vec![20]] {
+            let path = gc_reference_with(dir.path(), bin_mins.clone());
+            let msg = match load_gc_reference(&path) {
+                Err(msg) => msg,
+                Ok(_) => panic!("a GC reference with entries {bin_mins:?} was accepted"),
+            };
+            assert!(msg.contains("no entries"), "{bin_mins:?}: {msg:?}");
+        }
     }
 
     /// A sink with room for `room` bytes, which then fails as a full disk does.

@@ -378,11 +378,13 @@ def test_a_table_rust_cannot_write_fails_the_rerun_with_the_os_reason(
 
 #: What a data folder's GC reference is, and what each raises: missing, or only its LFS pointer
 #: (a clone that skipped the LFS fetch), it is not there; a file the fit cannot read (a download
-#: cut short) is there and cannot be used.
+#: cut short) is there and cannot be used, and so is one with no entries, which the fit read and
+#: then blamed the sample for ("no off-target GC factor could be fitted"), exiting 0 uncorrected.
 GC_REFERENCE_ERRORS = {
     "missing": FileNotFoundError,
     "an LFS pointer": FileNotFoundError,
     "a file the fit cannot read": RuntimeError,
+    "a file with no entries": RuntimeError,
 }
 GC_REFERENCES = pytest.mark.parametrize("reference", GC_REFERENCE_ERRORS)
 
@@ -399,6 +401,16 @@ def _no_usable_gc_reference(tmp_path, monkeypatch, reference: str) -> None:
     gc_reference.parent.mkdir(parents=True)
     if reference == "an LFS pointer":
         lfs_pointer(gc_reference)
+    elif reference == "a file with no entries":
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        columns = ("length_bin_min", "length_bin_max", "gc_percent", "expected_count")
+        types = (pa.uint32(), pa.uint32(), pa.uint8(), pa.uint64())
+        schema = pa.schema(
+            [pa.field(c, t, nullable=False) for c, t in zip(columns, types)]
+        )
+        pq.write_table(schema.empty_table(), gc_reference)
     else:
         # Parquet's leading magic, then no footer a reader can find.
         gc_reference.write_bytes(b"PAR1" + bytes(1000))
@@ -432,7 +444,7 @@ def test_a_rerun_without_a_usable_gc_reference_fails_and_keeps_the_earlier_set(
     samples, tmp_path, monkeypatch, caplog, reference
 ):
     """With `--gc-correct` (the default), a data folder without a GC reference the fit can read
-    (none, its LFS pointer, a file cut short) is a configuration error, as a missing blacklist
+    (none, its LFS pointer, a file cut short, one with no entries) is a configuration error, as a missing blacklist
     is, and is found as the blacklist is: before the extraction pass over the BAM. It was a
     warning, and the rerun exited 0, wrote no table and removed the earlier ones; then an error
     found where the factors are fitted, after the whole pass. `--no-gc-correct` extracts

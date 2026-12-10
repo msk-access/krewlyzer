@@ -467,7 +467,9 @@ All notable changes to this project will be documented in this file.
   logged it as a warning. A full disk while a table or the index was written left a rerun that
   exited 0 without them, having removed the earlier run's, under a record saying no table was
   written, so every feature then ran uncorrected. A data folder without the genome's GC reference,
-  or with only its unfetched LFS pointer, did the same on every run. Each now fails the extraction
+  or with only its unfetched LFS pointer, did the same on every run, and so did one with no entries
+  in the fit's length bins: the fit read it, expected nothing and warned that no factor could be
+  fitted for the sample, naming the sample and not the reference. Each now fails the extraction
   (`extract` and run-all exit 1), and the earlier run's files stay byte-identical, as for any
   failure before the move (see the next entry). With `--gc-correct` (the default) the GC reference
   is required, as the blacklist already is, and checked as it is, before the pass over the BAM
@@ -495,15 +497,16 @@ All notable changes to this project will be documented in this file.
   gives no reason. Held
   by `tests/invariants/test_atomic_extract_outputs.py` (a full disk raised in place of the Rust
   writer for each population, a table the Rust writer itself cannot create, an index pysam itself
-  cannot build, a missing GC reference, an LFS pointer and a file the fit cannot read in its
-  place, each checked by exit code and every file of the earlier run by SHA-256 through `extract`;
+  cannot build, a missing GC reference, an LFS pointer, a file the fit cannot read and one with no
+  entries in its place, each checked by exit code and every file of the earlier run by SHA-256 through `extract`;
   the real writer and index failures through run-all and the PON build too, the PON build's
   error being the one injected and not a later one, and the GC reference refused before any
   extraction pass on all three), by `tests/invariants/test_extract_record.py` (a data folder without the GC
   reference raises and writes no record) and by
   `gc_correction::tests::a_factor_table_that_cannot_be_written_says_why`,
-  `a_gc_reference_that_cannot_be_read_says_why` and `a_table_cut_short_by_a_full_disk_is_an_error`.
-  Six tests, and the modules `test_rerun_reads_this_run.py` and
+  `a_gc_reference_that_cannot_be_read_says_why`, `a_gc_reference_with_no_entry_the_fit_can_use_is_refused`
+  and `a_table_cut_short_by_a_full_disk_is_an_error`.
+  Nine tests, and the modules `test_rerun_reads_this_run.py` and
   `test_pon_cache_is_reaggregatable.py`, extract with GC correction on and are now marked
   `requires_data`: without the bundled data, or with only its LFS pointers, they ran uncorrected,
   and they would now fail at the GC reference.
