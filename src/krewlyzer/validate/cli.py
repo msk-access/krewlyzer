@@ -11,9 +11,13 @@ from rich.markup import escape
 
 from . import report
 from .findings import Category, Finding, Severity
-from .gate import Fingerprint, Result, evaluate_cohort, run
+from .gate import Fingerprint, Result, evaluate_cohort, reconcile_fingerprints, run
 
 console = Console(stderr=True)
+
+
+#: What Groovy's `String.trim()` removes, as the pipeline trims every samplesheet value.
+_GROOVY_TRIMS = "".join(map(chr, range(0x21)))
 
 
 def read_expected(path: Path) -> List[str]:
@@ -33,8 +37,16 @@ def read_expected(path: Path) -> List[str]:
     fields are not rows, before the header too, and a UTF-8 byte-order mark and
     spaces around a column name are dropped (``samplesheetRows`` and
     ``notARow`` in ``nextflow/subworkflows/local/input_check/main.nf``).
+
+    Every value is trimmed as the pipeline trims it, with Groovy's ``trim()``:
+    the characters at or below U+0020 and no others. The pipeline runs a sample
+    under what is left, a non-breaking space included, so an id trimmed any other
+    way is reported missing beside an unexpected one.
     """
     import csv
+
+    def trim(value: str) -> str:
+        return value.strip(_GROOVY_TRIMS)
 
     text = path.read_text(encoding="utf-8-sig").splitlines()
     if not text:
@@ -42,19 +54,19 @@ def read_expected(path: Path) -> List[str]:
 
     def a_row(line: str) -> bool:
         fields = line.split(",")
-        return not fields[0].strip().startswith("#") and any(f.strip() for f in fields)
+        return not trim(fields[0]).startswith("#") and any(trim(f) for f in fields)
 
     text = [line for line in text if a_row(line)]
     header = text[0] if text else ""
     if "," in header:
         reader = csv.DictReader(text)
         if reader.fieldnames:
-            reader.fieldnames = [name.strip() for name in reader.fieldnames]
+            reader.fieldnames = [trim(name) for name in reader.fieldnames]
         if reader.fieldnames and "sample" in reader.fieldnames:
             ids = [
-                row["sample"].strip()
+                trim(row["sample"])
                 for row in reader
-                if row.get("sample") and row["sample"].strip()
+                if row.get("sample") and trim(row["sample"])
             ]
             if not ids:
                 raise typer.BadParameter(f"{path} has a 'sample' column but no rows")
@@ -65,7 +77,7 @@ def read_expected(path: Path) -> List[str]:
             "Pass a plain list of ids instead, one per line."
         )
 
-    ids = [line.strip() for line in text]
+    ids = [trim(line) for line in text]
     if not ids:
         raise typer.BadParameter(f"{path} contains no sample ids")
     return ids
@@ -159,6 +171,28 @@ def validate_cohort(
     ),
     min_samples: int = typer.Option(3, "--min-samples"),
     json_report: Optional[Path] = typer.Option(None, "--json-report"),
+    expect: Optional[Path] = typer.Option(
+        None,
+        "--expect",
+        exists=True,
+        help="The samples that were meant to run: a Nextflow samplesheet (uses "
+        "its 'sample' column) or a plain list, one id per line. Each one with no "
+        "fingerprint is reported (EXPECTED.NO_FINGERPRINT); without this, a "
+        "sample whose run did not finish is simply absent from the cohort.",
+    ),
+    warnings_out: Optional[Path] = typer.Option(
+        None,
+        "--warnings-out",
+        help="Also write the ERROR and WARN findings as a few lines of text, "
+        "capped, for a pipeline to print. Empty when there is nothing to show.",
+    ),
+    exit_zero: bool = typer.Option(
+        False,
+        "--exit-zero",
+        help="Exit 0 once the reports are written, whatever they found. The "
+        "report's exit_code keeps the verdict. For a pipeline step that reports "
+        "rather than gates; a crash still exits non-zero.",
+    ),
 ) -> None:
     """Cross-sample half of the gate: find metrics that never vary.
 
@@ -167,8 +201,15 @@ def validate_cohort(
     so it is deliberately split out. Scatter validate-output across the cohort,
     gather the fingerprints, run this. It reads kilobytes per sample instead of
     re-reading gigabytes.
+
+    With --expect it also names every expected sample that has no fingerprint,
+    which no other check here can see.
     """
     from krewlyzer import __version__
+
+    expected = read_expected(expect) if expect is not None else None
+    if expected is not None:
+        console.print(f"[dim]expecting {len(expected)} sample(s) from {expect}[/dim]")
 
     paths: List[Path] = []
     for entry in fingerprints:
@@ -201,13 +242,20 @@ def validate_cohort(
             )
         )
     result.findings.extend(evaluate_cohort(loaded, min_samples=min_samples))
+    if expected is not None:
+        result.findings.extend(reconcile_fingerprints(expected, result.samples))
 
     report.render(result, console)
     if json_report is not None:
         report.to_json(result, json_report, __version__)
         console.print(f"[dim]wrote {json_report}[/dim]")
+    if warnings_out is not None:
+        lines = report.warning_lines(result)
+        warnings_out.parent.mkdir(parents=True, exist_ok=True)
+        warnings_out.write_text("".join(f"{line}\n" for line in lines))
+        console.print(f"[dim]wrote {len(lines)} line(s) to {warnings_out}[/dim]")
 
-    raise typer.Exit(result.exit_code)
+    raise typer.Exit(0 if exit_zero else result.exit_code)
 
 
 def validate_pon(

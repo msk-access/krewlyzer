@@ -6,6 +6,20 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`validate-cohort --expect` names every expected sample that has no fingerprint.** The cohort
+  check reads one fingerprint per sample whose output was checked, so a sample whose run did not
+  finish was simply absent from it, and the cohort passed on the rest. `--expect`, read as
+  `validate-output --expect` reads it (a samplesheet's `sample` column, or a list of ids), now
+  reports each one as `EXPECTED.NO_FINGERPRINT` (ERROR), and a fingerprint for a sample not
+  expected as `EXPECTED.UNEXPECTED_SAMPLE` (WARN). Two options are for a pipeline step that
+  reports rather than gates: `--warnings-out FILE` writes the ERROR and WARN findings as a few
+  capped lines of text, each naming a capped number of samples, for the pipeline to print, and
+  `--exit-zero` exits 0 once the reports are written, with the verdict kept in the report's
+  `exit_code`. The CLI reference and README now also document `validate-output --expect` and
+  its `EXPECTED.*` findings, which they lacked. Both commands now trim each id as the pipeline
+  trims a samplesheet value (Groovy's `trim()`: the characters at or below U+0020 and no others);
+  Python's `strip()` took a trailing non-breaking space off an id the pipeline ran under, and
+  reported the sample missing beside an unexpected one.
 - **What each optional stage did is recorded in `{sample}.metadata`.** run-all carries on past a
   failed optional stage by design, so one stage cannot cost a sample its other features; the
   outcome was in the log only, and "not requested" (no `--variants`, no `--assay`) left the same
@@ -84,9 +98,23 @@ All notable changes to this project will be documented in this file.
   "is not declared"; its strict parser that `isolated` is required or, given `--isolated` and
   `--preemptable`, that the version does not match. A site's `NXF_SYNTAX_PARSER=v1` stops 26.04 too
   (`docs/nextflow/index.md` gives each message and the remedy). `scripts/run_krewlyzer_iris.sh`
-  sets no `NXF_VER`: it runs the Nextflow its `nf-env` environment installs, so the version is
-  set in one place. The local Nextflow gate runs on 26.04.0, the floor, and on the release that
-  environment installs.
+  sets no `NXF_VER`: it runs the Nextflow its `nf-env` environment runs -- the release it
+  installs, or the `NXF_VER` set in it -- so the version is set in one place. The local Nextflow
+  gate runs on 26.04.0, the floor, and on the release that environment runs.
+- **On a Slurm cluster, run the pipeline on Nextflow 26.11.0-edge or later.** On 26.04 and
+  26.10 a run never ends once Slurm refuses a task that is then ignored, as `-profile iris`
+  does after three retries: the ignored task never closes its outputs, so every task after it
+  waits (Nextflow bug nextflow-io/nextflow#7893, fixed in 26.11.0-edge). Reproduced with a
+  submitter that refuses every job on 26.04.0, 26.04.4, 26.04.6 and 26.10.7, and on 26.10.7 with
+  the pipeline under `-profile iris` on a cluster; 26.11.0-edge ends both. It then exits 0 with the
+  refused sample's later tasks not run, so `docs/nextflow/index.md` (*On a Slurm cluster*) says
+  how to find the refused tasks (`FAILED` rows with no Slurm job id in the execution trace) and
+  the samples that produced nothing (`krewlyzer validate-output --expect samplesheet.csv`), how
+  to see Slurm's reason, which neither log gives, and how to set `NXF_VER` in `nf-env`, since
+  Bioconda has no edge release and, as of this entry, no stable release has the fix. The same
+  Nextflow fix returns the `maxForks` slot each refused submission held, which before it could
+  stop `FILTER_MAF` even when retries were accepted.
+  The IRIS example and the troubleshooting page point there. No behaviour changes.
 - **`nextflow_schema.json` states every boolean with the config's default.**
   `require_proper_pair` was `true` there and `false` in the pipeline, and `silent`,
   `strict_validation` and `compress_tsv` were missing; `--silent` is now documented too. The
@@ -414,6 +442,24 @@ All notable changes to this project will be documented in this file.
   and a variable directly below one; the guard allows both, since neither names anyone.
 
 ### Fixed
+
+- **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
+  sample whose run-all was refused or failed and then ignored, as the institutional profile does
+  after its retries, emits no fingerprint, and the cohort check, given only the fingerprints, passed
+  on the rest: the run ended with exit status 0 and nothing said the cohort was short. The check is
+  now given the samplesheet's samples (`validate-cohort --expect`) and names each one with no
+  fingerprint (`EXPECTED.NO_FINGERPRINT`), including one `--strict_validation` failed where a failed
+  task is ignored, as the institutional profile does, and one whose run-all finished but whose
+  output check did not run. It reports and never fails the run, under `--strict_validation` too: its
+  ERROR and WARN findings are printed as `WARN` lines, and the report, never published before
+  although the docs listed it, is now in `{outdir}/pipeline_info/cohort.validation.json`. Its own
+  failure is retried three times and then ignored in every profile, where under `-profile local` it
+  ended the run, and the run says it wrote no report. It now runs with no fingerprints at all, to
+  name every sample, and only where run-all writes them: run-all mode with `--output_format parquet`
+  or `both`. The `output_format` warning, given before only for `tsv`, now covers every other value,
+  which run-all reads as `tsv`, and tool-level mode warns that no cohort check runs. Container runs
+  use the last release's image, which lacks the new options, so until the next release the cohort
+  task fails there and the run says it wrote no report.
 
 - **A GC factor table, index or GC reference that cannot be written or read fails the
   extraction.** `extract`, run-all's extraction and the PON build's per-donor extraction caught

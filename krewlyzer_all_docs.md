@@ -60,7 +60,7 @@ features.
 | [`describe-output`](#describe-output) | What is in each output file — shape, columns, ranges |
 | [`report`](#report) | Single-sample HTML report: verdict, charts, interpretation |
 | [`validate-output`](#validate-output) | Check one sample against the output contract |
-| [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints |
+| [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | [`validate-pon`](#validate-pon) | Check a PON **before** anything is scored against it |
 | [`stamp-pon`](#stamp-pon) | Record the release a built PON ships with |
 
@@ -175,6 +175,7 @@ Checks a finished directory against the contract its consumers rely on.
 krewlyzer validate-output RESULTS/                       # a cohort directory
 krewlyzer validate-output RESULTS/ --json-report out.json
 krewlyzer validate-output RESULTS/{sample}/ --fingerprint-out fp.json
+krewlyzer validate-output RESULTS/ --expect samplesheet.csv  # did every sample run?
 ```
 
 Three layers: every table shaped correctly, and every table downstream reads
@@ -226,6 +227,19 @@ for one, or whose shares break what UXM promises: none of its markers has a
 classified read, a share where `total` is 0, or shares that do not sum to 1). run-all checks each sample alone, so a column that never varies is
 found by `validate-output` or `validate-cohort` over the cohort.
 
+Everything above checks the samples the directory holds; a sample that produced
+nothing is not seen. `--expect` names the samples that were meant to run, as a
+Nextflow samplesheet (its `sample` column) or a list of ids, one per line, and
+reports each one the directory does not hold. Each id is trimmed as the pipeline
+trims a samplesheet value, of the characters at or below U+0020 only, so a
+non-breaking space stays part of it:
+
+| Finding | Severity | When |
+|---------|----------|------|
+| `EXPECTED.NO_OUTPUT_DIRECTORY` | ERROR | No folder at all: the job never ran, or died before writing anything |
+| `EXPECTED.DIRECTORY_HAS_NO_TABLES` | ERROR | A folder with no Parquet in it, which sample discovery skips |
+| `EXPECTED.UNEXPECTED_SAMPLE` | WARN | A sample present but not expected: usually an id that does not round-trip, which makes the counts above unreliable |
+
 | Exit | Meaning |
 |------|---------|
 | `0` | Contract satisfied |
@@ -243,6 +257,7 @@ alone while a metric is constant across all of them.
 
 ```bash
 krewlyzer validate-cohort FINGERPRINTS/ --min-samples 3
+krewlyzer validate-cohort FINGERPRINTS/ --expect samplesheet.csv --json-report cohort.json
 ```
 
 Reads the ~20 KB fingerprints written by `validate-output --fingerprint-out`,
@@ -251,6 +266,22 @@ than terabytes. Below `--min-samples` the check reports SKIP, never PASS. A
 fingerprint written by another version of the check is refused
 (`FINGERPRINT.UNREADABLE`), not compared: regenerate it with
 `validate-output --fingerprint-out`.
+
+A sample with no fingerprint is simply absent from the cohort. `--expect`, read as
+`validate-output` reads it, reports each expected sample with none as
+`EXPECTED.NO_FINGERPRINT` (ERROR): its run did not finish or failed, its run
+finished but the output check that writes the fingerprint did not run (the run's
+log says `Output validation failed to run`), or its fingerprint could not be read.
+A fingerprint for a sample not expected is
+`EXPECTED.UNEXPECTED_SAMPLE` (WARN).
+
+Two options are for a pipeline step that reports rather than gates, as the
+Nextflow pipeline's cohort step does. `--warnings-out FILE` also writes the ERROR
+and WARN findings as a few lines of text, a capped number of them naming a capped
+number of samples each, for the pipeline to print; the file is empty when there
+is nothing to show. `--exit-zero` exits `0` once the reports are written, whatever
+they found; the report's `exit_code` keeps the verdict, and a crash still exits
+non-zero. Without it the exit codes are `validate-output`'s.
 
 ## See Also
 
@@ -8380,8 +8411,9 @@ nextflow run msk-access/krewlyzer \
 To submit a whole run as one Slurm job, `scripts/run_krewlyzer_iris.sh` runs the pipeline from a
 checkout of this repository. It names no site path: set the pipeline and the reference first, in
 the shell you submit from. Submit from the run folder, which holds `samplesheet.csv` and receives
-`results/`. It runs the Nextflow its `nf-env` micromamba environment installs, which must be
-Nextflow 26.04.0 or later; the script sets no `NXF_VER`.
+`results/`. It runs the Nextflow its `nf-env` micromamba environment provides, which must be
+Nextflow 26.04.0 or later; the script sets no `NXF_VER`. Use 26.11.0-edge there: on 26.04 and
+26.10 a run never ends once Slurm refuses a task ([why, and how to set it](index.md#refused-submissions)).
 
 ```bash
 export KREWLYZER_PIPELINE=/path/to/krewlyzer/nextflow/main.nf
@@ -8463,7 +8495,8 @@ Given them, the version floor stops it:
 Nextflow version 25.10.4 does not match workflow required version: >=26.04.0
 ```
 
-Run it with `NXF_VER=26.04.6 nextflow run ...`, or install Nextflow 26.04.0 or later.
+Run it with `NXF_VER=26.04.6 nextflow run ...`, or install Nextflow 26.04.0 or later. On a
+Slurm cluster, use 26.11.0-edge instead: see [below](#refused-submissions).
 
 A site that sets `NXF_SYNTAX_PARSER=v1`, which brings back the older parser, stops every launch
 too, since that parser cannot read the types:
@@ -8474,6 +8507,76 @@ Unknown method invocation `params`
 
 Unset it for this pipeline (`unset NXF_SYNTAX_PARSER`); 26.04's default parser is the one the
 types need.
+
+### On a Slurm cluster: Nextflow 26.11.0-edge or later {#refused-submissions}
+
+On Nextflow 26.04 and 26.10, a run never ends once Slurm refuses one of its tasks and the
+task's error strategy ignores the failure, as `-profile iris` does after three retries.
+The ignored task never closes its outputs, so every task waiting on them waits for good. Slurm
+can refuse a task whose request breaks a limit of its partitions, such as a retry asking for more
+time than they allow, or that is sent to a partition the account may not use, such as
+`--preemptable true` from an account without access to it. This is a Nextflow bug
+([nextflow-io/nextflow#7893](https://github.com/nextflow-io/nextflow/issues/7893)), fixed in
+26.11.0-edge ([nextflow-io/nextflow#7894](https://github.com/nextflow-io/nextflow/pull/7894)).
+Tested on 26.04.0, 26.04.4, 26.04.6 and 26.10.7, which all wait, and on 26.11.0-edge, which ends.
+The same fix returns a slot the refused submission held: before it, each refusal keeps one of
+the process's `maxForks` slots for good, even when a retry is accepted, so a process with a
+`maxForks` limit, such as `FILTER_MAF` (half of `--queue_size`), stops starting tasks once
+enough of its submissions have been refused.
+
+On 26.10.7 the console shows the refusals, then nothing more:
+
+```
+[e3/4ed8cf] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (1)
+[31/618107] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (2)
+[f6/d3502f] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (3)
+[94/058f4f] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Error is ignored
+```
+
+and some minutes later `.nextflow.log` says `No more task to compute -- The following nodes are
+still active`. Neither log gives Slurm's reason. `sbatch --test-only .command.run` prints it
+without queuing a job, run in the last attempt's work directory: the one in brackets on the
+`Error is ignored` line (`work/94/058f4f...` above). An earlier attempt may have asked for
+less, and pass. On 26.11.0-edge every attempt shows the same hash, and the last attempt's
+directory is the one with the highest `-N` suffix.
+
+26.11.0-edge is an edge release, not a stable one. No stable release has the fix yet (26.10.7,
+the latest when this was written, still waits), so until one does, "or later" means a later edge
+release. Bioconda packages no edge releases. Set `NXF_VER=26.11.0-edge` and the Nextflow launcher
+downloads that release into `$NXF_HOME/framework` (by default `~/.nextflow`) the first time it
+runs, on the machine it runs on, which needs network access there. `scripts/run_krewlyzer_iris.sh`
+runs inside a Slurm job, so that is a compute node; where compute nodes have no network access,
+run `nextflow -version` once with `NXF_VER` set on a machine that has it and shares `$NXF_HOME`.
+In the environment `scripts/run_krewlyzer_iris.sh` activates, set it once:
+
+```bash
+micromamba env config vars set NXF_VER=26.11.0-edge -n nf-env   # conda: conda env config vars set
+```
+
+It then overrides the release the environment installs. Once that environment installs a stable
+release with the fix, remove it: `micromamba env config vars unset NXF_VER -n nf-env`.
+
+On 26.11.0-edge such a run ends, with exit status 0, and the tasks after the refused one never
+run for that sample. **Exit status 0 does not mean every sample ran.** Each refused attempt is a
+row in `{outdir}/pipeline_info/execution_trace.txt` with status `FAILED` and no Slurm job id
+(`native_id` is `-`); a refused attempt whose retry was accepted leaves such a row too. Each
+launch replaces that file, so copy it before relaunching with `-resume`, or the earlier launch's
+rows are gone.
+`krewlyzer validate-output {outdir} --expect samplesheet.csv` reports each sample in the
+samplesheet that has no output directory (`EXPECTED.NO_OUTPUT_DIRECTORY`) or a directory with no
+Parquet tables (`EXPECTED.DIRECTORY_HAS_NO_TABLES`); without `--expect`, a sample that produced nothing is
+not seen. A sample whose folder holds some tables and lacks others, as a refused tool leaves in
+tool-level mode (`--use_runall false`), is reported table by table (`<TABLE>.ABSENT`), with or
+without `--expect`. `--expect` counts every folder in `{outdir}` as present, one another run left
+included, so give each run its own `--outdir`, as the warning at the top of this page advises
+(a relaunch with `-resume` is the same run). A refused cohort-level task, such as
+`KREWLYZER_VALIDATE_COHORT`, leaves every sample in place.
+
+In run-all mode with Parquet output, the run also says so itself: its cohort check names each
+sample that produced no fingerprint (`EXPECTED.NO_FINGERPRINT`) in a `WARN` line, and in
+`{outdir}/pipeline_info/cohort.validation.json`. If the cohort check is itself refused, the run
+says that it wrote no report. Both are said as the run ends, so on Slurm both need 26.11.0-edge.
+See [Outputs](outputs.md).
 
 ## Workflow Architecture
 
@@ -8637,20 +8740,40 @@ Written per sample by `run-all`, and gathered once per cohort:
 |------|-------|----------|
 | `{sample}.validation.json` | sample | Contract findings for that sample |
 | `{sample}.fingerprint.json` | sample | ~20 KB summary — a hash and two counts per column |
-| `cohort.validation.json` | cohort | Cross-sample degeneracy findings |
+| `cohort.validation.json` | cohort | Cross-sample degeneracy findings, and each expected sample with no fingerprint. In `{outdir}/pipeline_info/` |
 
 The split exists because **degeneracy is inherently cross-sample**: every sample
 can pass on its own while a metric is constant across all of them. A sample
 directory is ~1.5 GB, so the gather step compares fingerprints rather than
 re-reading tables.
 
-Skipped entirely for tsv-only runs — see `--output_format` in
+The gather step is also the one step that sees the whole cohort, so it is given
+the samplesheet's samples and reports each one with no fingerprint as
+`EXPECTED.NO_FINGERPRINT` (ERROR). That is a sample whose run-all was refused or
+failed and then ignored, as the institutional profile does after its retries,
+including one that `--strict_validation` failed after its fingerprint was written;
+or one whose run-all finished but whose output check did not run (its log says
+`Output validation failed to run`). Without it, such a sample is simply absent and
+the run ends with exit status 0. Under a profile that does not ignore a failed
+task, such as `local` or `slurm` here, a failed run-all stops the run instead. A
+fingerprint for a sample not in the samplesheet is `EXPECTED.UNEXPECTED_SAMPLE`
+(WARN).
+
+The step reports; it never fails the run. Its ERROR and WARN findings are printed
+as `WARN` lines on the console and in `.nextflow.log`, the first few of them, and
+every one is in `cohort.validation.json`. If the step itself fails, it is retried
+three times and then ignored, and the run says that it wrote no report: a
+`cohort.validation.json` already in `pipeline_info` is then from an earlier run.
+
+Skipped entirely unless `--output_format` is `parquet` or `both` — see
 [Parameters](parameters.md#output-parameters).
 
 !!! note "Tool-level mode"
     `--use_runall false` produces no fingerprints, so cohort validation is
     skipped rather than run on a partial set, which would report degeneracy
-    findings that are artefacts of the missing samples.
+    findings that are artefacts of the missing samples. Nor is a sample that
+    produced nothing reported; the run warns so. Check completion after the run
+    with `krewlyzer validate-output {outdir} --expect samplesheet.csv`.
 
 ## Tool-level mode (`--use_runall false`)
 
@@ -8833,9 +8956,9 @@ None of these read filters reaches UXM, which reads the bisulfite BAM with its o
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--generate_json` | `true` | Generate unified `features.json` for ML pipelines |
-| `--output_format` | `parquet` | Feature output format: `tsv`, `parquet`, or `both`. **Default changed from `tsv` in 0.9.0.** WPS outputs are always Parquet regardless of this setting. |
+| `--output_format` | `parquet` | Feature output format: `tsv`, `parquet`, or `both`; any other value is read as `tsv`. **Default changed from `tsv` in 0.9.0.** WPS outputs are always Parquet regardless of this setting. |
 | `--compress_tsv` | `false` | Gzip-compress all TSV outputs (`.tsv.gz`). Applies only when `output_format` is `tsv` or `both`. Maps to the `--compress` flag in the Python CLI. |
-| `--strict_validation` | `false` | Fail a sample when its output violates the contract. The report and fingerprint are written either way; this only controls whether a violation stops the run. |
+| `--strict_validation` | `false` | Fail a sample's run-all task when its output violates the contract. The report and fingerprint are still written, but a failed task passes nothing on. Where a failed task is ignored, as the institutional profile does after its retries, the run goes on and the cohort check reports the sample under `EXPECTED.NO_FINGERPRINT`; under `local` or `slurm` the run stops at that sample. The cohort check itself only reports, with or without this flag. |
 | `--validate_min_samples` | `3` | Minimum samples before cross-sample degeneracy checks are meaningful. Below this the cohort step reports SKIP, never PASS. |
 | `--gc_correct` | `true` | Apply GC bias correction. `false` passes `--no-gc-correct` to run-all, or in tool-level mode (`--use_runall false`) to `extract` and every tool that takes it: no factor table is fitted and no table is corrected, mFSD included. A PON's baselines are GC-corrected, and an assay loads its bundled PON unasked, so `false` without `--skip_pon` stops the pipeline at launch, for a run with no PON too. |
 | `--queue_size` | `100` | `FILTER_MAF` runs at most half this many tasks at once. Give it on the command line or in a `-params-file`: a `-c` config's value does not reach it. The executor's limit is `-qs` (default 100). |
@@ -8879,7 +9002,7 @@ EnforcePartLimits` — under `ANY` this does not apply.
 
     This is why the default changed to `parquet` in 0.9.0. Set `tsv` or
     `both` only when you need the text tables; the pipeline logs a warning at
-    start whenever the selection excludes Parquet.
+    start whenever the selection is anything but `parquet` or `both`.
 
 ## See Also
 
@@ -12195,6 +12318,16 @@ Or use the Docker image for a complete environment.
 ```bash
 krewlyzer extract -i sample.bam -r hg19.fa -o output/ --threads 4
 ```
+
+---
+
+### Nextflow run on Slurm never ends
+**Issue**: The console shows `NOTE: Error submitting process ... -- Error is ignored`, then nothing more.
+
+**Solution**: Nextflow 26.04 and 26.10 wait for good once Slurm refuses a task that is then
+ignored. Run the pipeline on 26.11.0-edge or later, and check that every sample ran, since such a
+run then ends with exit status 0: see
+[On a Slurm cluster](../nextflow/index.md#refused-submissions).
 
 ---
 

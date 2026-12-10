@@ -111,9 +111,12 @@ before pushing the branch, or the push is rejected for unknown LFS objects.
 ## Before blessing a cohort
 
 ```bash
-krewlyzer validate-output RESULTS_DIR     # one sample, or a directory of them
-krewlyzer validate-cohort FINGERPRINTS    # cross-sample degeneracy
+krewlyzer validate-output RESULTS_DIR --expect SAMPLESHEET    # one sample, or a directory of them
+krewlyzer validate-cohort FINGERPRINTS --expect SAMPLESHEET   # cross-sample degeneracy
 ```
+
+Without `--expect`, a sample that produced nothing is not seen: there is no folder
+or fingerprint to find, so the cohort is simply smaller than intended.
 
 Exit `0` satisfied, `1` contract violation, `2` structural. A workflow should
 retry on 2 and escalate on 1.
@@ -163,8 +166,9 @@ has no Nextflow. It runs the pipeline with `-stub` on samplesheets of each kind
 of row and reads which tasks each sample reached, so it sees what the text tests
 on `nextflow/` cannot: what Nextflow actually builds from the files. Run it on
 26.04.0, the pipeline's floor, and again with `NXF_VER` set to the release the
-launch environment installs: `scripts/run_krewlyzer_iris.sh` pins none, so that
-release is the one that runs. An older version is refused at launch, and one
+launch environment runs: the one it installs, or the `NXF_VER` set in it
+(`micromamba env config vars list -n nf-env`). `scripts/run_krewlyzer_iris.sh`
+pins none, so that release is the one that runs. An older version is refused at launch, and one
 test asserts that with 25.10.4 when it is cached.
 
 `test_boolean_params.py` gives its params on the command line, where 26.04
@@ -174,8 +178,14 @@ To read the flags each module put on its `krewlyzer` command line, it launches
 without `-stub`, with a stand-in `krewlyzer` that exits 3 and `errorStrategy
 'ignore'`, so each task created has the command in its `.command.sh`. A task fed
 by another task's output is not created, as the stand-in writes none: the
-tool-level BED tools after EXTRACT (a BED row covers them) and the cohort
-validation after run-all.
+tool-level BED tools after EXTRACT (a BED row covers them). The cohort
+validation after run-all is created with no fingerprints, and fails.
+`test_cohort_validation.py` launches with another stand-in, whose `run-all`
+writes a fingerprint or fails for the samples named, and whose `validate-cohort`
+is the real command from this checkout, under the institutional profile's
+retry-then-ignore policy. It sees what the run says of a dropped sample, a
+complete cohort, a crashed check, an unreadable lines file and a `-resume`; not a
+container run, whose image is the last release's, nor Slurm.
 Its institutional-profile test unsets `NXF_OFFLINE`, so the pipeline includes a
 simulated profile through `custom_config_base` as it includes the real one.
 
