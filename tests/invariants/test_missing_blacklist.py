@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import requires_data
 from krewlyzer.core.sample_processor import SampleParams, extract_sample, process_sample
 
 from .buildpon import (
@@ -171,6 +172,8 @@ def test_dev_null_as_the_blacklist_excludes_nothing(sample, tmp_path):
     assert dev_null.fragment_count == none.fragment_count
 
 
+# Without the bundled GC reference, the GC check refuses the run before the blacklist is read.
+@requires_data
 def test_process_sample_refuses_a_blacklist_that_does_not_exist(sample, tmp_path):
     """The build-pon path: `SampleParams.exclude_regions` reaches `extract_sample` unresolved."""
     params = SampleParams(threads=1, exclude_regions=tmp_path / "no_such_blacklist.bed")
@@ -219,6 +222,8 @@ def _in_window(frags, window):
     return [f for f in frags if f[0] == chrom and f[1] < end and f[2] > start]
 
 
+# A PON build fits GC, and fails without the bundled GC reference.
+@requires_data
 def test_build_pon_applies_the_blacklist_it_was_given(sample, tmp_path):
     truth = [(f.chrom, f.start, f.start + f.length) for f in sample.fragments]
     assert _in_window(
@@ -282,12 +287,14 @@ def test_build_pon_refuses_a_bed_donor_with_no_record(sample, tmp_path, caplog):
     ), logged
 
 
+# A PON build fits GC, and fails without the bundled GC reference.
+@requires_data
 def test_build_pon_accepts_a_bed_donor_extracted_with_the_pons_blacklist(
     sample, tmp_path, caplog
 ):
     """The contrast: the same BED donor, extracted with the blacklist the build applies, goes on
-    to processing with the BAM donor (where the synthetic genome's missing GC reference stops it,
-    after extraction)."""
+    to processing with the BAM donor (where no GC factor can be fitted for the synthetic genome,
+    which stops it after extraction)."""
     bed = bed_donor(sample, tmp_path / "bed", sample.assets.blacklist)
 
     result, logged = build_with_a_bed_donor(sample, tmp_path, bed, caplog)

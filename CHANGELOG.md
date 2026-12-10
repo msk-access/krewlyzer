@@ -457,6 +457,10 @@ All notable changes to this project will be documented in this file.
   reference raises and writes no record) and by
   `gc_correction::tests::a_factor_table_that_cannot_be_written_says_why`,
   `a_gc_reference_that_cannot_be_read_says_why` and `a_table_cut_short_by_a_full_disk_is_an_error`.
+  Six tests, and the modules `test_rerun_reads_this_run.py` and
+  `test_pon_cache_is_reaggregatable.py`, extract with GC correction on and are now marked
+  `requires_data`: without the bundled data, or with only its LFS pointers, they ran uncorrected,
+  and they would now fail at the GC reference.
 - **A failed `extract` rerun replaces nothing.** Rerun into a folder an earlier run wrote,
   extraction removed that run's GC factor tables before the engine read anything, so a rerun that
   then failed (a BAM damaged mid-file, a full disk, any error after the up-front BAM check) exited 1

@@ -97,6 +97,8 @@ def test_a_bed_donor_is_held_to_the_proper_pair_setting_of_the_build(
     assert "SAMPLE PROCESSING (2 samples)" in accepted, accepted
 
 
+# A PON build fits GC, and fails without the bundled GC reference.
+@requires_data
 def test_with_allow_failures_the_build_goes_on_without_the_refused_bed(
     sample, tmp_path, caplog
 ):

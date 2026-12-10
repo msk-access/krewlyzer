@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import requires_data
 from krewlyzer.core.gc_assets import FACTOR_KINDS, POPULATIONS, factor_table_base
 from krewlyzer.core.sample_processor import extract_sample, extract_to_folder
 
@@ -36,6 +37,8 @@ def _plant_stale_tables(directory: Path, sample: str):
     return planted
 
 
+# GC correction is on by default, and a run without the bundled GC reference fails.
+@requires_data
 def test_a_fresh_extraction_removes_the_earlier_runs_factor_tables(tmp_path):
     sample = make_sample(tmp_path / "s")
     out = tmp_path / "out"
