@@ -132,11 +132,13 @@ def test_the_docs_state_the_nextflow_the_manifest_requires():
     assert {version for _, version in stated} == {_floor()}, stated
 
 
-def test_the_launch_script_runs_the_nextflow_its_environment_installs():
-    """The environment the launch script activates is the one place the version is set. A pin
-    in the script as well was a second record of it, and the two disagreed: the script asked for
-    a release the environment did not have, which Nextflow then downloads at launch. What stops
-    a Nextflow too old for the typed params is the manifest's floor, not a pin."""
+def test_the_launch_script_runs_the_nextflow_its_environment_runs():
+    """The environment the launch script activates is the one place the version is set: the
+    release it installs, or the NXF_VER set in it (26.11.0-edge on a Slurm cluster,
+    docs/nextflow/index.md#refused-submissions). A pin in the script as well was a second record
+    of it, and the two disagreed: the script asked for one release and the environment held
+    another. What stops a Nextflow too old for the typed params is the manifest's floor, not a
+    pin."""
     pin = re.search(r"^\s*(?:export\s+)?NXF_VER=.*$", _LAUNCH.read_text(), re.M)
     assert pin is None, pin.group(0)
 

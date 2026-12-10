@@ -163,8 +163,9 @@ has no Nextflow. It runs the pipeline with `-stub` on samplesheets of each kind
 of row and reads which tasks each sample reached, so it sees what the text tests
 on `nextflow/` cannot: what Nextflow actually builds from the files. Run it on
 26.04.0, the pipeline's floor, and again with `NXF_VER` set to the release the
-launch environment installs: `scripts/run_krewlyzer_iris.sh` pins none, so that
-release is the one that runs. An older version is refused at launch, and one
+launch environment runs: the one it installs, or the `NXF_VER` set in it
+(`micromamba env config vars list -n nf-env`). `scripts/run_krewlyzer_iris.sh`
+pins none, so that release is the one that runs. An older version is refused at launch, and one
 test asserts that with 25.10.4 when it is cached.
 
 `test_boolean_params.py` gives its params on the command line, where 26.04
