@@ -45,7 +45,7 @@ features.
 | [`describe-output`](#describe-output) | What is in each output file — shape, columns, ranges |
 | [`report`](#report) | Single-sample HTML report: verdict, charts, interpretation |
 | [`validate-output`](#validate-output) | Check one sample against the output contract |
-| [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints |
+| [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | [`validate-pon`](#validate-pon) | Check a PON **before** anything is scored against it |
 | [`stamp-pon`](#stamp-pon) | Record the release a built PON ships with |
 
@@ -160,6 +160,7 @@ Checks a finished directory against the contract its consumers rely on.
 krewlyzer validate-output RESULTS/                       # a cohort directory
 krewlyzer validate-output RESULTS/ --json-report out.json
 krewlyzer validate-output RESULTS/{sample}/ --fingerprint-out fp.json
+krewlyzer validate-output RESULTS/ --expect samplesheet.csv  # did every sample run?
 ```
 
 Three layers: every table shaped correctly, and every table downstream reads
@@ -211,6 +212,19 @@ for one, or whose shares break what UXM promises: none of its markers has a
 classified read, a share where `total` is 0, or shares that do not sum to 1). run-all checks each sample alone, so a column that never varies is
 found by `validate-output` or `validate-cohort` over the cohort.
 
+Everything above checks the samples the directory holds; a sample that produced
+nothing is not seen. `--expect` names the samples that were meant to run, as a
+Nextflow samplesheet (its `sample` column) or a list of ids, one per line, and
+reports each one the directory does not hold. Each id is trimmed as the pipeline
+trims a samplesheet value, of the characters at or below U+0020 only, so a
+non-breaking space stays part of it:
+
+| Finding | Severity | When |
+|---------|----------|------|
+| `EXPECTED.NO_OUTPUT_DIRECTORY` | ERROR | No folder at all: the job never ran, or died before writing anything |
+| `EXPECTED.DIRECTORY_HAS_NO_TABLES` | ERROR | A folder with no Parquet in it, which sample discovery skips |
+| `EXPECTED.UNEXPECTED_SAMPLE` | WARN | A sample present but not expected: usually an id that does not round-trip, which makes the counts above unreliable |
+
 | Exit | Meaning |
 |------|---------|
 | `0` | Contract satisfied |
@@ -228,6 +242,7 @@ alone while a metric is constant across all of them.
 
 ```bash
 krewlyzer validate-cohort FINGERPRINTS/ --min-samples 3
+krewlyzer validate-cohort FINGERPRINTS/ --expect samplesheet.csv --json-report cohort.json
 ```
 
 Reads the ~20 KB fingerprints written by `validate-output --fingerprint-out`,
@@ -236,6 +251,22 @@ than terabytes. Below `--min-samples` the check reports SKIP, never PASS. A
 fingerprint written by another version of the check is refused
 (`FINGERPRINT.UNREADABLE`), not compared: regenerate it with
 `validate-output --fingerprint-out`.
+
+A sample with no fingerprint is simply absent from the cohort. `--expect`, read as
+`validate-output` reads it, reports each expected sample with none as
+`EXPECTED.NO_FINGERPRINT` (ERROR): its run did not finish or failed, its run
+finished but the output check that writes the fingerprint did not run (the run's
+log says `Output validation failed to run`), or its fingerprint could not be read.
+A fingerprint for a sample not expected is
+`EXPECTED.UNEXPECTED_SAMPLE` (WARN).
+
+Two options are for a pipeline step that reports rather than gates, as the
+Nextflow pipeline's cohort step does. `--warnings-out FILE` also writes the ERROR
+and WARN findings as a few lines of text, a capped number of them naming a capped
+number of samples each, for the pipeline to print; the file is empty when there
+is nothing to show. `--exit-zero` exits `0` once the reports are written, whatever
+they found; the report's `exit_code` keeps the verdict, and a crash still exits
+non-zero. Without it the exit codes are `validate-output`'s.
 
 ## See Also
 

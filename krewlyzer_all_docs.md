@@ -60,7 +60,7 @@ features.
 | [`describe-output`](#describe-output) | What is in each output file — shape, columns, ranges |
 | [`report`](#report) | Single-sample HTML report: verdict, charts, interpretation |
 | [`validate-output`](#validate-output) | Check one sample against the output contract |
-| [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints |
+| [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | [`validate-pon`](#validate-pon) | Check a PON **before** anything is scored against it |
 | [`stamp-pon`](#stamp-pon) | Record the release a built PON ships with |
 
@@ -175,6 +175,7 @@ Checks a finished directory against the contract its consumers rely on.
 krewlyzer validate-output RESULTS/                       # a cohort directory
 krewlyzer validate-output RESULTS/ --json-report out.json
 krewlyzer validate-output RESULTS/{sample}/ --fingerprint-out fp.json
+krewlyzer validate-output RESULTS/ --expect samplesheet.csv  # did every sample run?
 ```
 
 Three layers: every table shaped correctly, and every table downstream reads
@@ -226,6 +227,19 @@ for one, or whose shares break what UXM promises: none of its markers has a
 classified read, a share where `total` is 0, or shares that do not sum to 1). run-all checks each sample alone, so a column that never varies is
 found by `validate-output` or `validate-cohort` over the cohort.
 
+Everything above checks the samples the directory holds; a sample that produced
+nothing is not seen. `--expect` names the samples that were meant to run, as a
+Nextflow samplesheet (its `sample` column) or a list of ids, one per line, and
+reports each one the directory does not hold. Each id is trimmed as the pipeline
+trims a samplesheet value, of the characters at or below U+0020 only, so a
+non-breaking space stays part of it:
+
+| Finding | Severity | When |
+|---------|----------|------|
+| `EXPECTED.NO_OUTPUT_DIRECTORY` | ERROR | No folder at all: the job never ran, or died before writing anything |
+| `EXPECTED.DIRECTORY_HAS_NO_TABLES` | ERROR | A folder with no Parquet in it, which sample discovery skips |
+| `EXPECTED.UNEXPECTED_SAMPLE` | WARN | A sample present but not expected: usually an id that does not round-trip, which makes the counts above unreliable |
+
 | Exit | Meaning |
 |------|---------|
 | `0` | Contract satisfied |
@@ -243,6 +257,7 @@ alone while a metric is constant across all of them.
 
 ```bash
 krewlyzer validate-cohort FINGERPRINTS/ --min-samples 3
+krewlyzer validate-cohort FINGERPRINTS/ --expect samplesheet.csv --json-report cohort.json
 ```
 
 Reads the ~20 KB fingerprints written by `validate-output --fingerprint-out`,
@@ -251,6 +266,22 @@ than terabytes. Below `--min-samples` the check reports SKIP, never PASS. A
 fingerprint written by another version of the check is refused
 (`FINGERPRINT.UNREADABLE`), not compared: regenerate it with
 `validate-output --fingerprint-out`.
+
+A sample with no fingerprint is simply absent from the cohort. `--expect`, read as
+`validate-output` reads it, reports each expected sample with none as
+`EXPECTED.NO_FINGERPRINT` (ERROR): its run did not finish or failed, its run
+finished but the output check that writes the fingerprint did not run (the run's
+log says `Output validation failed to run`), or its fingerprint could not be read.
+A fingerprint for a sample not expected is
+`EXPECTED.UNEXPECTED_SAMPLE` (WARN).
+
+Two options are for a pipeline step that reports rather than gates, as the
+Nextflow pipeline's cohort step does. `--warnings-out FILE` also writes the ERROR
+and WARN findings as a few lines of text, a capped number of them naming a capped
+number of samples each, for the pipeline to print; the file is empty when there
+is nothing to show. `--exit-zero` exits `0` once the reports are written, whatever
+they found; the report's `exit_code` keeps the verdict, and a crash still exits
+non-zero. Without it the exit codes are `validate-output`'s.
 
 ## See Also
 
@@ -8531,7 +8562,13 @@ tool-level mode (`--use_runall false`), is reported table by table (`<TABLE>.ABS
 without `--expect`. `--expect` counts every folder in `{outdir}` as present, one another run left
 included, so give each run its own `--outdir`, as the warning at the top of this page advises
 (a relaunch with `-resume` is the same run). A refused cohort-level task, such as
-`KREWLYZER_VALIDATE_COHORT`, leaves every sample in place: only the trace shows it.
+`KREWLYZER_VALIDATE_COHORT`, leaves every sample in place.
+
+In run-all mode with Parquet output, the run also says so itself: its cohort check names each
+sample that produced no fingerprint (`EXPECTED.NO_FINGERPRINT`) in a `WARN` line, and in
+`{outdir}/pipeline_info/cohort.validation.json`. If the cohort check is itself refused, the run
+says that it wrote no report. Both are said as the run ends, so on Slurm both need 26.11.0-edge.
+See [Outputs](outputs.md).
 
 ## Workflow Architecture
 
@@ -8695,20 +8732,40 @@ Written per sample by `run-all`, and gathered once per cohort:
 |------|-------|----------|
 | `{sample}.validation.json` | sample | Contract findings for that sample |
 | `{sample}.fingerprint.json` | sample | ~20 KB summary — a hash and two counts per column |
-| `cohort.validation.json` | cohort | Cross-sample degeneracy findings |
+| `cohort.validation.json` | cohort | Cross-sample degeneracy findings, and each expected sample with no fingerprint. In `{outdir}/pipeline_info/` |
 
 The split exists because **degeneracy is inherently cross-sample**: every sample
 can pass on its own while a metric is constant across all of them. A sample
 directory is ~1.5 GB, so the gather step compares fingerprints rather than
 re-reading tables.
 
-Skipped entirely for tsv-only runs — see `--output_format` in
+The gather step is also the one step that sees the whole cohort, so it is given
+the samplesheet's samples and reports each one with no fingerprint as
+`EXPECTED.NO_FINGERPRINT` (ERROR). That is a sample whose run-all was refused or
+failed and then ignored, as the institutional profile does after its retries,
+including one that `--strict_validation` failed after its fingerprint was written;
+or one whose run-all finished but whose output check did not run (its log says
+`Output validation failed to run`). Without it, such a sample is simply absent and
+the run ends with exit status 0. Under a profile that does not ignore a failed
+task, such as `local` or `slurm` here, a failed run-all stops the run instead. A
+fingerprint for a sample not in the samplesheet is `EXPECTED.UNEXPECTED_SAMPLE`
+(WARN).
+
+The step reports; it never fails the run. Its ERROR and WARN findings are printed
+as `WARN` lines on the console and in `.nextflow.log`, the first few of them, and
+every one is in `cohort.validation.json`. If the step itself fails, it is retried
+three times and then ignored, and the run says that it wrote no report: a
+`cohort.validation.json` already in `pipeline_info` is then from an earlier run.
+
+Skipped entirely unless `--output_format` is `parquet` or `both` — see
 [Parameters](parameters.md#output-parameters).
 
 !!! note "Tool-level mode"
     `--use_runall false` produces no fingerprints, so cohort validation is
     skipped rather than run on a partial set, which would report degeneracy
-    findings that are artefacts of the missing samples.
+    findings that are artefacts of the missing samples. Nor is a sample that
+    produced nothing reported; the run warns so. Check completion after the run
+    with `krewlyzer validate-output {outdir} --expect samplesheet.csv`.
 
 ## Tool-level mode (`--use_runall false`)
 
@@ -8891,9 +8948,9 @@ None of these read filters reaches UXM, which reads the bisulfite BAM with its o
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--generate_json` | `true` | Generate unified `features.json` for ML pipelines |
-| `--output_format` | `parquet` | Feature output format: `tsv`, `parquet`, or `both`. **Default changed from `tsv` in 0.9.0.** WPS outputs are always Parquet regardless of this setting. |
+| `--output_format` | `parquet` | Feature output format: `tsv`, `parquet`, or `both`; any other value is read as `tsv`. **Default changed from `tsv` in 0.9.0.** WPS outputs are always Parquet regardless of this setting. |
 | `--compress_tsv` | `false` | Gzip-compress all TSV outputs (`.tsv.gz`). Applies only when `output_format` is `tsv` or `both`. Maps to the `--compress` flag in the Python CLI. |
-| `--strict_validation` | `false` | Fail a sample when its output violates the contract. The report and fingerprint are written either way; this only controls whether a violation stops the run. |
+| `--strict_validation` | `false` | Fail a sample's run-all task when its output violates the contract. The report and fingerprint are still written, but a failed task passes nothing on. Where a failed task is ignored, as the institutional profile does after its retries, the run goes on and the cohort check reports the sample under `EXPECTED.NO_FINGERPRINT`; under `local` or `slurm` the run stops at that sample. The cohort check itself only reports, with or without this flag. |
 | `--validate_min_samples` | `3` | Minimum samples before cross-sample degeneracy checks are meaningful. Below this the cohort step reports SKIP, never PASS. |
 | `--gc_correct` | `true` | Apply GC bias correction. `false` passes `--no-gc-correct` to run-all, or in tool-level mode (`--use_runall false`) to `extract` and every tool that takes it: no factor table is fitted and no table is corrected, mFSD included. A PON's baselines are GC-corrected, and an assay loads its bundled PON unasked, so `false` without `--skip_pon` stops the pipeline at launch, for a run with no PON too. |
 | `--queue_size` | `100` | `FILTER_MAF` runs at most half this many tasks at once. Give it on the command line or in a `-params-file`: a `-c` config's value does not reach it. The executor's limit is `-qs` (default 100). |
@@ -8937,7 +8994,7 @@ EnforcePartLimits` — under `ANY` this does not apply.
 
     This is why the default changed to `parquet` in 0.9.0. Set `tsv` or
     `both` only when you need the text tables; the pipeline logs a warning at
-    start whenever the selection excludes Parquet.
+    start whenever the selection is anything but `parquet` or `both`.
 
 ## See Also
 

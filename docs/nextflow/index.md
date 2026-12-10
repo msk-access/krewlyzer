@@ -124,7 +124,13 @@ tool-level mode (`--use_runall false`), is reported table by table (`<TABLE>.ABS
 without `--expect`. `--expect` counts every folder in `{outdir}` as present, one another run left
 included, so give each run its own `--outdir`, as the warning at the top of this page advises
 (a relaunch with `-resume` is the same run). A refused cohort-level task, such as
-`KREWLYZER_VALIDATE_COHORT`, leaves every sample in place: only the trace shows it.
+`KREWLYZER_VALIDATE_COHORT`, leaves every sample in place.
+
+In run-all mode with Parquet output, the run also says so itself: its cohort check names each
+sample that produced no fingerprint (`EXPECTED.NO_FINGERPRINT`) in a `WARN` line, and in
+`{outdir}/pipeline_info/cohort.validation.json`. If the cohort check is itself refused, the run
+says that it wrote no report. Both are said as the run ends, so on Slurm both need 26.11.0-edge.
+See [Outputs](outputs.md).
 
 ## Workflow Architecture
 

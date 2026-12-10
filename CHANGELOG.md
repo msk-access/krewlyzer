@@ -6,6 +6,20 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`validate-cohort --expect` names every expected sample that has no fingerprint.** The cohort
+  check reads one fingerprint per sample whose output was checked, so a sample whose run did not
+  finish was simply absent from it, and the cohort passed on the rest. `--expect`, read as
+  `validate-output --expect` reads it (a samplesheet's `sample` column, or a list of ids), now
+  reports each one as `EXPECTED.NO_FINGERPRINT` (ERROR), and a fingerprint for a sample not
+  expected as `EXPECTED.UNEXPECTED_SAMPLE` (WARN). Two options are for a pipeline step that
+  reports rather than gates: `--warnings-out FILE` writes the ERROR and WARN findings as a few
+  capped lines of text, each naming a capped number of samples, for the pipeline to print, and
+  `--exit-zero` exits 0 once the reports are written, with the verdict kept in the report's
+  `exit_code`. The CLI reference and README now also document `validate-output --expect` and
+  its `EXPECTED.*` findings, which they lacked. Both commands now trim each id as the pipeline
+  trims a samplesheet value (Groovy's `trim()`: the characters at or below U+0020 and no others);
+  Python's `strip()` took a trailing non-breaking space off an id the pipeline ran under, and
+  reported the sample missing beside an unexpected one.
 - **What each optional stage did is recorded in `{sample}.metadata`.** run-all carries on past a
   failed optional stage by design, so one stage cannot cost a sample its other features; the
   outcome was in the log only, and "not requested" (no `--variants`, no `--assay`) left the same
@@ -428,6 +442,24 @@ All notable changes to this project will be documented in this file.
   and a variable directly below one; the guard allows both, since neither names anyone.
 
 ### Fixed
+
+- **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
+  sample whose run-all was refused or failed and then ignored, as the institutional profile does
+  after its retries, emits no fingerprint, and the cohort check, given only the fingerprints, passed
+  on the rest: the run ended with exit status 0 and nothing said the cohort was short. The check is
+  now given the samplesheet's samples (`validate-cohort --expect`) and names each one with no
+  fingerprint (`EXPECTED.NO_FINGERPRINT`), including one `--strict_validation` failed where a failed
+  task is ignored, as the institutional profile does, and one whose run-all finished but whose
+  output check did not run. It reports and never fails the run, under `--strict_validation` too: its
+  ERROR and WARN findings are printed as `WARN` lines, and the report, never published before
+  although the docs listed it, is now in `{outdir}/pipeline_info/cohort.validation.json`. Its own
+  failure is retried three times and then ignored in every profile, where under `-profile local` it
+  ended the run, and the run says it wrote no report. It now runs with no fingerprints at all, to
+  name every sample, and only where run-all writes them: run-all mode with `--output_format parquet`
+  or `both`. The `output_format` warning, given before only for `tsv`, now covers every other value,
+  which run-all reads as `tsv`, and tool-level mode warns that no cohort check runs. Container runs
+  use the last release's image, which lacks the new options, so until the next release the cohort
+  task fails there and the run says it wrote no report.
 
 - **A failed `extract` rerun replaces nothing.** Rerun into a folder an earlier run wrote,
   extraction removed that run's GC factor tables before the engine read anything, so a rerun that

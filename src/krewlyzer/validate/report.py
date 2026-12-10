@@ -111,3 +111,45 @@ def to_json(result: Result, path: Path, version: str) -> None:
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2))
+
+
+#: How much of a report ``warning_lines`` prints. A 16,000-sample cohort can miss hundreds of
+#: samples, and a broken build can make one degeneracy finding per column; the report holds
+#: them all, and the lines are for a console.
+MAX_FINDINGS_PRINTED = 10
+MAX_SAMPLES_PRINTED = 5
+
+
+def warning_lines(result: Result) -> List[str]:
+    """The report's ERROR and WARN findings as a few lines a console can show.
+
+    The pipeline's cohort step only reports, so its findings reach a person only if they are
+    printed; it prints these, one WARN each. They are made here rather than in the workflow,
+    where an exception while parsing JSON would end the run. SKIP ("could not be judged") is
+    left to the report. Nothing to print gives no lines, not a line of zero counts.
+    """
+    shown = [f for f in _sorted(result.findings) if f.severity is not Severity.SKIP]
+    if not shown:
+        return []
+
+    lines = []
+    for finding in shown[:MAX_FINDINGS_PRINTED]:
+        line = f"{finding.severity.value.upper()} {finding.id}: " + " ".join(
+            finding.message.split()
+        )
+        if finding.samples:
+            names = ", ".join(finding.samples[:MAX_SAMPLES_PRINTED])
+            more = len(finding.samples) - MAX_SAMPLES_PRINTED
+            line += f" ({names}, and {more} more)" if more > 0 else f" ({names})"
+        lines.append(line)
+    if len(shown) > MAX_FINDINGS_PRINTED:
+        lines.append(
+            f"... and {len(shown) - MAX_FINDINGS_PRINTED} more finding(s); "
+            "every one is in the report"
+        )
+    counts = result.counts()
+    lines.append(
+        f"{counts[Severity.ERROR.value]} error(s), {counts[Severity.WARN.value]} "
+        f"warning(s) across {len(result.samples)} sample(s)"
+    )
+    return lines

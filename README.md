@@ -120,7 +120,7 @@ These read inputs or a finished output directory rather than producing features.
 | `describe-output` | What is in each output file: shape, columns, ranges |
 | `report` | Single-sample HTML report — verdict, charts, interpretation |
 | `validate-output` | Check results against the downstream output contract |
-| `validate-cohort` | Cross-sample degeneracy checks over fingerprints |
+| `validate-cohort` | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | `validate-pon` | Check a PON **before** anything is scored against it |
 | `stamp-pon` | Record the release a built PON ships with |
 
@@ -128,6 +128,7 @@ These read inputs or a finished output directory rather than producing features.
 krewlyzer validate -G hg19                        # assets are intact
 krewlyzer validate-pon model.pon.parquet          # the reference is sound
 krewlyzer validate-output results/                # results satisfy the contract
+krewlyzer validate-output results/ --expect samplesheet.csv  # every sample ran
 krewlyzer describe-output results/{sample_id}/    # what is in each file
 
 # HTML output needs the rendering extras; without them describe-output writes

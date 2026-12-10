@@ -801,10 +801,8 @@ def reconcile_expected(
     directory means the job started and its logs exist, while no directory
     usually means it was never submitted.
 
-    ``UNEXPECTED`` is a WARN rather than an ERROR because the usual cause is an
-    identifier that does not round-trip -- a suffix in the sheet that the
-    pipeline strips, say. That corrupts nothing, but it makes every other count
-    here wrong, so it must be visible.
+    A sample that produced output but was not expected is a WARN
+    (``_unexpected_sample_finding``).
     """
     findings: List[Finding] = []
     want = list(dict.fromkeys(expected))  # de-duplicated, order preserved
@@ -853,21 +851,76 @@ def reconcile_expected(
 
     unexpected = sorted(have - set(want))
     if unexpected:
+        findings.append(_unexpected_sample_finding(unexpected))
+
+    return findings
+
+
+def _unexpected_sample_finding(unexpected: List[str]) -> Finding:
+    """Samples that produced output -- a folder, or a fingerprint -- but were not expected.
+
+    ``UNEXPECTED`` is a WARN rather than an ERROR because the usual cause is an identifier that
+    does not round-trip -- a suffix in the sheet that the pipeline strips, say. That corrupts
+    nothing, but it makes every other count here wrong, so it must be visible.
+    """
+    return Finding(
+        id="EXPECTED.UNEXPECTED_SAMPLE",
+        severity=Severity.WARN,
+        category=Category.COMPLETION,
+        message=(
+            f"{len(unexpected)} sample(s) produced output but are not in "
+            "the expected list. Usually an identifier that does not "
+            "round-trip between the samplesheet and the pipeline, which "
+            "makes the missing count above unreliable"
+        ),
+        samples=unexpected,
+        evidence={"unexpected": len(unexpected)},
+    )
+
+
+def reconcile_fingerprints(
+    expected: Sequence[str],
+    fingerprinted: Sequence[str],
+) -> List[Finding]:
+    """Compare the samples meant to run against the fingerprints a cohort check was given.
+
+    The cohort check never sees a results folder: it sees one fingerprint per sample whose
+    output was checked. A sample with none is absent from its inputs, so without this the
+    cohort passes as if it had never been in the samplesheet. In the pipeline that is a sample
+    whose run-all was refused, failed or ignored after its retries -- including one failed by
+    ``--strict-validation`` after its fingerprint was written, since a failed task publishes
+    nothing -- or one whose output check did not run. ``reconcile_expected`` is the same
+    question asked of a results folder.
+    """
+    findings: List[Finding] = []
+    want = list(dict.fromkeys(expected))  # de-duplicated, order preserved
+    have = set(fingerprinted)
+
+    missing = [sample for sample in want if sample not in have]
+    if missing:
         findings.append(
             Finding(
-                id="EXPECTED.UNEXPECTED_SAMPLE",
-                severity=Severity.WARN,
+                id="EXPECTED.NO_FINGERPRINT",
+                severity=Severity.ERROR,
                 category=Category.COMPLETION,
                 message=(
-                    f"{len(unexpected)} sample(s) produced output but are not in "
-                    "the expected list. Usually an identifier that does not "
-                    "round-trip between the samplesheet and the pipeline, which "
-                    "makes the missing count above unreliable"
+                    f"{len(missing)} of {len(want)} expected sample(s) have no "
+                    "readable fingerprint: the task that writes it did not finish "
+                    "or failed (under --strict-validation, a sample with contract "
+                    "errors fails after writing it), the task finished but its "
+                    "output check did not run (its log says 'Output validation "
+                    "failed to run'), or its fingerprint could not be read (see "
+                    "FINGERPRINT.UNREADABLE). Their tables are in none of this "
+                    "cohort's checks"
                 ),
-                samples=unexpected,
-                evidence={"unexpected": len(unexpected)},
+                samples=missing,
+                evidence={"expected": len(want), "missing": len(missing)},
             )
         )
+
+    unexpected = sorted(have - set(want))
+    if unexpected:
+        findings.append(_unexpected_sample_finding(unexpected))
 
     return findings
 
