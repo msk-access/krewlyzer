@@ -97,9 +97,10 @@ All notable changes to this project will be documented in this file.
   how to find the refused tasks (`FAILED` rows with no Slurm job id in the execution trace) and
   the samples that produced nothing (`krewlyzer validate-output --expect samplesheet.csv`), how
   to see Slurm's reason, which neither log gives, and how to set `NXF_VER` in `nf-env`, since
-  Bioconda has no edge release. The same Nextflow fix returns the `maxForks` slot each refused
-  submission held, which before it could stop `FILTER_MAF` even when retries were accepted.
-  The IRIS example and the troubleshooting page point there. No code changes.
+  Bioconda has no edge release and, as of this entry, no stable release has the fix. The same
+  Nextflow fix returns the `maxForks` slot each refused submission held, which before it could
+  stop `FILTER_MAF` even when retries were accepted.
+  The IRIS example and the troubleshooting page point there. No behaviour changes.
 - **`nextflow_schema.json` states every boolean with the config's default.**
   `require_proper_pair` was `true` there and `false` in the pipeline, and `silent`,
   `strict_validation` and `compress_tsv` were missing; `--silent` is now documented too. The
