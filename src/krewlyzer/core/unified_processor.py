@@ -575,8 +575,8 @@ def run_features(
         for stage in stages:
             stage_outcomes[stage] = Outcome("unavailable")
 
-    # The on-target FSC counts. In panel mode the Rust pass wrote them only when some fragment
-    # reached a target, and otherwise removed an earlier run's (#143), so the TSV is this run's
+    # The on-target FSC counts. In panel mode the Rust pass wrote them only when it counted some
+    # on-target fragment, and otherwise removed an earlier run's (#143), so the TSV is this run's
     # or absent; outside it, or when this run made no FSC counts, it is not this run's to read.
     fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
     fsc_counts_on_written = need_fsc_bins and is_panel_mode and fsc_counts_on.exists()

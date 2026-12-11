@@ -137,7 +137,8 @@ krewlyzer run-all -i sample.bam -r ref.fa -o out/ \
 
 Same schema as above, but for fragments overlapping target regions.
 
-Absent when no fragment of the run reached a target: the run says so and removes an earlier
+Absent when the run counted no on-target fragment (FSD counts one only within a chromosome arm
+and in `[65, 400)` bp): the run says so and removes an earlier
 run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! important

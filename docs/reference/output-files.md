@@ -175,14 +175,16 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 > signal, use `OCF.offtarget.tsv` instead.
 
 **When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
-FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when some fragment reached a target. OCF
+FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when it counted some on-target fragment:
+each counts only its own fragments (FSC and FSR in their bins, FSD within an arm and in
+`[65, 400)` bp), so fragments can reach a target and still count for none. OCF
 counts a fragment only where it overlaps an OCF region, so it writes each of its on-target and
 off-target variants only when some fragment on that side of the targets overlapped one: fragments
 can reach the targets and still leave `OCF.ontarget` empty. When none did, the run writes none,
-logs a WARNING saying why (`FSD.ontarget not written for S: no fragment of this run reached a
-target`; `OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragment of this run
-overlapped an OCF region`) and naming each file it removed, removes the copy an earlier run left
-in the folder, in every format, and records the stage as `unavailable`
+logs a WARNING saying why (`FSD.ontarget not written for S: no on-target fragment of this run
+was counted`; `OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragment of
+this run overlapped an OCF region`) and naming each file it removed, removes the copy an
+earlier run left in the folder, in every format, and records the stage as `unavailable`
 ([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
 that cannot be removed stops the run with exit status 1, naming it. This is what run-all and the
 feature tools do; `build-pon --keep-sample-outputs` writes each donor into a new folder, so it
@@ -1284,14 +1286,14 @@ here, so "not requested" and "requested and failed" no longer look the same.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment fell on that side of the targets, or for OCF none there overlapped an OCF region); `failed` (it raised; run-all carried on) |
+| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for OCF none there overlapped an OCF region); `failed` (it raised; run-all carried on) |
 | `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
 `atac` (each writes its own tables); `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
 `ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment
-fell on that side of the targets -- for OCF, and overlapped an OCF region there -- `unavailable`
-when none did, and, from run-all, `not_requested` with no targets);
+on that side of the targets was counted -- for OCF, one that overlapped an OCF region there --
+`unavailable` when none did, and, from run-all, `not_requested` with no targets);
 and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
 `MDS.gene`). run-all writes every
 status on every run, except that a rerun reusing cached motif tables leaves

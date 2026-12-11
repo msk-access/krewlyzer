@@ -292,9 +292,9 @@ MOTIF_TABLES: Tuple[str, ...] = (
 #: - The optional stages run-all carries on past. run-all keeps going when one of these fails,
 #:   by design, so that one stage cannot cost a sample its other features.
 #: - The target-split tables (`*_ontarget`, `ocf_offtarget`). A panel run writes one only when
-#:   some fragment fell on that side of the targets (for OCF, and overlapped an OCF region
-#:   there), and removes an earlier run's copy when none did (#143), so each is this run's or
-#:   absent; the record says which.
+#:   it counted some fragment on that side of the targets (for OCF, one that overlapped an OCF
+#:   region there), and removes an earlier run's copy when none did (#143), so each is this
+#:   run's or absent; the record says which.
 #:
 #: What happened is recorded per sample as `{stage}_status` and `{stage}_error` in
 #: `{sample}.metadata` (`output_provenance.record_stage_outcomes`), and the gate reads it: a
@@ -333,7 +333,10 @@ COLUMN_STAGES: Tuple[str, ...] = ("mds_z", "mds_z_ontarget", "region_mds_z")
 
 STAGES: Tuple[str, ...] = (*STAGE_TABLES, *COLUMN_STAGES)
 
-_NO_FRAGMENT_ON_TARGET = "no fragment of this run reached a target"
+# Counted, not reached: each feature counts only its own fragments (FSC and FSR in their
+# bins, FSD within an arm and in [65, 400) bp), so fragments can reach a target and still
+# count for none.
+_NO_FRAGMENT_ON_TARGET = "no on-target fragment of this run was counted"
 
 #: What ``unavailable`` means for each stage: the reason the run logs when it writes none of the
 #: stage's tables, and the gate gives for each one that is absent. One string per stage, so the

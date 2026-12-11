@@ -454,16 +454,17 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - **An on-target table is this run's or absent, and `validate-output` says which (#143).** A panel
-  run writes an on-target table (and OCF an off-target one) only when some fragment fell on that
-  side of the targets (for OCF, and overlapped an OCF region there), and nothing removed an earlier
-  run's copy, so a rerun into the same folder
+  run writes an on-target table (and OCF an off-target one) only when it counted some fragment on
+  that side of the targets (for OCF, one that overlapped an OCF region there), and nothing removed
+  an earlier run's copy, so a rerun into the same folder
   whose fragments reached no target shipped the earlier run's tables as its own, under exit status
   0. Each family of these tables is now a stage in `{sample}.metadata`: `fsc_ontarget`,
   `fsr_ontarget`, `fsd_ontarget`, `ocf_ontarget`, `ocf_offtarget` and `motif_ontarget`.
   `validate-output` reports one present beside a record that says this run wrote none as
-  `STAGE.UNEXPECTED_TABLE` (ERROR), and an absent one, still an ERROR, now says why: `no fragment
-  of this run reached a target`, or for OCF `no on-target (off-target) fragment of this run
-  overlapped an OCF region`.
+  `STAGE.UNEXPECTED_TABLE` (ERROR), and an absent one, still an ERROR, now says why: `no on-target
+  fragment of this run was counted` (each feature counts only its own fragments: FSC and FSR in
+  their bins, FSD within an arm and in `[65, 400)` bp), or for OCF `no on-target (off-target)
+  fragment of this run overlapped an OCF region`.
   The FSC, FSD and OCF writers now remove, after a pass that succeeded, each on-target (and OCF
   off-target) file they would have written and did not, and an earlier run's file that cannot be
   removed fails the run with exit status 1, naming it in the log with any copy removed before

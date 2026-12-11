@@ -199,7 +199,7 @@ of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 A stage that was not requested gives no finding when kreview reads none of its
 tables (UXM, mFSD); a consumed table such as `MDS.gene` is still reported absent.
 An absent table whose stage the record says was `unavailable` keeps its severity
-and says why: `FSD.ontarget.parquet is absent: no fragment of this run reached a target
+and says why: `FSD.ontarget.parquet is absent: no on-target fragment of this run was counted
 (fsd_ontarget=unavailable)`.
 The z-score columns other stages add — `mds_z` in `MDS` and `MDS.ontarget`,
 `mds_z` / `mds_e1_z` in `MDS.gene` — are required where the record says that

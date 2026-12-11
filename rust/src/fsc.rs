@@ -285,7 +285,7 @@ impl FscConsumer {
         // Write off-target (main output - unbiased for biomarkers)
         self.write_counts(&self.counts, path)?;
         
-        // On-target, in panel mode: written when some fragment reached a target, and otherwise
+        // On-target, in panel mode: written when some on-target fragment was counted; otherwise
         // an earlier run's copy is removed, so the file is this pass's or absent (#143).
         if self.target_tree.is_some() {
             let stem = path.file_stem()

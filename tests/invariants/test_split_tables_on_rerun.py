@@ -1,7 +1,7 @@
 """A run whose fragments reach no target leaves no earlier run's on-target table (#143).
 
-A panel run writes an on-target table (and OCF an off-target one) only when some fragment fell on
-that side of the targets. Nothing removed an earlier run's copy, so a rerun into the folder whose
+A panel run writes an on-target table (and OCF an off-target one) only when it counted some
+fragment on that side of the targets. Nothing removed an earlier run's copy, so a rerun into the folder whose
 fragments reached no target shipped the earlier run's FSC, FSR, FSD, OCF and motif on-target tables
 as its own, under exit status 0, and `validate-output` passed them. Each table here is planted as
 an earlier run's, in every format, beside a run whose one target interval no fragment reaches: after
@@ -29,7 +29,7 @@ from .synth import BASELINE, make_sample
 pytestmark = pytest.mark.invariant
 
 EARLIER = "EARLIER_RUN"
-NO_TARGET = "no fragment of this run reached a target"
+NO_TARGET = "no on-target fragment of this run was counted"
 #: OCF counts a fragment only where it overlaps an OCF region, so its split needs more than a
 #: target: fragments can reach targets and still leave OCF's on-target table empty.
 NO_OCF_ON_TARGET = "no on-target fragment of this run overlapped an OCF region"

@@ -225,8 +225,8 @@ krewlyzer fsr -i sample.bed.gz -o output/ \
 | `{sample}.FSR.tsv` | **Off-target** fragment ratios (100kb windows) | Unbiased ratio (primary biomarker) |
 | `{sample}.FSR.ontarget.tsv` | **On-target** fragment ratios (100kb windows) | Capture-region analysis |
 
-`FSR.ontarget` is absent when no fragment of the run reached a target: the run says so and
-removes an earlier run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
+`FSR.ontarget` is absent when the run counted no on-target fragment in FSC's bins: the run says
+so and removes an earlier run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! warning "Do not mix off-target and on-target in the same model"
     `FSR.tsv` and `FSR.ontarget.tsv` are not on the same scale — the on-target pool has different GC bias and fragment size distributions. Always use the same variant consistently across all samples in a cohort.

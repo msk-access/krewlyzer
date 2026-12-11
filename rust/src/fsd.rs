@@ -295,7 +295,7 @@ impl FsdConsumer {
             self.write_parquet_output(&self.histograms_off, &self.totals_off, &parquet_path)?;
         }
 
-        // On-target, in panel mode: written when some fragment reached a target, and otherwise
+        // On-target, in panel mode: written when some on-target fragment was counted; otherwise
         // each file this pass would have written is removed, so whichever one is read is this
         // pass's or absent (#143). Other formats' copies are left to the caller.
         if self.target_tree.is_some() {

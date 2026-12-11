@@ -259,7 +259,7 @@ _SPLIT_STAGES = (
 
 #: Why a split stage wrote nothing, as the gate tells a user: OCF counts a fragment only where it
 #: overlaps an OCF region, so its reason is its own.
-_NO_FRAGMENT = "no fragment of this run reached a target"
+_NO_FRAGMENT = "no on-target fragment of this run was counted"
 _ABSENT_BECAUSE = {
     "fsc_ontarget": _NO_FRAGMENT,
     "fsr_ontarget": _NO_FRAGMENT,
