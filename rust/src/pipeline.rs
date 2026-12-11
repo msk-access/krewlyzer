@@ -328,7 +328,10 @@ pub fn run_unified_pipeline(
         wps_empty,
         output_format,
         compress,
-    ).map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
+    )
+    // `{:#}`: the whole context chain. `to_string()` kept only the outermost context ("Writing
+    // FSD output") and dropped the path a writer named in its own error.
+    .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("{e:#}")))?;
     
     Ok(())
 }

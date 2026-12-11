@@ -72,14 +72,14 @@ For running on MSKCC's IRIS cluster, use the [nf-core/configs](https://github.co
 nextflow run msk-access/krewlyzer \
     -profile iris \
     --samplesheet samples.csv \
-    --ref /data1/ref/hg19/hg19.fa \
-    --outdir /scratch/$GROUP/results/
+    --ref /path/to/hg19.fa \
+    --outdir /path/to/results/
 ```
 
 !!! tip
     The `iris` profile automatically configures:
     - SLURM executor with proper queue settings
-    - Singularity with pre-cached images at `/data1/core006/resources/singularity_image_library`
+    - Singularity with pre-cached images at `/path/to/singularity_image_library` (the site's image library)
     - Scratch paths and work directories
 
 For preemptable (faster) queue:
@@ -89,9 +89,31 @@ nextflow run msk-access/krewlyzer \
     -profile iris \
     --preemptable true \
     --samplesheet samples.csv \
-    --ref /data1/ref/hg19/hg19.fa \
-    --outdir /scratch/$GROUP/results/
+    --ref /path/to/hg19.fa \
+    --outdir /path/to/results/
 ```
+
+To submit a whole run as one Slurm job, `scripts/run_krewlyzer_iris.sh` runs the pipeline from a
+checkout of this repository. It names no site path: set the pipeline and the reference first, in
+the shell you submit from. Submit from the run folder, which holds `samplesheet.csv` and receives
+`results/`. It runs the Nextflow its `nf-env` micromamba environment provides, which must be
+Nextflow 26.04.0 or later; the script sets no `NXF_VER`. Use 26.11.0-edge there: on 26.04 and
+26.10 a run never ends once Slurm refuses a task ([why, and how to set it](index.md#refused-submissions)).
+
+```bash
+export KREWLYZER_PIPELINE=/path/to/krewlyzer/nextflow/main.nf
+export KREWLYZER_REF=/path/to/hg19.fa
+cd /path/to/run
+sbatch /path/to/krewlyzer/scripts/run_krewlyzer_iris.sh
+```
+
+To resume a stopped run, submit again from the same folder with `--resume`:
+
+```bash
+sbatch /path/to/krewlyzer/scripts/run_krewlyzer_iris.sh --resume
+```
+
+A missing setting stops the job before Nextflow starts, with a message in `krewlyzer_<jobid>.err`.
 
 ## Resume Failed Run
 

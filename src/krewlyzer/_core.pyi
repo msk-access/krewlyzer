@@ -27,6 +27,18 @@ def configure_threads(num_threads: int = 0) -> None:
     """
     ...
 
+def check_bam(path: str) -> None:
+    """Refuse a BAM htslib cannot read, before a command writes anything.
+
+    The check every BAM open in the Rust core makes (``rust/src/inputs.rs``): the file
+    exists and is not empty, htslib can read it, its index and its header, and it ends
+    with the end-of-file marker a BAM cut short lacks.
+
+    Raises:
+        OSError: naming the file and the reason.
+    """
+    ...
+
 def run_unified_pipeline(
     bed_path: str,
     correction_input_path: str | None,
@@ -112,7 +124,6 @@ class gc:
     def compute_and_write_gc_factors(
         observations: dict[tuple[int, int], int],
         gc_ref_path: str,
-        valid_regions_path: str,
         output_path: str,
         output_format: str = "tsv",
         compress: bool = False,
@@ -124,6 +135,14 @@ class gc:
 
         Returns:
             Number of correction factor bins written (0, and no file, when nothing could be fitted).
+        """
+        ...
+
+    @staticmethod
+    def validate_gc_reference(gc_ref_path: str) -> int:
+        """Load a GC reference exactly as the fit does and return its number of entries.
+
+        Raises RuntimeError ("Failed to load GC reference: ...") when the fit could not read it.
         """
         ...
 
@@ -202,6 +221,7 @@ class mfsd:
         silent: bool = False,
         *,
         min_baseq: int = 20,
+        skip_duplicates: bool = True,
     ) -> None:
         """Compute mutant Fragment Size Distribution statistics from BAM + MAF/VCF."""
         ...

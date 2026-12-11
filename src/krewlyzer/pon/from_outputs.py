@@ -39,17 +39,68 @@ what rounds, this is the precision that actually exists.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import pandas as pd
 
 from krewlyzer.core.gc_assets import FACTOR_KINDS, gc_populations_needed
-from krewlyzer.core.output_provenance import extraction_wrote_no_factor_table
-from krewlyzer.core.output_utils import TABLE_EXTENSIONS, read_table, resolve_table_path
+from krewlyzer.core.output_provenance import (
+    FILTER_FIELDS,
+    bed_as_extracted,
+    comparable_setting,
+    extraction_wrote_no_factor_table,
+    filters_vouched,
+)
+from krewlyzer.core.output_utils import (
+    LABEL_COLUMNS,
+    REGENERATE_SAMPLE,
+    TABLE_EXTENSIONS,
+    NamesStoredAsNumbersError,
+    arrow_type_is_text,
+    number_column_reason,
+    number_names,
+    read_exact_table,
+    resolve_table_path,
+)
 
 logger = logging.getLogger("build-pon")
+
+
+def unreadable_reason(path: Path, exc: BaseException) -> str:
+    """What a refusal says of the table at ``path`` that reading raised ``exc``.
+
+    The file's name and the error's class, never the error's message: an operating system's names
+    the whole path, and sample folders are named for the patient. The class is named with its
+    module unless it is a builtin, since some say nothing alone (zlib's is ``error``). A refusal of
+    names stored as numbers keeps its message: the file's name, the column and what to do.
+    """
+    if isinstance(exc, NamesStoredAsNumbersError):
+        return str(exc)
+    kind = type(exc)
+    name = (
+        kind.__qualname__
+        if kind.__module__ == "builtins"
+        else f"{kind.__module__}.{kind.__qualname__}"
+    )
+    return f"{path.name}: cannot be read ({name})"
+
+
+class UnreadableTableError(Exception):
+    """A donor's table exists and cannot be read. Its message is the refusal: `unreadable_reason`.
+
+    Raised rather than returned as None, which every caller reads as an absent table, a fact about
+    the donor (an optional table it never wrote, a record from before a field was recorded). A
+    donor with such a table is refused whole, as one missing a table is: left out of one input and
+    counted in the rest, it made the cohort digest, `n_samples` and the baselines disagree on which
+    donors went in. The baseline builders, which the in-process build shares,
+    raise it too, and stop the build.
+    """
+
+    def __init__(self, path: Path, exc: BaseException) -> None:
+        super().__init__(unreadable_reason(path, exc))
+
 
 #: The output whose presence means a sample finished.
 #:
@@ -77,6 +128,42 @@ REQUIRED_SUFFIXES = (
     ".WPS",
     ".WPS_background",
     ".EndMotif",
+)
+
+#: Every table this route reads from a donor folder: what `collect` asks for, and the metadata
+#: table the GC, blacklist and read-filter checks read. `names_reason` judges the Parquet of each
+#: of these, where one exists, and no other table, since a table no baseline reads cannot spoil
+#: one. A folder that also holds a table's `.tsv.gz` is read from the TSV, and that TSV is not
+#: judged. A test holds the list equal to what `collect` asks for.
+SCREENED_SUFFIXES = (
+    # Rust reads these by path.
+    ".FSD",
+    ".FSD.ontarget",
+    ".WPS",
+    ".WPS.panel",
+    ".WPS_background",
+    ".MDS.gene",
+    ".MDS.exon",
+    # GC bias.
+    ".fsc_counts",
+    ".fsc_counts.ontarget",
+    ".OCF",
+    ".OCF.ontarget",
+    ".OCF.offtarget",
+    # Motifs, and the MDS score recomputed from them when its table is absent.
+    ".EndMotif",
+    ".EndMotif.ontarget",
+    ".BreakPointMotif",
+    ".BreakPointMotif.ontarget",
+    ".MDS",
+    ".MDS.ontarget",
+    ".TFBS",
+    ".TFBS.ontarget",
+    ".ATAC",
+    ".ATAC.ontarget",
+    ".FSC.gene",
+    ".FSC.regions",
+    ".metadata",
 )
 
 
@@ -168,7 +255,59 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     ]
     if missing:
         return f"missing {', '.join(missing)}"
-    return gc_reason(sample_dir, stem)
+    # Names first: the GC and blacklist checks read the metadata table, and a reader refuses a
+    # table that stores names as numbers by raising.
+    try:
+        return (
+            names_reason(sample_dir, stem)
+            or gc_reason(sample_dir, stem)
+            or blacklist_reason(recorded_blacklist(sample_dir / f"{stem}.metadata"))
+        )
+    except UnreadableTableError as exc:
+        return str(exc)
+
+
+def names_reason(sample_dir: Path, stem: str) -> Optional[str]:
+    """Why this folder's tables cannot enter a baseline because of how they store names, or None.
+
+    An older krewlyzer wrote a numeric-looking name to Parquet as a number (`01017` as 1017).
+    Every reader refuses such a table, and the build's readers turn a failed read into a warning
+    and leave the table out: one old `.MDS.gene` dropped the whole region-MDS baseline, and the
+    build still succeeded. So the Parquet of each table this route reads (`SCREENED_SUFFIXES`) is
+    judged here, before any table is read; a table no baseline reads is not.
+
+    A folder holding the `.tsv.gz` as well is judged by its Parquet all the same. The build reads
+    the TSV, but that was written from the same frame and lost the same zeros, and it reads back
+    as text, so the Parquet is the only record of how the names were stored. For the same reason
+    a Parquet whose schema or name columns cannot be read refuses the folder, by name: its names
+    cannot be checked.
+
+    Reads each schema, and only the name columns whose type is not text, so a Parquet damaged
+    only in other columns passes here. `collect` reads every table it takes whole, and refuses the
+    donor of one it cannot read (`UnreadableTableError`).
+    """
+    import pyarrow.parquet as pq
+
+    for suffix in SCREENED_SUFFIXES:
+        path = sample_dir / f"{stem}{suffix}.parquet"
+        if not path.exists():
+            continue
+        try:
+            suspect = [
+                field.name
+                for field in pq.read_schema(path)
+                if field.name in LABEL_COLUMNS and not arrow_type_is_text(field.type)
+            ]
+            found = (
+                number_names(pq.read_table(path, columns=suspect).to_pandas())
+                if suspect
+                else []
+            )
+        except Exception as exc:
+            return unreadable_reason(path, exc)
+        if found:
+            return f"{path.name}: {number_column_reason(*found[0])} {REGENERATE_SAMPLE}"
+    return None
 
 
 def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
@@ -177,12 +316,20 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
     Builds before the GC-lookup fix wrote `.tsv.gz`/`.parquet` factor tables that three consumers
     never found, so their panel WPS, TFBS, ATAC and gene FSC are uncorrected and their metadata
     does not say so. A baseline from such donors would be compared with corrected samples.
+
+    Asked of a `--from-outputs` folder, and of the record `{stem}.metadata` beside a BED donor in
+    ``sample_dir``, whose features the build corrects with the table beside it (`build_pon`).
+
+    Raises `UnreadableTableError` for a record that exists but cannot be read: that is not one
+    written before the fix, and saying so would send its owner to re-run a sound extraction.
     """
     meta = _read(sample_dir / f"{stem}.metadata")
     if meta is None or meta.empty or "gc_factors_offtarget" not in meta.columns:
         return (
-            "written before the GC-lookup fix (no gc_factors_offtarget in its metadata): its "
-            "panel WPS, TFBS, ATAC and gene FSC may not be GC-corrected; re-run run-all"
+            "written before the GC-lookup fix (no gc_factors_offtarget in its metadata), so it "
+            "does not say which GC factor tables its extraction wrote, and a run-all folder's "
+            "panel WPS, TFBS, ATAC and gene FSC may not be GC-corrected; re-run run-all on it "
+            "(a BED donor: re-extract it)"
         )
     # The same rule as the in-process build (`require_gc_for_pon`): a panel donor needs both
     # tables, since its on-target features (gene FSC, panel WPS) use the on-target one.
@@ -207,27 +354,145 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
     return None
 
 
+BLACKLIST_COLUMN = "filters_blacklist_sha256"
+
+
+def record_beside_bed(bed: Path) -> Path:
+    """The record `extract` and run-all write beside a fragment BED: `{name}.metadata`, without
+    its extension, for `{name}.bed.gz`.
+
+    Beside the BED where extraction wrote it, placed as the build places it to read its fragments
+    and find its GC factor tables (`output_provenance.bed_as_extracted`): a link to another
+    extraction's BED is that extraction's, whatever record is beside the link.
+    """
+    bed = bed_as_extracted(bed)
+    name = bed.name.removesuffix(".gz").removesuffix(".bed")
+    return bed.parent / f"{name}.metadata"
+
+
+def recorded_blacklist(record: Path) -> Optional[str]:
+    """The blacklist an extraction applied, by `blacklist_digest` ("" for none), as the record at
+    ``record`` (a path without its extension) says; None when there is none or it does not say.
+    Raises `UnreadableTableError` when the record exists and cannot be read: it may say.
+    """
+    meta = _read(record)
+    if meta is None or meta.empty or BLACKLIST_COLUMN not in meta.columns:
+        return None
+    value = meta[BLACKLIST_COLUMN].iloc[0]
+    return "" if pd.isna(value) else str(value)
+
+
+def blacklist_reason(
+    recorded: Optional[str], wanted: Optional[str] = None, wanted_name: str = ""
+) -> Optional[str]:
+    """Why a donor whose extraction recorded ``recorded`` cannot enter the baseline, or None.
+
+    run-all scores every sample with a blacklist applied, and the in-process build extracts its
+    donors with the same one. A donor with none applied, or whose record does not say, is a
+    donor of another population, and so is one extracted with another blacklist than
+    ``wanted``, the PON's, when the PON's is known (`-x`, or the in-process build's). Without
+    it, whether the donors agree with each other is the cohort's question (`build_pon`).
+    """
+    if recorded is None:
+        return (
+            f"no record of its blacklist (no {BLACKLIST_COLUMN} in a metadata record beside "
+            "it): written before the blacklist was recorded, or not by an extraction; "
+            "re-extract it"
+        )
+    if recorded == "":
+        return "no blacklist applied at extraction; re-extract it with one"
+    if wanted is not None and recorded != wanted:
+        return (
+            f"extracted with another blacklist than {wanted_name} "
+            f"(sha256 {recorded[:12]}...)"
+        )
+    return None
+
+
+def recorded_filters(record: Path) -> Optional[Dict[str, Any]]:
+    """The read filters an extraction applied (`FILTER_FIELDS`), as the record at ``record`` (a
+    path without its extension) names them; None when there is none, or it does not name every
+    one (`filters_vouched`): a record written before they were recorded truthfully said 20/65/1000
+    whatever its run used. Raises `UnreadableTableError` when the record exists and cannot be read.
+    """
+    meta = _read(record)
+    if meta is None or meta.empty or not filters_vouched(meta):
+        return None
+    return {f: meta[f].iloc[0] for f in FILTER_FIELDS}
+
+
+def filters_reason(
+    recorded: Optional[Mapping[str, Any]], wanted: Mapping[str, Any]
+) -> Optional[str]:
+    """Why a donor whose extraction recorded the read filters ``recorded`` cannot enter the
+    baseline, or None.
+
+    ``wanted`` are the PON's, by `FILTER_FIELDS` name (`filter_settings`): the filters the build
+    extracts its BAM donors with. Like the blacklist (`blacklist_reason`), they decide which
+    fragments a donor holds, so a donor read with others is a donor of another population, and one
+    whose record does not name them cannot be shown to be of this one. Asked of every donor the
+    build does not extract, a BED (by the record beside it) and a `--from-outputs` folder, so the
+    donors also agree with each other.
+
+    Proper pairs are the one read filter build-pon takes as an option, and `run-all` and `extract`
+    require them by default while build-pon does not: a donor that differs in nothing else is told
+    which setting of the build takes it as it was read, the remedy of minutes rather than hours.
+    """
+    if recorded is None:
+        return (
+            "no record of the read filters it was extracted with (no metadata record of it "
+            "names every filters_* field): written before they were recorded, or not by an "
+            "extraction; re-extract it"
+        )
+    differing = {
+        field: (
+            comparable_setting(field, recorded[field]),
+            comparable_setting(field, value),
+        )
+        for field, value in wanted.items()
+        if comparable_setting(field, recorded[field])
+        != comparable_setting(field, value)
+    }
+    if not differing:
+        return None
+    named = ", ".join(
+        f"{field} {theirs or '(none)'} (the PON's {ours or '(none)'})"
+        for field, (theirs, ours) in differing.items()
+    )
+    remedy = "re-extract it with the PON's"
+    if list(differing) == ["filters_require_proper_pair"]:
+        side = (
+            "with"
+            if differing["filters_require_proper_pair"][0] == "true"
+            else "without"
+        )
+        remedy = (
+            f"build the PON {side} --require-proper-pair to take it as it was read, or "
+            + remedy
+        )
+    return f"extracted with other read filters than the PON's: {named}; {remedy}"
+
+
 def _read(base: Path) -> Optional[pd.DataFrame]:
-    """Read whatever was written for ``base``, whichever extension it took.
+    """The table written for ``base`` (a path without its extension), or None when none was.
 
-    ``base`` carries no extension. `read_table` resolves it and is
-    parquet-first, which is the right preference here: this module reads
-    directories someone else finished writing, so "whatever was produced for
-    this output" is exactly the question. (Immediately *after* a write the
-    answer differs -- that is what `read_exact_table` is for.)
+    Read from the first of `.tsv`, `.tsv.gz` and `.parquet` the folder holds (`resolve_table_path`),
+    and from exactly that file (`read_exact_table`). It is the file Rust is handed for the tables it
+    reads by path, so a donor's table comes from one file whichever reader takes it, and it is the
+    file a refusal names. In a run-all folder, which holds a `.parquet` and a `.tsv.gz` of each
+    table, that is the `.tsv.gz`. (`read_table` swapped a bare `.tsv` for the `.parquet` beside it,
+    and recovered a `.tsv.gz` that `read_exact_table`, which the baseline builders use, refuses.)
 
-    Returns None with a warning rather than raising. A warning rather than a
-    debug line: the output resolved, so failing to parse it is a fact about
-    the cohort, not noise.
+    Raises `UnreadableTableError` for a table that exists and cannot be read, which refuses its
+    donor. None would read it as absent, which every caller takes as a fact about the donor.
     """
     path = resolve_table_path(base)
     if path is None:
         return None
     try:
-        return read_table(path)
+        return read_exact_table(path)
     except Exception as exc:
-        logger.warning(f"  could not read {path.name}: {type(exc).__name__}: {exc}")
-        return None
+        raise UnreadableTableError(path, exc) from exc
 
 
 def _gc_record(frame: pd.DataFrame) -> Optional[dict]:
@@ -272,7 +537,9 @@ def _motif_record(
 
     The MDS score is read when present and recomputed otherwise. Recomputing is
     exact, not an approximation: ``compute_mds`` normalises its input, so
-    frequencies and counts give the same entropy.
+    frequencies and counts give the same entropy. An MDS table that is present
+    and cannot be read is not absent: it refuses the donor (`_read`), as an
+    unreadable motif table does.
     """
     from krewlyzer.core.motif_processor import compute_mds
 
@@ -292,7 +559,8 @@ def _motif_record(
         score = float(mds_frame["MDS"].iloc[0])
     if score is None:
         score = float(compute_mds(kmers))
-        logger.debug(f"  {stem}: no MDS{suffix} table, recomputed from EndMotif")
+        held = "no" if mds_frame is None else "no score in its"
+        logger.debug(f"  {stem}: {held} MDS{suffix} table, recomputed from EndMotif")
 
     return {"kmers": kmers, "mds": score}
 
@@ -313,12 +581,19 @@ def _entropy_record(base: Path) -> Optional[dict]:
     if path is None:
         return None
     try:
-        # `load_entropy_tsv` handles the parquet case itself; going through it
-        # rather than `_read` keeps this identical to what `process_sample`
-        # does with the very same file.
-        return extract_entropy_data(load_entropy_tsv(path))
+        # `load_entropy_tsv` reads exactly this file, as `_read` does; going
+        # through it rather than `_read` keeps this identical to what
+        # `process_sample` does with the very same file.
+        frame = load_entropy_tsv(path)
     except Exception as exc:
-        logger.warning(f"  could not read {path.name}: {type(exc).__name__}: {exc}")
+        raise UnreadableTableError(path, exc) from exc
+    try:
+        return extract_entropy_data(frame)
+    except Exception as exc:
+        # Read, but without the columns this baseline takes: not unreadable.
+        logger.warning(
+            f"  {path.name} has no label and entropy to take ({type(exc).__name__})"
+        )
         return None
 
 
@@ -355,6 +630,14 @@ def collect(sample_dirs: List[Path]) -> Tuple[CollectedInputs, List[Tuple[Path, 
     Returns the collected inputs and the directories that were refused, each
     with the reason. Callers decide whether a refusal is fatal; nothing is
     dropped without being reported.
+
+    A table that exists and cannot be read refuses its donor whole, by the
+    file's name and the error's class (`UnreadableTableError`), and the donor
+    gives no input. Left out of that table's input alone, it was counted by
+    the cohort digest (`sample_ids`) and the inputs whose tables did read, and
+    `n_samples` (the GC records) and the baselines disagreed on who went in.
+    An empty table, or one without the columns an input takes, still leaves
+    its donor out of that input alone.
     """
     collected = CollectedInputs()
     skipped: List[Tuple[Path, str]] = []
@@ -367,96 +650,123 @@ def collect(sample_dirs: List[Path]) -> Tuple[CollectedInputs, List[Tuple[Path, 
 
         stem = sample_stem(sample_dir)
         assert stem is not None  # incomplete_reason would have caught it
-        collected.sample_ids.append(stem)
-
-        def path(suffix: str) -> Path:
-            return sample_dir / f"{stem}{suffix}"
-
-        # --- tables Rust reads by path -----------------------------------
-        path_targets: Tuple[Tuple[str, List[str]], ...] = (
-            (".FSD", collected.fsd_paths),
-            (".FSD.ontarget", collected.fsd_ontarget_paths),
-            (".WPS", collected.wps_paths),
-            (".WPS.panel", collected.wps_panel_paths),
-            (".WPS_background", collected.wps_background_paths),
-            (".MDS.gene", collected.mds_gene_paths),
-            (".MDS.exon", collected.mds_exon_paths),
-        )
-        # Paths handed on verbatim. WPS goes to a Rust parquet reader and FSD
-        # to a Rust plain-TSV one; `_compute_fsd_baseline` normalises whatever
-        # arrives, because a `run-all` directory holds `.FSD.parquet` and
-        # `.FSD.tsv.gz` and no plain `.tsv` at all.
-        for suffix, path_bucket in path_targets:
-            resolved = resolve_table_path(path(suffix))
-            if resolved is not None:
-                path_bucket.append(str(resolved))
-
-        # --- GC bias ------------------------------------------------------
-        gc_targets: Tuple[Tuple[str, List[dict]], ...] = (
-            (".fsc_counts", collected.gc),
-            (".fsc_counts.ontarget", collected.gc_ontarget),
-        )
-        for suffix, gc_bucket in gc_targets:
-            frame = _read(path(suffix))
-            gc_record = _gc_record(frame) if frame is not None else None
-            if gc_record is not None:
-                gc_bucket.append(gc_record)
-
-        # --- FSD frames (the Python-side aggregate) -----------------------
-        fsd_targets: Tuple[Tuple[str, List[pd.DataFrame]], ...] = (
-            (".FSD", collected.fsd),
-            (".FSD.ontarget", collected.fsd_ontarget),
-        )
-        for suffix, frames in fsd_targets:
-            frame = _read(path(suffix))
-            if frame is not None:
-                frames.append(frame)
-
-        # --- OCF ----------------------------------------------------------
-        ocf_targets: Tuple[Tuple[str, List[pd.DataFrame]], ...] = (
-            (".OCF", collected.ocf),
-            (".OCF.ontarget", collected.ocf_ontarget),
-            (".OCF.offtarget", collected.ocf_offtarget),
-        )
-        for suffix, frames in ocf_targets:
-            frame = _read(path(suffix))
-            ocf_frame = _ocf_record(frame) if frame is not None else None
-            if ocf_frame is not None:
-                frames.append(ocf_frame)
-
-        # --- motifs -------------------------------------------------------
-        motif_targets: Tuple[Tuple[str, str, List[dict]], ...] = (
-            ("EndMotif", "", collected.mds),
-            ("EndMotif", ".ontarget", collected.mds_ontarget),
-            ("BreakPointMotif", "", collected.breakpoint_motif),
-            ("BreakPointMotif", ".ontarget", collected.breakpoint_motif_ontarget),
-        )
-        for table, suffix, motif_bucket in motif_targets:
-            motif = _motif_record(sample_dir, stem, suffix, table=table)
-            if motif is not None:
-                motif_bucket.append(motif)
-
-        # --- region entropy -------------------------------------------------
-        entropy_targets: Tuple[Tuple[str, List[dict]], ...] = (
-            (".TFBS", collected.tfbs),
-            (".TFBS.ontarget", collected.tfbs_ontarget),
-            (".ATAC", collected.atac),
-            (".ATAC.ontarget", collected.atac_ontarget),
-        )
-        for suffix, entropy_bucket in entropy_targets:
-            entropy = _entropy_record(path(suffix))
-            if entropy:
-                entropy_bucket.append(entropy)
-
-        # --- FSC depth maps -------------------------------------------------
-        gene_map = _depth_map(path(".FSC.gene"), "gene")
-        if gene_map:
-            collected.fsc_gene.append(gene_map)
-        region_map = _depth_map(path(".FSC.regions"), "region")
-        if region_map:
-            collected.fsc_region.append(region_map)
+        try:
+            donor = _donor_inputs(sample_dir, stem)
+        except UnreadableTableError as exc:
+            skipped.append((sample_dir, str(exc)))
+            continue
+        for name in (f.name for f in fields(CollectedInputs)):
+            getattr(collected, name).extend(getattr(donor, name))
 
     return collected, skipped
+
+
+def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
+    """One donor's inputs, each table read whole.
+
+    Raises `UnreadableTableError` for a table that exists and cannot be read,
+    before any of the donor's inputs reach the cohort's.
+    """
+    donor = CollectedInputs(sample_ids=[stem])
+
+    def path(suffix: str) -> Path:
+        return sample_dir / f"{stem}{suffix}"
+
+    # --- tables Rust reads by path -----------------------------------
+    path_targets: Tuple[Tuple[str, List[str]], ...] = (
+        (".FSD", donor.fsd_paths),
+        (".FSD.ontarget", donor.fsd_ontarget_paths),
+        (".WPS", donor.wps_paths),
+        (".WPS.panel", donor.wps_panel_paths),
+        (".WPS_background", donor.wps_background_paths),
+        (".MDS.gene", donor.mds_gene_paths),
+        (".MDS.exon", donor.mds_exon_paths),
+    )
+    # Paths handed on verbatim. WPS goes to a Rust parquet reader and FSD
+    # to a Rust plain-TSV one; `_compute_fsd_baseline` normalises whatever
+    # arrives, because a `run-all` directory holds `.FSD.parquet` and
+    # `.FSD.tsv.gz` and no plain `.tsv` at all.
+    #
+    # Each is read whole here first, the FSD tables as the frames below. The
+    # Rust WPS reader skips a file it cannot open with an INFO line, and
+    # retries one damaged past its footer without end; the Python builders left
+    # one out with a warning or less. A damaged table left its donor out of that
+    # one baseline and in every other, or the build never finished.
+    read_as_frames = {".FSD", ".FSD.ontarget"}
+    for suffix, path_bucket in path_targets:
+        resolved = resolve_table_path(path(suffix))
+        if resolved is None:
+            continue
+        if suffix not in read_as_frames:
+            _read(path(suffix))
+        path_bucket.append(str(resolved))
+
+    # --- GC bias ------------------------------------------------------
+    gc_targets: Tuple[Tuple[str, List[dict]], ...] = (
+        (".fsc_counts", donor.gc),
+        (".fsc_counts.ontarget", donor.gc_ontarget),
+    )
+    for suffix, gc_bucket in gc_targets:
+        frame = _read(path(suffix))
+        gc_record = _gc_record(frame) if frame is not None else None
+        if gc_record is not None:
+            gc_bucket.append(gc_record)
+
+    # --- FSD frames (the Python-side aggregate) -----------------------
+    fsd_targets: Tuple[Tuple[str, List[pd.DataFrame]], ...] = (
+        (".FSD", donor.fsd),
+        (".FSD.ontarget", donor.fsd_ontarget),
+    )
+    for suffix, frames in fsd_targets:
+        frame = _read(path(suffix))
+        if frame is not None:
+            frames.append(frame)
+
+    # --- OCF ----------------------------------------------------------
+    ocf_targets: Tuple[Tuple[str, List[pd.DataFrame]], ...] = (
+        (".OCF", donor.ocf),
+        (".OCF.ontarget", donor.ocf_ontarget),
+        (".OCF.offtarget", donor.ocf_offtarget),
+    )
+    for suffix, frames in ocf_targets:
+        frame = _read(path(suffix))
+        ocf_frame = _ocf_record(frame) if frame is not None else None
+        if ocf_frame is not None:
+            frames.append(ocf_frame)
+
+    # --- motifs -------------------------------------------------------
+    motif_targets: Tuple[Tuple[str, str, List[dict]], ...] = (
+        ("EndMotif", "", donor.mds),
+        ("EndMotif", ".ontarget", donor.mds_ontarget),
+        ("BreakPointMotif", "", donor.breakpoint_motif),
+        ("BreakPointMotif", ".ontarget", donor.breakpoint_motif_ontarget),
+    )
+    for table, suffix, motif_bucket in motif_targets:
+        motif = _motif_record(sample_dir, stem, suffix, table=table)
+        if motif is not None:
+            motif_bucket.append(motif)
+
+    # --- region entropy -------------------------------------------------
+    entropy_targets: Tuple[Tuple[str, List[dict]], ...] = (
+        (".TFBS", donor.tfbs),
+        (".TFBS.ontarget", donor.tfbs_ontarget),
+        (".ATAC", donor.atac),
+        (".ATAC.ontarget", donor.atac_ontarget),
+    )
+    for suffix, entropy_bucket in entropy_targets:
+        entropy = _entropy_record(path(suffix))
+        if entropy:
+            entropy_bucket.append(entropy)
+
+    # --- FSC depth maps -------------------------------------------------
+    gene_map = _depth_map(path(".FSC.gene"), "gene")
+    if gene_map:
+        donor.fsc_gene.append(gene_map)
+    region_map = _depth_map(path(".FSC.regions"), "region")
+    if region_map:
+        donor.fsc_region.append(region_map)
+
+    return donor
 
 
 def describe(collected: CollectedInputs) -> str:

@@ -12,8 +12,10 @@
 # ==============================================================================
 # Build one PON from unfiltered BAMs.
 #
-#   SAMPLE_LIST=/path/to/list.txt sbatch scripts/build_pon.sh xs2 all_unique
-#   SAMPLE_LIST=/path/to/list.txt sbatch scripts/build_pon.sh xs1 duplex
+#   SAMPLE_LIST=/path/to/list.txt REFERENCE=/path/to/hg19.fa \
+#       sbatch scripts/build_pon.sh xs2 all_unique
+#   SAMPLE_LIST=/path/to/list.txt REFERENCE=/path/to/hg19.fa \
+#       sbatch scripts/build_pon.sh xs1 duplex
 #
 # Replaces build_pon_unfiltered.sh, which was hardcoded to xs2 and carried a
 # header claiming "47 samples" inherited from the xs1 copy it was made from --
@@ -47,14 +49,16 @@ case "$VARIANT" in all_unique|duplex) ;; *) echo "unknown variant: $VARIANT" >&2
 # of error -- and a wrong path fails in seconds rather than after a four-hour
 # build against the wrong BAMs.
 if [ -z "${SAMPLE_LIST:-}" ]; then
-    echo "usage: SAMPLE_LIST=<file> build_pon.sh <assay> <variant>" >&2
+    echo "usage: SAMPLE_LIST=<file> REFERENCE=<fasta> build_pon.sh <assay> <variant>" >&2
     echo "" >&2
     echo "  SAMPLE_LIST must name the BAM list for this assay and variant." >&2
     echo "  It is not derived: all_unique and duplex differ only in which" >&2
     echo "  BAMs they point at, and the naming is yours, not this script's." >&2
     exit 2
 fi
-REFERENCE="${REFERENCE:-/data1/core006/access/production/resources/reference/versions/hg19/Homo_sapiens_assembly19.fasta}"
+# Required, never defaulted: a default is one site's path, in a public
+# repository, and a build that used it unasked would look like any other.
+REFERENCE="${REFERENCE:?is unset or empty. Set it to the genome FASTA, e.g. REFERENCE=/path/to/hg19.fa}"
 OUTPUT_DIR="${OUTPUT_DIR:-$(pwd)/pon/${ASSAY}}"
 OUTPUT="${OUTPUT_DIR}/${ASSAY}.${VARIANT}.pon.parquet"
 
@@ -94,6 +98,22 @@ if ! krewlyzer validate-pon --help >/dev/null 2>&1; then
     echo "       Reported version: $(krewlyzer --version 2>&1 | head -1)" >&2
     echo "       (that string is not the test -- develop still reports 0.8.3)" >&2
     echo "       Install from a develop checkout: maturin develop --release" >&2
+    exit 3
+fi
+
+# And whether it has the fixes since: the probes ask the code, by running it on
+# input whose answer is known. The blacklist ones matter most here: an install
+# without them extracts every donor with no blacklist, while run-all scores
+# samples with one, and still exits 0. Under sbatch $0 is a spooled copy, so the
+# probe script is found from the checkout this was submitted from.
+PROBES="${KREWLYZER_REPO:-${SLURM_SUBMIT_DIR:-$(pwd)}}/scripts/check_pon_env.py"
+if [ ! -f "${PROBES}" ]; then
+    echo "FATAL: no ${PROBES}. Submit from the krewlyzer checkout, or set" >&2
+    echo "       KREWLYZER_REPO to it." >&2
+    exit 3
+fi
+if ! python "${PROBES}"; then
+    echo "FATAL: this krewlyzer fails the PON probes above; not building." >&2
     exit 3
 fi
 

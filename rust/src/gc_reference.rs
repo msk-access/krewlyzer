@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use anyhow::{Result, Context};
 use log::info;
 use pyo3::prelude::*;
-use rust_htslib::faidx;
+use crate::inputs::open_reference;
 use crate::contigs::{norm_chrom, ContigNames};
 
 /// Length bins for GC correction (5bp bins from 60-1000bp = 188 bins)
@@ -306,10 +306,8 @@ pub fn generate_valid_regions(
     info!("Bin size: {} bp", bin_size);
     
     // Load reference index to get chromosome lengths
-    let faidx = faidx::Reader::from_path(reference_path)
-        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(
-            format!("Failed to open reference FASTA: {}. Make sure .fai exists.", e)
-        ))?;
+    let faidx = open_reference(Path::new(reference_path))
+        .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
     
     // Load exclude regions
     let exclude_regions = load_exclude_regions(Path::new(exclude_regions_path))
@@ -480,10 +478,8 @@ pub fn generate_ref_genome_gc(
     info!("Using valid regions: {}", valid_regions_path);
     
     // Load reference
-    let faidx = faidx::Reader::from_path(reference_path)
-        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(
-            format!("Failed to open reference FASTA: {}", e)
-        ))?;
+    let faidx = open_reference(Path::new(reference_path))
+        .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
     let contig_names = ContigNames::from_faidx(&faidx);
     
     // Load valid regions

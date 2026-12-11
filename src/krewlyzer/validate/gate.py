@@ -32,14 +32,22 @@ from . import degeneracy
 from .contract import (
     CONTRACT,
     COMPLETION_MARKER,
+    ColumnRule,
     Kind,
     NOT_CONSUMED,
     STAGE_TABLES,
+    STAGE_UNAVAILABLE,
     STAGES,
     TableRule,
 )
 from ..core.output_provenance import TABLE_FORMATS
-from ..core.output_utils import TABLE_EXTENSIONS
+from ..core.output_utils import (
+    LABEL_COLUMNS,
+    REGENERATE_SAMPLE,
+    TABLE_EXTENSIONS,
+    number_column_reason,
+    number_names,
+)
 from .degeneracy import Observation
 from .findings import Category, Finding, Severity
 
@@ -169,6 +177,9 @@ def _read_table(path: Path, rule: TableRule) -> Tuple[pd.DataFrame, int]:
             wanted + [c for c in available if c.endswith("_z") or c == "z_score"]
         )
     )
+    # Every name column the table has, declared or not: downstream keys on them, and one stored
+    # as numbers has lost its leading zeros.
+    wanted = list(dict.fromkeys(wanted + [c for c in available if c in LABEL_COLUMNS]))
 
     # Domain checks may read columns the contract does not declare (FSD size
     # bins, FSC channels, *_log2), so they get the whole row instead.
@@ -191,6 +202,51 @@ def _read_table(path: Path, rule: TableRule) -> Tuple[pd.DataFrame, int]:
     return pa.Table.from_batches(batches).to_pandas(), n_rows
 
 
+def _column_owed(
+    col: ColumnRule, pon_applied: Optional[bool], status: Optional[str]
+) -> bool:
+    """Must *col* be present, by the sample's record (`pon_applied`, and *status*, what the
+    column's z-score stage did)?
+
+    A PON-derived column is required only when the sample says it was scored. Absent provenance
+    (a pre-0.9.0 directory) is `None`, and is not evidence either way, so it stays quiet. A
+    z-score stage's column is required where the stage ran, and also where a single tool rewrote
+    its table unscored (`not_requested`) in a sample recorded as scored: downstream reads that
+    sample as PON-scored. (`unavailable`, a PON with no baseline for it, and `failed`, reported
+    as STAGE.FAILED, need no column.)
+    """
+    rewritten_unscored = status == "not_requested" and pon_applied is True
+    return bool(
+        col.required
+        and (not col.requires_pon or pon_applied is True)
+        and (col.requires_stage is None or status == "ran" or rewritten_unscored)
+    )
+
+
+def owed_pon_columns(sample_dir: Path, sample: str) -> Dict[str, List[str]]:
+    """The PON-derived columns each table must carry by the sample's record, keyed by suffix:
+    the ones `validate-output` fails a sample for lacking. Empty when the record says no PON was
+    applied, or cannot say.
+
+    `report` uses this to say when the record and a table disagree, by the same rule as here.
+    """
+    pon_applied = recorded_pon_applied(sample_dir, sample)
+    if pon_applied is not True:
+        return {}
+    status = {stage: s for stage, (s, _) in _stage_outcomes(sample_dir, sample).items()}
+    owed = {}
+    for rule in CONTRACT:
+        names = [
+            c.name
+            for c in rule.columns
+            if (c.requires_pon or c.requires_stage)
+            and _column_owed(c, pon_applied, status.get(c.requires_stage or ""))
+        ]
+        if names:
+            owed[rule.suffix] = names
+    return owed
+
+
 def _check_table(
     sample: str,
     rule: TableRule,
@@ -202,6 +258,20 @@ def _check_table(
     family = rule.family.replace(".parquet", "")
     findings: List[Finding] = []
     observations: Dict[str, Observation] = {}
+    # Name columns are judged by their values, declared or not; the contract's kind check would
+    # report a declared one a second time.
+    names_as_numbers = dict(number_names(df))
+
+    def names_finding(column: str) -> Finding:
+        return Finding(
+            id=f"{family}.WRONG_KIND.{column}",
+            severity=Severity.ERROR,
+            category=Category.SCHEMA,
+            message=f"{number_column_reason(column, names_as_numbers[column])} {REGENERATE_SAMPLE}",
+            table=rule.suffix,
+            column=column,
+            samples=[sample],
+        )
 
     row_problem = rule.rows.check(n_rows)
     if row_problem:
@@ -219,29 +289,14 @@ def _check_table(
 
     for col in rule.columns:
         if col.name not in df.columns:
-            # A PON-derived column is required only when the sample says it was
-            # scored. Absent provenance (a pre-0.9.0 directory) is `None`, and
-            # is not evidence either way, so it stays quiet.
             status = (stage_status or {}).get(col.requires_stage or "")
-            # A z-score stage's column is required where the stage ran, and also where a single
-            # tool rewrote its table unscored (`not_requested`) in a sample recorded as scored:
-            # downstream reads that sample as PON-scored. (`unavailable`, a PON with no baseline
-            # for it, and `failed`, reported as STAGE.FAILED, need no column.)
-            rewritten_unscored = status == "not_requested" and pon_applied is True
-            expected = (
-                col.required
-                and (not col.requires_pon or pon_applied is True)
-                and (
-                    col.requires_stage is None or status == "ran" or rewritten_unscored
-                )
-            )
-            if expected:
+            if _column_owed(col, pon_applied, status):
                 if col.requires_pon:
                     why = (
                         " -- this sample records pon_applied=True, so PON scoring "
                         "ran and its output should be here"
                     )
-                elif rewritten_unscored:
+                elif status == "not_requested":  # owed only when rewritten unscored
                     why = (
                         f" -- this sample records pon_applied=True but "
                         f"{col.requires_stage}_status=not_requested: the table was rewritten "
@@ -265,7 +320,11 @@ def _check_table(
                     )
                 )
             continue
-        if not _kind_matches(df[col.name], col.kind):
+        if col.name in LABEL_COLUMNS:
+            if col.name in names_as_numbers:
+                findings.append(names_finding(col.name))
+                continue
+        elif not _kind_matches(df[col.name], col.kind):
             findings.append(
                 Finding(
                     id=f"{family}.WRONG_KIND.{col.name}",
@@ -282,6 +341,11 @@ def _check_table(
             )
             continue
         observations[col.name] = degeneracy.observe(sample, df[col.name], col.kind)
+
+    declared = {col.name for col in rule.columns}
+    for column in names_as_numbers:
+        if column not in declared:
+            findings.append(names_finding(column))
 
     # `plausible_z_scores` runs on every table, not per rule.
     #
@@ -308,7 +372,7 @@ def _check_table(
     return findings, observations
 
 
-def _pon_applied(sample_dir: Path, sample: str) -> Optional[bool]:
+def recorded_pon_applied(sample_dir: Path, sample: str) -> Optional[bool]:
     """Was this sample actually scored against a PON?
 
     Read from `{sample}.metadata.parquet`, which `run_features` stamps after
@@ -390,7 +454,7 @@ def _stage_findings(
     three cases, each deliberate: a failed stage whose tables are only columns (the MDS
     z-scores, which nothing reported), and a consumed table **present** beside a stage that
     failed (`STAGE.STALE_TABLE`: a previous run's table, or a partial one) or that did not run
-    in this run (`STAGE.UNEXPECTED_TABLE`: left from another configuration). kreview reads a
+    in this run (`STAGE.UNEXPECTED_TABLE`: left by an earlier run). kreview reads a
     consumed table as this run's either way. For a table kreview does not read (UXM, mFSD, FSC
     e1only) both are WARN, though `features.json` carries it as this run's.
     """
@@ -428,7 +492,7 @@ def _stage_findings(
                     severity=Severity.WARN,
                     category=Category.MISSING,
                     message=(
-                        f"{stage} was asked for, but an input it needs was missing; "
+                        f"{stage} was asked for, but {STAGE_UNAVAILABLE[stage]}; "
                         f"{names} was not produced"
                     ),
                     table=tables[0] if len(tables) == 1 else None,
@@ -470,8 +534,8 @@ def _stage_findings(
                         category=Category.COMPLETION,
                         message=(
                             f"{name} is present although {stage} was {status.replace('_', ' ')} "
-                            "in this run: left from an earlier configuration of this directory, "
-                            "and would be read as this run's"
+                            "in this run: left by an earlier run in this directory, and would be "
+                            "read as this run's"
                         ),
                         table=suffix,
                         samples=[sample],
@@ -579,14 +643,27 @@ def _absence_explained(suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> boo
     )
 
 
-def _absent(sample: str, suffix: str) -> Finding:
-    """An absent table: ERROR for a `consumed` one (`TableRule.consumed`), else an inventory WARN."""
+def _absent(sample: str, suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> Finding:
+    """An absent table: ERROR for a `consumed` one (`TableRule.consumed`), else an inventory WARN.
+
+    When its stage recorded ``unavailable``, the message says why (`STAGE_UNAVAILABLE`): a panel
+    run whose fragments reached no target writes no on-target table, and downstream still reads
+    one, so the severity stays and the reason comes with it.
+    """
     name = suffix.lstrip(".")
+    stage = _STAGE_OF.get(suffix)
+    why = (
+        f": {STAGE_UNAVAILABLE[stage]} ({stage}=unavailable)"
+        if stage is not None and outcomes.get(stage, ("", ""))[0] == "unavailable"
+        else ""
+    )
     if suffix in _CONSUMED:
-        severity, message = Severity.ERROR, f"{name} is absent"
+        severity, message = Severity.ERROR, f"{name} is absent{why}"
     else:
         severity = Severity.WARN
-        message = f"{name} is absent (not read by kreview; reported for inventory only)"
+        message = (
+            f"{name} is absent{why} (not read by kreview; reported for inventory only)"
+        )
     return Finding(
         id=f"{name.replace('.parquet', '')}.ABSENT",
         severity=severity,
@@ -626,7 +703,7 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
 
     # Read once, not per table: it comes from the marker and cannot change
     # between tables of the same sample.
-    pon_applied = _pon_applied(sample_dir, sample)
+    pon_applied = recorded_pon_applied(sample_dir, sample)
     if pon_applied is None:
         logger.debug(
             "%s records no pon_applied; PON-derived columns will not be "
@@ -644,7 +721,7 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
         path = sample_dir / f"{sample}{rule.suffix}"
         if not path.exists():
             if not _absence_explained(rule.suffix, outcomes):
-                findings.append(_absent(sample, rule.suffix))
+                findings.append(_absent(sample, rule.suffix, outcomes))
             continue
         try:
             df, n_rows = _read_table(path, rule)
@@ -684,7 +761,7 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
     for suffix in NOT_CONSUMED:  # no column rules yet: inventoried only
         if not (sample_dir / f"{sample}{suffix}").exists():
             if not _absence_explained(suffix, outcomes):
-                findings.append(_absent(sample, suffix))
+                findings.append(_absent(sample, suffix, outcomes))
 
     return findings, fingerprint
 
@@ -738,10 +815,8 @@ def reconcile_expected(
     directory means the job started and its logs exist, while no directory
     usually means it was never submitted.
 
-    ``UNEXPECTED`` is a WARN rather than an ERROR because the usual cause is an
-    identifier that does not round-trip -- a suffix in the sheet that the
-    pipeline strips, say. That corrupts nothing, but it makes every other count
-    here wrong, so it must be visible.
+    A sample that produced output but was not expected is a WARN
+    (``_unexpected_sample_finding``).
     """
     findings: List[Finding] = []
     want = list(dict.fromkeys(expected))  # de-duplicated, order preserved
@@ -790,21 +865,76 @@ def reconcile_expected(
 
     unexpected = sorted(have - set(want))
     if unexpected:
+        findings.append(_unexpected_sample_finding(unexpected))
+
+    return findings
+
+
+def _unexpected_sample_finding(unexpected: List[str]) -> Finding:
+    """Samples that produced output -- a folder, or a fingerprint -- but were not expected.
+
+    ``UNEXPECTED`` is a WARN rather than an ERROR because the usual cause is an identifier that
+    does not round-trip -- a suffix in the sheet that the pipeline strips, say. That corrupts
+    nothing, but it makes every other count here wrong, so it must be visible.
+    """
+    return Finding(
+        id="EXPECTED.UNEXPECTED_SAMPLE",
+        severity=Severity.WARN,
+        category=Category.COMPLETION,
+        message=(
+            f"{len(unexpected)} sample(s) produced output but are not in "
+            "the expected list. Usually an identifier that does not "
+            "round-trip between the samplesheet and the pipeline, which "
+            "makes the missing count above unreliable"
+        ),
+        samples=unexpected,
+        evidence={"unexpected": len(unexpected)},
+    )
+
+
+def reconcile_fingerprints(
+    expected: Sequence[str],
+    fingerprinted: Sequence[str],
+) -> List[Finding]:
+    """Compare the samples meant to run against the fingerprints a cohort check was given.
+
+    The cohort check never sees a results folder: it sees one fingerprint per sample whose
+    output was checked. A sample with none is absent from its inputs, so without this the
+    cohort passes as if it had never been in the samplesheet. In the pipeline that is a sample
+    whose run-all was refused, failed or ignored after its retries -- including one failed by
+    ``--strict-validation`` after its fingerprint was written, since a failed task publishes
+    nothing -- or one whose output check did not run. ``reconcile_expected`` is the same
+    question asked of a results folder.
+    """
+    findings: List[Finding] = []
+    want = list(dict.fromkeys(expected))  # de-duplicated, order preserved
+    have = set(fingerprinted)
+
+    missing = [sample for sample in want if sample not in have]
+    if missing:
         findings.append(
             Finding(
-                id="EXPECTED.UNEXPECTED_SAMPLE",
-                severity=Severity.WARN,
+                id="EXPECTED.NO_FINGERPRINT",
+                severity=Severity.ERROR,
                 category=Category.COMPLETION,
                 message=(
-                    f"{len(unexpected)} sample(s) produced output but are not in "
-                    "the expected list. Usually an identifier that does not "
-                    "round-trip between the samplesheet and the pipeline, which "
-                    "makes the missing count above unreliable"
+                    f"{len(missing)} of {len(want)} expected sample(s) have no "
+                    "readable fingerprint: the task that writes it did not finish "
+                    "or failed (under --strict-validation, a sample with contract "
+                    "errors fails after writing it), the task finished but its "
+                    "output check did not run (its log says 'Output validation "
+                    "failed to run'), or its fingerprint could not be read (see "
+                    "FINGERPRINT.UNREADABLE). Their tables are in none of this "
+                    "cohort's checks"
                 ),
-                samples=unexpected,
-                evidence={"unexpected": len(unexpected)},
+                samples=missing,
+                evidence={"expected": len(want), "missing": len(missing)},
             )
         )
+
+    unexpected = sorted(have - set(want))
+    if unexpected:
+        findings.append(_unexpected_sample_finding(unexpected))
 
     return findings
 

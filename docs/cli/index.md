@@ -45,7 +45,7 @@ features.
 | [`describe-output`](#describe-output) | What is in each output file — shape, columns, ranges |
 | [`report`](#report) | Single-sample HTML report: verdict, charts, interpretation |
 | [`validate-output`](#validate-output) | Check one sample against the output contract |
-| [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints |
+| [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | [`validate-pon`](#validate-pon) | Check a PON **before** anything is scored against it |
 | [`stamp-pon`](#stamp-pon) | Record the release a built PON ships with |
 
@@ -160,6 +160,7 @@ Checks a finished directory against the contract its consumers rely on.
 krewlyzer validate-output RESULTS/                       # a cohort directory
 krewlyzer validate-output RESULTS/ --json-report out.json
 krewlyzer validate-output RESULTS/{sample}/ --fingerprint-out fp.json
+krewlyzer validate-output RESULTS/ --expect samplesheet.csv  # did every sample run?
 ```
 
 Three layers: every table shaped correctly, and every table downstream reads
@@ -177,6 +178,12 @@ and `correction_factors`. Five more that run-all writes are declared nowhere, so
 `validate-output` does not look at them: the TFBS and ATAC `.sync` tables, their
 on-target copies, and `fsc_counts.ontarget`.
 
+Every name column a table has (`chrom`, `gene`, `tissue` and the rest of
+`LABEL_COLUMNS` in `krewlyzer/core/output_utils.py`), whether the contract declares
+it or not, must hold text. One stored as numbers, as an older krewlyzer wrote a
+numeric-looking name, has lost its leading zeros: it is `{table}.WRONG_KIND.{column}`,
+an ERROR, and the message says to re-run run-all for that sample.
+
 It also reads what each optional stage did, from the `{stage}_status` columns
 of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 
@@ -184,13 +191,16 @@ of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 |---------|----------|------|
 | `STAGE.FAILED` | ERROR if kreview reads one of the stage's tables, else WARN | The stage was run and failed. Replaces the "absent" finding for its tables, with the exception's class as the reason, at the severity the absence had. A failed MDS z-score is new: nothing reported it before |
 | `STAGE.STALE_TABLE` | ERROR if kreview reads that table, else WARN | One of the stage's tables is present although it failed in this run: a previous run's, or partial. `features.json` carries it as this run's either way |
-| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested (or had no input) in this run: left from another configuration, and read as this run's (by `features.json`, and by kreview if it reads that table) |
+| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested, had no input, or (for an on-target or off-target table) wrote nothing in this run, having no fragment on that side of the targets (for OCF, none there over an OCF region): left by an earlier run, and read as this run's (by `features.json`, and by kreview if it reads that table) |
 | `STAGE.UNAVAILABLE` | WARN | UXM or mFSD was asked for but its input was missing; replaces the inventory "absent" WARN |
 | `FORMAT.MIXED` | ERROR | A table or record is present in an extension outside the record's `table_formats`: a later run wrote into the folder with another `--output-format` (under Nextflow, published over an earlier `--outdir`), so the Parquet downstream reads may be the earlier run's. Only tables the contract names count, not BED, JSON or logs |
 | `FORMAT.UNJUDGED` | SKIP | A record from before `table_formats` was recorded, with tables in more than one extension: a `both` run and two runs in different formats look the same, so the folder could not be checked |
 
 A stage that was not requested gives no finding when kreview reads none of its
 tables (UXM, mFSD); a consumed table such as `MDS.gene` is still reported absent.
+An absent table whose stage the record says was `unavailable` keeps its severity
+and says why: `FSD.ontarget.parquet is absent: no on-target fragment of this run was counted
+(fsd_ontarget=unavailable)`.
 The z-score columns other stages add — `mds_z` in `MDS` and `MDS.ontarget`,
 `mds_z` / `mds_e1_z` in `MDS.gene` — are required where the record says that
 z-scoring ran, and not otherwise. A directory written before these columns
@@ -204,6 +214,19 @@ malformed table with column rules, whoever reads it (a UXM table with no `total`
 for one, or whose shares break what UXM promises: none of its markers has a
 classified read, a share where `total` is 0, or shares that do not sum to 1). run-all checks each sample alone, so a column that never varies is
 found by `validate-output` or `validate-cohort` over the cohort.
+
+Everything above checks the samples the directory holds; a sample that produced
+nothing is not seen. `--expect` names the samples that were meant to run, as a
+Nextflow samplesheet (its `sample` column) or a list of ids, one per line, and
+reports each one the directory does not hold. Each id is trimmed as the pipeline
+trims a samplesheet value, of the characters at or below U+0020 only, so a
+non-breaking space stays part of it:
+
+| Finding | Severity | When |
+|---------|----------|------|
+| `EXPECTED.NO_OUTPUT_DIRECTORY` | ERROR | No folder at all: the job never ran, or died before writing anything |
+| `EXPECTED.DIRECTORY_HAS_NO_TABLES` | ERROR | A folder with no Parquet in it, which sample discovery skips |
+| `EXPECTED.UNEXPECTED_SAMPLE` | WARN | A sample present but not expected: usually an id that does not round-trip, which makes the counts above unreliable |
 
 | Exit | Meaning |
 |------|---------|
@@ -222,6 +245,7 @@ alone while a metric is constant across all of them.
 
 ```bash
 krewlyzer validate-cohort FINGERPRINTS/ --min-samples 3
+krewlyzer validate-cohort FINGERPRINTS/ --expect samplesheet.csv --json-report cohort.json
 ```
 
 Reads the ~20 KB fingerprints written by `validate-output --fingerprint-out`,
@@ -230,6 +254,22 @@ than terabytes. Below `--min-samples` the check reports SKIP, never PASS. A
 fingerprint written by another version of the check is refused
 (`FINGERPRINT.UNREADABLE`), not compared: regenerate it with
 `validate-output --fingerprint-out`.
+
+A sample with no fingerprint is simply absent from the cohort. `--expect`, read as
+`validate-output` reads it, reports each expected sample with none as
+`EXPECTED.NO_FINGERPRINT` (ERROR): its run did not finish or failed, its run
+finished but the output check that writes the fingerprint did not run (the run's
+log says `Output validation failed to run`), or its fingerprint could not be read.
+A fingerprint for a sample not expected is
+`EXPECTED.UNEXPECTED_SAMPLE` (WARN).
+
+Two options are for a pipeline step that reports rather than gates, as the
+Nextflow pipeline's cohort step does. `--warnings-out FILE` also writes the ERROR
+and WARN findings as a few lines of text, a capped number of them naming a capped
+number of samples each, for the pipeline to print; the file is empty when there
+is nothing to show. `--exit-zero` exits `0` once the reports are written, whatever
+they found; the report's `exit_code` keeps the verdict, and a crash still exits
+non-zero. Without it the exit codes are `validate-output`'s.
 
 ## See Also
 
@@ -258,6 +298,7 @@ structural.
 | `krewlyzer_version` recorded | 0.9.0 changes what every feature *means* |
 | `cohort_digest` recorded | Otherwise the model cannot be reproduced or compared |
 | entries backed by ≥ 3 samples | Below that a baseline entry is an anecdote |
+| name columns hold text (`PON.NAMES_AS_NUMBERS`) | A sample's names are read as text, so names an older krewlyzer stored as numbers match none of them; the run refuses such a PON too. Rebuild with `build-pon` |
 
 !!! warning "Every PON shipped before 0.9.0 fails this"
     They carry a `wps_background` block hardcoded to `167.0 / 5.0 / 0.0 / 1.0`

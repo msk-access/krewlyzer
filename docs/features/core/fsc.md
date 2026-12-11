@@ -342,6 +342,10 @@ flowchart TB
 | `{sample}.FSC.tsv` | **Off-target** fragments | Unbiased global signal (primary) |
 | `{sample}.FSC.ontarget.tsv` | **On-target** fragments | Gene-level local signal |
 
+`FSC.ontarget` is absent when the run counted no on-target fragment (FSC counts one only in a
+bin it overlaps, so targets outside every bin count for none): the run says so and
+removes an earlier run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
+
 !!! important
     **Off-target = unbiased** – preferred for fragmentomics biomarkers.  
     **On-target = capture-biased** – reflects library prep + target selection.

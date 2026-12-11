@@ -96,20 +96,40 @@ Written per sample by `run-all`, and gathered once per cohort:
 |------|-------|----------|
 | `{sample}.validation.json` | sample | Contract findings for that sample |
 | `{sample}.fingerprint.json` | sample | ~20 KB summary — a hash and two counts per column |
-| `cohort.validation.json` | cohort | Cross-sample degeneracy findings |
+| `cohort.validation.json` | cohort | Cross-sample degeneracy findings, and each expected sample with no fingerprint. In `{outdir}/pipeline_info/` |
 
 The split exists because **degeneracy is inherently cross-sample**: every sample
 can pass on its own while a metric is constant across all of them. A sample
 directory is ~1.5 GB, so the gather step compares fingerprints rather than
 re-reading tables.
 
-Skipped entirely for tsv-only runs — see `--output_format` in
+The gather step is also the one step that sees the whole cohort, so it is given
+the samplesheet's samples and reports each one with no fingerprint as
+`EXPECTED.NO_FINGERPRINT` (ERROR). That is a sample whose run-all was refused or
+failed and then ignored, as the institutional profile does after its retries,
+including one that `--strict_validation` failed after its fingerprint was written;
+or one whose run-all finished but whose output check did not run (its log says
+`Output validation failed to run`). Without it, such a sample is simply absent and
+the run ends with exit status 0. Under a profile that does not ignore a failed
+task, such as `local` or `slurm` here, a failed run-all stops the run instead. A
+fingerprint for a sample not in the samplesheet is `EXPECTED.UNEXPECTED_SAMPLE`
+(WARN).
+
+The step reports; it never fails the run. Its ERROR and WARN findings are printed
+as `WARN` lines on the console and in `.nextflow.log`, the first few of them, and
+every one is in `cohort.validation.json`. If the step itself fails, it is retried
+three times and then ignored, and the run says that it wrote no report: a
+`cohort.validation.json` already in `pipeline_info` is then from an earlier run.
+
+Skipped entirely unless `--output_format` is `parquet` or `both` — see
 [Parameters](parameters.md#output-parameters).
 
 !!! note "Tool-level mode"
     `--use_runall false` produces no fingerprints, so cohort validation is
     skipped rather than run on a partial set, which would report degeneracy
-    findings that are artefacts of the missing samples.
+    findings that are artefacts of the missing samples. Nor is a sample that
+    produced nothing reported; the run warns so. Check completion after the run
+    with `krewlyzer validate-output {outdir} --expect samplesheet.csv`.
 
 ## Tool-level mode (`--use_runall false`)
 
@@ -149,9 +169,6 @@ Still different from run-all:
 - A sample with no variants in the MAF gets a 0-row `mFSD` table. Run-all writes none and records
   `mfsd_status = no_variants`. Tool-level mode drops only filtered MAFs of 100 bytes or less, and a
   real MAF's header alone is longer.
-- `--gc_correct false` turns GC correction off in `fsc`, `fsr`, `ocf` and `wps` only. `extract`
-  still writes its factor tables, so `fsd` and `region-entropy` stay corrected, and run-all
-  ignores the parameter. A sample's tables then mix corrected and uncorrected.
 - On a genome with no bundled OCF regions (hg38), `krewlyzer ocf` writes nothing and exits 0, so
   the `ocf` task fails for want of its tables and, under a retry-then-ignore error strategy, is
   dropped. Run-all skips OCF on that genome.

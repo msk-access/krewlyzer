@@ -140,9 +140,8 @@ def notARow(fields) {
 // is the file staged. The run's own paths are checked too, in the same error: a missing
 // `--targets` failed every task.
 //
-// The mode is read exactly as the workflow's `if` reads it, so the two agree. On 26.04 a
-// command-line `--use_runall false` arrives as the String "false", which is true; hence the advice
-// to set it in a -params-file, which works on every version.
+// The mode is read exactly as the workflow's `if` reads it, so the two agree. `use_runall` is
+// typed in main.nf, so a command-line `--use_runall false` is false here too.
 def samplesheetRows(sheet) {
     def columns = ['sample', 'bam', 'mfsd_bam', 'meth_bam', 'vcf', 'bed', 'maf', 'single_sample_maf', 'assay', 'pon', 'targets']
     def assays = ['XS1', 'XS2', 'WGS']
@@ -194,7 +193,7 @@ def samplesheetRows(sheet) {
         } else if (!row.bam && !row.bed && !row.meth_bam && !(row.mfsd_bam && variants)) {
             problems << "${at}: sample '${sample}' has nothing to run; a row needs a bam, a bed, a meth_bam, or an mfsd_bam with a maf or vcf"
         } else if (params.use_runall && !row.bam) {
-            problems << "${at}: sample '${sample}' has no bam, and run-all reads every feature from a BAM; to run it in tool-level mode, set use_runall to false in a -params-file"
+            problems << "${at}: sample '${sample}' has no bam, and run-all reads every feature from a BAM; to run it in tool-level mode, give --use_runall false"
         } else if (variants && !row.bam && !row.mfsd_bam) {
             problems << "${at}: sample '${sample}' has a maf or vcf, and neither a bam nor an mfsd_bam for mFSD to read"
         } else if (row.assay && !(row.assay in assays)) {

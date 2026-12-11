@@ -12,18 +12,24 @@ so (AGENTS.md invariant #1).
 ``KREWLYZER_DATA_DIR`` points here at a folder that has every category and genome directory
 but none of the files, so the AssetManager accepts it, the genome is known, and only the
 files are missing. An explicit `--target-regions` that does not exist is the same defect by
-another route, and is refused the same way.
+another route, and is refused the same way. A test that expects a run to succeed gives that
+folder the genome's GC reference (`gc_only_data_dir`): GC correction is on by default and fails
+without it (`test_atomic_extract_outputs.py`), and these tests are about the targets and the
+blacklist.
 """
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
+from conftest import requires_data
 from krewlyzer.cli import app
 
+from .buildpon import kept_bed, synth_build_pon
 from .runall import SAMPLE, lfs_pointer, record, synth_run_all
 from .synth import BASELINE, make_sample
 
@@ -63,6 +69,25 @@ def empty_data_dir(tmp_path, monkeypatch) -> Path:
             (data / category / genome).mkdir(parents=True)
     monkeypatch.setenv("KREWLYZER_DATA_DIR", str(data))
     return data
+
+
+@pytest.fixture(scope="module")
+def gc_reference_file() -> Path:
+    """The genome's GC reference, from the real data folder. Module scope sets it up before
+    `empty_data_dir` points `KREWLYZER_DATA_DIR` elsewhere."""
+    from krewlyzer.assets import AssetManager
+
+    return AssetManager("hg19").resolve("gc_reference")
+
+
+@pytest.fixture
+def gc_only_data_dir(empty_data_dir, gc_reference_file) -> Path:
+    """`empty_data_dir` with the genome's GC reference and nothing else: not the valid regions
+    beside it, which the fit does not read (and which were once required with it)."""
+    shutil.copy(
+        gc_reference_file, empty_data_dir / "gc" / "GRCh37" / gc_reference_file.name
+    )
+    return empty_data_dir
 
 
 @pytest.fixture
@@ -148,7 +173,8 @@ def test_run_all_refuses_a_named_assay_without_its_targets(
 
 
 @GC_FLAGS
-def test_wgs_needs_no_targets(sample, tmp_path, empty_data_dir, gc_flag):
+@requires_data
+def test_wgs_needs_no_targets(sample, tmp_path, gc_only_data_dir, gc_flag):
     """The control: `wgs` has no bundled targets by design, and is still WGS."""
     out = tmp_path / "out"
     result = _extract(sample, out, "-A", "wgs", "-x", sample.assets.blacklist, gc_flag)
@@ -163,8 +189,9 @@ def test_wgs_needs_no_targets(sample, tmp_path, empty_data_dir, gc_flag):
     assert row["assay"] == "wgs" and bool(row["panel_mode"]) is False
 
 
+@requires_data
 def test_skip_target_regions_still_runs_a_named_assay_as_wgs(
-    sample, tmp_path, empty_data_dir
+    sample, tmp_path, gc_only_data_dir
 ):
     """What the error tells the user to do, if WGS is what they meant."""
     code = synth_run_all(
@@ -199,9 +226,22 @@ def test_run_all_refuses_to_run_without_the_genomes_blacklist(
     assert not (out / f"{SAMPLE}.metadata.parquet").exists()
 
 
+def test_build_pon_refuses_to_run_without_the_genomes_blacklist(
+    sample, tmp_path, empty_data_dir
+):
+    """build-pon extracted its donors with no blacklist at all, whatever the data folder held,
+    while run-all scores samples with the genome's: it resolves one by the same rule now.
+    """
+    result = synth_build_pon(sample, tmp_path)
+    _refused(result)
+    assert _said(result.output, "blacklist", "--exclude-regions")
+    assert not kept_bed(sample, tmp_path).exists(), "a refused build extracted a donor"
+
+
 @GC_FLAGS
+@requires_data
 def test_an_explicit_exclude_file_needs_no_bundled_blacklist(
-    sample, tmp_path, empty_data_dir, gc_flag
+    sample, tmp_path, gc_only_data_dir, gc_flag
 ):
     """`-x` is the way out the error names, an empty file included (it excludes nothing)."""
     empty = tmp_path / "nothing.bed"

@@ -18,6 +18,7 @@ it is read as one sample. Two reruns broke that while every stage still said `ra
 from __future__ import annotations
 
 import gzip
+import logging
 import shutil
 
 import pandas as pd
@@ -301,17 +302,35 @@ def test_motif_with_another_blacklist_is_refused(sample, tmp_path):
     assert _files(out) == before
 
 
-@pytest.mark.parametrize("tool", ["extract", "motif", "run-all"])
-def test_a_directory_as_the_blacklist_is_refused_in_one_line(sample, tmp_path, tool):
-    """Read as a file to take its digest, a directory raised `IsADirectoryError` (fourth review).
-    Refused where the blacklist is resolved, as a missing file is."""
+@pytest.mark.parametrize(
+    "option, tool",
+    [
+        ("-x", "extract"),
+        ("-x", "motif"),
+        ("-x", "run-all"),
+        ("-T", "extract"),
+        ("-T", "motif"),
+    ],
+)
+def test_a_directory_as_a_region_file_is_refused_in_one_line(
+    sample, tmp_path, option, tool
+):
+    """Read as a file to take its digest, a directory raised `IsADirectoryError` (fourth review;
+    for the target BED, #143's review). Refused where the file is resolved, as a missing one is.
+    """
     out, directory = tmp_path / "out", tmp_path / "regions"
     directory.mkdir()
     if tool == "run-all":
         assert synth_run_all(sample, out, exclude_regions=directory) == 1
         return
-    args = _extract_args if tool == "extract" else _motif_args
-    result = _cli(*args(sample, out, directory))
+    build = _extract_args if tool == "extract" else _motif_args
+    if option == "-x":
+        args = list(build(sample, out, directory))
+    else:
+        args = list(build(sample, out, sample.assets.blacklist))
+        at = args.index("--skip-target-regions")
+        args[at : at + 1] = ["-T", directory]
+    result = _cli(*args)
 
     assert isinstance(result.exception, SystemExit), result.exception
     assert result.exit_code != 0, _message(result)
@@ -418,12 +437,13 @@ def _mfsd(sample, out, vcf, *extra):
         (("--mapq", "30"), "filters_mapq"),
         (("--minlen", "80"), "filters_min_length"),
         (("--maxlen", "600"), "filters_max_length"),
+        (("--no-skip-duplicates",), "filters_skip_duplicates"),
+        (("--no-require-proper-pair",), "filters_require_proper_pair"),
     ],
 )
 def test_mfsd_with_other_filters_is_refused(sample, tmp_path, option, column):
-    """`mfsd` reads the BAM, as `motif` does, and run-all gives it the sample's mapq and length
-    range (`--mfsd-bam` included). It is not compared on the other two: run-all always runs it
-    without the proper-pair filter, and it drops duplicates whatever its flag says."""
+    """`mfsd` reads the BAM, as `motif` does, and run-all gives it the sample's five read filters
+    (`--mfsd-bam` included)."""
     out = tmp_path / "out"
     assert synth_run_all(sample, out) is None
     vcf = write_vcf(tmp_path / "variants.vcf")
@@ -434,6 +454,99 @@ def test_mfsd_with_other_filters_is_refused(sample, tmp_path, option, column):
     assert result.exit_code == 1, result.output
     assert column in result.output
     assert _files(out) == before
+
+
+def _bam_of_pairs(path, reads):
+    """R1 reads over chr1:1001, each flagged a proper pair or not."""
+    import pysam
+
+    header = {"HD": {"VN": "1.0"}, "SQ": [{"LN": 10000, "SN": "chr1"}]}
+    with pysam.AlignmentFile(str(path), "wb", header=header) as bam:
+        for i, (base, length, proper) in enumerate(reads):
+            read = pysam.AlignedSegment()
+            read.query_name = f"read{i}"
+            read.query_sequence = base * 5
+            read.flag = 0x41 | (0x2 if proper else 0)  # paired, R1
+            read.reference_id = 0
+            read.reference_start = 1000
+            read.mapping_quality = 60
+            read.cigar = ((0, 5),)
+            read.template_length = length
+            bam.write(read)
+    pysam.sort("-o", str(path), str(path))
+    pysam.index(str(path))
+    return path
+
+
+@pytest.mark.parametrize("require_proper_pair", [True, False])
+def test_run_all_gives_mfsd_its_proper_pair_filter(
+    sample, tmp_path, require_proper_pair
+):
+    """run-all ran mFSD without the proper-pair filter whatever it was given, while the record
+    said the filter applied. Through `--mfsd-bam`, a BAM with improper pairs at the variant:
+    the filter decides whether they count, and the record says what mFSD applied."""
+    mfsd_bam = _bam_of_pairs(
+        tmp_path / "mfsd.bam",
+        # (base at the variant, fragment length, proper pair)
+        [("T", 150, True), ("A", 200, True), ("T", 150, False), ("A", 200, False)],
+    )
+    vcf = tmp_path / "variants.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t1001\t.\tA\tT\t.\t.\t.\n"
+    )
+    out = tmp_path / "out"
+
+    assert (
+        synth_run_all(
+            sample,
+            out,
+            variants=vcf,
+            mfsd_bam=mfsd_bam,
+            require_proper_pair=require_proper_pair,
+        )
+        is None
+    )
+
+    row = pd.read_parquet(out / f"{SAMPLE}.mFSD.parquet").iloc[0]
+    expected = (1, 1) if require_proper_pair else (2, 2)
+    assert (int(row["ALT_Count"]), int(row["REF_Count"])) == expected
+    assert bool(record(out)["filters_require_proper_pair"]) is require_proper_pair
+
+
+def test_run_all_checks_the_mfsd_bam_against_its_filters(sample, tmp_path, capsys):
+    """mFSD reads `--mfsd-bam` with the run's filters, so run-all samples it as it samples the
+    main BAM: a consensus BAM (no proper-pair flag) under the filter would count no fragment.
+    The refusal names the BAM and the flag, and suggests no rebuilt command line: one rebuilt
+    from the main BAM dropped `--mfsd-bam` and `--variants`, so pasting it ran without mFSD.
+    """
+    mfsd_bam = _bam_of_pairs(
+        tmp_path / "consensus.bam",
+        [("T" if i % 2 else "A", 150 + i, False) for i in range(150)],
+    )
+    vcf = write_vcf(tmp_path / "variants.vcf")
+
+    refused = tmp_path / "refused"
+    capsys.readouterr()
+    assert synth_run_all(sample, refused, variants=vcf, mfsd_bam=mfsd_bam) == 1
+    assert not (refused / f"{SAMPLE}.metadata.parquet").exists()
+    said = " ".join(capsys.readouterr().err.split())
+    assert "consensus.bam" in said, said
+    assert "--no-require-proper-pair" in said, said
+    assert "krewlyzer run-all" not in said, said
+
+    lenient = tmp_path / "lenient"
+    assert (
+        synth_run_all(
+            sample,
+            lenient,
+            variants=vcf,
+            mfsd_bam=mfsd_bam,
+            require_proper_pair=False,
+        )
+        is None
+    )
+    assert (lenient / f"{SAMPLE}.mFSD.parquet").exists()
 
 
 def test_mfsd_with_the_folders_filters_runs(sample, tmp_path):
@@ -690,8 +803,10 @@ def test_run_all_into_a_folder_of_tables_without_a_record_is_refused(sample, tmp
 # five `run_features` tools share one check; `region-entropy` makes its own call.
 
 
-def _fsd(sample, bed, out):
+def _fsd(sample, bed, out, targets=None):
+    """`fsd` on ``bed``, writing into ``out``: with ``targets``, or without any."""
     arms = write_arms(sample.directory / "arms.validated.bed", sample)
+    where = ("-T", targets) if targets else ("--skip-target-regions",)
     return _cli(
         "fsd",
         "-i",
@@ -702,7 +817,7 @@ def _fsd(sample, bed, out):
         SAMPLE,
         "-a",
         arms,
-        "--skip-target-regions",
+        *where,
         "--skip-pon",
         "-F",
         "parquet",
@@ -1177,3 +1292,175 @@ def test_feature_table_suffixes_are_the_tables_made_from_fragments():
     assert ".UXM.parquet" not in suffixes
     # The tables `motif` replaces are declared, so it is told apart from every other step.
     assert set(MOTIF_TABLES) <= suffixes
+
+
+# ── The target BED is compared by its bytes (#143) ────────────────────────────────────────────
+
+
+def _targets_named_alike(sample, tmp_path):
+    """The sample's targets as `A/targets.bed`, and another set under the same name in `B/`,
+    which no fragment reaches."""
+    a = tmp_path / "A" / "targets.bed"
+    b = tmp_path / "B" / "targets.bed"
+    a.parent.mkdir()
+    b.parent.mkdir()
+    shutil.copyfile(sample.assets.targets, a)
+    contig = (
+        sample.assets.targets.read_text().split("\t", 1)[0]
+        if sample.assets.targets.read_text().strip()
+        else "chr1"
+    )
+    b.write_text(f"{contig}\t1\t2\n")
+    return a, b
+
+
+def _with_targets(sample, out, targets):
+    return synth_run_all(sample, out, skip_target_regions=False, target_regions=targets)
+
+
+@pytest.mark.parametrize("route", ["rerun", "bed_from_another_folder"])
+def test_another_target_bed_of_the_same_name_is_refused(
+    sample, tmp_path, capsys, route
+):
+    """#143's way in: a rerun with another targets.bed kept the first run's on-target tables,
+    since the record compared only the file name. A tool given a BED from another folder, split
+    by another targets.bed of the same name, would make this folder's tables from it."""
+    a, b = _targets_named_alike(sample, tmp_path)
+    out = tmp_path / "out"
+    if route == "rerun":
+        assert _with_targets(sample, out, a) is None
+        before = _files(out)
+        capsys.readouterr()
+        assert _with_targets(sample, out, b) == 1
+        said = " ".join("".join(capsys.readouterr()).split())
+    else:
+        elsewhere = tmp_path / "elsewhere"
+        assert _with_targets(sample, elsewhere, a) is None
+        assert _with_targets(sample, out, b) is None
+        before = _files(out)
+        result = _fsd(sample, elsewhere / f"{SAMPLE}.bed.gz", out, b)
+        assert result.exit_code == 1, _message(result)
+        said = _message(result)
+
+    assert "target_regions_sha256=" in said, said
+    assert "fresh output folder" in said, said
+    assert _files(out) == before, "a refused run wrote into the folder"
+
+
+def test_the_same_target_bed_at_another_path_is_accepted(sample, tmp_path):
+    """Nextflow stages every input at a new path: the same bytes elsewhere are the same BED."""
+    a, _ = _targets_named_alike(sample, tmp_path)
+    c = tmp_path / "C" / "targets.bed"
+    c.parent.mkdir()
+    shutil.copyfile(a, c)
+    out = tmp_path / "out"
+    assert _with_targets(sample, out, a) is None
+
+    assert _with_targets(sample, out, c) is None
+
+
+def test_two_target_beds_give_two_digests(sample, tmp_path):
+    """Invariant #1: the recorded digest varies with the BED, and is empty without one."""
+    from krewlyzer.core.output_provenance import target_regions_digest
+
+    a, b = _targets_named_alike(sample, tmp_path)
+    assert target_regions_digest(a) != target_regions_digest(b)
+    assert target_regions_digest(None) == ""
+    out_a, out_b = tmp_path / "out_a", tmp_path / "out_b"
+    assert _with_targets(sample, out_a, a) is None
+    assert _with_targets(sample, out_b, b) is None
+    assert record(out_a)["target_regions_sha256"] == target_regions_digest(a)
+    assert record(out_b)["target_regions_sha256"] == target_regions_digest(b)
+
+
+#: The target-split stages, which a record from before #143's fix does not hold.
+_SPLIT_STAGES = tuple(
+    s for s in STAGE_TABLES if s.endswith("_ontarget") or s == "ocf_offtarget"
+)
+
+
+def _same_file(before, after) -> bool:
+    return (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
+
+
+def _as_before_the_digest(out) -> None:
+    """Rewrite ``out``'s record as a release before #143's fix wrote it."""
+    path = out / f"{SAMPLE}.metadata.parquet"
+    frame = pd.read_parquet(path)
+    legacy = [
+        c
+        for c in frame.columns
+        if c == "target_regions_sha256"
+        or c.startswith(tuple(f"{s}_" for s in _SPLIT_STAGES))
+    ]
+    frame.drop(columns=legacy).to_parquet(path, index=False)
+
+
+@pytest.mark.parametrize(
+    "mode", ["panel", "panel-fsd", "panel-fsd-bed-from-another-folder", "wgs"]
+)
+def test_a_record_without_the_digest_is_extracted_again_only_with_targets(
+    sample, tmp_path, caplog, mode
+):
+    """A record from before `target_regions_sha256` cannot show which target BED split the
+    folder's BED: run-all extracts it again under this run's, where it reused it, and with it the
+    earlier run's on-target tables (#143, through a folder written before this release). A tool
+    reading the BED cannot extract: it runs, and says it cannot compare the target BED beyond its
+    name, as for a record that does not name its filters -- whether the record is the folder's or
+    the one beside a BED from another folder. Without targets there is nothing to show and the
+    BED is reused -- judged as a TSV record reads back, where an empty field is NaN.
+    """
+    from krewlyzer.core.output_provenance import target_regions_digest
+
+    out = tmp_path / "out"
+    bed = out / f"{SAMPLE}.bed.gz"
+    if mode == "wgs":
+        assert synth_run_all(sample, out, output_format="tsv") is None
+        path = out / f"{SAMPLE}.metadata.tsv"
+        frame = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
+        frame.drop(columns=["target_regions_sha256"]).to_csv(
+            path, sep="\t", index=False
+        )
+        before = bed.stat()
+
+        assert synth_run_all(sample, out, output_format="tsv") is None
+
+        assert _same_file(
+            before, bed.stat()
+        ), "extracted again with no target BED to show"
+        return
+
+    a, b = _targets_named_alike(sample, tmp_path)
+    if mode == "panel-fsd-bed-from-another-folder":
+        elsewhere = tmp_path / "elsewhere"
+        assert _with_targets(sample, elsewhere, a) is None
+        _as_before_the_digest(elsewhere)
+        assert _with_targets(sample, out, b) is None
+        with caplog.at_level(logging.WARNING):
+            result = _fsd(sample, elsewhere / f"{SAMPLE}.bed.gz", out, b)
+        assert result.exit_code == 0, _message(result)
+        assert "by the target BED's name only" in caplog.text
+        return
+
+    assert _with_targets(sample, out, a) is None
+    _as_before_the_digest(out)
+    before = bed.stat()
+    if mode == "panel-fsd":
+        with caplog.at_level(logging.WARNING):
+            result = _fsd(sample, bed, out, b)
+        assert result.exit_code == 0, _message(result)
+        assert "cannot be compared with it beyond its name" in caplog.text
+        return
+
+    with caplog.at_level(logging.INFO):
+        assert _with_targets(sample, out, b) is None
+
+    assert not _same_file(before, bed.stat()), "the BED split by A was reused under B"
+    assert "predates the target BED's digest" in caplog.text
+    row = record(out)
+    assert row["target_regions_sha256"] == target_regions_digest(b)
+    assert row["motif_ontarget_status"] == "unavailable"
+    left = [
+        s for s in STAGE_TABLES["motif_ontarget"] if (out / f"{SAMPLE}{s}").exists()
+    ]
+    assert left == [], "the on-target motif tables split by A survived"

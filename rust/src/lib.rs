@@ -19,6 +19,7 @@
 //! - **gc_correction**: LOESS-based GC bias correction
 //! - **filters**: Read filtering (MAPQ, length, proper pair, duplicates)
 //! - **bed**: BED file parsing (gzip-compressed)
+//! - **inputs**: Opening a BAM or reference FASTA, refusing one htslib cannot read
 
 use pyo3::prelude::*;
 
@@ -37,6 +38,7 @@ pub mod mfsd;
 pub mod uxm;
 pub mod extract_motif;
 pub mod contigs;         // One BAM-to-FASTA contig-name rule
+pub mod inputs;          // One way to open a BAM or reference FASTA
 pub mod engine;
 pub mod pipeline;
 pub mod gc_correction;
@@ -93,6 +95,9 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     
     // Thread configuration
     m.add_function(wrap_pyfunction!(configure_threads, m)?)?;
+
+    // A BAM htslib cannot read, refused before a command writes anything
+    m.add_function(wrap_pyfunction!(inputs::check_bam, m)?)?;
     
     // FSC functions
     m.add_function(wrap_pyfunction!(fsc::count_fragments_by_bins, m)?)?;
@@ -141,6 +146,7 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     gc_mod.add_function(wrap_pyfunction!(gc_reference::generate_ref_genome_gc, &gc_mod)?)?;
     gc_mod.add_function(wrap_pyfunction!(gc_correction::compute_and_write_gc_factors, &gc_mod)?)?;
     gc_mod.add_function(wrap_pyfunction!(gc_correction::validate_factor_table, &gc_mod)?)?;
+    gc_mod.add_function(wrap_pyfunction!(gc_correction::validate_gc_reference, &gc_mod)?)?;
     m.add_submodule(&gc_mod)?;
     
     // PON Builder submodule (aggregation functions)

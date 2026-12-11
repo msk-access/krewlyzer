@@ -197,7 +197,7 @@ The Python layer provides:
 | `feature_serializer.py` | Unified JSON output generation |
 
 > **Architecture Note**: 
-> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`
+> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`. It does not choose a blacklist (the CLI tools resolve one with `resolve_exclude_regions`), but it refuses one it was given that is not a regular file (or `/dev/null`, which excludes nothing) or is a Git LFS pointer (`asset_resolution.require_blacklist_file`); `None` means none applied, recorded as `filters_blacklist_sha256=""`
 > - `unified_processor.py` provides `run_features()` for unified feature extraction used by all CLI tools and `wrapper.py`
 
 ### Recent Improvements (2024-2025)
@@ -237,7 +237,7 @@ print(assets.file_prefix)      # "hg19"
 | `wps_background` | `WpsBackground/{genome}/{prefix}.alu_consensus.bed.gz` | WPS |
 | `ocf_regions` | `OpenChromatinRegion/{genome}/7specificTissue.all.OC.bed.gz` | OCF |
 | `gc_ref` | `gc/{genome}/ref_genome_GC_{prefix}.parquet` | GC correction |
-| `valid_regions` | `gc/{genome}/valid_regions_{prefix}.bed.gz` | GC correction |
+| `valid_regions` | `gc/{genome}/valid_regions_{prefix}.bed.gz` | Building the GC reference (`gc_ref` is built from it); correction does not read it |
 | `exclude_regions` | `exclude-regions/{genome}/{prefix}-blacklist.v2.bed.gz` | Extract |
 
 ### Assay-Specific Assets

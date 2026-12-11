@@ -190,8 +190,9 @@ changed, not the per-sample features. `--from-outputs` re-aggregates a
 directory of existing `run-all` outputs in minutes per model.
 
 ```bash
+# --require-proper-pair: run-all reads with proper pairs only by default, build-pon does not
 krewlyzer build-pon --from-outputs /path/to/runall_dirs \
-    --assay xs1 --genome hg19 -o xs1.all_unique.pon.parquet
+    --assay xs1 --genome hg19 --require-proper-pair -o xs1.all_unique.pon.parquet
 krewlyzer validate-pon xs1.all_unique.pon.parquet
 ```
 
@@ -203,6 +204,33 @@ it did: the fragment filters, the GC model, or the feature code itself. The
 per-sample directories must still exist and must contain every table the model
 needs, so confirm before relying on it — a cohort cleaned up after its last
 build forces the full path.
+
+Each donor's record must also say which blacklist its extraction applied
+(`filters_blacklist_sha256`), since `run-all` scores every sample with one. A
+donor with none applied, or whose record does not say (one written before the
+blacklist was recorded), is refused. The donors must agree: if they name more than one
+blacklist the build stops, and `-x` names the one the PON is for, refusing the
+donors extracted with another. A donor refused for another reason (incomplete,
+read with other filters, or holding a table that cannot be read) has no say.
+
+The record must name the read filters too (the `filters_*` fields), and they
+must be the build's own: the mapq, length range and duplicate filter it extracts
+BAM donors with, and `--require-proper-pair`. A donor read with others, or whose
+record does not name every one (one written before they were recorded), is
+refused by name, so the donors also agree with each other. `run-all` requires
+proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` read
+with its defaults with `--require-proper-pair`. A donor that differs from the
+build in proper pairs alone is told so, with the setting that takes it.
+
+Every table a donor's baselines take is read whole before the build starts, from
+the file the build resolves for it: the first of `.tsv`, `.tsv.gz` and
+`.parquet` in the folder, which is the file each baseline is built from. A
+donor with a table that exists but cannot be read is refused by that file and
+the error's class, for example `{sample}.FSD.tsv.gz: cannot be read
+(zlib.error)`, rather than left out of that table's baseline while the rest of
+the model counts it. The build stops, or with `--allow-failures` builds without
+the donor. A record that cannot be read is named the same way, not taken for a
+record that does not say.
 
 > [!NOTE]
 > The cohort digest is computed from the sample list, so re-aggregating the same

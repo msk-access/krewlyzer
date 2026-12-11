@@ -162,6 +162,14 @@ def motif(
         logger.error(f"Input must be a .bam file: {bam_input}")
         raise typer.Exit(1)
 
+    # Before anything is written: a BAM htslib cannot read (empty, cut short, no index) is
+    # refused here, by the check every BAM open in the Rust core makes.
+    try:
+        _core.check_bam(str(bam_input))
+    except OSError as e:
+        logger.error(str(e))
+        raise typer.Exit(1)
+
     if not genome_reference.exists():
         logger.error(f"Reference genome not found: {genome_reference}")
         raise typer.Exit(1)
@@ -221,6 +229,7 @@ def motif(
         from .core.output_provenance import (
             filter_settings,
             refuse_a_different_configuration,
+            target_regions_digest,
         )
 
         # The filters and the blacklist too: motif reads the BAM, so with other ones its tables
@@ -232,6 +241,7 @@ def motif(
                 "genome": genome,
                 "assay": assay,
                 "target_regions": resolved_target_path,
+                "target_regions_sha256": target_regions_digest(resolved_target_path),
                 **filter_settings(
                     mapq=mapq,
                     minlen=minlen,
@@ -290,32 +300,16 @@ def motif(
 
     # Pre-check BAM compatibility with current filters
     if require_proper_pair:
-        from .core.bam_utils import check_bam_compatibility
+        from .core.bam_utils import refuse_filters_the_bam_cannot_pass
 
         logger.info("Checking BAM read compatibility with filters...")
-        compat = check_bam_compatibility(
-            bam_input, require_proper_pair, skip_duplicates, mapq
+        refuse_filters_the_bam_cannot_pass(
+            bam_input,
+            require_proper_pair,
+            skip_duplicates,
+            mapq,
+            console=console,
         )
-
-        if compat["pass_rate"] < 0.01 and compat["total_sampled"] > 100:
-            # Critical: Almost no reads would pass!
-            console.print("\n[bold red]⚠️  FILTER COMPATIBILITY WARNING[/bold red]\n")
-            console.print(
-                f"Only [bold]{compat['pass_rate']:.2%}[/bold] of sampled reads would pass current filters.\n"
-            )
-
-            for issue in compat["issues"]:
-                console.print(f"  • {issue}")
-
-            if compat["suggested_flags"]:
-                suggested = " ".join(compat["suggested_flags"])
-                console.print("\n[bold yellow]Suggested command:[/bold yellow]")
-                console.print(
-                    f"  krewlyzer motif {bam_input.name} -r {genome_reference.name} -o {output} [bold]{suggested}[/bold]\n"
-                )
-
-                logger.error(f"Filter mismatch detected. Re-run with: {suggested}")
-                raise typer.Exit(1)
 
     try:
         logger.info(f"Extracting motif features from {bam_input.name}")

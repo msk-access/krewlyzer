@@ -37,7 +37,7 @@ difference. Rebuild before believing either result.
 | `check_output_format.py` | Whether a CLI *exposes* an option — it only verifies internal call sites forward it |
 | `test_claims_registry.py` | A number that appears in a doc but has no registry entry. The registry only checks what it knows about |
 | `validate-output` | A single sample. Degeneracy is cross-sample by nature; use `validate-cohort`. Of a rerun into a used folder it sees another format (`FORMAT.MIXED`, where the record holds `table_formats`) and a stage's table the rerun did not write (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`; WARN for UXM, mFSD and FSC e1only), but another assay, targets or genome leaves nothing it can read. The pipeline runs no `validate-output` on the published folder, so run it on `--outdir` yourself. The values of the four tables with no column rules yet (`NOT_CONSUMED`: mFSD and three more), and the five tables run-all writes that are declared nowhere (the TFBS and ATAC `.sync` tables and three more). And `FLAT` counts `NaN` as a value, so a column constant wherever it was measured passes if any row was not. UXM's columns must differ between samples, not between markers, so one sample's UXM table whose every marker reads the same passes; what UXM promises per marker is checked instead (`UXM.UXM_SHARES_FOLLOW_TOTAL`) |
-| `check_phi_guard.sh` | Identifiers inside `.gitleaks.toml` itself — gitleaks skips its own config |
+| `check_phi_guard.sh` | Identifiers inside `.gitleaks.toml` itself — gitleaks skips its own config. Of home and cluster paths (assertion 5): an LFS payload, plain text included, and what is inside a compressed tracked file (a BAM, a gzip, a PDF stream); a path added in one commit and removed in a later one, since it reads the final tree and a merge commit keeps both; a commit message; edits not yet staged, since it reads the index; anything before CI, since the hooks do not run it; a folder it does not list; a name after a variable (`${USER:-name}`); a username outside a path (`user@host`, `~user`, a pasted prompt), and a Windows path |
 
 ## What a review has to ask
 
@@ -111,9 +111,12 @@ before pushing the branch, or the push is rejected for unknown LFS objects.
 ## Before blessing a cohort
 
 ```bash
-krewlyzer validate-output RESULTS_DIR     # one sample, or a directory of them
-krewlyzer validate-cohort FINGERPRINTS    # cross-sample degeneracy
+krewlyzer validate-output RESULTS_DIR --expect SAMPLESHEET    # one sample, or a directory of them
+krewlyzer validate-cohort FINGERPRINTS --expect SAMPLESHEET   # cross-sample degeneracy
 ```
+
+Without `--expect`, a sample that produced nothing is not seen: there is no folder
+or fingerprint to find, so the cohort is simply smaller than intended.
 
 Exit `0` satisfied, `1` contract violation, `2` structural. A workflow should
 retry on 2 and escalate on 1.
@@ -155,15 +158,36 @@ sigma, a mismatched baseline), not a shifted one.
 ## The local Nextflow gate
 
 ```bash
-KREWLYZER_NEXTFLOW=/path/to/nextflow NXF_VER=25.10.4 python -m pytest tests/nextflow_stub -q
-KREWLYZER_NEXTFLOW=/path/to/nextflow NXF_VER=26.04.6 python -m pytest tests/nextflow_stub -q
+KREWLYZER_NEXTFLOW=/path/to/nextflow NXF_VER=26.04.0 python -m pytest tests/nextflow_stub -q
 ```
 
 **Local only**, like the cohort gate: unset the variable and it skips, and CI
 has no Nextflow. It runs the pipeline with `-stub` on samplesheets of each kind
 of row and reads which tasks each sample reached, so it sees what the text tests
 on `nextflow/` cannot: what Nextflow actually builds from the files. Run it on
-both versions; 26.04 rejects scripts that 25.10 accepts.
+26.04.0, the pipeline's floor, and again with `NXF_VER` set to the release the
+launch environment runs: the one it installs, or the `NXF_VER` set in it
+(`micromamba env config vars list -n nf-env`). `scripts/run_krewlyzer_iris.sh`
+pins none, so that release is the one that runs. An older version is refused at launch, and one
+test asserts that with 25.10.4 when it is cached.
+
+`test_boolean_params.py` gives its params on the command line, where 26.04
+types a value only for a param `main.nf` types; the other module gives them in
+a `-params-file`, which is typed on every version and so could not see that.
+To read the flags each module put on its `krewlyzer` command line, it launches
+without `-stub`, with a stand-in `krewlyzer` that exits 3 and `errorStrategy
+'ignore'`, so each task created has the command in its `.command.sh`. A task fed
+by another task's output is not created, as the stand-in writes none: the
+tool-level BED tools after EXTRACT (a BED row covers them). The cohort
+validation after run-all is created with no fingerprints, and fails.
+`test_cohort_validation.py` launches with another stand-in, whose `run-all`
+writes a fingerprint or fails for the samples named, and whose `validate-cohort`
+is the real command from this checkout, under the institutional profile's
+retry-then-ignore policy. It sees what the run says of a dropped sample, a
+complete cohort, a crashed check, an unreadable lines file and a `-resume`; not a
+container run, whose image is the last release's, nor Slurm.
+Its institutional-profile test unsets `NXF_OFFLINE`, so the pipeline includes a
+simulated profile through `custom_config_base` as it includes the real one.
 
 It counts each sample's tasks, so a row sent to one tool twice fails it too.
 
@@ -178,3 +202,5 @@ staged at all. Nor does a stub tool open a BAM: htslib looks for an index
 beside the staged link, and run-all once staged no `meth_bam` index, so UXM
 counted nothing for every sample in the default mode while every stub run passed.
 The stub tests now assert each index is staged in the task that reads it.
+The stand-in launches show the command line a module built, not what the tool
+then did with each flag: that is for the tools' own tests.

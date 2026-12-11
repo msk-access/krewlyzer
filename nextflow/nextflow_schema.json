@@ -35,6 +35,7 @@
     },
     "help": {
       "type": "boolean",
+      "default": false,
       "description": "Display help message"
     },
     "ref": {
@@ -88,7 +89,7 @@
     },
     "require_proper_pair": {
       "type": "boolean",
-      "default": true
+      "default": false
     },
     "exclude_regions": {
       "type": "string"
@@ -97,31 +98,67 @@
       "type": "integer",
       "default": 8
     },
+    "min_baseq": {
+      "type": "integer",
+      "default": 20,
+      "description": "Minimum base quality for mFSD variant calling"
+    },
+    "queue_size": {
+      "type": "integer",
+      "default": 100,
+      "description": "FILTER_MAF runs at most half this many tasks at once; the executor's limit is -qs"
+    },
+    "partition": {
+      "type": "string",
+      "description": "Partition for run-all tasks (their retries go to long_partition when it is set); the institutional profile reads it too, for the other tasks"
+    },
+    "validate_min_samples": {
+      "type": "integer",
+      "default": 3,
+      "description": "Minimum samples for cross-sample degeneracy checks"
+    },
     "verbose": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
+    },
+    "silent": {
+      "type": "boolean",
+      "default": false,
+      "description": "Suppress progress bars (tool-level region-mds)"
     },
     "generate_json": {
       "type": "boolean",
       "default": true
     },
+    "strict_validation": {
+      "type": "boolean",
+      "default": false,
+      "description": "Fail a sample when its output violates the contract"
+    },
+    "compress_tsv": {
+      "type": "boolean",
+      "default": false,
+      "description": "Gzip TSV outputs (output_format tsv or both)"
+    },
     "skip_target_regions": {
       "type": "boolean",
+      "default": false,
       "description": "Force WGS mode (ignore bundled targets from --assay)"
     },
     "skip_pon": {
       "type": "boolean",
+      "default": false,
       "description": "Skip PON z-score normalization"
     },
     "no_tfbs": {
       "type": "boolean",
+      "default": false,
       "description": "Disable TFBS entropy analysis"
     },
     "no_atac": {
       "type": "boolean",
+      "default": false,
       "description": "Disable ATAC entropy analysis"
-    },
-    "monochrome_logs": {
-      "type": "boolean"
     },
     "test_data_base": {
       "type": "string"
@@ -139,10 +176,12 @@
       "default": true
     },
     "disable_e1_aggregation": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
     },
     "region_mds_e1_only": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
     },
     "custom_config_version": {
       "type": "string",

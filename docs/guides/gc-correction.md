@@ -66,8 +66,30 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output/
 ### Disable GC Correction
 
 ```bash
+krewlyzer run-all -i sample.bam -r hg19.fa -o output/ --no-gc-correct
 krewlyzer fsc -i sample.bed.gz --no-gc-correct -o output/
 ```
+
+`run-all --no-gc-correct` fits no factor table and corrects no stage, mFSD included, which
+takes the feature pass's tables. A BED it reuses keeps the tables an earlier run fitted beside
+it, and none is used. `extract --no-gc-correct` writes no factor table and the same BED as with
+correction on (the blacklist and the assay's targets still apply), so a tool run on it has
+nothing to correct with. The sample's record names each population's table as
+`none:gc correction disabled` ([`gc_factors_*`](../reference/output-files.md)), and a later
+single tool that would correct with a table is refused. run-all rerun into the folder with
+correction on extracts the BED again if it was extracted without it, to fit its tables: reused, it
+had none, and every stage ran uncorrected. A BED that keeps the tables an earlier corrected run
+fitted is reused, and corrects with them.
+
+Every PON's baselines are fitted to GC-corrected donors, so `--no-gc-correct` with a PON is
+refused before any work: uncorrected features z-scored against them would carry the sample's GC
+bias as signal. Add `--skip-pon` to write them unscored. Under run-all that leaves nothing
+scored. The single `motif` and `region-mds` tools take no GC option, and what they write nothing
+GC-weights, so over a folder `extract --no-gc-correct` wrote they still z-score against a PON.
+
+In Nextflow, `--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every
+tool that takes it in tool-level mode, and needs `--skip_pon`: without it the pipeline stops at
+launch, since an assay loads its bundled PON unasked.
 
 ### Using Pre-computed Factors
 
@@ -85,6 +107,7 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 
 | Tool | GC Option | Source | Notes |
 |------|-----------|--------|-------|
+| **run-all** | `--gc-correct` | Computes factors | Every stage below follows it, mFSD included |
 | **extract** | `--gc-correct` | Computes factors | Generates `.correction_factors.tsv` |
 | **FSC** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
 | **FSR** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
@@ -116,15 +139,18 @@ tools on the unified pipeline (`fsc`, `fsr`, `fsd`, `wps`, `ocf`) and `region-en
 features that correct with it uncorrected, and warn, saying whether re-extracting can give one; a
 single tool whose sample record names a table stops instead (below). A panel with no on-target
 table corrects panel WPS, TFBS and ATAC with the off-target one, runs gene FSC uncorrected, and
-warns. Extraction records it (`gc_correction_applied_offtarget=False`). A table
+warns. Extraction records it (`gc_correction_applied_offtarget=False`). Extraction never goes on
+without a table it could not write, or without the genome's GC reference: either fails it, and a
+rerun's earlier files stay as they were ([extract](../features/core/extract.md)). A table
 that cannot be read stops the run before any feature that corrects with it is computed. A table
 elsewhere, such as in the folder a tool writes to, is never used: it may be another extraction's.
 Nor is one beside the BED when extraction's record says it wrote none
 (`gc_correction_computed=False`): a feature step of an earlier build fitted it there, under
 extraction's name. With no record beside the BED, as in a `build-pon --keep-sample-outputs` cache
 kept by 0.9.2 or earlier, the table there is used, whatever wrote it. `build-pon` refuses a donor without extraction's table,
-from a BAM or a BED, and stops; with `--allow-failures` it leaves the donor out. `--from-outputs`
-refuses a donor recorded as corrected with a table extraction did not write.
+from a BAM or a BED, and stops; with `--allow-failures` it leaves the donor out. It refuses a
+donor recorded as corrected with a table extraction did not write, by the record in a
+`--from-outputs` folder or beside a BED.gz donor.
 
 **Extraction records the choice, and every tool holds to it.** `extract`, run-all and `build-pon`
 from a BAM write each population's choice into `{sample}.metadata` (`gc_factors_*`,
@@ -135,8 +161,8 @@ does over a corrected extraction, or `wps` once the table is removed; rerun it w
 the record names, restore the table, or use a fresh output folder. Two runs without a table agree,
 whatever the reasons. A tool compares only the tables it corrects with: the on-target one only for
 gene FSC, for WPS, TFBS or ATAC over a panel's targets (`--assay`), or for region-entropy's target
-split. A record without these fields, as 0.9.x wrote, stays without them, and
-`build-pon --from-outputs` refuses it.
+split. A record without these fields, as 0.9.x wrote, stays without them, and `build-pon`
+refuses it, in a `--from-outputs` folder or beside a BED.gz donor.
 
 So `gc_correction_applied_*` says how a population's features are corrected by run-all, the tools
 on the unified pipeline and `region-entropy`, with three exceptions. The main pass corrects every
@@ -258,11 +284,12 @@ pub fn correct_gc_bias(
 ```python
 from krewlyzer import _core
 
-# Compute and save correction factors
+# Fit and write a sample's correction factors: extraction does this, and no other step fits one.
+# Returns the number of bins written (0, and no file, when none could be fitted).
 _core.gc.compute_and_write_gc_factors(
-    bed_path="sample.bed.gz",
-    gc_reference_path="gc_reference.parquet",
-    output_path="correction_factors.tsv",
+    observations,                  # {(length_bin, gc_percent): count}, from extraction
+    "ref_genome_GC_hg19.parquet",  # the genome's GC reference
+    "sample.correction_factors",   # base path; the format sets the extension
     output_format="both",   # "tsv", "parquet", or "both"
     compress=True,           # gzip-compress TSV output
 )

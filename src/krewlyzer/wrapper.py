@@ -152,7 +152,10 @@ def run_all(
     mfsd_bam: Optional[Path] = typer.Option(
         None,
         "--mfsd-bam",
-        help="Separate BAM for mFSD (e.g., duplex consensus). Uses main input BAM if not specified.",
+        help=(
+            "Separate BAM for mFSD (e.g., duplex consensus), read with the run's filters: a "
+            "consensus BAM needs --no-require-proper-pair. Uses main input BAM if not specified."
+        ),
     ),
     duplex: bool = typer.Option(
         False,
@@ -237,6 +240,12 @@ def run_all(
         "--region-mds-e1-only",
         help="Run region-MDS on E1 (first exon) only for promoter-focused analysis",
     ),
+    gc_correct: bool = typer.Option(
+        True,
+        "--gc-correct/--no-gc-correct",
+        help="Apply GC bias correction. --no-gc-correct fits no factor tables and corrects no "
+        "stage, mFSD included",
+    ),
     # JSON output option
     generate_json: bool = typer.Option(
         False,
@@ -302,6 +311,7 @@ def run_all(
         )
         resolved_output_format = "tsv"
     resolved_compress = _resolve_bool(compress, False)
+    resolved_gc_correct = _resolve_bool(gc_correct, True)
     # Parquet doesn't benefit from gzip (it compresses internally with Snappy)
     if resolved_output_format == "parquet" and resolved_compress:
         logger.warning(
@@ -333,6 +343,14 @@ def run_all(
     # Input validation
     if not bam_input.exists():
         logger.error(f"BAM file not found: {bam_input}")
+        raise typer.Exit(1)
+
+    # Before anything is written: a BAM htslib cannot read (empty, cut short, no index) is
+    # refused here, by the check every BAM open in the Rust core makes.
+    try:
+        _core.check_bam(str(bam_input))
+    except OSError as e:
+        logger.error(str(e))
         raise typer.Exit(1)
 
     if not reference.exists():
@@ -449,6 +467,7 @@ def run_all(
         filter_settings,
         refuse_a_different_configuration,
         refuse_links_where_extraction_writes,
+        target_regions_digest,
     )
 
     try:
@@ -461,6 +480,7 @@ def run_all(
                 "genome": genome,
                 "assay": resolved_assay,
                 "target_regions": resolved_target_path,
+                "target_regions_sha256": target_regions_digest(resolved_target_path),
                 # The filters and the blacklist, so a BED another run extracted is reused only
                 # if it holds the fragments this run's would.
                 **filter_settings(
@@ -548,6 +568,18 @@ def run_all(
         from .core.pon_integration import load_pon_model
 
         pon = load_pon_model(resolved_pon_path)  # raises if unusable
+        from .core.output_provenance import ConfigurationMismatch
+        from .core.pon_integration import refuse_uncorrected_scoring
+
+        try:  # before any work, as run_features checks again after extraction
+            refuse_uncorrected_scoring(
+                pon,
+                gc_correct=resolved_gc_correct,
+                skip_pon=_resolve_bool(skip_pon, False),
+            )
+        except ConfigurationMismatch as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+            raise typer.Exit(1)
         logger.debug(f"PON model loaded: {pon.assay} (n={pon.n_samples})")
         # Log component availability
         components = []
@@ -597,38 +629,21 @@ def run_all(
     )
 
     # Pre-check BAM compatibility with current filters (avoid 0 fragment issue)
-    from .core.bam_utils import check_bam_compatibility
+    from .core.bam_utils import refuse_filters_the_bam_cannot_pass
 
-    compat = check_bam_compatibility(
-        bam_input, require_proper_pair, skip_duplicates, mapq
+    refuse_filters_the_bam_cannot_pass(
+        bam_input,
+        require_proper_pair,
+        skip_duplicates,
+        mapq,
+        console=console,
     )
 
-    if compat["pass_rate"] < 0.01 and compat["total_sampled"] > 100:
-        console.print("\n[bold red]⚠️  FILTER COMPATIBILITY WARNING[/bold red]\n")
-        console.print(
-            f"Only [bold]{compat['pass_rate']:.2%}[/bold] of sampled reads would pass current filters.\n"
+    if not resolved_gc_correct:
+        logger.info(
+            "GC correction off (--no-gc-correct): no factor tables, no stage corrected"
         )
-
-        for issue in compat["issues"]:
-            console.print(f"  • {issue}")
-
-        if compat["suggested_flags"]:
-            suggested = " ".join(compat["suggested_flags"])
-            console.print("\n[bold yellow]Suggested command:[/bold yellow]")
-            console.print(
-                f"  krewlyzer run-all -i {bam_input.name} -r {reference.name} -o {output} [bold]{suggested}[/bold]\n"
-            )
-
-            logger.error(f"Filter mismatch detected. Re-run with: {suggested}")
-            raise typer.Exit(1)
-    elif compat["pass_rate"] < 0.5 and compat["issues"]:
-        # Warning but continue
-        console.print("\n[yellow]⚠️  Filter compatibility note:[/yellow]")
-        for issue in compat["issues"]:
-            console.print(f"  • {issue}")
-        console.print()
-
-    if is_panel_mode:
+    elif is_panel_mode:
         # resolved_target_path is guaranteed non-None when is_panel_mode=True
         assert resolved_target_path is not None
         logger.info(
@@ -669,6 +684,16 @@ def run_all(
         else:
             logger.info(f"mFSD: 0 variants in {resolved_variants.name} — skipping mFSD")
             stage_outcomes["mfsd"] = Outcome("no_variants")
+    # mFSD reads `--mfsd-bam` with the run's filters too, so it gets the check the main BAM got:
+    # a consensus mFSD BAM under the proper-pair filter would count no fragment.
+    if has_mfsd and resolved_mfsd_bam is not None and resolved_mfsd_bam.exists():
+        refuse_filters_the_bam_cannot_pass(
+            resolved_mfsd_bam,
+            require_proper_pair,
+            skip_duplicates,
+            mapq,
+            console=console,
+        )
 
     # Multi-step progress display
     with Progress(
@@ -699,8 +724,8 @@ def run_all(
         # ═══════════════════════════════════════════════════════════════════
         from .core.sample_processor import (
             extract_sample,
+            extract_to_folder,
             write_motif_tables,
-            write_extraction_outputs,
             ExtractionResult,
         )
 
@@ -710,30 +735,62 @@ def run_all(
         # every format it writes. Hard-coded `.tsv` names meant a Parquet run-all after a TSV run
         # reused the TSV tables and wrote no Parquet ones -- the only ones downstream reads -- and
         # a Parquet run never reused anything.
-        from .core.output_utils import table_paths
+        from .core.output_provenance import recorded_status
+        from .core.output_utils import TABLE_EXTENSIONS, table_paths
 
-        from .validate.contract import MOTIF_TABLES
+        from .validate.contract import MOTIF_TABLES, STAGE_TABLES
 
+        # In panel mode the on-target motif tables are the motif step's or absent (#143). Where
+        # the record says it wrote none, the cache needs none of them, and one in the folder, in
+        # any format, is another run's: the step runs again, and removes it.
+        motif_on_target = STAGE_TABLES["motif_ontarget"]
+        no_motif_on_target = (
+            is_panel_mode
+            and recorded_status(
+                output,
+                sample,
+                "motif_ontarget",
+                output_format=resolved_output_format,
+                compress=resolved_compress,
+            )
+            == "unavailable"
+        )
         cached_motif_tables = [
             path
             for suffix in MOTIF_TABLES
-            if is_panel_mode or ".ontarget." not in suffix
+            if suffix not in motif_on_target
+            or (is_panel_mode and not no_motif_on_target)
             for path in table_paths(
                 output / f"{sample}{suffix.removesuffix('.parquet')}",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
             )
         ]
+        stray_motif_on_target = [
+            path.name
+            for suffix in motif_on_target
+            for ext in TABLE_EXTENSIONS
+            if no_motif_on_target
+            and (
+                path := output / f"{sample}{suffix.removesuffix('.parquet')}{ext}"
+            ).exists()
+        ]
 
         # Caching logic: determine what needs to run. A BED is reused only when the record says
-        # which filters made it: the configuration guard has then refused any other than this
-        # run's. A BED with no record, or one from before the filters were recorded truthfully,
-        # was made with filters nobody knows, and is extracted again -- unless tables were made
-        # from it (whether or not it is still here), which a new BED and a fresh record would
-        # leave looking current: then the run is refused, as `extract` is.
+        # which filters made it, and which target BED split it: the configuration guard has then
+        # refused any other than this run's. A BED with no record, or one from before the filters
+        # were recorded truthfully, was made with filters nobody knows, and is extracted again --
+        # unless tables were made from it (whether or not it is still here), which a new BED and a
+        # fresh record would leave looking current: then the run is refused, as `extract` is. A
+        # BED whose record names a target BED by name only (from before its digest) is extracted
+        # again: each stage this run runs writes its split tables or, where no fragment reached
+        # that side, removes them; a split table of a stage it does not run (TFBS under
+        # --no-tfbs) stays, and validate-output reports it as STAGE.UNEXPECTED_TABLE.
         from .core.output_provenance import (
             UnrecordedFilters,
+            extracted_without_gc,
             record_vouches_for_filters,
+            record_vouches_for_targets,
             refuse_tables_of_unrecorded_filters,
         )
 
@@ -754,15 +811,44 @@ def run_all(
             output_format=resolved_output_format,
             compress=resolved_compress,
         )
-        should_run_extract = not bedgz_file.exists() or not vouched
+        # A BED extracted without GC correction has no factor table: a run that corrects
+        # extracts it again, under the filters the guard has held to the record's.
+        without_gc = resolved_gc_correct and extracted_without_gc(
+            output,
+            sample,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+        targets_vouched = record_vouches_for_targets(
+            output,
+            sample,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+        should_run_extract = (
+            not bedgz_file.exists() or not vouched or not targets_vouched or without_gc
+        )
         if bedgz_file.exists() and should_run_extract:
-            logger.info(
-                f"{bedgz_file.name} has no record of the filters it was extracted with; "
-                "extracting it again"
-            )
+            # The first reason that holds, in the order they are checked.
+            if not vouched:
+                why = "has no record of the filters it was extracted with"
+            elif not targets_vouched:
+                why = (
+                    "has a record that predates the target BED's digest, so it cannot show "
+                    "which target BED split it"
+                )
+            else:
+                why = "has no GC factor table to correct with"
+            logger.info(f"{bedgz_file.name} {why}; extracting it again")
         should_run_engine = should_run_extract or not all(
             path.exists() for path in cached_motif_tables
         )
+        if not should_run_engine and stray_motif_on_target:
+            logger.info(
+                f"{', '.join(stray_motif_on_target)} present though the record says the motif "
+                "step wrote no on-target table; re-running the motif step"
+            )
+            should_run_engine = True
         # Cached motif tables were scored (or not) against the PON of the run that made them.
         # Reusing them under another PON -- or with one after a run without -- ships the old
         # scoring under this run's record (`pon_applied=True` beside an MDS with no `mds_z`).
@@ -817,38 +903,48 @@ def run_all(
             progress.update(task_extract, description="[1/5] Extract + Motif  ...")
 
             try:
-                # Use unified extract_sample() for all extraction
-                extraction_result = extract_sample(
-                    input_path=bam_input,
-                    reference=reference,
-                    mapq=mapq,
-                    minlen=minlen,
-                    maxlen=maxlen,
-                    kmer=4,
-                    threads=threads,
-                    skip_duplicates=skip_duplicates,
-                    require_proper_pair=require_proper_pair,
-                    target_regions=resolved_target_path,
-                    exclude_regions=resolved_exclude_regions,
-                    write_bed=should_run_extract,
-                    output_dir=output if should_run_extract else None,
-                    sample_name=sample,
-                    genome=genome,
-                )
-
-                # Write extraction outputs (BED index, metadata, GC factors)
-                if should_run_extract and extraction_result.bed_path:
-                    resolved_assay = assay if isinstance(assay, str) else None
-                    write_extraction_outputs(
-                        result=extraction_result,
-                        output_dir=output,
+                if should_run_extract:
+                    # The BED, its index, the record and the GC factor tables, all or none: a
+                    # failure leaves an earlier extraction in this folder as it was. The BED
+                    # ends up at `bedgz_file`, where the feature pass below reads it.
+                    extraction_result, _ = extract_to_folder(
+                        bam_input,
+                        reference,
+                        output,
+                        sample,
+                        mapq=mapq,
+                        minlen=minlen,
+                        maxlen=maxlen,
+                        kmer=4,
+                        threads=threads,
+                        skip_duplicates=skip_duplicates,
+                        require_proper_pair=require_proper_pair,
+                        target_regions=resolved_target_path,
+                        exclude_regions=resolved_exclude_regions,
                         genome=genome,
-                        assay=resolved_assay,
-                        compute_gc_factors=True,
+                        assay=assay if isinstance(assay, str) else None,
+                        compute_gc_factors=resolved_gc_correct,
                         output_format=resolved_output_format,
                         compress=resolved_compress,
                     )
-                    bedgz_file = extraction_result.bed_path
+                else:
+                    # The BED is reused: the engine runs for the motif tables only.
+                    extraction_result = extract_sample(
+                        input_path=bam_input,
+                        reference=reference,
+                        mapq=mapq,
+                        minlen=minlen,
+                        maxlen=maxlen,
+                        kmer=4,
+                        threads=threads,
+                        skip_duplicates=skip_duplicates,
+                        require_proper_pair=require_proper_pair,
+                        target_regions=resolved_target_path,
+                        exclude_regions=resolved_exclude_regions,
+                        write_bed=False,
+                        sample_name=sample,
+                        genome=genome,
+                    )
 
                 # Write motif outputs (EDM, BPM, MDS with z-score)
                 _, motif_outcomes = write_motif_tables(
@@ -925,7 +1021,7 @@ def run_all(
                 wps_background=resolved_wps_background,
                 wps_bait_padding=resolved_bait_padding,
                 ocf_regions=resolved_ocr_file,
-                gc_correct=True,
+                gc_correct=resolved_gc_correct,
                 threads=threads,
                 verbose=debug,
                 output_format=resolved_output_format,
@@ -1075,8 +1171,8 @@ def run_all(
                     mapq=mapq,
                     minlen=minlen,
                     maxlen=maxlen,
-                    skip_duplicates=skip_duplicates,
-                    require_proper_pair=False,  # mFSD works best with lenient filtering for duplex BAMs
+                    skip_duplicates=skip_duplicates,  # what the record holds
+                    require_proper_pair=require_proper_pair,  # likewise
                     duplex=duplex_enabled,
                     output_distributions=False,
                     min_baseq=min_baseq,
@@ -1158,6 +1254,13 @@ def run_all(
     # Before the JSON step (the serializer reads the metadata) and the contract check (which
     # reads these statuses), so both see this run's outcomes.
     stage_outcomes.update(motif_outcomes)
+    # run-all, owning the record, says which stages were not requested, as `run_features` does for
+    # the other target splits; the motif tool never does. On every run, cached motif tables or
+    # not: without targets these depend on the configuration alone, which the guard has held to
+    # the record's.
+    if not is_panel_mode:
+        for stage in ("motif_ontarget", "mds_z_ontarget"):
+            stage_outcomes.setdefault(stage, Outcome("not_requested"))
     record_stage_outcomes(
         output,
         sample,

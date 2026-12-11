@@ -20,6 +20,20 @@ All notable changes to this project will be documented in this file.
   drift apart. Each rule is pinned by a test verified to fail when the rule is
   removed -- including #77's own shape, a single patient with a trace of
   coverage in cells nobody else covers, which only the pooled tail can see.
+- **`validate-cohort --expect` names every expected sample that has no fingerprint.** The cohort
+  check reads one fingerprint per sample whose output was checked, so a sample whose run did not
+  finish was simply absent from it, and the cohort passed on the rest. `--expect`, read as
+  `validate-output --expect` reads it (a samplesheet's `sample` column, or a list of ids), now
+  reports each one as `EXPECTED.NO_FINGERPRINT` (ERROR), and a fingerprint for a sample not
+  expected as `EXPECTED.UNEXPECTED_SAMPLE` (WARN). Two options are for a pipeline step that
+  reports rather than gates: `--warnings-out FILE` writes the ERROR and WARN findings as a few
+  capped lines of text, each naming a capped number of samples, for the pipeline to print, and
+  `--exit-zero` exits 0 once the reports are written, with the verdict kept in the report's
+  `exit_code`. The CLI reference and README now also document `validate-output --expect` and
+  its `EXPECTED.*` findings, which they lacked. Both commands now trim each id as the pipeline
+  trims a samplesheet value (Groovy's `trim()`: the characters at or below U+0020 and no others);
+  Python's `strip()` took a trailing non-breaking space off an id the pipeline ran under, and
+  reported the sample missing beside an unexpected one.
 - **What each optional stage did is recorded in `{sample}.metadata`.** run-all carries on past a
   failed optional stage by design, so one stage cannot cost a sample its other features; the
   outcome was in the log only, and "not requested" (no `--variants`, no `--assay`) left the same
@@ -89,6 +103,75 @@ All notable changes to this project will be documented in this file.
   mentions either field. `package.repository` stays, and is what cargo says is
   sufficient.
 ### Changed
+
+- **`AGENTS.md` has testing rules.** One test per behaviour, with input variations parametrized
+  (pytest's `parametrize`, `rstest` in Rust). An existing test of the same behaviour is extended
+  before a new one is added, and no new test file is added where one already covers the module.
+  Tests cover public behaviour only, a failing test is fixed or replaced rather than joined by a
+  second, and every PR summary lists the tests added, modified and deleted, with a line of
+  justification for each new one. A test audit is due on request, or when a module's tests pass
+  about 1.5 times its source in lines (a guide, not a limit); no test is deleted on unchanged
+  coverage alone, only once mutation testing (`mutmut`, `cargo-mutants`) shows the kill rate
+  does not drop.
+
+- **The Nextflow pipeline requires Nextflow 26.04.0 or later** (it said 22.10.1; nothing below
+  25.10 was tested). Its typed params (see *Fixed*) need 26.04's parser: 25.10's default
+  parser refuses a command-line param as not declared, and its strict parser reads the types
+  in `main.nf` but not in the modules, which would still read `--skip_pon false` as true.
+  Nextflow 25.10 now stops at launch, before any task: its default parser says a param given
+  "is not declared"; its strict parser that `isolated` is required or, given `--isolated` and
+  `--preemptable`, that the version does not match. A site's `NXF_SYNTAX_PARSER=v1` stops 26.04 too
+  (`docs/nextflow/index.md` gives each message and the remedy). `scripts/run_krewlyzer_iris.sh`
+  sets no `NXF_VER`: it runs the Nextflow its `nf-env` environment runs -- the release it
+  installs, or the `NXF_VER` set in it -- so the version is set in one place. The local Nextflow
+  gate runs on 26.04.0, the floor, and on the release that environment runs.
+- **On a Slurm cluster, run the pipeline on Nextflow 26.11.0-edge or later.** On 26.04 and
+  26.10 a run never ends once Slurm refuses a task that is then ignored, as `-profile iris`
+  does after three retries: the ignored task never closes its outputs, so every task after it
+  waits (Nextflow bug nextflow-io/nextflow#7893, fixed in 26.11.0-edge). Reproduced with a
+  submitter that refuses every job on 26.04.0, 26.04.4, 26.04.6 and 26.10.7, and on 26.10.7 with
+  the pipeline under `-profile iris` on a cluster; 26.11.0-edge ends both. It then exits 0 with the
+  refused sample's later tasks not run, so `docs/nextflow/index.md` (*On a Slurm cluster*) says
+  how to find the refused tasks (`FAILED` rows with no Slurm job id in the execution trace) and
+  the samples that produced nothing (`krewlyzer validate-output --expect samplesheet.csv`), how
+  to see Slurm's reason, which neither log gives, and how to set `NXF_VER` in `nf-env`, since
+  Bioconda has no edge release and, as of this entry, no stable release has the fix. The same
+  Nextflow fix returns the `maxForks` slot each refused submission held, which before it could
+  stop `FILTER_MAF` even when retries were accepted.
+  The IRIS example and the troubleshooting page point there. No behaviour changes.
+- **`nextflow_schema.json` states every boolean with the config's default.**
+  `require_proper_pair` was `true` there and `false` in the pipeline, and `silent`,
+  `strict_validation` and `compress_tsv` were missing; `--silent` is now documented too. The
+  config holds every default, and `tests/unit/test_nextflow_booleans.py` holds the schema, the
+  parameters page and the help text to it. `monochrome_logs`, which nothing read, is removed,
+  so passing it stops the run; `partition`, which `run-all`'s queue reads, is declared. The
+  docs and the run-all refusal of a row without a `bam` say `--use_runall false`, which now
+  works on the command line, in place of a `-params-file`.
+- **mFSD applies the run's proper-pair filter, as extraction does.** run-all ran mFSD without the
+  filter whatever `--require-proper-pair` said, while extraction applied it, so on a standard BAM
+  the two counted different reads for one sample (and the record's new
+  `filters_require_proper_pair` would have described extraction alone). run-all now passes its
+  setting to mFSD (`mfsd_stage(require_proper_pair=)`), for the main BAM and `--mfsd-bam` alike,
+  and samples a `--mfsd-bam` as it samples the main BAM: a consensus BAM under the filter, which
+  would count no fragment, is refused before any work, naming `--no-require-proper-pair`. mFSD
+  reads the flag as extraction does: an unpaired read is no proper pair. `krewlyzer mfsd
+  --require-proper-pair` is honoured and is now the default, as in run-all; `mfsd` compares it
+  with the record's `filters_require_proper_pair`, and samples its BAM the same way. run-all,
+  `extract`, `motif` and `mfsd` print that check's warning through one function
+  (`bam_utils.refuse_filters_the_bam_cannot_pass`); `motif` gains the note the others printed when
+  under half the sampled reads pass.
+
+  > **Output change:** mFSD values change for a standard (proper-pair-flagged) BAM run with the
+  > default `--require-proper-pair`: improperly paired reads no longer count. Runs with
+  > `--no-require-proper-pair` -- every consensus and duplex run, and the Nextflow default -- are
+  > unchanged. The Nextflow modules pass `--no-require-proper-pair` for
+  > `--require_proper_pair false` and nothing for `true`, so a tool-level run with `true`, which
+  > left mFSD unfiltered on every Nextflow version, now applies the filter to mFSD
+  > (`tests/unit/test_nextflow_proper_pair.py` pins each tool's default against its module).
+  > A standalone `mfsd` on a consensus BAM now needs `--no-require-proper-pair`, and a
+  > `run-all --mfsd-bam` with a consensus BAM needs it too (the documented example gains it).
+  > mFSD tables from earlier releases of a standard BAM run with the filter on count reads
+  > extraction dropped: rerun mFSD for them.
 
 - **FSC bin counts are written exactly.** `fsc_counts.tsv` rounded each count to 2 decimals. With
   GC correction on the counts are weighted, so every bin moved by up to 0.005, and a whole-genome
@@ -246,7 +329,7 @@ All notable changes to this project will be documented in this file.
   Three cases newly fail under `--strict-validation` (off by default in Nextflow): a consumed
   table **present** beside a stage that failed in the same run (`STAGE.STALE_TABLE`: a previous
   run's table, or a partial one, that downstream would read as this run's) or beside a stage that
-  did not run in it (`STAGE.UNEXPECTED_TABLE`: left from an earlier configuration), and a failed
+  did not run in it (`STAGE.UNEXPECTED_TABLE`: left by an earlier run in this directory), and a failed
   MDS z-score.
   One requirement is **loosened**: `MDS.gene`'s `mds_z` and `mds_e1_z` were required
   unconditionally, though they are written only with a PON that has a `region_mds` baseline, so
@@ -343,8 +426,622 @@ All notable changes to this project will be documented in this file.
   full suite. That run is correct -- the merge brings in whatever landed on
   the base since, and the result is a tree nobody has tested.
 
+- **`scripts/run_krewlyzer_iris.sh` takes the pipeline and the reference from the operator.** It
+  named one cluster's install folder, which held a username, and one cluster's reference FASTA,
+  in a public repository. It now reads `KREWLYZER_PIPELINE` (the pipeline's `main.nf`) and
+  `KREWLYZER_REF` (the FASTA) from the environment `sbatch` passes to the job. A setting that is
+  unset or empty stops the job before `nextflow run`, with a message naming it and an example;
+  there is no default to fall back to. The script's usage comment and
+  `docs/nextflow/examples.md` show both, and that page's other IRIS examples now use `/path/to/`
+  placeholders in place of the cluster's folders. Held by `tests/unit/test_iris_launch_script.py`,
+  which submits the script through stubs of `sbatch`, `micromamba` and `nextflow`. That no
+  tracked file names a folder below the cluster's data, software, scratch or home folders is
+  held by `scripts/check_phi_guard.sh` (below).
+- **`scripts/build_pon.sh` requires `REFERENCE`.** It fell back to one cluster's reference FASTA,
+  so a build submitted without `REFERENCE` used that file without a word, and a public repository
+  named the path. An unset or empty `REFERENCE` now stops the script before `krewlyzer` runs, with
+  a message naming it and an example, as `build_pon_array.sh` already required it. The script's
+  usage text and `docs/guides/building-pon.md`, which had listed it as overridable, say so. Held
+  by `tests/unit/test_build_pon_script.py`, which submits the script through stubs of `sbatch`,
+  `micromamba` and `krewlyzer`.
+- **`scripts/check_phi_guard.sh` refuses a cluster's data, software and scratch folders, as it
+  refused home folders.** Assertion 5 failed only on a tracked file that named a folder below
+  `/Users` or `/home`, and looked nowhere else. It now refuses a name directly below any of the
+  five folders it lists, in every tracked file: scripts, docs,
+  tests, workflows and the generated `krewlyzer_all_docs.md`. A bare folder, a variable below it (`$USER`) and
+  `/path/to/<name>` pass, since none of them names anyone. It reports the file and line and never
+  the path, because the CI log is public; it reads binary files as text, and the target of a
+  tracked symlink. Like assertions 2 and 3 it now probes itself: a throwaway repository with a
+  synthetic path under each folder, in the shapes a pasted command takes (after a space, `=`, `:`
+  or `-B`, in backticks, in a `${VAR:-...}` default, in a `file://` URL; in a script, a doc page,
+  a binary file and a symlink), must be flagged, and the forms the docs use must not be. A folder
+  misspelt in, dropped from or added to its list without a probe fails the probe. It greps the
+  bytes the index holds for each file, so it does not read an LFS payload (plain-text BEDs among
+  them) or what is inside a compressed file. Nor does it see a path added in one commit and
+  removed in a later one, or a path in a commit message; and it runs in CI and by hand, not in
+  the hooks.
+  `tests/unit/test_output_provenance.py`, which used an invented path below a scratch folder, now
+  uses `/path/to/`. The guard replaces `tests/unit/test_no_site_paths.py`, which checked three
+  files and was a second list of the same folders. That test also refused a bare cluster folder
+  and a variable directly below one; the guard allows both, since neither names anyone.
+
 ### Fixed
 
+- **An on-target table is this run's or absent, and `validate-output` says which (#143).** A panel
+  run writes an on-target table (and OCF an off-target one) only when it counted some fragment on
+  that side of the targets (for OCF, one that overlapped an OCF region there), and nothing removed
+  an earlier run's copy, so a rerun into the same folder
+  whose fragments reached no target shipped the earlier run's tables as its own, under exit status
+  0. Each family of these tables is now a stage in `{sample}.metadata`: `fsc_ontarget`,
+  `fsr_ontarget`, `fsd_ontarget`, `ocf_ontarget`, `ocf_offtarget` and `motif_ontarget`.
+  `validate-output` reports one present beside a record that says this run wrote none as
+  `STAGE.UNEXPECTED_TABLE` (ERROR), and an absent one, still an ERROR, now says why: `no on-target
+  fragment of this run was counted` (each feature counts only its own fragments: FSC and FSR in
+  their bins, FSD within an arm and in `[65, 400)` bp), or for OCF `no on-target (off-target)
+  fragment of this run overlapped an OCF region`.
+  The FSC, FSD and OCF writers now remove, after a pass that succeeded, each on-target (and OCF
+  off-target) file they would have written and did not, and an earlier run's file that cannot be
+  removed fails the run with exit status 1, naming it in the log with any copy removed before
+  it (the Rust error now reaches the
+  log with its whole context, where it kept only the outermost). run-all and the `fsc`, `fsr`,
+  `fsd` and `ocf` tools then remove that table in every format, log one WARNING per call saying
+  why it was not written and naming each copy an earlier run left that was removed (the FSC
+  and FSD writers name the copies they remove in a WARNING of their own); and they
+  record the stage `ran`, `unavailable`, or (run-all with no targets) `not_requested`; an OCF
+  pass that leaves nothing for the mover to read records both OCF splits `failed`, not
+  `unavailable` with OCF's reason, and removes their earlier copies all the same. A
+  single tool records and removes only its own. `fsd` no longer rewrites, in its own format, the
+  on-target FSC counts another run left (#110 L014), and its "FSD on-target table not found"
+  warning, which named no reason, is replaced by that WARNING (#110 L015). The motif step does
+  the same for the on-target `EndMotif`, `BreakPointMotif` and `MDS` tables (`motif_ontarget`),
+  in run-all and the `motif` tool, which, like the other tools, now records nothing for a stage
+  it was not asked to run (without targets it recorded `mds_z_ontarget` as `not_requested`;
+  run-all records it, and `motif_ontarget`, every run), and run-all reuses its cached motif tables only when the
+  record and the folder agree: an on-target table beside a record that says the step wrote none
+  is another run's, and the step runs again. The record also holds the target BED's SHA-256
+  (`target_regions_sha256`), and a rerun is checked against it as well as against the file name:
+  another `targets.bed` under the same name, the way into #143, is refused with the other
+  settings, while the same file at another path is accepted. A record from before the field
+  that names a target BED cannot show which one split the BED: run-all extracts the BED again,
+  so every panel folder written before this release is extracted again on its first run-all
+  (one more read of the BAM per sample when a cohort is rerun into its folders), and the tools
+  reading the BED, from the folder or from another one, compare the target BED by name with a
+  WARNING saying so. All of this holds in
+  the folder a run writes. Under Nextflow, run-all publishes into `--outdir` by copying and
+  removes nothing there, so a rerun into a used `--outdir` can still leave an earlier run's split
+  tables beside the new record; `validate-output` on that folder reports each of them but the
+  on-target FSC counts, which no stage declares, as `STAGE.UNEXPECTED_TABLE`.
+
+- **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
+  sample whose run-all was refused or failed and then ignored, as the institutional profile does
+  after its retries, emits no fingerprint, and the cohort check, given only the fingerprints, passed
+  on the rest: the run ended with exit status 0 and nothing said the cohort was short. The check is
+  now given the samplesheet's samples (`validate-cohort --expect`) and names each one with no
+  fingerprint (`EXPECTED.NO_FINGERPRINT`), including one `--strict_validation` failed where a failed
+  task is ignored, as the institutional profile does, and one whose run-all finished but whose
+  output check did not run. It reports and never fails the run, under `--strict_validation` too: its
+  ERROR and WARN findings are printed as `WARN` lines, and the report, never published before
+  although the docs listed it, is now in `{outdir}/pipeline_info/cohort.validation.json`. Its own
+  failure is retried three times and then ignored in every profile, where under `-profile local` it
+  ended the run, and the run says it wrote no report. It now runs with no fingerprints at all, to
+  name every sample, and only where run-all writes them: run-all mode with `--output_format parquet`
+  or `both`. The `output_format` warning, given before only for `tsv`, now covers every other value,
+  which run-all reads as `tsv`, and tool-level mode warns that no cohort check runs. Container runs
+  use the last release's image, which lacks the new options, so until the next release the cohort
+  task fails there and the run says it wrote no report.
+
+- **A GC factor table, index or GC reference that cannot be written or read fails the
+  extraction.** `extract`, run-all's extraction and the PON build's per-donor extraction caught
+  every error from the factor-table writer (`write_gc_factor_table`) and from tabix indexing, and
+  logged it as a warning. A full disk while a table or the index was written left a rerun that
+  exited 0 without them, having removed the earlier run's, under a record saying no table was
+  written, so every feature then ran uncorrected. A data folder without the genome's GC reference,
+  or with only its unfetched LFS pointer, did the same on every run, and so did one with no entries
+  in the fit's length bins: the fit read it, expected nothing and warned that no factor could be
+  fitted for the sample, naming the sample and not the reference. A reference with a GC percent
+  outside the 0-100 the fit looks up is now refused too, and a length of 1340 bp or more is no
+  longer read as a shorter one: both were narrowed to a byte first (356% read as 100%, 1340 bp as
+  60 bp). The bundled references hold neither (60-995 bp, 0-100%), so their factors do not
+  change. Each now fails the extraction
+  (`extract` and run-all exit 1), and the earlier run's files stay byte-identical, as for any
+  failure before the move (see the next entry). With `--gc-correct` (the default) the GC reference
+  is required, as the blacklist already is, and checked as it is, before the pass over the BAM
+  (`require_gc_reference`, which loads it with the fit's own loader,
+  `_core.gc.validate_gc_reference`): found only where the factors are fitted, a reference that
+  could not be used failed each sample after the whole pass, a parallel `build-pon` every
+  donor's, and an LFS pointer as a corrupt Parquet file rather than with `git lfs pull`. Each
+  error names the ways out: `KREWLYZER_DATA_DIR`, or `--no-gc-correct` for `extract` and run-all
+  (a PON build needs GC correction); a reference that cannot be opened now names them too, where
+  it failed in the LFS pointer check with the OS's error alone. A population with no fragments,
+  or none that can be fitted,
+  still writes no table and warns. The Rust writer's
+  error, and the GC reference's, now carry the OS's reason (`No space left on device`) instead of
+  only their own context (`Finalizing Parquet file`): it is all the extraction's error says. A
+  compressed TSV table (`--compress`) whose gzip trailer could not be written was reported as
+  written, cut short, since the trailer was written as the encoder was dropped and its error
+  ignored; with `-F both` only the Parquet table is read back, so it was moved in and the run
+  exited 0. The trailer is now written, and its error raised, before the table counts. Extraction
+  no longer resolves the genome's valid regions, which the fit never read (Rust took the path as a
+  reserved argument, now dropped from `_core.gc.compute_and_write_gc_factors`): requiring the GC
+  reference would otherwise have required them too. A PON donor whose table cannot be written
+  now fails at its extraction, with the cause, before its features are computed; `build-pon`
+  stops, or drops it with `--allow-failures`, as it did when such a donor reached the GC gate
+  later as having "no off-target GC factor table", which named no cause. A donor whose index
+  cannot be written is now stopped or dropped the same way: it was kept, since the PON build
+  reads no index. An index pysam cannot build says so, with the BED's name, but not why: pysam
+  gives no reason. Held
+  by `tests/invariants/test_atomic_extract_outputs.py` (a full disk raised in place of the Rust
+  writer for each population, a table the Rust writer itself cannot create, an index pysam itself
+  cannot build, a missing GC reference, an LFS pointer, a file the fit cannot read, one with no
+  entries and one without read permission in its place, each checked by exit code and every file of the earlier run by SHA-256 through `extract`;
+  the real writer and index failures through run-all and the PON build too, the PON build's
+  error being the one injected and not a later one, and the GC reference refused before any
+  extraction pass on all three), by `tests/invariants/test_extract_record.py` (a data folder without the GC
+  reference raises and writes no record) and by
+  `gc_correction::tests::a_factor_table_that_cannot_be_written_says_why`,
+  `a_gc_reference_that_cannot_be_read_says_why`, `a_gc_reference_with_no_entry_the_fit_can_use_is_refused`,
+  `a_gc_reference_with_a_gc_percent_outside_0_to_100_is_refused`
+  and `a_table_cut_short_by_a_full_disk_is_an_error`.
+  Nine tests, and the modules `test_rerun_reads_this_run.py` and
+  `test_pon_cache_is_reaggregatable.py`, extract with GC correction on and are now marked
+  `requires_data`: without the bundled data, or with only its LFS pointers, they ran uncorrected,
+  and they would now fail at the GC reference.
+- **A failed `extract` rerun replaces nothing.** Rerun into a folder an earlier run wrote,
+  extraction removed that run's GC factor tables before the engine read anything, so a rerun that
+  then failed (a BAM damaged mid-file, a full disk, any error after the up-front BAM check) exited 1
+  and left the earlier BED, index and record without their tables. The record still said a table was
+  written, so run-all over the folder reused the BED and ran every stage uncorrected, with only a
+  warning (`gc_correction_computed=True` beside `gc_correction_applied_offtarget=False`). A failure
+  while the engine wrote truncated the earlier BED under its record, and one after it (an interrupt
+  while fitting, a full disk while writing the record) left the new BED under the earlier record.
+  The BED, its index, the factor tables and the record are now written into a hidden folder inside
+  the output folder (`.{sample}.extracting.*`) and moved in only once all are written, so a rerun
+  that fails before then leaves the earlier set byte-identical; a factor table or index that cannot
+  be written is such a failure (see the entry above). The earlier record is
+  removed before anything moves and the new one moved in last, so a record is in the folder only
+  once every other file of its run is. If a move itself fails, or is interrupted, the folder holds
+  no record and the error says to run again into a fresh output folder; with `--output-format both`,
+  a move failing between the record's two copies leaves the new set whole, and the error names the
+  copy that is in; if a copy of the earlier record cannot be removed, nothing has moved, and the
+  error names the copies left. A successful rerun still replaces every file, and removes the earlier
+  tables whether or not it fitted its own. The earlier BED stays until
+  the new one moves in, so the folder needs room for both. The hidden folder is removed however the
+  run fails, unless the process is ended by a signal (a scheduler's time limit or cancellation,
+  `kill`): then it is left behind, a BED among what it holds, and nothing reads it; the next
+  extraction of the sample into the folder names it in a warning, and it can be deleted once none is
+  running. run-all's re-extraction and the PON build's per-donor extraction take the same path
+  (`sample_processor.extract_to_folder`). Extraction no longer writes through a link, so the refusal
+  of a link where it writes now gives the reason that holds: every check reads the link as the
+  folder's own, and the record is stamped through it. Held by
+  `tests/invariants/test_atomic_extract_outputs.py`, which compares every file by SHA-256 after a
+  rerun fails through `extract` at five points (before the BED is written, while it is, an interrupt
+  after it, an interrupt after a table, while the record is written), and through run-all and the
+  PON build while the BED is written, checking each failure was reached; it also fails or interrupts
+  the move itself, and checks a successful re-extraction by each of the three replaces every file.
+- **A region BED that cannot be read to its end is an error naming it, not a shorter region
+  set.** Extract's target and blacklist loader and region entropy's target loader skipped a BED
+  they could not open, and stopped without a word at the first line they could not read (a gzip
+  or BGZF file cut short, a line that is not UTF-8), keeping the regions before it. A target BED
+  read short put on-target fragments off-target, in extract's GC observations and in every
+  TFBS/ATAC on- and off-target table; one that could not be opened turned extract's panel mode
+  off and left region entropy's on with no targets at all. A blacklist read short left in the
+  fragments it should have removed. Each now fails with the file's name and the cause. Extract's
+  engine raises `OSError`, which `extract_sample` (behind extract, motif, run-all and build-pon)
+  re-raises as `RuntimeError`; the extract CLI exits 1. A rerun into an earlier run's folder
+  leaves every file of that run byte-identical, its GC factor tables included, as any failed
+  rerun now does (see "A failed `extract` rerun replaces nothing"). Region entropy raises
+  `RuntimeError`. The
+  TFBS/ATAC region BED already stopped at a read error, but its message (`unexpected end of file`) did not say
+  which file; it now does. A valid BED loads the same regions as before, plain, gzip or BGZF; an
+  empty plain file and `/dev/null` still exclude nothing, but a zero-byte file named `.gz` is not
+  gzip and is now refused. Held by `cargo test --lib -- load_regions target_tests` over six
+  damaged copies of a 20,000-region BED (missing, zero bytes, gzip cut mid-stream and inside its
+  trailer, BGZF cut mid-block, a line that is not UTF-8), which the old loaders read as 0, 0,
+  9,938, 20,000, 9,826 and 10,555 regions; and through `_core` and `extract_sample` by
+  `tests/invariants/test_region_bed_reads.py`. One gap is left: a BGZF file cut exactly at a
+  block boundary, or inside a block's 18-byte header, reads as complete, because
+  `noodles::bgzf` takes either as the end of the file and `bed::get_reader` does not check for
+  the end-of-file marker. This affects every BED read in the Rust core, the
+  fragment BED included.
+- **A GC factor table in several gzip members loads every row.** `CorrectionFactors::load_tsv`
+  read a `.tsv.gz` with flate2's `GzDecoder`, which ends quietly after the first gzip member. krewlyzer's own writer (`write_tsv`) writes one member, so
+  no table it wrote was read short. But a table recompressed with `bgzip` is still a valid `.gz`,
+  and Python's `read_table` reads all of it, while the Rust loader read its first ~64 KiB of
+  rows: 2,882 of 6,868 in the test. `get_factor` returns 1.0 for a bin it does not have, so the
+  rest went uncorrected without a message. It now uses `MultiGzDecoder`, as `bed::get_reader` and
+  mFSD's reader do; a single-member table reads the same. A table cut short failed before and
+  still does with the new decoder; every caller already put the table's path in the message, and
+  `load_tsv`'s own error now names it too. Held by `load_tsv_reads_every_gzip_member` and
+  `load_tsv_names_a_truncated_table`.
+- **`build-pon --from-outputs` refuses a donor with a table it cannot read, instead of leaving
+  that table out.** A table that existed but did not read (a damaged gzip, a Parquet damaged past
+  its footer, a record that is not text) was dropped only by the input that read it, and the donor
+  went into the rest: the cohort digest, `n_samples` and the baselines disagreed on which donors
+  were in the model. Each input dropped it its own way:
+  - The GC records, FSD frames, OCF, motif, TFBS/ATAC and FSC inputs dropped it with a warning. An
+    unreadable `.fsc_counts` left the donor out of `n_samples` and in the digest.
+  - The FSD and MDS.gene baselines were fitted from the tables that read, and named the others only
+    when none did. The MDS.exon baseline left one out with a warning, and the WPS background
+    baseline at DEBUG.
+  - A WPS table damaged past its footer reached the Rust WPS reader, which retried it without end,
+    so the build never finished.
+  - An MDS table that could not be read was recomputed from EndMotif, as an absent one is.
+  - A record (`{sample}.metadata`) that could not be read was taken for no record. The donor was
+    refused as written before the GC-lookup fix, and its blacklist and read filters as not
+    recorded, which sends its owner to re-run a sound extraction. A BED donor's record was read
+    the same way.
+
+  `collect` now reads whole every table a donor's baselines take, before any setup. A donor with
+  one it cannot read is refused whole, as `{file}: cannot be read ({error class})`: the file's
+  name and the error's class (`zlib.error`, `pyarrow.lib.ArrowInvalid`), never the error's message,
+  which can carry the sample folder's path. It is refused with the incomplete donors: the build
+  stops, or with `--allow-failures` builds without it, and it is then in no part of the model. Nor
+  has it a say in the blacklist: without `-x` the donors must agree on one, and they are now
+  compared after these refusals. A damaged donor extracted with another blacklist stopped the build
+  as two blacklists, even with `--allow-failures`, while the donors left agreed. The tables the
+  build passes on by path (WPS, panel WPS, WPS background, MDS.gene, MDS.exon) are now read once
+  more, in Python, and every donor is read before setup rather than after it.
+
+  The FSD, MDS.gene, MDS.exon and WPS background baseline builders, which the in-process build
+  shares, raise `UnreadableTableError` on a table they cannot read rather than fit the rest, and
+  the build stops. That includes a plain `.tsv` handed to Rust, which was passed on unread and
+  skipped at INFO. The Region-MDS baselines drop their block with a warning on any other failure,
+  and dropped it for this one too, so the build succeeded without gene- or exon-level MDS; it now
+  stops. `--from-outputs` refuses such a donor before then. The in-process build has no such
+  screen: one of its own tables those builders cannot read now stops it after extraction, with or
+  without `--allow-failures`, where before that donor was left out of that baseline. Its other
+  inputs (GC records, FSD frames, OCF, motifs, FSC) still leave out, at DEBUG, a table they
+  cannot read. The WPS background builder now reads its table by extension, as `collect` does: it
+  read every one as Parquet, so a `.tsv` or `.tsv.gz` that `collect` had read would have stopped
+  the build as unreadable. krewlyzer writes that table only as Parquet.
+
+  Each table is read from exactly the file the build resolves for it: the first of `.tsv`,
+  `.tsv.gz` and `.parquet` in the folder. That is the file each baseline is built from and the
+  file a refusal names. The reader was documented as Parquet-first, but it took the Parquet only
+  beside a bare `.tsv`, so in a folder written with `--output-format both` and no `--compress`
+  Python read the Parquet while Rust read the TSV. Every other layout reads the same file as
+  before: TSV only, `.tsv.gz`, and Parquet only (the Nextflow default). In a synthetic `both`
+  folder every table's TSV and Parquet held the same numbers. The record's empty fields read as
+  missing from the TSV, as in any TSV folder.
+
+  Not changed: an empty table, or one that reads but lacks the columns a baseline takes, is still
+  left out of that baseline. The Rust WPS reader still retries a table damaged past its footer
+  without end, and the in-process build hands it its own WPS tables, so a build there can still
+  hang on one. The screen reads a donor's on-target tables whatever
+  the build's mode, so a WGS build from panel outputs refuses a donor with an on-target table it
+  cannot read, though none of its baselines takes one. Tests:
+  `tests/unit/test_build_pon_from_outputs.py` (every screened table, in both layouts, each builder
+  through the build's own calls, and the blacklist compared after the refusals),
+  `tests/unit/test_rust_readers_take_plain_tsv.py` and
+  `tests/invariants/test_pon_bed_donor_gc_record.py`.
+
+- **A `build-pon` that failed while building the model left its temporary folder behind.**
+  Extraction ran under a cleanup that removed the build's `pon_build_*` folder (in `--temp-dir`,
+  or the system's temporary directory) on any error, and the model build after it ran under none.
+  So a build that stopped there, on a table a baseline could not read or a model it could not
+  save, left the folder with every donor's extracted outputs in it. `--from-outputs` makes the
+  folder too, and left it the same way. The cleanup now covers the model build as well. A
+  `--keep-sample-outputs` folder is still kept, and a failed model build now says so, as a failed
+  extraction did. Not changed: an interrupted build (Ctrl-C, or a job its scheduler ends) still
+  leaves the folder. Tests: `tests/invariants/test_pon_build_temp_folder.py` (in-process, with and
+  without `--keep-sample-outputs`) and `tests/unit/test_build_pon_from_outputs.py`
+  (`--from-outputs`).
+
+- **On Nextflow 26.04, a boolean given on the command line as `false` was read as true.**
+  26.04's parser, its default, passes a command-line value as text unless the script types the
+  param, and the text `"false"` is true and is not `== false`. Every boolean the pipeline reads
+  came out wrong, with exit 0: twelve turned on (`--skip_pon`, `--skip_target_regions`,
+  `--require_proper_pair`, `--no_tfbs`, `--no_atac`, `--disable_e1_aggregation`,
+  `--region_mds_e1_only`, `--verbose`, `--silent`, `--strict_validation`, `--compress_tsv`, and
+  `--help`, which printed the help and ran nothing) and five stayed on (`--use_runall`,
+  `--gc_correct`, `--skip_duplicates`, `--duplex`, `--generate_json`). `true`, the defaults and
+  a `-params-file` were right. `main.nf` now types every boolean, so `false` is false. Any other
+  value (`no`, `1`) stops the run at launch, on the command line or in a `-params-file`, except
+  an empty one, which Nextflow reads as true, as it does a bare `--skip_pon`, and an unquoted
+  `no` or `yes` in a YAML params file, which YAML itself reads as false or true; on 25.10 `no`
+  was read as true. A param the pipeline does not declare stops the run instead of being ignored,
+  on the command line or in a `-params-file`: a misspelling, `--skip-pon`, or a key a params
+  file kept from another pipeline. The institutional profile's `--isolated` and `--preemptable`
+  are typed as well: its queue closure read `--isolated false` as true and chose the isolated
+  queue. Runs made on Nextflow 26.04 with a boolean given as `false` on the command line used
+  the other value; `nextflow log` in the launch folder lists each run's command line. Rerun
+  those samples into a fresh `--outdir`: a rerun into the same one leaves whatever the first
+  run wrote and the rerun does not. Runs on 25.10 or earlier, and runs given their booleans in a
+  `-params-file`, are not affected (`tests/nextflow_stub/test_boolean_params.py`, local).
+- **On Nextflow 26.04, a number given on the command line reached the pipeline as text.** The
+  modules pass `--mapq`, `--minlen`, `--maxlen`, `--min-baseq` and `--bait-padding` only when
+  the value differs from the default, and text never equals a number, so `--mapq 20` put
+  `--mapq 20` on every task, which changed nothing. A value that is not a whole number
+  (`--mapq lots`, `--minlen 20.5`) was passed to every task, and each tool refused it (exit 2)
+  after the launch. `main.nf` now types the eight number params, so such a value stops the run
+  at launch, as an empty value or a bare `--mapq` does; for `--queue_size` the message is the
+  config's, `Unable to parse config file`, which does not name it. `nextflow_schema.json` now
+  lists `min_baseq`, `queue_size` and `validate_min_samples`. Runs on 25.10, and numbers given
+  in a `-params-file`, are not affected.
+- **On Nextflow 26.04, `--queue_size` on the command line stopped the launch**, before any
+  task: "Unknown method invocation `intdiv` on String type". `scripts/run_krewlyzer_iris.sh`
+  passes `--queue_size 200`. FILTER_MAF caps itself at half of it, in a directive its module
+  evaluated when the module was included, where 26.04 still has a command-line value as text.
+  The cap is now set in `nextflow.config`, which reads the value as a number. It is read as that
+  file is parsed, so it follows `--queue_size` given on the command line or in a
+  `-params-file`, and no longer one set in a `-c` config. 25.10 converted the value first and
+  was not affected (`tests/unit/test_nextflow_directives.py`).
+- **Label columns are read back as text, so no table fails to write for what its names look
+  like.** Every table krewlyzer converts or aggregates was read back with pandas' type inference,
+  which types a column by its contents and, in its C parser, separately for each chunk of tens of
+  thousands of rows. A column of names that looked like numbers went wrong three ways:
+  - *A crash.* Numbered chromosomes filling one chunk and `X` in the next came back as a mix of int
+    and str, and pyarrow refused it (`Could not convert '21' with type str`). This hit `region-mds`
+    on the default WGS gene BED (210k exons; Rust strips `chr`, so it happened with either naming)
+    or any `--gene-bed` past one chunk; `FSC.regions` on a gene BED of bare chromosome names past
+    one chunk (FSC keeps the BED's names; the bundled WGS gene BED is `chr`-prefixed, and the panel
+    gene BEDs, on bare names, fit in one chunk); and `mfsd --output-distributions` for a MAF on bare
+    chromosome names. run-all runs Region-MDS only with an assay, whose tables fit in one chunk, so
+    no run-all sample recorded `region_mds_status=failed` from this.
+  - *A schema that followed the data.* A smaller table on numbered chromosomes wrote `chrom` as
+    `int64`, beside a string wherever an X row was present; the same for numeric gene
+    identifiers, tissue or TF labels, and sample names.
+  - *Changed values.* A gene called `01017` was read as 1017. Its gene z-score, keyed on text,
+    then matched no PON baseline, and `build-pon --from-outputs` failed to save the model once
+    one column held both forms (`Could not convert '7157' with type str`).
+
+  `read_exact_table` and `read_table` now return the columns in `output_utils.LABEL_COLUMNS`
+  (`chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, `strand` and the other names) from a TSV as
+  text. A Parquet an earlier version wrote with names as numbers is refused
+  (`NamesStoredAsNumbersError`), with a message to re-run run-all for that sample: its leading zeros
+  are already gone, so `01017` would come back as `1017`. `build-pon --from-outputs` checks the
+  Parquet of every table it reads from a donor folder for this before it reads any table, lists each
+  folder holding one, or a Parquet whose schema or name columns it cannot read, by file, and stops
+  unless `--allow-failures` is given; before, one such table dropped the whole region-MDS baseline
+  from the PON and the build still succeeded. A table no baseline reads (mFSD, UXM) is not checked,
+  nor is the `.tsv.gz` the build reads in place of a Parquet in a run-all folder. A Parquet damaged
+  only in columns the check does not read passes it, and reading the whole table refuses its donor
+  (the entry above). A PON an older krewlyzer wrote with names as numbers is
+  refused by every reader, with "rebuild it with `build-pon`": the run's PON loader, so the run
+  stops before any work, `validate-pon` (`PON.NAMES_AS_NUMBERS`) and `stamp-pon`. A sample's names,
+  read as text, would match none of its keys, and its FSC and Region-MDS gene z-scores would come
+  out missing. Every TSV read goes through them: FSC counts, genes and regions, mFSD distributions,
+  MDS, OCF, TFBS/ATAC and region entropy, Region-MDS, and the PON build, whose aggregation loop read
+  nine tables with bare `pd.read_csv` and now uses `read_exact_table`. Parquet that Rust writes
+  directly (WPS) is read as it is; its name columns are text already.
+  `tests/unit/test_label_columns_read_as_text.py` fails on any new `read_csv`, or pandas'
+  `read_table`, outside `output_utils`, however it is imported.
+  Every table is now written with its name columns as text, an empty one included, which
+  pyarrow stored as an untyped or numeric column; an empty one of a nullable type (`Int64`,
+  `boolean`, `Float64`) reads back too. A name column holding numbers stops the
+  write with `NamesStoredAsNumbersError`, and nothing is written.
+  A name spelled `NA`, `None`, `null` or `nan` was read as a missing value, so a gene or TF of
+  that name lost its name; in a name column only an empty field is missing now, and every other
+  column keeps pandas' default list.
+  The PON's `arm` (its FSD region key) is now a name column; `gene_id` is not, since no table
+  krewlyzer writes has it. A test holds the list to the output contract: every column the
+  contract declares as text is a name column. `validate-output` checks every name column a table
+  has, not only the ones the contract declares (an undeclared `chrom` stored as numbers passed),
+  and its `WRONG_KIND` finding for one now says to re-run run-all for that sample.
+  `describe-output` and `report` no longer stop with a traceback on an older table that stores names
+  as numbers: both list it under Absent with the reason, not as a table that was not produced,
+  `report` draws no chart from it, and the verdict marks the axis that needs it not assessable, with
+  the same reason. No other table stands in for it: an off-target OCF table that cannot be read
+  leaves Tissue shedding not assessable, where the on-target table was read in its place under the
+  same label, and with the sample's record unreadable the GC curve is not drawn as the weight
+  applied. Nor is it reported as an input the run lacked: `report`'s console and run facts say an
+  mFSD or UXM table could not be read, where they said it "needs a variant list". Whether a PON was
+  used now comes from the sample's record (`pon_applied`), as `validate-output` reads it. The page
+  guessed from columns, so one unreadable table made it "unknown" for a sample recorded as unscored,
+  and a table `motif --skip-pon` rewrote without `mds_z` made it "none", with a remedy of re-running
+  with `--pon-model`, in a sample recorded as scored. That table is now named, with the column it
+  lacks, by `validate-output`'s own rule, and the page points to `validate-output`, which fails the
+  sample for it. Without a record it can read, the page still goes by columns: when no table read
+  shows a PON column but one that would could not be read, it says whether one was used cannot be
+  told, where it said none was. A reason carrying an exception's own text is printed as written. A
+  `.metadata.parquet` refused this way is still the completion marker, as it is downstream, so
+  neither says the sample has none. A table that cannot be read at all (a zero-byte or truncated
+  Parquet) is named the same way, with the error; before, it stopped `describe-output`, `report` and
+  the verdict with a traceback that named no file. That error reaches the HTML page of
+  `describe-output -o page.html` as written: pyarrow names a zero-byte file's source `'<Buffer>'`,
+  which the page passed through as a tag, so the browser dropped it.
+- **`pre-push` no longer refuses every push from Linux.** The commit-message scan made its
+  temp file with `mktemp -t krewlyzer-commit-msgs`, which BSD `mktemp` (macOS) takes as a
+  prefix and GNU `mktemp` refuses for having no X's. Under `set -e` the hook stopped there,
+  after the diff scan and before the message scan and the hand-off to git-lfs, and refused the
+  push with only `mktemp: too few X's in template`. It failed closed, so nothing went out
+  unscanned, but a hook that refuses every push is one people skip with `--no-verify`, which
+  skips the PHI scan as well. The template is now
+  `${TMPDIR:-/tmp}/krewlyzer-commit-msgs.XXXXXX`, which both accept. Held by
+  `tests/unit/test_pre_push_hook.py`, which pushes through the hook with stubbed `gitleaks`
+  and `git-lfs`, under the system `mktemp` and under one that applies GNU's rule, and checks
+  that the message scan runs and that a flagged message still blocks the push.
+- **`pre-push` keeps its diff-scan report private, and removes it when the hook ends.** The
+  report went to `/tmp/.krewlyzer-gitleaks.<pid>`, a name another user on a shared machine could
+  create first, and a push interrupted during the scan left it behind. It is now made by
+  `mktemp` under `$TMPDIR` (`/tmp` when that is unset), readable by its owner only. One exit
+  trap, set before either temp file is made, removes the report and the message file after a
+  push, a refusal, a scanner failure, or an interrupt (INT, HUP or TERM); a SIGKILL cannot be
+  trapped and leaves them behind. The same test checks that during the scan the report is under
+  `$TMPDIR` and readable by its owner only, and that nothing is left there after a push that
+  goes through, one refused by either scan, one where the scanner fails, and one killed during
+  the scan. Each case also checks how the hook ended, so a hook that stops early cannot pass.
+- **An empty or cut-short reference FASTA is an error, not a segfault; an empty or truncated
+  BAM is refused before anything is written, and a damaged one fails instead of losing reads.**
+  A zero-byte reference killed `extract_sample`, and with it extract, motif and run-all, with
+  exit 139: rust-htslib's `faidx::Reader::from_path` returns `Ok` around the NULL htslib gives
+  for a FASTA it cannot index, and the first call on it dereferenced that. Its `fetch_seq` wraps
+  htslib's NULL the same way, so a FASTA cut short beside the `.fai` made when it was whole
+  crashed at the first fetch past the cut. Its `bam::IndexedReader` opens a BAM whose header
+  htslib cannot read with a NULL header, which panicked. And a BAM cut short (no BGZF
+  end-of-file marker, which htslib only warns about) was read up to the cut by extract, motif,
+  run-all, mfsd and region-mds, which exited 0 with part of the sample featurised as the whole;
+  uxm failed only on a marker past the cut. Every BAM and FASTA open in the Rust core now goes
+  through `rust/src/inputs.rs`, which refuses a file that is empty, that htslib cannot read or
+  index, whose header cannot be read, a BAM with no end-of-file marker, or a FASTA whose last
+  indexed base cannot be read, naming the file and the reason. Its `Reference` replaces
+  rust-htslib's FASTA reader, and its fetch returns htslib's NULL as an error (a test there
+  fails on a raw `from_path`, or on rust-htslib's `faidx`, anywhere else). extract, motif,
+  run-all, mfsd, uxm and region-mds, and `extract_sample`, run the same check through
+  `_core.check_bam` before they write their outputs; an empty BAM was an error before, but only
+  "unable to open", after the output folder was made. run-all's `--mfsd-bam` and
+  `--bisulfite-bam` fail their own stage, recorded as `failed`, and build-pon fails the donor.
+  A BAM that is whole but has a block htslib cannot decode passes that check; extract, motif,
+  run-all, `extract_sample` and region-mds skipped the reads they could not decode and exited 0,
+  and now fail naming the BAM and the region (`tests/integration/test_unreadable_inputs.py`).
+  Outputs an earlier version wrote from a cut-short or damaged BAM hold part of the sample, and
+  run-all reuses its cached `.bed.gz` in the same folder: rerun such a sample into a new folder.
+- **`krewlyzer mfsd --no-skip-duplicates` keeps duplicates.**
+  The Rust mFSD reader dropped reads flagged duplicate (0x400) whatever `--skip-duplicates` said,
+  and `mfsd_stage` never passed the flag on, so `--no-skip-duplicates` changed nothing, in `mfsd`
+  and in run-all, whose extraction kept them. The flag now reaches the reader
+  (`calculate_mfsd(skip_duplicates=)`, default true, so default output is unchanged) and `mfsd`
+  compares it with the record's `filters_skip_duplicates`, as it does mapq and the length range.
+  Consensus BAMs (duplex ACCESS) are not marked by MarkDuplicates, so for them nothing changes;
+  a MarkDuplicates-marked BAM run with `--no-skip-duplicates` now counts its duplicates in mFSD.
+  Outputs made that way before this release hold mFSD tables that dropped the duplicates
+  extraction kept, and nothing marks them: rerun mFSD for them.
+- **A truncated `.tsv.gz` is an error, not a shorter table.** `read_table`'s recovery path for
+  files written by <= 0.8.3 with `--compress` (a gzip member followed by a plain-text `#` footer,
+  added in 0.9.0) kept whatever zlib had decompressed when the bytes ran out. A file cut short by
+  a full disk or a killed run therefore came back as part of its table, with a warning that a
+  footer had been skipped. Every `read_table` caller that reached such a file took the partial
+  table: the run's `features.json`, and `build-pon --from-outputs`, where the donor entered the
+  baseline with part of its table. (`read_exact_table` has no recovery path and already raised.)
+  Recovery now takes only the 0.8.3 shape: a complete first member (zlib has read and checked its
+  CRC32 and length), then `#` lines and nothing else, which is all that 0.8.3 appended. A file
+  that fails either check raises an error naming it: `EOFError` when the member is cut short,
+  and `BadGzipFile` when anything else follows it (a second member cut short, a row appended as
+  text), with pandas' own error kept as its context. Other damage (a bad CRC, corrupt data, an
+  empty file) raises pandas' error, naming the file (next entry). `build-pon --from-outputs`
+  refuses the donor holding such a table instead of using part of it (the unreadable-table entry
+  above). Files from 0.8.3 still read (`tests/unit/test_read_table_comments.py`).
+- **A `.tsv` or `.tsv.gz` that cannot be read names the file.** pandas, gzip and zlib say what is
+  wrong with the bytes and never which file holds them, so a run that met a damaged table
+  stopped with `CRC check failed`, `Error -3 while decompressing data`, `No columns to parse from
+  file` or a `UnicodeDecodeError`, and nothing to say which of its tables it was.
+  `read_table` and `read_exact_table` now put the file's name in the message. The exception type
+  is unchanged, because callers catch by it: `BadGzipFile` for a bad CRC, `zlib.error` for corrupt
+  data, `EmptyDataError` for an empty file, `EOFError` for a truncated one (which
+  `read_exact_table` raised unnamed), `UnicodeDecodeError` for text that is not UTF-8. pandas'
+  error is kept as its `__cause__`. An error that already names the file, such as the
+  truncated-gzip one above, is raised as it was. Parquet reads are not covered: a corrupt Parquet
+  still raises pyarrow's error without the file's name
+  (`tests/unit/test_table_failures_name_the_file.py`).
+- **The EndMotif1mer writer says when it cannot append its metric footer.** It writes the table,
+  then appends the `#` lines (`c_fraction`, `entropy`, `c_bias`, `sample`); under `--compress`
+  they go in a second gzip member. A failed append was logged at DEBUG and the run went on. Under
+  `--compress` an append cut short (a full disk) can leave a partial member after the table,
+  which `read_table` refuses (above), and the writer cannot tell how much reached the disk: it
+  now raises an error of the same type, naming the table, with the original as its `__cause__`.
+  A plain `.tsv` still reads after a partial footer, because `#` lines are comments and callers
+  take the metrics from the writer's return value, so there the failure is a WARNING naming the
+  table and the run goes on.
+- **`--gc_correct false` turns GC correction off for the whole sample, in both Nextflow modes.**
+  In tool-level mode (`--use_runall false`) only `fsc`, `fsr`, `ocf` and `wps` were passed
+  `--no-gc-correct`: `extract` still fitted its factor tables, so `fsd` and `region-entropy` stayed
+  corrected and one sample's tables mixed the two. In run-all mode the parameter was ignored:
+  `krewlyzer run-all` had no such option. `run-all` now takes `--gc-correct/--no-gc-correct`,
+  threaded to extraction (no factor table is fitted) and to every stage of `run_features`, whose
+  tables mFSD takes; a BED run-all reuses keeps the factor tables an earlier run fitted beside it,
+  and none of them is used. The other way, run-all with correction on extracts the BED again when
+  it was extracted without correction (the record says extraction wrote no factor table, and its
+  last run had correction off): reused, it had no table, and every stage ran uncorrected. A BED
+  that keeps an earlier corrected run's tables is reused. The run-all module and every tool-level module whose tool takes the
+  option pass it, under one condition. Measured on a synthetic sample large enough to fit factors
+  (`GC_FIT`), the switch now changes every GC-weighted table in both modes, and with it off
+  tool-level tables equal run-all's. The `WPS_background` table does not move: its consumer takes
+  no factor table.
+- **`--no-gc-correct` with a PON is refused before any work.** Every PON baseline is fitted to
+  GC-corrected donors (`require_gc_for_pon`), so uncorrected FSC, FSR, FSD, WPS, OCF, TFBS or ATAC
+  z-scored against one carried the sample's GC bias as signal, under `pon_applied=True`. The
+  single tools allowed it before; run-all, by ignoring the setting, never reached it, and would
+  now. Run-all, the `run_features` tools and `region-entropy` refuse it
+  (`pon_integration.refuse_uncorrected_scoring`) and name `--skip-pon`, which writes the features
+  unscored; under run-all nothing is scored then. The single `motif` and `region-mds` tools take
+  no GC option and write nothing GC-weighted, so over an uncorrected folder they still z-score
+  against a PON. In
+  Nextflow, `--gc_correct false` without `--skip_pon` stops the pipeline at launch (`main.nf`),
+  for a run with no PON too: an assay loads its bundled PON unasked, and refused per sample, the
+  retry-then-ignore strategy turned it into a run that finished with no samples.
+- **The flag-parity check between the tool-level modules and run-all's runs both ways.**
+  `tests/unit/test_tool_level_modules.py` held only that each flag run-all's module passes, a tool
+  module passes too; a flag only tool modules passed, as `--no-gc-correct` was, went unseen. Every
+  flag a tool module passes must now be passed by run-all's module under the same condition (under
+  run-all's spelling where it differs: `--debug` for `--verbose`, `--wps-background` for
+  `--background`), or be listed with its reason, and every flag a module passes must be an option
+  of its tool.
+- **A blacklist that was asked for and is not there is an error on every path, not "none
+  applied".** `extract_sample` applied `exclude_regions` only when the file existed: a path that
+  did not was run as no blacklist -- every blacklisted fragment kept, `filters_blacklist_sha256`
+  recorded empty, exit 0. `extract`, `run-all` and `motif` refuse a missing file before they get
+  there (`resolve_exclude_regions`), but `process_sample`, the path `build-pon` takes, and any
+  direct caller passed the path straight through. The rule now lives in one place,
+  `asset_resolution.require_blacklist_file` (the path must be a regular file, or `/dev/null` to
+  exclude nothing, and not a Git LFS pointer: a directory crashed with `IsADirectoryError`, a
+  pipe was drained by the record's digest before the filter read it, and `/dev/zero` read
+  without end), applied by the resolver, to the file given and to the genome's bundled one (whose
+  own checks passed a directory), and again by `extract_sample` before it writes anything;
+  `None` is still a run with no blacklist, recorded as such, so what is recorded is what was
+  applied. Held by
+  `tests/invariants/test_missing_blacklist.py`.
+- **`build-pon` extracts its donors with the blacklist `run-all` scores samples with.** It never
+  set one: every PON built from BAMs was fitted on donors with blacklisted fragments kept, while
+  `run-all` drops them from every sample it scores against that PON. `build-pon` now takes
+  `-x/--exclude-regions` and resolves the blacklist by run-all's rule -- the file given, else the
+  genome's bundled one, else an error; an empty file excludes nothing. A donor given as a BED.gz
+  is not extracted, so that blacklist never reaches it: it is held instead to the record its
+  extraction wrote beside it (`{sample}.metadata.*`), and refused if the record is missing, says
+  no blacklist was applied, or names another, as `--from-outputs` refuses a donor folder. A
+  cohort of BAM donors and BEDs extracted without a blacklist made one PON and exited 0.
+  **Rebuild a PON to get this:** one built before it measures donors with blacklisted regions
+  included. Held by `tests/invariants/test_missing_blacklist.py` and
+  `test_missing_bundled_assets.py`.
+- **`scripts/build_pon.sh` refuses an install without the blacklist fixes.** Its only check was
+  that `validate-pon` exists, which an install from before them passes: it then extracts every
+  donor with no blacklist and exits 0. The script now also runs `scripts/check_pon_env.py`,
+  which gains two probes: extraction refuses a blacklist that is not there, and `build-pon`
+  resolves one for its donors. On code from before this release both fail and the build stops
+  (exit 3) before reading a donor. The script finds the probes in the checkout it was submitted
+  from, or in `KREWLYZER_REPO`.
+- **`build-pon --from-outputs` refuses donors whose blacklist is not the PON's.** It read no
+  record of the blacklist, so donors run with none applied, or with different ones, made a PON
+  and exited 0 -- the cheap rebuild of a PON fitted with blacklisted fragments kept. Each donor's
+  record must now name the blacklist its extraction applied (`filters_blacklist_sha256`): a donor
+  with none applied, or whose record does not say, is refused like an incomplete one. The donors
+  must agree, and if they name more than one blacklist the build stops, `--allow-failures` or
+  not, since which one the PON is for is not the build's to guess. `-x`, which `--from-outputs`
+  ignored, now names it: a donor extracted with another is refused. Held by
+  `tests/unit/test_build_pon_from_outputs.py`.
+- **`build-pon` holds every donor it does not extract to its own read filters.** It extracts its
+  BAM donors with its mapq, length range, duplicate filter and `--require-proper-pair`, and
+  compared none of them with a donor read elsewhere: a BED.gz extracted with `--minlen 150`, or a
+  `--from-outputs` folder run with `--mapq 30`, entered a PON whose BAM donors were read with the
+  build's, and the build exited 0. A BED from `extract`'s defaults was one: `extract` and
+  `run-all` require proper pairs by default, `build-pon` does not. Each such donor is now held to
+  the build's filters by the record its extraction wrote (`filters_*`), as to its blacklist,
+  through one rule for both routes (`from_outputs.filters_reason`): a donor read with others, or
+  whose record does not name every one, is refused by name. The build stops, or with
+  `--allow-failures` builds without it, and the model's `n_samples` counts only the donors it was
+  built from. `--from-outputs` donors therefore also agree with each other. A donor that differs in
+  proper pairs alone is told the setting of the build that takes it as it was read (re-extracting
+  takes hours, and for a cohort `run-all` read with its defaults points the wrong way); the
+  `--from-outputs` example in the README, `docs/reference/pon-models.md` and
+  `scripts/build_pon_array.sh` now pass `--require-proper-pair` for such a cohort. A
+  `--from-outputs` build with `--allow-failures` that refuses every donor says none is left, not
+  that none was found. The rebuild command a kept cache prints now carries `--require-proper-pair`
+  when the build used it; without it, that rebuild would refuse every donor. Held by
+  `tests/invariants/test_pon_donor_filters.py` and `tests/unit/test_build_pon_from_outputs.py`.
+- **`build-pon` holds a BED donor to its GC record, as `--from-outputs` holds a donor folder.**
+  A BED donor was judged only by whether a GC factor table was found beside it once its features
+  were being computed, so a feature step's refit there (recorded as `recomputed`), beside a record
+  that did not say extraction wrote none, was taken for extraction's. The record beside each BED
+  is now judged by the function `--from-outputs` uses (`from_outputs.gc_reason`), before any
+  donor is read: a BED whose record says no table was fitted, names a table extraction did not
+  write, or was written before the record named them, is refused by name. Held by
+  `tests/invariants/test_pon_bed_donor_gc_record.py`.
+- **`build-pon` reads a linked BED donor's record where it reads its fragments.** The record a BED
+  donor is judged by was looked for beside the path given, while the build reads the BED, and finds
+  its GC factor tables, at the end of a link (`output_provenance.bed_as_extracted`). A link to a
+  BED beside its record was refused as having no record of its blacklist, and a link from a
+  folder whose own record names the build's filters to another extraction's BED, read with
+  `--minlen 150`, was taken. The record is now read beside the BED as the build places it. Held by
+  `tests/invariants/test_pon_donor_filters.py`.
 - **`validate-output`'s sum checks judge each table at its writer's precision, plus float
   error.** Each check took the precision from the values it was judging, which failed both ways.
   A motif frequency under 1e-4 reads back as `4e-05`, so an EndMotif table was held to 8 decimals
@@ -618,8 +1315,7 @@ All notable changes to this project will be documented in this file.
   one record. `extract -x` with another blacklist was the same case. The five read filters and the
   blacklist are now settings a rerun is checked against (`output_provenance.FILTER_FIELDS`):
   run-all, `extract`, `motif`, `region-mds` (the three filters it takes; it applies no blacklist)
-  and `mfsd` (mapq and the length range, which run-all gives it; it runs without the proper-pair
-  filter in run-all and drops duplicates whatever its flag says) refuse a run whose filters differ
+  and `mfsd` (the five read filters, which run-all gives it) refuse a run whose filters differ
   from the record's, before writing anything. The record gains `filters_skip_duplicates` and
   `filters_require_proper_pair`, which it did not hold, and `filters_blacklist_sha256`: the SHA-256
   of the blacklist file's bytes, so the same file at another path (the bundled one sits at another
@@ -709,9 +1405,8 @@ All notable changes to this project will be documented in this file.
     GC-corrected (run-all passes extract's factors; the GC redesign decides how a BAM-only tool
     chooses its table); `--region_mds_e1_only` is not applied, as `region-mds` has no such
     option; a sample with no variants gets a 0-row mFSD table, where run-all records
-    `no_variants` and writes none; `--gc_correct false` turns correction off in `fsc`, `fsr`,
-    `ocf` and `wps` only, while run-all ignores it; and on a genome with no bundled OCF regions
-    (hg38) the `ocf` task fails for want of its tables, where run-all skips OCF.
+    `no_variants` and writes none; and on a genome with no bundled OCF regions (hg38) the `ocf`
+    task fails for want of its tables, where run-all skips OCF.
   - **No completion marker yet.** Extraction's record is deliberately not published: it has no
     `krewlyzer_version` or `pon_applied` and would appear before any feature table. So a
     tool-level sample is not yet read downstream, and `validate-output` reports

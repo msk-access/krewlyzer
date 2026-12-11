@@ -47,12 +47,69 @@ def check_reference_contigs(n_missing: int, n_fetch_failed: int, n_total: int) -
     return share
 
 
+#: The ways past a GC reference that is missing or cannot be used. Only extract and run-all can go
+#: without one: a PON is built from GC-corrected features.
+GC_REFERENCE_WAYS_OUT = (
+    "Point KREWLYZER_DATA_DIR at a data clone that has it, with its LFS files fetched, or run "
+    "extract or run-all with --no-gc-correct (a PON build needs GC correction)."
+)
+
+
+def require_gc_reference(assets) -> Path:
+    """The genome's GC reference, which extraction fits its factor tables against: present, not
+    a Git LFS pointer, and one the fit can read (`_core.gc.validate_gc_reference`, the fit's own
+    loader, so the two cannot disagree). ``assets`` is an `AssetManager` or a genome name.
+
+    Checked by `extract_to_folder` before its pass over the BAM, as the blacklist is
+    (`require_blacklist_file`), and by `write_gc_factor_table` where it is used. Found only there,
+    a reference that could not be used failed each sample after the whole pass, and a parallel
+    `build-pon` every donor's; an LFS pointer failed as a corrupt Parquet file.
+
+    Raises:
+        ValueError: the genome is not one krewlyzer has assets for.
+        FileNotFoundError: the GC reference is missing, or is a Git LFS pointer.
+        RuntimeError: it cannot be read, or the fit could not use it (a download cut short, a GC
+            percent outside 0-100, or no entries in the fit's length bins).
+    """
+    from krewlyzer import _core
+    from krewlyzer.assets import AssetManager, is_lfs_pointer
+
+    if isinstance(assets, str):
+        assets = AssetManager(assets)
+    try:
+        path = assets.resolve("gc_reference")
+    except FileNotFoundError as e:
+        reason = assets.missing_data_reason()
+        raise FileNotFoundError(
+            f"{e}" + (f" ({reason})" if reason else "") + f". {GC_REFERENCE_WAYS_OUT}"
+        ) from None
+    try:
+        pointer = is_lfs_pointer(path)
+    except OSError as e:
+        # The first to open it: fail as the fit's loader would, with the ways out.
+        raise RuntimeError(
+            f"GC reference {path} cannot be read ({e.strerror}). {GC_REFERENCE_WAYS_OUT}"
+        ) from None
+    if pointer:
+        raise FileNotFoundError(
+            f"GC reference {path} is a Git LFS pointer, not the file: run `git lfs pull` in the "
+            f"data clone. {GC_REFERENCE_WAYS_OUT}"
+        )
+    try:
+        _core.gc.validate_gc_reference(str(path))
+    except RuntimeError as e:
+        raise RuntimeError(f"{e}. {GC_REFERENCE_WAYS_OUT}") from None
+    return path
+
+
 #: The populations a GC factor table is fitted on. Panel runs fit both.
 POPULATIONS = ("off_target", "on_target")
 #: Search order for an existing table: full-precision Parquet first, then compressed TSV, then TSV.
 FACTOR_KINDS = (("parquet", ".parquet"), ("tsv.gz", ".tsv.gz"), ("tsv", ".tsv"))
 #: Why a table beside the BED is not used: its extraction recorded writing none.
 NOT_EXTRACTIONS = "beside the BED but not extraction's, whose record says it wrote none"
+#: Why no table is used: the run turned GC correction off (`--no-gc-correct`).
+GC_DISABLED = "gc correction disabled"
 
 
 def factor_table_base(directory: Path, sample: str, population: str) -> Path:
@@ -70,7 +127,10 @@ def factor_table_base(directory: Path, sample: str, population: str) -> Path:
 
 
 def remove_factor_tables(directory: Path, sample: str) -> list:
-    """Remove a sample's factor tables, in every format, before a run writes its own.
+    """Remove a sample's factor tables, in every format, before a run's own take their place.
+
+    Called as an extraction moves its BED in (`sample_processor._move_extraction_in`), not
+    before it starts: a run that fails leaves the earlier tables with the BED they were fitted on.
 
     A table belongs to the BED it was fitted on. The resolver finds one in any format, Parquet
     first, so a table an earlier run left here was reused whenever this run wrote none (no
@@ -177,7 +237,7 @@ def resolve_feature_gc_tables(
     `region-entropy`, and run-all's mFSD, which takes run_features' choice.
     """
     if not gc_correct:
-        off = on = GcFactorsChoice(None, "none", "gc correction disabled")
+        off = on = GcFactorsChoice(None, "none", GC_DISABLED)
         return off, on
     off = resolve_gc_factors(bed_path, "off_target")
     on = (

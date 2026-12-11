@@ -32,6 +32,7 @@ use std::io::Write;
 use crate::bed::{Region, Fragment, ChromosomeMap};
 use crate::engine::{FragmentConsumer, FragmentAnalyzer};
 use crate::gc_correction::CorrectionFactors;
+use crate::output_utils::remove_if_present;
 
 /// Smallest and largest fragment length carried by any channel.
 ///
@@ -284,14 +285,24 @@ impl FscConsumer {
         // Write off-target (main output - unbiased for biomarkers)
         self.write_counts(&self.counts, path)?;
         
-        // Write on-target if targets were provided and there's data
-        if self.target_tree.is_some() && total_on > 0.0 {
+        // On-target, in panel mode: written when some on-target fragment was counted; otherwise
+        // an earlier run's copy is removed, so the file is this pass's or absent (#143).
+        if self.target_tree.is_some() {
             let stem = path.file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("output");
             let on_path = path.with_file_name(format!("{}.ontarget.tsv", stem));
-            self.write_counts(&self.on_target_counts, &on_path)?;
-            info!("FSC on-target: {:?}", on_path);
+            if total_on > 0.0 {
+                self.write_counts(&self.on_target_counts, &on_path)?;
+                info!("FSC on-target: {:?}", on_path);
+            } else if remove_if_present(&on_path)? {
+                // A WARNING naming the file, as Python's for the copies in other formats, which
+                // also says why: the reason lives there alone (`STAGE_UNAVAILABLE`).
+                log::warn!(
+                    "FSC on-target: removed {}, which an earlier run left",
+                    on_path.file_name().unwrap_or_default().to_string_lossy()
+                );
+            }
         }
         
         Ok(())
@@ -936,6 +947,39 @@ pub fn aggregate_by_gene(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The production loader, on a one-interval BED no test fragment reaches.
+    fn far_targets(dir: &Path, chrom_map: &mut ChromosomeMap) -> Option<Arc<HashMap<u32, COITree<(), u32>>>> {
+        let bed = dir.join("far_targets.bed");
+        std::fs::write(&bed, "chr1\t1\t2\n").unwrap();
+        Some(Arc::new(crate::fsd::load_target_regions(&bed, chrom_map).unwrap()))
+    }
+
+    /// #143: a panel pass with no on-target fragment writes no on-target counts, and removes
+    /// an earlier run's, so the file Python reads is this pass's or absent.
+    #[test]
+    fn skipped_ontarget_table_is_removed_in_panel_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("S.fsc_counts.tsv");
+        let on = dir.path().join("S.fsc_counts.ontarget.tsv");
+        std::fs::write(&on, "earlier run\n").unwrap();
+        let mut chrom_map = ChromosomeMap::new();
+        let targets = far_targets(dir.path(), &mut chrom_map);
+        FscConsumer::new(&[], &mut chrom_map, None, targets).write_output(&path).unwrap();
+        assert!(path.exists());
+        assert!(!on.exists(), "the earlier run's on-target counts survived a pass that wrote none");
+    }
+
+    /// Without targets the writer has no on-target name to own.
+    #[test]
+    fn wgs_writer_leaves_split_names_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("S.fsc_counts.tsv");
+        let on = dir.path().join("S.fsc_counts.ontarget.tsv");
+        std::fs::write(&on, "earlier run\n").unwrap();
+        FscConsumer::new(&[], &mut ChromosomeMap::new(), None, None).write_output(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&on).unwrap(), "earlier run\n");
+    }
 
     /// Every length in the accepted range lands in exactly one channel.
     ///

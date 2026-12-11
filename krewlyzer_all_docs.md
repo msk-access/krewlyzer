@@ -60,7 +60,7 @@ features.
 | [`describe-output`](#describe-output) | What is in each output file — shape, columns, ranges |
 | [`report`](#report) | Single-sample HTML report: verdict, charts, interpretation |
 | [`validate-output`](#validate-output) | Check one sample against the output contract |
-| [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints |
+| [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | [`validate-pon`](#validate-pon) | Check a PON **before** anything is scored against it |
 | [`stamp-pon`](#stamp-pon) | Record the release a built PON ships with |
 
@@ -175,6 +175,7 @@ Checks a finished directory against the contract its consumers rely on.
 krewlyzer validate-output RESULTS/                       # a cohort directory
 krewlyzer validate-output RESULTS/ --json-report out.json
 krewlyzer validate-output RESULTS/{sample}/ --fingerprint-out fp.json
+krewlyzer validate-output RESULTS/ --expect samplesheet.csv  # did every sample run?
 ```
 
 Three layers: every table shaped correctly, and every table downstream reads
@@ -192,6 +193,12 @@ and `correction_factors`. Five more that run-all writes are declared nowhere, so
 `validate-output` does not look at them: the TFBS and ATAC `.sync` tables, their
 on-target copies, and `fsc_counts.ontarget`.
 
+Every name column a table has (`chrom`, `gene`, `tissue` and the rest of
+`LABEL_COLUMNS` in `krewlyzer/core/output_utils.py`), whether the contract declares
+it or not, must hold text. One stored as numbers, as an older krewlyzer wrote a
+numeric-looking name, has lost its leading zeros: it is `{table}.WRONG_KIND.{column}`,
+an ERROR, and the message says to re-run run-all for that sample.
+
 It also reads what each optional stage did, from the `{stage}_status` columns
 of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 
@@ -199,13 +206,16 @@ of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 |---------|----------|------|
 | `STAGE.FAILED` | ERROR if kreview reads one of the stage's tables, else WARN | The stage was run and failed. Replaces the "absent" finding for its tables, with the exception's class as the reason, at the severity the absence had. A failed MDS z-score is new: nothing reported it before |
 | `STAGE.STALE_TABLE` | ERROR if kreview reads that table, else WARN | One of the stage's tables is present although it failed in this run: a previous run's, or partial. `features.json` carries it as this run's either way |
-| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested (or had no input) in this run: left from another configuration, and read as this run's (by `features.json`, and by kreview if it reads that table) |
+| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested, had no input, or (for an on-target or off-target table) wrote nothing in this run, having no fragment on that side of the targets (for OCF, none there over an OCF region): left by an earlier run, and read as this run's (by `features.json`, and by kreview if it reads that table) |
 | `STAGE.UNAVAILABLE` | WARN | UXM or mFSD was asked for but its input was missing; replaces the inventory "absent" WARN |
 | `FORMAT.MIXED` | ERROR | A table or record is present in an extension outside the record's `table_formats`: a later run wrote into the folder with another `--output-format` (under Nextflow, published over an earlier `--outdir`), so the Parquet downstream reads may be the earlier run's. Only tables the contract names count, not BED, JSON or logs |
 | `FORMAT.UNJUDGED` | SKIP | A record from before `table_formats` was recorded, with tables in more than one extension: a `both` run and two runs in different formats look the same, so the folder could not be checked |
 
 A stage that was not requested gives no finding when kreview reads none of its
 tables (UXM, mFSD); a consumed table such as `MDS.gene` is still reported absent.
+An absent table whose stage the record says was `unavailable` keeps its severity
+and says why: `FSD.ontarget.parquet is absent: no on-target fragment of this run was counted
+(fsd_ontarget=unavailable)`.
 The z-score columns other stages add — `mds_z` in `MDS` and `MDS.ontarget`,
 `mds_z` / `mds_e1_z` in `MDS.gene` — are required where the record says that
 z-scoring ran, and not otherwise. A directory written before these columns
@@ -219,6 +229,19 @@ malformed table with column rules, whoever reads it (a UXM table with no `total`
 for one, or whose shares break what UXM promises: none of its markers has a
 classified read, a share where `total` is 0, or shares that do not sum to 1). run-all checks each sample alone, so a column that never varies is
 found by `validate-output` or `validate-cohort` over the cohort.
+
+Everything above checks the samples the directory holds; a sample that produced
+nothing is not seen. `--expect` names the samples that were meant to run, as a
+Nextflow samplesheet (its `sample` column) or a list of ids, one per line, and
+reports each one the directory does not hold. Each id is trimmed as the pipeline
+trims a samplesheet value, of the characters at or below U+0020 only, so a
+non-breaking space stays part of it:
+
+| Finding | Severity | When |
+|---------|----------|------|
+| `EXPECTED.NO_OUTPUT_DIRECTORY` | ERROR | No folder at all: the job never ran, or died before writing anything |
+| `EXPECTED.DIRECTORY_HAS_NO_TABLES` | ERROR | A folder with no Parquet in it, which sample discovery skips |
+| `EXPECTED.UNEXPECTED_SAMPLE` | WARN | A sample present but not expected: usually an id that does not round-trip, which makes the counts above unreliable |
 
 | Exit | Meaning |
 |------|---------|
@@ -237,6 +260,7 @@ alone while a metric is constant across all of them.
 
 ```bash
 krewlyzer validate-cohort FINGERPRINTS/ --min-samples 3
+krewlyzer validate-cohort FINGERPRINTS/ --expect samplesheet.csv --json-report cohort.json
 ```
 
 Reads the ~20 KB fingerprints written by `validate-output --fingerprint-out`,
@@ -245,6 +269,22 @@ than terabytes. Below `--min-samples` the check reports SKIP, never PASS. A
 fingerprint written by another version of the check is refused
 (`FINGERPRINT.UNREADABLE`), not compared: regenerate it with
 `validate-output --fingerprint-out`.
+
+A sample with no fingerprint is simply absent from the cohort. `--expect`, read as
+`validate-output` reads it, reports each expected sample with none as
+`EXPECTED.NO_FINGERPRINT` (ERROR): its run did not finish or failed, its run
+finished but the output check that writes the fingerprint did not run (the run's
+log says `Output validation failed to run`), or its fingerprint could not be read.
+A fingerprint for a sample not expected is
+`EXPECTED.UNEXPECTED_SAMPLE` (WARN).
+
+Two options are for a pipeline step that reports rather than gates, as the
+Nextflow pipeline's cohort step does. `--warnings-out FILE` also writes the ERROR
+and WARN findings as a few lines of text, a capped number of them naming a capped
+number of samples each, for the pipeline to print; the file is empty when there
+is nothing to show. `--exit-zero` exits `0` once the reports are written, whatever
+they found; the report's `exit_code` keeps the verdict, and a crash still exits
+non-zero. Without it the exit codes are `validate-output`'s.
 
 ## See Also
 
@@ -273,6 +313,7 @@ structural.
 | `krewlyzer_version` recorded | 0.9.0 changes what every feature *means* |
 | `cohort_digest` recorded | Otherwise the model cannot be reproduced or compared |
 | entries backed by ≥ 3 samples | Below that a baseline entry is an anecdote |
+| name columns hold text (`PON.NAMES_AS_NUMBERS`) | A sample's names are read as text, so names an older krewlyzer stored as numbers match none of them; the run refuses such a PON too. Rebuild with `build-pon` |
 
 !!! warning "Every PON shipped before 0.9.0 fails this"
     They carry a `wps_background` block hardcoded to `167.0 / 5.0 / 0.0 / 1.0`
@@ -472,6 +513,17 @@ krewlyzer fsr -i motif_out/sample.bed.gz -b targets.bed -w 1 -c 1 --output out_d
 
 !!! note
     Without `--bin-input`, FSC/FSR will produce zeros for targeted panels since data only covers specific gene regions, not genome-wide bins. The `--output` argument for individual tools specifies the **output directory**, not a filename.
+
+## GC Correction (`--no-gc-correct`)
+
+On by default, and an extraction then needs the genome's GC reference: a missing one, an
+unfetched LFS pointer, or a file the fit cannot read, fails it before the pass over the BAM, and a
+factor table or index that cannot be written fails it too (see
+[extract](../features/core/extract.md)). `--no-gc-correct` fits no factor table and corrects no stage -- FSC, FSR, FSD,
+WPS, OCF, TFBS, ATAC, gene FSC and mFSD alike -- and the sample's record names each table as
+`none:gc correction disabled`. With a PON it is refused unless `--skip-pon` is given: the PON's
+baselines are GC-corrected. A rerun with correction on extracts the BED again only if it was extracted without it.
+See [GC Correction](../guides/gc-correction.md).
 
 ## PON and Z-Score Normalization
 
@@ -812,6 +864,7 @@ lib.rs
 | `pipeline.rs` | Unified pipeline coordination |
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
+| `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
 | `extract_motif.rs` | BAM parsing, fragment + motif extraction |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS, GC utils |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
@@ -1881,7 +1934,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for auto-loading bundled targets. A named assay whose bundled targets are missing is an error, not WGS; `wgs` has none by design |
 | `--target-regions` | `-T` | PATH | | Target BED (panel mode: GC from off-target) |
 | `--skip-target-regions` | | FLAG | | Disable panel mode even when --assay is specified |
-| `--gc-correct` | | FLAG | True | Compute GC correction factors. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
+| `--gc-correct` | | FLAG | True | Compute GC correction factors. The genome's GC reference must then be in the data folder (`KREWLYZER_DATA_DIR`, or the copy in the package): a missing one, an unfetched LFS pointer, or a file the fit cannot read, fails the run before the pass over the BAM. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
 | `--exclude-regions` | `-x` | PATH | bundled blacklist | BED file of regions to exclude (default: the genome's bundled blacklist, with or without `--gc-correct`; if it is missing, that is an error). To exclude nothing, pass an empty file or `/dev/null`. A directory is refused, and so is anything else not a regular file (a pipe, as process substitution gives, or a device): its bytes are read for the record's digest and again by the filter |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
@@ -1914,9 +1967,47 @@ written.
 tool has written into: a new BED would leave the tables made from the old one looking current, and
 replacing that record would drop its provenance and stage columns. Rerunning `extract` over a
 folder it wrote alone is allowed, with the same genome, assay, targets, format and filters; other
-filters are refused like any other setting. run-all reuses a BED `extract` wrote only when the
-filters match; with others it is refused. Both refuse a folder where the BED, its index, the record
-or a GC factor table is a link to a file elsewhere, which writing would rewrite.
+filters are refused like any other setting. The targets are compared by file name and by content
+(`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same file at
+another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
+filters match; with others it is refused.
+
+A record written before `target_regions_sha256` names its target BED by file name only, which
+cannot show which target BED split the BED. run-all extracts such a BED again, under this run's
+target BED, and rewrites or removes every table it was split for: a panel folder from an earlier
+release is extracted again on its first run-all, one more read of the BAM. A run-all stopped
+between moving the new BED in and writing its own record leaves that BED's record beside the
+earlier run's tables, until the next run-all, as a run that re-extracts for a missing GC factor
+table does. The tools reading the BED cannot extract: under such a record, the folder's or the one beside
+a BED they are given from another folder, they compare the target BED by name only and say so
+in a WARNING, and their on-target tables are corrected with the GC
+factors fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record
+or a GC factor table is a link to a file elsewhere: every check would read it as this folder's own,
+and the record is stamped in place, through the link into the other folder.
+
+A rerun writes its BED, index, GC factor tables and record into a hidden folder inside the output
+folder (`.{sample}.extracting.*`) and moves them in only once every one is written, so a rerun
+that fails before then (a BAM damaged mid-file, a full disk while the BED, its index, a GC factor
+table or the record is written, a GC reference that cannot be read, Ctrl-C) exits non-zero and
+leaves the earlier files byte-identical, still matching each other. Only a population with no
+fragments, or none that can be fitted, writes no table and goes on with a warning; like any rerun
+that writes none, it removes the earlier one. The earlier record is removed before anything moves
+and the new one moves in last, so a record is in the folder only once every other file of its run
+is. If a move
+itself fails, or is interrupted, the folder holds no record, so
+nothing vouches for what is left, and the error says to run again into a fresh output folder (a
+folder holding feature tables refuses `extract` and run-all without a record). With
+`--output-format both`, a move failing between the record's two copies leaves the new set whole,
+and the error names the copy that is in; if a copy of the earlier record cannot be removed, nothing
+has moved, and the error names the copies left. A successful rerun replaces the index, and removes
+the earlier tables whether or not it fitted its own, since a table belongs to the BED it was fitted
+on. The
+earlier BED stays until the new one is moved in, so the folder needs room for both. The hidden
+folder is removed however the run fails, unless the process is ended by a signal (a scheduler's
+time limit or cancellation, `kill`): then it is left behind, with what it held, a BED among it.
+Nothing reads it, and the next extraction of the sample into the folder names it in a warning;
+once no extraction is running into the folder, it can be deleted. run-all's extraction, and the
+PON build's for each donor, work the same way.
 
 `--chromosomes` was removed. It was accepted and ignored, so a run asking for one chromosome
 wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:
@@ -2361,6 +2452,10 @@ flowchart TB
 | `{sample}.FSC.tsv` | **Off-target** fragments | Unbiased global signal (primary) |
 | `{sample}.FSC.ontarget.tsv` | **On-target** fragments | Gene-level local signal |
 
+`FSC.ontarget` is absent when the run counted no on-target fragment (FSC counts one only in a
+bin it overlaps, so targets outside every bin count for none): the run says so and
+removes an earlier run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
+
 !!! important
     **Off-target = unbiased** – preferred for fragmentomics biomarkers.  
     **On-target = capture-biased** – reflects library prep + target selection.
@@ -2705,6 +2800,10 @@ krewlyzer run-all -i sample.bam -r ref.fa -o out/ \
 ### `{sample}.FSD.ontarget.tsv` (Panel Mode Only)
 
 Same schema as above, but for fragments overlapping target regions.
+
+Absent when the run counted no on-target fragment (FSD counts one only within a chromosome arm
+and in `[65, 400)` bp): the run says so and removes an earlier
+run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! important
     **Off-target = unbiased** (preferred for biomarkers)  
@@ -3059,6 +3158,9 @@ krewlyzer fsr -i sample.bed.gz -o output/ \
 |------|----------|----------|
 | `{sample}.FSR.tsv` | **Off-target** fragment ratios (100kb windows) | Unbiased ratio (primary biomarker) |
 | `{sample}.FSR.ontarget.tsv` | **On-target** fragment ratios (100kb windows) | Capture-region analysis |
+
+`FSR.ontarget` is absent when the run counted no on-target fragment in FSC's bins: the run says
+so and removes an earlier run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! warning "Do not mix off-target and on-target in the same model"
     `FSR.tsv` and `FSR.ontarget.tsv` are not on the same scale — the on-target pool has different GC bias and fragment size distributions. Always use the same variant consistently across all samples in a cohort.
@@ -4789,6 +4891,10 @@ krewlyzer motif -i sample.bam -r hg19.fa -o output/ \
 | `{sample}.EndMotif.ontarget.tsv` | **On-target** fragments | Local capture region analysis |
 | `{sample}.MDS.tsv` | Off-target MDS | Primary biomarker |
 
+The on-target tables (`EndMotif`, `BreakPointMotif` and `MDS`) are absent when the run counted
+no on-target fragment: the run says so and removes an earlier run's copies ([when a
+variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
+
 !!! important
     **Off-target = unbiased** – preferred for fragmentomics biomarkers.  
     **On-target = capture-biased** – use cautiously; reflects library prep artifacts.
@@ -5049,6 +5155,10 @@ Before the ontarget OCF run, the genome-wide OCR atlas (~50,000 regions) is filt
 | `{sample}.OCF.ontarget.sync.tsv` | On-target only | Panel ~500 | Panel OCF detail |
 | `{sample}.OCF.offtarget.tsv` | Off-target only | All ~50K | Off-target baseline |
 | `{sample}.OCF.offtarget.sync.tsv` | Off-target only | All ~50K | Off-target detail |
+
+Each split is absent when no fragment of the run on that side of the targets overlapped an OCF
+region, which can happen although fragments reached the targets: the run says so and removes an
+earlier run's copies ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! note
     The `ontarget` naming is consistent with other features (FSD.ontarget, FSC.ontarget).
@@ -5606,13 +5716,20 @@ krewlyzer region-mds sample.bam ref.fa output/ --gene-bed custom.bed
 |--------|-------------|
 | `gene` | Gene symbol |
 | `name` | Exon/region name |
-| `chrom` | Chromosome |
+| `chrom` | Chromosome, without `chr` (`1`..`22`, `X`, `Y`, `M`) whatever the gene BED's naming |
 | `start` | Start position |
 | `end` | End position |
 | `strand` | Strand (+/-) |
 | `n_fragments` | Fragment count |
 | `mds` | Motif Diversity Score |
 | `mds_z` | Z-score against the PON's per-exon baseline (with `--pon-model`) |
+
+!!! note "Label columns are text"
+    `gene`, `name`, `chrom` and `strand` are strings in Parquet, in each table
+    that has them, even when every value is a number (`chrom` of `1`, a numeric
+    gene identifier).
+    Before this, their type followed their contents, and a table as large as the
+    WGS gene BED's failed to write at all.
 
 !!! note "`mds_z` needs a PON built by 0.9.0 or later"
     The per-exon baseline (`region_mds_exon`) is new in 0.9.0. Against an
@@ -5949,7 +6066,7 @@ For optimal results with duplex sequencing panels (e.g., MSK-ACCESS), use separa
 ```bash
 # Provide dedicated duplex BAM for mFSD
 krewlyzer run-all -i sample.all_unique.bam --mfsd-bam sample.duplex.bam \
-    -r hg19.fa -o out/ --assay xs2 --variants sample.maf
+    -r hg19.fa -o out/ --assay xs2 --variants sample.maf --no-require-proper-pair
 ```
 
 !!! note
@@ -5957,6 +6074,10 @@ krewlyzer run-all -i sample.all_unique.bam --mfsd-bam sample.duplex.bam \
     If no duplex tags (cD/Marianas) are found, a warning is logged but processing continues with weight=1.0.
     A `--mfsd-bam` that does not exist fails mFSD (`mfsd_status=failed` in the metadata) rather
     than falling back to the main BAM with duplex weighting off, as it once did silently.
+    mFSD reads `--mfsd-bam` with the run's read filters, the proper-pair filter included, and
+    run-all samples it first as it samples the main BAM: a consensus BAM, which carries no
+    proper-pair flag, is refused under `--require-proper-pair` (the default), naming
+    `--no-require-proper-pair`.
 
 ### Via Nextflow Samplesheet
 
@@ -5981,8 +6102,8 @@ ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,,/path/to
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
 | `--maxlen` | | INT | 1000 | Maximum fragment length |
-| `--skip-duplicates` | | FLAG | True | Skip duplicate reads (always enabled in backend) |
-| `--require-proper-pair` | | FLAG | False | Require proper pairs (disable for duplex BAMs) |
+| `--skip-duplicates` | | FLAG | True | Skip reads flagged duplicate (0x400); `--no-skip-duplicates` counts them. Consensus BAMs (duplex ACCESS) are not marked by MarkDuplicates, so there it changes nothing |
+| `--require-proper-pair` | | FLAG | True | Drop paired reads not flagged a proper pair (0x2), as run-all does by default. Consensus BAMs (duplex ACCESS) carry no such flag: use `--no-require-proper-pair`; the BAM is sampled first, and a run almost no read would pass is refused, naming it |
 | `--output-distributions` | `-d` | FLAG | | Output per-variant size distributions |
 | `--verbose` | `-v` | FLAG | | Enable verbose logging |
 | `--threads` | `-t` | INT | 0 | Number of threads (0=all) |
@@ -6907,6 +7028,7 @@ This model is used for bias correction and z-score normalization during sample p
 | `-G, --genome` | hg19 | Genome build (hg19/GRCh37/hg38/GRCh38) |
 | `-T, --target-regions` | None | BED file with target regions (panel mode) |
 | `--skip-target-regions` | False | Force WGS mode (ignore bundled targets from --assay) |
+| `-x, --exclude-regions` | Bundled blacklist | Blacklist BED applied when extracting BAM donors: the genome's bundled one by default, as `run-all` applies to every sample scored against the PON, and an error if it is missing. A BED.gz donor is not extracted: the record beside it must name this blacklist. To exclude nothing, pass an empty file. With `--from-outputs`, nothing is extracted: `-x` names the blacklist every donor's record must carry, and without it the donors' records must agree |
 | `-W, --wps-anchors` | Built-in | WPS anchors BED.gz (merged TSS+CTCF) |
 | `-b, --bin-file` | Built-in | Bin file for FSC/FSR |
 | `--temp-dir` | System temp | Directory for temporary files |
@@ -6915,7 +7037,7 @@ This model is used for bias correction and z-score normalization during sample p
 | `--memory-per-sample` | 12 | Expected memory per sample in GB (panel: 12-20, WGS: 4-8) |
 | `--sample-timeout` | 3600 | Max seconds per sample (0=no timeout) |
 | `--allow-failures` | False | Continue if a sample fails |
-| `--require-proper-pair` | False | Only properly paired reads |
+| `--require-proper-pair` | False | Only properly paired reads. Off by default; `run-all` and `extract` default to on. A BED.gz or `--from-outputs` donor must have been extracted with the same setting, and one that differs in nothing else is told this setting takes it |
 | `-v, --verbose` | False | Verbose output |
 
 ## Pipeline Flow
@@ -7029,7 +7151,24 @@ Both BAM/CRAM and BED.gz inputs are supported:
     Give each BED.gz beside the GC factor table `krewlyzer extract` wrote with it
     (`{sample}.correction_factors.*`, and `.ontarget.*` too for a panel). No step but extraction
     fits one, and a donor without them is refused: the build stops, or with `--allow-failures`
-    leaves that donor out.
+    leaves that donor out. Its record (`{sample}.metadata.*`) must say so too, as a
+    `--from-outputs` donor folder's must: a BED whose record says no table was fitted, names one
+    extraction did not write (a feature step's refit, `recomputed`), or was written before the
+    record named them, is refused before any donor is read.
+
+!!! warning "A BED.gz donor needs its record, naming the PON's blacklist and read filters"
+    The build does not extract a BED, so neither its blacklist (`-x`, or the genome's bundled
+    one) nor its read filters (the mapq, length range and duplicate filter it extracts BAM donors
+    with, and `--require-proper-pair`) ever reach one. Each BED.gz is held instead to the record
+    its extraction wrote beside it (`{sample}.metadata.*`). A donor is refused, by name and
+    before any donor is read, if its record is missing or cannot be read, says no blacklist was
+    applied, names another blacklist than the build's, does not name every read filter (a record
+    written before they were recorded), or names other read filters than the build's. The build stops,
+    or with `--allow-failures` builds without it. This is the rule `--from-outputs` holds a
+    donor folder to. A BED.gz given as a link is judged by the record beside the BED it reaches,
+    where its GC factor tables are found too. Extract BED donors with the blacklist and read
+    filters the PON is built with: `krewlyzer extract` requires proper pairs by default and
+    `build-pon` does not, so give one of them the other's setting.
 
 ## Output
 
@@ -7037,7 +7176,9 @@ Both BAM/CRAM and BED.gz inputs are supported:
     `build-pon` always uses **TSV format** for per-sample intermediate scratch files written
     to `--temp-dir`, regardless of any global `--output-format` setting. This is by design:
     the aggregation loop reads these files with `pd.read_csv(sep="\t")` and they are deleted
-    after aggregation completes. The final output (`*.pon.parquet`) is always Parquet.
+    when the build ends, whether it succeeds or stops with an error, unless
+    `--keep-sample-outputs` names a folder to keep them in. The final output (`*.pon.parquet`)
+    is always Parquet.
 
 The output is a Parquet file containing:
 
@@ -7209,6 +7350,7 @@ models as arguments:
     ```bash
     micromamba activate krewlyzer
     krewlyzer validate-pon --help >/dev/null && echo "has the PON work"
+    python scripts/check_pon_env.py
     ```
 
     **`krewlyzer --version` will not tell you.** It reports `0.8.3` on current
@@ -7222,20 +7364,31 @@ models as arguments:
     which is how four of them shipped. The first attempt at this rebuild ran 18
     minutes on such a build before the banner was noticed.
 
-    The script refuses in that case, but check anyway.
+    `validate-pon` only says the install has the PON rebuild work, not the
+    fixes since. `scripts/check_pon_env.py` asks the code itself, running each
+    fix on input whose answer is known, and exits 1 naming the one missing:
+    among them, that extraction refuses a blacklist that is not there and that
+    `build-pon` applies one to its donors. An install without those extracts
+    every donor with no blacklist, while `run-all` scores samples with one, and
+    still exits 0.
+
+    The script runs both checks and refuses in either case, but check anyway.
+    It finds `check_pon_env.py` in the checkout it was submitted from
+    (`$SLURM_SUBMIT_DIR`), or in `KREWLYZER_REPO`.
 
 ```bash
-SAMPLE_LIST=<list> OUTPUT_DIR=<dir> sbatch scripts/build_pon.sh <assay> <variant>
+SAMPLE_LIST=<list> REFERENCE=<fasta> OUTPUT_DIR=<dir> sbatch scripts/build_pon.sh <assay> <variant>
 ```
 
-`SAMPLE_LIST` is required and never derived. **The variant comes from the
+`SAMPLE_LIST` and `REFERENCE` (the genome FASTA) are required, and neither is derived or
+defaulted: a missing one stops the script before `krewlyzer` runs. **The variant comes from the
 sample list, not a flag** — `build-pon` has none, and `all_unique` and `duplex`
 differ only in which BAMs the list points at. So each variant needs its own
 list, and only you know which is which; a script that guessed the filename
 would build the wrong variant under the right name.
 
-Overridable by environment variable: `SAMPLE_LIST`, `REFERENCE`, `OUTPUT_DIR`,
-`KEEP_DIR`, `COHORT_LABEL`, `KREWLYZER_ENV`.
+Overridable by environment variable: `OUTPUT_DIR`, `KEEP_DIR`, `COHORT_LABEL`,
+`KREWLYZER_ENV`, `KREWLYZER_REPO`.
 
 Each run ends by calling `krewlyzer validate-pon` on what it produced. **A
 build that produces a model the gate rejects has not succeeded**, whatever
@@ -7353,8 +7506,30 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output/
 ### Disable GC Correction
 
 ```bash
+krewlyzer run-all -i sample.bam -r hg19.fa -o output/ --no-gc-correct
 krewlyzer fsc -i sample.bed.gz --no-gc-correct -o output/
 ```
+
+`run-all --no-gc-correct` fits no factor table and corrects no stage, mFSD included, which
+takes the feature pass's tables. A BED it reuses keeps the tables an earlier run fitted beside
+it, and none is used. `extract --no-gc-correct` writes no factor table and the same BED as with
+correction on (the blacklist and the assay's targets still apply), so a tool run on it has
+nothing to correct with. The sample's record names each population's table as
+`none:gc correction disabled` ([`gc_factors_*`](../reference/output-files.md)), and a later
+single tool that would correct with a table is refused. run-all rerun into the folder with
+correction on extracts the BED again if it was extracted without it, to fit its tables: reused, it
+had none, and every stage ran uncorrected. A BED that keeps the tables an earlier corrected run
+fitted is reused, and corrects with them.
+
+Every PON's baselines are fitted to GC-corrected donors, so `--no-gc-correct` with a PON is
+refused before any work: uncorrected features z-scored against them would carry the sample's GC
+bias as signal. Add `--skip-pon` to write them unscored. Under run-all that leaves nothing
+scored. The single `motif` and `region-mds` tools take no GC option, and what they write nothing
+GC-weights, so over a folder `extract --no-gc-correct` wrote they still z-score against a PON.
+
+In Nextflow, `--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every
+tool that takes it in tool-level mode, and needs `--skip_pon`: without it the pipeline stops at
+launch, since an assay loads its bundled PON unasked.
 
 ### Using Pre-computed Factors
 
@@ -7372,6 +7547,7 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 
 | Tool | GC Option | Source | Notes |
 |------|-----------|--------|-------|
+| **run-all** | `--gc-correct` | Computes factors | Every stage below follows it, mFSD included |
 | **extract** | `--gc-correct` | Computes factors | Generates `.correction_factors.tsv` |
 | **FSC** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
 | **FSR** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
@@ -7403,15 +7579,18 @@ tools on the unified pipeline (`fsc`, `fsr`, `fsd`, `wps`, `ocf`) and `region-en
 features that correct with it uncorrected, and warn, saying whether re-extracting can give one; a
 single tool whose sample record names a table stops instead (below). A panel with no on-target
 table corrects panel WPS, TFBS and ATAC with the off-target one, runs gene FSC uncorrected, and
-warns. Extraction records it (`gc_correction_applied_offtarget=False`). A table
+warns. Extraction records it (`gc_correction_applied_offtarget=False`). Extraction never goes on
+without a table it could not write, or without the genome's GC reference: either fails it, and a
+rerun's earlier files stay as they were ([extract](../features/core/extract.md)). A table
 that cannot be read stops the run before any feature that corrects with it is computed. A table
 elsewhere, such as in the folder a tool writes to, is never used: it may be another extraction's.
 Nor is one beside the BED when extraction's record says it wrote none
 (`gc_correction_computed=False`): a feature step of an earlier build fitted it there, under
 extraction's name. With no record beside the BED, as in a `build-pon --keep-sample-outputs` cache
 kept by 0.9.2 or earlier, the table there is used, whatever wrote it. `build-pon` refuses a donor without extraction's table,
-from a BAM or a BED, and stops; with `--allow-failures` it leaves the donor out. `--from-outputs`
-refuses a donor recorded as corrected with a table extraction did not write.
+from a BAM or a BED, and stops; with `--allow-failures` it leaves the donor out. It refuses a
+donor recorded as corrected with a table extraction did not write, by the record in a
+`--from-outputs` folder or beside a BED.gz donor.
 
 **Extraction records the choice, and every tool holds to it.** `extract`, run-all and `build-pon`
 from a BAM write each population's choice into `{sample}.metadata` (`gc_factors_*`,
@@ -7422,8 +7601,8 @@ does over a corrected extraction, or `wps` once the table is removed; rerun it w
 the record names, restore the table, or use a fresh output folder. Two runs without a table agree,
 whatever the reasons. A tool compares only the tables it corrects with: the on-target one only for
 gene FSC, for WPS, TFBS or ATAC over a panel's targets (`--assay`), or for region-entropy's target
-split. A record without these fields, as 0.9.x wrote, stays without them, and
-`build-pon --from-outputs` refuses it.
+split. A record without these fields, as 0.9.x wrote, stays without them, and `build-pon`
+refuses it, in a `--from-outputs` folder or beside a BED.gz donor.
 
 So `gc_correction_applied_*` says how a population's features are corrected by run-all, the tools
 on the unified pipeline and `region-entropy`, with three exceptions. The main pass corrects every
@@ -7545,11 +7724,12 @@ pub fn correct_gc_bias(
 ```python
 from krewlyzer import _core
 
-# Compute and save correction factors
+# Fit and write a sample's correction factors: extraction does this, and no other step fits one.
+# Returns the number of bins written (0, and no file, when none could be fitted).
 _core.gc.compute_and_write_gc_factors(
-    bed_path="sample.bed.gz",
-    gc_reference_path="gc_reference.parquet",
-    output_path="correction_factors.tsv",
+    observations,                  # {(length_bin, gc_percent): count}, from extraction
+    "ref_genome_GC_hg19.parquet",  # the genome's GC reference
+    "sample.correction_factors",   # base path; the format sets the extension
     output_format="both",   # "tsv", "parquet", or "both"
     compress=True,           # gzip-compress TSV output
 )
@@ -8255,14 +8435,14 @@ For running on MSKCC's IRIS cluster, use the [nf-core/configs](https://github.co
 nextflow run msk-access/krewlyzer \
     -profile iris \
     --samplesheet samples.csv \
-    --ref /data1/ref/hg19/hg19.fa \
-    --outdir /scratch/$GROUP/results/
+    --ref /path/to/hg19.fa \
+    --outdir /path/to/results/
 ```
 
 !!! tip
     The `iris` profile automatically configures:
     - SLURM executor with proper queue settings
-    - Singularity with pre-cached images at `/data1/core006/resources/singularity_image_library`
+    - Singularity with pre-cached images at `/path/to/singularity_image_library` (the site's image library)
     - Scratch paths and work directories
 
 For preemptable (faster) queue:
@@ -8272,9 +8452,31 @@ nextflow run msk-access/krewlyzer \
     -profile iris \
     --preemptable true \
     --samplesheet samples.csv \
-    --ref /data1/ref/hg19/hg19.fa \
-    --outdir /scratch/$GROUP/results/
+    --ref /path/to/hg19.fa \
+    --outdir /path/to/results/
 ```
+
+To submit a whole run as one Slurm job, `scripts/run_krewlyzer_iris.sh` runs the pipeline from a
+checkout of this repository. It names no site path: set the pipeline and the reference first, in
+the shell you submit from. Submit from the run folder, which holds `samplesheet.csv` and receives
+`results/`. It runs the Nextflow its `nf-env` micromamba environment provides, which must be
+Nextflow 26.04.0 or later; the script sets no `NXF_VER`. Use 26.11.0-edge there: on 26.04 and
+26.10 a run never ends once Slurm refuses a task ([why, and how to set it](index.md#refused-submissions)).
+
+```bash
+export KREWLYZER_PIPELINE=/path/to/krewlyzer/nextflow/main.nf
+export KREWLYZER_REF=/path/to/hg19.fa
+cd /path/to/run
+sbatch /path/to/krewlyzer/scripts/run_krewlyzer_iris.sh
+```
+
+To resume a stopped run, submit again from the same folder with `--resume`:
+
+```bash
+sbatch /path/to/krewlyzer/scripts/run_krewlyzer_iris.sh --resume
+```
+
+A missing setting stops the job before Nextflow starts, with a message in `krewlyzer_<jobid>.err`.
 
 ## Resume Failed Run
 
@@ -8312,7 +8514,119 @@ nextflow run msk-access/krewlyzer \
     cannot see the published folder, so use a fresh `--outdir`. One case is checked: tool-level
     mode (`--use_runall false`) refuses a sample run-all published there, before that sample's
     tasks run. Nothing else is, run-all over an earlier tool-level or run-all folder included. `krewlyzer validate-output` on the published folder reports tables in two
-    formats as `FORMAT.MIXED`; another assay or targets it cannot see.
+    formats as `FORMAT.MIXED`, and an on-target table (or OCF off-target one) beside a record
+    that says the run wrote none as `STAGE.UNEXPECTED_TABLE`; another assay it cannot see, nor
+    the on-target FSC counts, which `build-pon --from-outputs` reads.
+
+## Requirements
+
+Nextflow 26.04.0 or later. The pipeline types its parameters in `main.nf`, which needs 26.04's
+parser: without the types, that parser passes a command-line value as text, so
+`--skip_pon false` reached the pipeline as `"false"`, which reads as true (see
+[Parameters](parameters.md#values-on-the-command-line)).
+
+Nextflow 25.10 stops at launch, before any task. Its default parser cannot read the types, and
+refuses a parameter given on the command line, though the config declares it:
+
+```
+Parameter `samplesheet` was specified on the command line or params file but is not declared in the script or config
+```
+
+Its strict parser (`NXF_SYNTAX_PARSER=v2`) reads the types, but the modules would not see them.
+It requires `--isolated` and `--preemptable`, which have no default in the pipeline:
+
+```
+Parameter `isolated` is required but was not specified on the command line, params file, or config
+```
+
+Given them, the version floor stops it:
+
+```
+Nextflow version 25.10.4 does not match workflow required version: >=26.04.0
+```
+
+Run it with `NXF_VER=26.04.6 nextflow run ...`, or install Nextflow 26.04.0 or later. On a
+Slurm cluster, use 26.11.0-edge instead: see [below](#refused-submissions).
+
+A site that sets `NXF_SYNTAX_PARSER=v1`, which brings back the older parser, stops every launch
+too, since that parser cannot read the types:
+
+```
+Unknown method invocation `params`
+```
+
+Unset it for this pipeline (`unset NXF_SYNTAX_PARSER`); 26.04's default parser is the one the
+types need.
+
+### On a Slurm cluster: Nextflow 26.11.0-edge or later {#refused-submissions}
+
+On Nextflow 26.04 and 26.10, a run never ends once Slurm refuses one of its tasks and the
+task's error strategy ignores the failure, as `-profile iris` does after three retries.
+The ignored task never closes its outputs, so every task waiting on them waits for good. Slurm
+can refuse a task whose request breaks a limit of its partitions, such as a retry asking for more
+time than they allow, or that is sent to a partition the account may not use, such as
+`--preemptable true` from an account without access to it. This is a Nextflow bug
+([nextflow-io/nextflow#7893](https://github.com/nextflow-io/nextflow/issues/7893)), fixed in
+26.11.0-edge ([nextflow-io/nextflow#7894](https://github.com/nextflow-io/nextflow/pull/7894)).
+Tested on 26.04.0, 26.04.4, 26.04.6 and 26.10.7, which all wait, and on 26.11.0-edge, which ends.
+The same fix returns a slot the refused submission held: before it, each refusal keeps one of
+the process's `maxForks` slots for good, even when a retry is accepted, so a process with a
+`maxForks` limit, such as `FILTER_MAF` (half of `--queue_size`), stops starting tasks once
+enough of its submissions have been refused.
+
+On 26.10.7 the console shows the refusals, then nothing more:
+
+```
+[e3/4ed8cf] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (1)
+[31/618107] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (2)
+[f6/d3502f] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (3)
+[94/058f4f] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Error is ignored
+```
+
+and some minutes later `.nextflow.log` says `No more task to compute -- The following nodes are
+still active`. Neither log gives Slurm's reason. `sbatch --test-only .command.run` prints it
+without queuing a job, run in the last attempt's work directory: the one in brackets on the
+`Error is ignored` line (`work/94/058f4f...` above). An earlier attempt may have asked for
+less, and pass. On 26.11.0-edge every attempt shows the same hash, and the last attempt's
+directory is the one with the highest `-N` suffix.
+
+26.11.0-edge is an edge release, not a stable one. No stable release has the fix yet (26.10.7,
+the latest when this was written, still waits), so until one does, "or later" means a later edge
+release. Bioconda packages no edge releases. Set `NXF_VER=26.11.0-edge` and the Nextflow launcher
+downloads that release into `$NXF_HOME/framework` (by default `~/.nextflow`) the first time it
+runs, on the machine it runs on, which needs network access there. `scripts/run_krewlyzer_iris.sh`
+runs inside a Slurm job, so that is a compute node; where compute nodes have no network access,
+run `nextflow -version` once with `NXF_VER` set on a machine that has it and shares `$NXF_HOME`.
+In the environment `scripts/run_krewlyzer_iris.sh` activates, set it once:
+
+```bash
+micromamba env config vars set NXF_VER=26.11.0-edge -n nf-env   # conda: conda env config vars set
+```
+
+It then overrides the release the environment installs. Once that environment installs a stable
+release with the fix, remove it: `micromamba env config vars unset NXF_VER -n nf-env`.
+
+On 26.11.0-edge such a run ends, with exit status 0, and the tasks after the refused one never
+run for that sample. **Exit status 0 does not mean every sample ran.** Each refused attempt is a
+row in `{outdir}/pipeline_info/execution_trace.txt` with status `FAILED` and no Slurm job id
+(`native_id` is `-`); a refused attempt whose retry was accepted leaves such a row too. Each
+launch replaces that file, so copy it before relaunching with `-resume`, or the earlier launch's
+rows are gone.
+`krewlyzer validate-output {outdir} --expect samplesheet.csv` reports each sample in the
+samplesheet that has no output directory (`EXPECTED.NO_OUTPUT_DIRECTORY`) or a directory with no
+Parquet tables (`EXPECTED.DIRECTORY_HAS_NO_TABLES`); without `--expect`, a sample that produced nothing is
+not seen. A sample whose folder holds some tables and lacks others, as a refused tool leaves in
+tool-level mode (`--use_runall false`), is reported table by table (`<TABLE>.ABSENT`), with or
+without `--expect`. `--expect` counts every folder in `{outdir}` as present, one another run left
+included, so give each run its own `--outdir`, as the warning at the top of this page advises
+(a relaunch with `-resume` is the same run). A refused cohort-level task, such as
+`KREWLYZER_VALIDATE_COHORT`, leaves every sample in place.
+
+In run-all mode with Parquet output, the run also says so itself: its cohort check names each
+sample that produced no fingerprint (`EXPECTED.NO_FINGERPRINT`) in a `WARN` line, and in
+`{outdir}/pipeline_info/cohort.validation.json`. If the cohort check is itself refused, the run
+says that it wrote no report. Both are said as the run ends, so on Slurm both need 26.11.0-edge.
+See [Outputs](outputs.md).
 
 ## Workflow Architecture
 
@@ -8476,20 +8790,40 @@ Written per sample by `run-all`, and gathered once per cohort:
 |------|-------|----------|
 | `{sample}.validation.json` | sample | Contract findings for that sample |
 | `{sample}.fingerprint.json` | sample | ~20 KB summary — a hash and two counts per column |
-| `cohort.validation.json` | cohort | Cross-sample degeneracy findings |
+| `cohort.validation.json` | cohort | Cross-sample degeneracy findings, and each expected sample with no fingerprint. In `{outdir}/pipeline_info/` |
 
 The split exists because **degeneracy is inherently cross-sample**: every sample
 can pass on its own while a metric is constant across all of them. A sample
 directory is ~1.5 GB, so the gather step compares fingerprints rather than
 re-reading tables.
 
-Skipped entirely for tsv-only runs — see `--output_format` in
+The gather step is also the one step that sees the whole cohort, so it is given
+the samplesheet's samples and reports each one with no fingerprint as
+`EXPECTED.NO_FINGERPRINT` (ERROR). That is a sample whose run-all was refused or
+failed and then ignored, as the institutional profile does after its retries,
+including one that `--strict_validation` failed after its fingerprint was written;
+or one whose run-all finished but whose output check did not run (its log says
+`Output validation failed to run`). Without it, such a sample is simply absent and
+the run ends with exit status 0. Under a profile that does not ignore a failed
+task, such as `local` or `slurm` here, a failed run-all stops the run instead. A
+fingerprint for a sample not in the samplesheet is `EXPECTED.UNEXPECTED_SAMPLE`
+(WARN).
+
+The step reports; it never fails the run. Its ERROR and WARN findings are printed
+as `WARN` lines on the console and in `.nextflow.log`, the first few of them, and
+every one is in `cohort.validation.json`. If the step itself fails, it is retried
+three times and then ignored, and the run says that it wrote no report: a
+`cohort.validation.json` already in `pipeline_info` is then from an earlier run.
+
+Skipped entirely unless `--output_format` is `parquet` or `both` — see
 [Parameters](parameters.md#output-parameters).
 
 !!! note "Tool-level mode"
     `--use_runall false` produces no fingerprints, so cohort validation is
     skipped rather than run on a partial set, which would report degeneracy
-    findings that are artefacts of the missing samples.
+    findings that are artefacts of the missing samples. Nor is a sample that
+    produced nothing reported; the run warns so. Check completion after the run
+    with `krewlyzer validate-output {outdir} --expect samplesheet.csv`.
 
 ## Tool-level mode (`--use_runall false`)
 
@@ -8529,9 +8863,6 @@ Still different from run-all:
 - A sample with no variants in the MAF gets a 0-row `mFSD` table. Run-all writes none and records
   `mfsd_status = no_variants`. Tool-level mode drops only filtered MAFs of 100 bytes or less, and a
   real MAF's header alone is longer.
-- `--gc_correct false` turns GC correction off in `fsc`, `fsr`, `ocf` and `wps` only. `extract`
-  still writes its factor tables, so `fsd` and `region-entropy` stay corrected, and run-all
-  ignores the parameter. A sample's tables then mix corrected and uncorrected.
 - On a genome with no bundled OCF regions (hg38), `krewlyzer ocf` writes nothing and exits 0, so
   the `ocf` task fails for want of its tables and, under a retry-then-ignore error strategy, is
   dropped. Run-all skips OCF on that genome.
@@ -8581,6 +8912,28 @@ rebuilt.
 
 All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for defaults.
 
+## Values on the command line
+
+The pipeline requires Nextflow 26.04.0 or later ([why](index.md#requirements)), and types its
+parameters, so a value given on the command line means what a `-params-file` would:
+
+- A boolean takes `true` or `false` (`True`, `TRUE`, `False` and `FALSE` too). A bare flag
+  (`--skip_pon` with no value), or an empty value (`--skip_pon ''`), is `true`, as Nextflow
+  reads a flag with no value.
+- Any other value (`no`, `yes`, `1`) stops the run at launch, from the command line or a
+  `-params-file`. In a YAML params file, YAML itself reads an unquoted `no` as `false` and
+  `yes` as `true` before Nextflow sees them, so those two run; quoted (`'no'`), they stop it.
+- A number parameter (`--mapq`, `--minlen`, `--maxlen`, `--min_baseq`, `--bait_padding`,
+  `--threads`, `--queue_size`, `--validate_min_samples`) takes a whole number; anything else
+  stops the run at launch. For `--queue_size` the message is `Unable to parse config file`,
+  which does not name it, as the config reads it.
+- So does a parameter neither the pipeline nor the profile's config declares: a misspelling, or
+  `--skip-pon` for `--skip_pon`. Each was ignored before, with exit 0.
+
+`--isolated` and `--preemptable` belong to the institutional profile (`-profile iris`), which
+reads them to choose each task's queue. The pipeline types them as booleans, so they take `true`
+or `false` too.
+
 ## Required Parameters
 
 | Parameter | Description |
@@ -8598,6 +8951,7 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
 | `--verbose` | `false` | Enable verbose logging |
+| `--silent` | `false` | Suppress progress bars. Read only by tool-level `region-mds` |
 
 ## Mode Selection
 
@@ -8631,7 +8985,7 @@ All parameters for the Krewlyzer Nextflow pipeline. See `nextflow.config` for de
 | `--min_baseq` | `20` | Minimum base quality for mFSD variant calling |
 | `--duplex` | `true` | Enable duplex weighting for mFSD (graceful fallback) |
 | `--skip_duplicates` | `true` | Skip duplicate reads |
-| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs) |
+| `--require_proper_pair` | `false` | Require proper pairs (disable for duplex BAMs). `false` passes `--no-require-proper-pair` to run-all and to tool-level `extract`, `motif` and `mfsd`; `true` passes nothing, so each tool keeps its own default, which is to require them (before this release, tool-level mFSD never applied it) |
 | `--exclude_regions` | | BED file of regions to exclude |
 
 None of these read filters reaches UXM, which reads the bisulfite BAM with its own fixed filters
@@ -8652,12 +9006,13 @@ None of these read filters reaches UXM, which reads the bisulfite BAM with its o
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--generate_json` | `true` | Generate unified `features.json` for ML pipelines |
-| `--output_format` | `parquet` | Feature output format: `tsv`, `parquet`, or `both`. **Default changed from `tsv` in 0.9.0.** WPS outputs are always Parquet regardless of this setting. |
+| `--output_format` | `parquet` | Feature output format: `tsv`, `parquet`, or `both`; any other value is read as `tsv`. **Default changed from `tsv` in 0.9.0.** WPS outputs are always Parquet regardless of this setting. |
 | `--compress_tsv` | `false` | Gzip-compress all TSV outputs (`.tsv.gz`). Applies only when `output_format` is `tsv` or `both`. Maps to the `--compress` flag in the Python CLI. |
-| `--strict_validation` | `false` | Fail a sample when its output violates the contract. The report and fingerprint are written either way; this only controls whether a violation stops the run. |
+| `--strict_validation` | `false` | Fail a sample's run-all task when its output violates the contract. The report and fingerprint are still written, but a failed task passes nothing on. Where a failed task is ignored, as the institutional profile does after its retries, the run goes on and the cohort check reports the sample under `EXPECTED.NO_FINGERPRINT`; under `local` or `slurm` the run stops at that sample. The cohort check itself only reports, with or without this flag. |
 | `--validate_min_samples` | `3` | Minimum samples before cross-sample degeneracy checks are meaningful. Below this the cohort step reports SKIP, never PASS. |
-| `--gc_correct` | `true` | Apply GC bias correction. Read only in tool-level mode (`--use_runall false`), and there only by `fsc`, `fsr`, `ocf` and `wps`: `false` leaves their tables uncorrected, while `fsd`, `region-entropy` and run-all mode still correct (`extract` writes its factor tables regardless). |
-| `--queue_size` | `100` | Maximum concurrent executor jobs; also derives `FILTER_MAF` maxForks. |
+| `--gc_correct` | `true` | Apply GC bias correction. `false` passes `--no-gc-correct` to run-all, or in tool-level mode (`--use_runall false`) to `extract` and every tool that takes it: no factor table is fitted and no table is corrected, mFSD included. A PON's baselines are GC-corrected, and an assay loads its bundled PON unasked, so `false` without `--skip_pon` stops the pipeline at launch, for a run with no PON too. |
+| `--queue_size` | `100` | `FILTER_MAF` runs at most half this many tasks at once. Give it on the command line or in a `-params-file`: a `-c` config's value does not reach it. The executor's limit is `-qs` (default 100). |
+| `--partition` | `null` | Partition for `run-all` tasks (their retries go to `--long_partition` when it is set). The institutional profile reads it too, for the other tasks |
 | `--long_partition` | `null` | Partition for **retried** `run-all` tasks whose grown time request no longer fits the shortest partition in `--partition`. See below. |
 
 ### `--long_partition` and partition lists
@@ -8697,7 +9052,7 @@ EnforcePartLimits` — under `ANY` this does not apply.
 
     This is why the default changed to `parquet` in 0.9.0. Set `tsv` or
     `both` only when you need the text tables; the pipeline logs a warning at
-    start whenever the selection excludes Parquet.
+    start whenever the selection is anything but `parquet` or `both`.
 
 ## See Also
 
@@ -8775,8 +9130,7 @@ run stops the run with one error that names every such row by its line:
   into the wrong column;
 - a row with no `sample`, or a sample on a second row (give each sample one
   row, holding all its inputs);
-- in run-all mode, a row without a `bam`. To run it, set `use_runall: false`
-  in a `-params-file`;
+- in run-all mode, a row without a `bam`. To run it, give `--use_runall false`;
 - a row with nothing to run: no `bam`, `bed` or `meth_bam`, and no `mfsd_bam`
   with a `vcf` or `maf`;
 - a row with a `vcf` or `maf` and neither a `bam` nor an `mfsd_bam` for mFSD
@@ -9059,7 +9413,7 @@ The Python layer provides:
 | `feature_serializer.py` | Unified JSON output generation |
 
 > **Architecture Note**: 
-> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`
+> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`. It does not choose a blacklist (the CLI tools resolve one with `resolve_exclude_regions`), but it refuses one it was given that is not a regular file (or `/dev/null`, which excludes nothing) or is a Git LFS pointer (`asset_resolution.require_blacklist_file`); `None` means none applied, recorded as `filters_blacklist_sha256=""`
 > - `unified_processor.py` provides `run_features()` for unified feature extraction used by all CLI tools and `wrapper.py`
 
 ### Recent Improvements (2024-2025)
@@ -9099,7 +9453,7 @@ print(assets.file_prefix)      # "hg19"
 | `wps_background` | `WpsBackground/{genome}/{prefix}.alu_consensus.bed.gz` | WPS |
 | `ocf_regions` | `OpenChromatinRegion/{genome}/7specificTissue.all.OC.bed.gz` | OCF |
 | `gc_ref` | `gc/{genome}/ref_genome_GC_{prefix}.parquet` | GC correction |
-| `valid_regions` | `gc/{genome}/valid_regions_{prefix}.bed.gz` | GC correction |
+| `valid_regions` | `gc/{genome}/valid_regions_{prefix}.bed.gz` | Building the GC reference (`gc_ref` is built from it); correction does not read it |
 | `exclude_regions` | `exclude-regions/{genome}/{prefix}-blacklist.v2.bed.gz` | Extract |
 
 ### Assay-Specific Assets
@@ -9978,6 +10332,16 @@ All tabular outputs support three formats controlled by `--output-format`:
 
 The file **content** (columns, rows, values) is identical across formats — only the encoding changes.
 
+!!! note "Name columns are text"
+    Columns that name something — `chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, and the
+    rest of `LABEL_COLUMNS` in `krewlyzer/core/output_utils.py` — are strings in Parquet whatever
+    their values look like: chromosome `1`, gene `01017`. A plain `pd.read_csv` types them by
+    their contents, so `01017` comes back as `1017`, and a long table can come back with a mix of
+    numbers and text in one column. Pass `dtype={"chrom": str, "gene": str}`, or read with
+    `krewlyzer.core.output_utils.read_table`, which does this for every name column. A Parquet an
+    earlier version wrote with names as numbers is refused, with a message to re-run run-all for
+    that sample: its leading zeros are already gone.
+
 ### TSV Compression (`--compress`)
 
 When `--compress` is set alongside `tsv` or `both` output format, every TSV file is
@@ -10088,6 +10452,25 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 > In WGS mode, `OCF.tsv` = all reads ≈ off-target (no target split exists). In panel mode,
 > `OCF.tsv` mixes on-target (capture-biased) and off-target reads — for unbiased tissue-of-origin
 > signal, use `OCF.offtarget.tsv` instead.
+
+**When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
+FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when it counted some on-target fragment:
+each counts only its own fragments (FSC and FSR in their bins, FSD within an arm and in
+`[65, 400)` bp), so fragments can reach a target and still count for none. OCF
+counts a fragment only where it overlaps an OCF region, so it writes each of its on-target and
+off-target variants only when some fragment on that side of the targets overlapped one: fragments
+can reach the targets and still leave `OCF.ontarget` empty. When none did, the run writes none,
+logs a WARNING saying why (`FSD.ontarget not written for S: no on-target fragment of this run
+was counted`; `OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragment of
+this run overlapped an OCF region`) and naming each file it removed, removes the copy an
+earlier run left in the folder, in every format, and records the stage as `unavailable`
+([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
+that cannot be removed stops the run with exit status 1, naming it. This is what run-all and the
+feature tools do; `build-pon --keep-sample-outputs` writes each donor into a new folder, so it
+has no earlier copy to remove. It holds in the folder a run writes: under Nextflow, run-all
+publishes into `--outdir` by copying and removes nothing there, so a rerun into a used `--outdir`
+can leave an earlier run's copy beside the new record, where `validate-output` reports it
+([Nextflow](../nextflow/index.md)).
 
 ### GC Correction and On-Target
 
@@ -11091,11 +11474,12 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `assay` | str | Assay name (or empty for WGS) |
 | `panel_mode` | bool | Whether target regions were supplied |
 | `target_regions` | str | Path to the target BED, when in panel mode |
+| `target_regions_sha256` | str | The SHA-256 of that target BED, by its bytes: the same file at another path gives the same value, another file of the same name another. A rerun into the folder is refused when it differs, as for `target_regions`. Empty without targets. New in this release: a record without it that names a target BED is compared by name, with a WARNING, and run-all extracts its BED again ([extract](../features/core/extract.md)) |
 | `extraction_time_seconds` | float | Wall-clock extraction time |
 | `mds_score` | float | Genome-wide motif diversity score |
 | `filters_mapq` | int | The minimum MAPQ the extraction applied (`--mapq`). Before this release every record said 20, whatever the run used |
 | `filters_min_length` / `filters_max_length` | int | The fragment length range the extraction applied (`--minlen` / `--maxlen`). Before this release every record said 65 and 1000, whatever the run used |
-| `filters_skip_duplicates` / `filters_require_proper_pair` | bool | Whether the extraction skipped duplicate reads and required proper pairs (`--[no-]skip-duplicates` / `--[no-]require-proper-pair`). New in this release, so a record holding them is one whose filters can be trusted |
+| `filters_skip_duplicates` / `filters_require_proper_pair` | bool | Whether the run skipped duplicate reads and required proper pairs (`--[no-]skip-duplicates` / `--[no-]require-proper-pair`), in extraction and in mFSD alike. New in this release, so a record holding them is one whose filters can be trusted |
 | `filters_blacklist_sha256` | str | The SHA-256 of the blacklist file the extraction applied (`--exclude-regions`, else the genome's bundled one), by its bytes: the same file at another path gives the same value, an edited one another. Empty when none was applied. New in this release |
 | `gc_correction_computed` | bool | Whether extraction wrote an off-target GC factor table for this sample. `False` also when GC correction ran but no length bin had enough fragments to fit, which writes no table (before this release that case recorded `True`). No feature step fits one, so the features then correct nothing with an off-target table (`gc_correction_applied_offtarget=False`) |
 | `gc_factors_offtarget` / `gc_factors_ontarget` | str | Which factor table each population's features correct with, by kind: `parquet`, `tsv.gz`, `tsv` (the table extraction wrote beside the BED), or `none:<reason>`. Written by extraction; a later tool whose tables differ stops before writing ([GC correction](../guides/gc-correction.md)) |
@@ -11112,7 +11496,7 @@ mean.
 | Column | Type | Description |
 |--------|------|-------------|
 | `krewlyzer_version` | str | The build that wrote this sample |
-| `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
+| `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, storing names as numbers, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
 | `pon_model` | str | The PON, by **basename** — never the full path |
 | `pon_cohort_digest` | str | The salted digest of the healthy cohort that PON was fitted to; answers "the same cohort?" without naming anyone |
 | `pon_digest` | str | sha256 of the PON's baseline rows: answers "the same baselines?". A PON rebuilt from the same donors keeps its name and cohort digest and gets a new `pon_digest`; `stamp-pon` leaves it unchanged. run-all reuses cached motif tables only under the same `pon_digest`, and a single tool refuses a PON with another one. Absent from directories written before this release |
@@ -11126,9 +11510,8 @@ the five read filters, the blacklist (by content) and, where gene FSC is written
 `fsc_e1_aggregation`. run-all, `extract` and every feature tool that takes these settings refuse a
 run with others before writing anything, naming the setting; `motif` and `region-mds` compare the
 filters they take (`motif` the blacklist too), since they read the BAM again rather than the BED,
-`mfsd` its mapq and length range (run-all gives it those, runs it without the proper-pair filter,
-and it drops duplicates whatever its flag says), and `uxm` compares the genome, which picks its
-markers. Without that, a rerun that writes fewer tables (a panel folder rerun without its assay)
+`mfsd` its five read filters (run-all gives it the run's), and `uxm` compares the genome, which
+picks its markers. Without that, a rerun that writes fewer tables (a panel folder rerun without its assay)
 left the first run's extra tables -- `TFBS.ontarget`, `FSC.regions.e1only` -- reading as the second
 run's, and a run-all after `extract --mapq 30` kept that BED and wrote its motif tables at mapq 20,
 under one record. The filters are compared only when the record holds all six: one without them may
@@ -11155,8 +11538,10 @@ or a git-annex, DataLad or DVC object in a store that holds no record) holds the
 own folder, read with the table beside the link; a renamed file in another folder holding any
 record is refused as not named for the sample. Into a folder without a record the BED tool runs.
 `extract` and run-all refuse a folder where a file extraction writes -- the BED, its index, the
-record, a GC factor table -- is a link (as Nextflow stages inputs, or `ln -s`): written through, it
-would rewrite the file it points to in another folder. A link to a feature table is not refused: a
+record, a GC factor table -- is a link (as Nextflow stages inputs, or `ln -s`): every check would
+read it as this folder's own, and the record is stamped in place, through a link into the file it
+points to in another folder. Extraction itself moves its files in, replacing a link rather than
+writing through it. A link to a feature table is not refused: a
 tool that writes the table writes through it.
 
 **`extract` rewrites this table only in a folder it wrote alone.** It refuses, before writing
@@ -11181,14 +11566,22 @@ here, so "not requested" and "requested and failed" no longer look the same.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist); `failed` (it raised; run-all carried on) |
+| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for OCF none there overlapped an OCF region); `failed` (it raised; run-all carried on) |
 | `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
-`atac` (each writes its own tables), and `mds_z`, `mds_z_ontarget` and `region_mds_z`
-(the PON z-scores of `MDS`, `MDS.ontarget` and `MDS.gene`). run-all writes every
+`atac` (each writes its own tables); `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
+`ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment
+on that side of the targets was counted -- for OCF, one that overlapped an OCF region there --
+`unavailable` when none did, and, from run-all, `not_requested` with no targets);
+and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
+`MDS.gene`). run-all writes every
 status on every run, except that a rerun reusing cached motif tables leaves
-`mds_z*` as the run that wrote those tables recorded them. A single tool records
+`mds_z*` and `motif_ontarget` as the run that wrote those tables recorded them -- in a panel
+run: without targets, run-all records `motif_ontarget` and `mds_z_ontarget` as
+`not_requested` every time. It reuses
+them only when the record and the folder agree: where `motif_ontarget` is `unavailable`, an
+on-target motif table in the folder is another run's, and the motif step runs again. A single tool records
 only the stages whose outputs it rewrote, each as it ended -- `not_requested`
 included, as `motif --skip-pon` records `mds_z` for the `MDS` it rewrote without
 one -- and only into the copies of this table in the format(s) it wrote its own
@@ -11444,8 +11837,9 @@ changed, not the per-sample features. `--from-outputs` re-aggregates a
 directory of existing `run-all` outputs in minutes per model.
 
 ```bash
+# --require-proper-pair: run-all reads with proper pairs only by default, build-pon does not
 krewlyzer build-pon --from-outputs /path/to/runall_dirs \
-    --assay xs1 --genome hg19 -o xs1.all_unique.pon.parquet
+    --assay xs1 --genome hg19 --require-proper-pair -o xs1.all_unique.pon.parquet
 krewlyzer validate-pon xs1.all_unique.pon.parquet
 ```
 
@@ -11457,6 +11851,33 @@ it did: the fragment filters, the GC model, or the feature code itself. The
 per-sample directories must still exist and must contain every table the model
 needs, so confirm before relying on it — a cohort cleaned up after its last
 build forces the full path.
+
+Each donor's record must also say which blacklist its extraction applied
+(`filters_blacklist_sha256`), since `run-all` scores every sample with one. A
+donor with none applied, or whose record does not say (one written before the
+blacklist was recorded), is refused. The donors must agree: if they name more than one
+blacklist the build stops, and `-x` names the one the PON is for, refusing the
+donors extracted with another. A donor refused for another reason (incomplete,
+read with other filters, or holding a table that cannot be read) has no say.
+
+The record must name the read filters too (the `filters_*` fields), and they
+must be the build's own: the mapq, length range and duplicate filter it extracts
+BAM donors with, and `--require-proper-pair`. A donor read with others, or whose
+record does not name every one (one written before they were recorded), is
+refused by name, so the donors also agree with each other. `run-all` requires
+proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` read
+with its defaults with `--require-proper-pair`. A donor that differs from the
+build in proper pairs alone is told so, with the setting that takes it.
+
+Every table a donor's baselines take is read whole before the build starts, from
+the file the build resolves for it: the first of `.tsv`, `.tsv.gz` and
+`.parquet` in the folder, which is the file each baseline is built from. A
+donor with a table that exists but cannot be read is refused by that file and
+the error's class, for example `{sample}.FSD.tsv.gz: cannot be read
+(zlib.error)`, rather than left out of that table's baseline while the rest of
+the model counts it. The build stops, or with `--allow-failures` builds without
+the donor. A record that cannot be read is named the same way, not taken for a
+record that does not say.
 
 > [!NOTE]
 > The cohort digest is computed from the sample list, so re-aggregating the same
@@ -11910,6 +12331,38 @@ A comprehensive visual guide to Krewlyzer's fragmentomics features and analysis 
 
 ---
 
+### BAM is empty, truncated or cannot be read
+**Error**: `BAM sample.bam is empty (0 bytes)`, `BAM sample.bam is truncated: it has no
+end-of-file marker ...`, `BAM sample.bam has no index htslib can read ...`, or
+`BAM sample.bam: a read in chr1:0-10000000 cannot be decoded ...`
+
+**Cause**: Every BAM is checked before it is read: the file is not empty, htslib can read it,
+its index and its header, and it ends with the BGZF end-of-file marker. extract, motif, run-all,
+mfsd, uxm and region-mds check their input BAM before they write their outputs. run-all's
+`--mfsd-bam` and `--bisulfite-bam` fail their own stage instead, which the sample's record shows
+as `failed`, and build-pon refuses the donor. A BAM without that marker was cut short, usually by
+an interrupted copy or write. Most commands used to read it up to the cut and featurise it as if
+it were whole. A BAM that is whole but has a damaged block passes the check, and fails when the
+extraction reaches the block ("cannot be decoded"); those reads used to be skipped.
+
+**Solution**: Copy or regenerate the BAM and its index again. `samtools quickcheck -v sample.bam`
+makes the same end-of-file check. Outputs an earlier version wrote from such a BAM hold only part
+of the sample, and run-all reuses its cached `.bed.gz` when rerun into the same folder: rerun into
+a new folder, or delete the sample's outputs first.
+
+---
+
+### Reference FASTA is empty, cut short or cannot be indexed
+**Error**: `reference FASTA hg19.fa is empty (0 bytes)`, `... is cut short: its index says ...`,
+or `... cannot be indexed by htslib`
+
+**Solution**: Point `--reference` at the genome FASTA, and keep its `.fai` beside it (or let
+htslib write one: the folder must then be writable). A FASTA is cut short when it ends before
+its `.fai` says it does: copy it again, or rebuild the `.fai` if it came from another file. An
+empty or cut-short reference used to crash with a segmentation fault (exit 139).
+
+---
+
 ### Permission Error
 **Error**: `PermissionError: [Errno 13] Permission denied`
 
@@ -11947,6 +12400,16 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output/ --threads 4
 
 ---
 
+### Nextflow run on Slurm never ends
+**Issue**: The console shows `NOTE: Error submitting process ... -- Error is ignored`, then nothing more.
+
+**Solution**: Nextflow 26.04 and 26.10 wait for good once Slurm refuses a task that is then
+ignored. Run the pipeline on 26.11.0-edge or later, and check that every sample ran, since such a
+run then ends with exit status 0: see
+[On a Slurm cluster](../nextflow/index.md#refused-submissions).
+
+---
+
 ## Duplex/Consensus BAM Issues {#duplex-bam}
 
 ### "FILTER COMPATIBILITY WARNING: 0% of reads pass"
@@ -11969,18 +12432,18 @@ krewlyzer run-all -i duplex.bam -r hg19.fa -o output/ \
 
 ### Auto-detection in run-all
 
-The `run-all` command automatically detects this situation:
+`run-all`, `extract`, `motif` and `mfsd` sample the BAM first and detect this situation, naming
+the BAM (for run-all, the main BAM or the `--mfsd-bam`):
 
 ```
-⚠️ FILTER COMPATIBILITY WARNING
-   Only 0.00% of sampled reads would pass current filters.
-   Only 0.0% of reads are marked as proper pairs.
+⚠️ FILTER COMPATIBILITY WARNING: sample.duplex.bam
+   Only 0.00% of the reads sampled from sample.duplex.bam would pass current filters.
+   • Only 0.0% of reads are marked as proper pairs. This is common for duplex/consensus BAMs.
 
-   Suggested command:
-   krewlyzer run-all -i sample.bam ... --no-require-proper-pair
+   Rerun the same command with: --no-require-proper-pair
 ```
 
-If you see this warning, re-run with `--no-require-proper-pair`.
+If you see this warning, rerun the same command with `--no-require-proper-pair`.
 
 ### Which BAM types need --no-require-proper-pair?
 
@@ -11996,17 +12459,24 @@ If you see this warning, re-run with `--no-require-proper-pair`.
 
 ## GC Correction Issues {#gc-correction}
 
-### "GC correction assets not found"
-**Cause**: Missing GC reference files for the specified genome.
+### "Asset 'gc_reference' not found", "GC reference ... is a Git LFS pointer", "GC reference ... cannot be read" or "Failed to load GC reference"
+**Cause**: Extraction (`extract`, run-all, `build-pon`) fits GC correction factors with the
+genome's GC reference, and the data folder has none for that genome, has only its unfetched Git
+LFS pointer, has one this user may not read, or has a file the fit cannot use ("Failed to load
+GC reference", then the reason: a download cut short, say, "gc_percent ... is outside 0-100", or
+"has no entries in the length bins the fit uses"). The extraction
+fails before its pass over the BAM, rather than writing no factor table.
 
 **Solutions**:
-1. Verify genome build matches bundled assets:
+1. Point `KREWLYZER_DATA_DIR` at a data clone with the LFS files fetched (a pip install carries
+   no data folder), and check the genome build:
    ```bash
    krewlyzer extract -i sample.bam -r hg19.fa -o output/ -G hg19
    ```
-2. Use `--no-gc-correct` to skip GC correction:
+2. Use `--no-gc-correct` to extract without GC correction (`extract` and `run-all` only: a PON
+   is built from GC-corrected features, so `build-pon` needs the reference):
    ```bash
-   krewlyzer fsc -i sample.bed.gz -o output/ --no-gc-correct
+   krewlyzer extract -i sample.bam -r hg19.fa -o output/ --no-gc-correct
    ```
 
 ### Correction factors look wrong

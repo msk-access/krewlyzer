@@ -5,6 +5,7 @@ This module provides the CLI and logic for building unified PON models.
 """
 
 import typer
+from collections import Counter
 from pathlib import Path
 from typing import Optional, List, Dict, Tuple
 from datetime import datetime
@@ -103,10 +104,31 @@ from krewlyzer import __version__
 from krewlyzer.core.sample_processor import process_sample, SampleParams, SampleOutputs
 
 # Import asset resolution functions
-from krewlyzer.core.asset_resolution import resolve_target_regions
+from krewlyzer.core.asset_resolution import (
+    require_blacklist_file,
+    resolve_exclude_regions,
+    resolve_target_regions,
+)
+from krewlyzer.core.output_provenance import blacklist_digest, filter_settings
 
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
+
+from krewlyzer.pon.from_outputs import CollectedInputs, UnreadableTableError
+
+
+def _read_donor_table(path: Path) -> pd.DataFrame:
+    """One donor's table, exactly this file, with its label columns as text.
+
+    The aggregation loop checks each path exists first; a None here is a file that vanished
+    since, and raising lets the caller's handler log it like any other unreadable table.
+    """
+    from krewlyzer.core.output_utils import read_exact_table
+
+    frame = read_exact_table(path)
+    if frame is None:
+        raise FileNotFoundError(path)
+    return frame
 
 
 def _process_sample_subprocess(
@@ -129,10 +151,11 @@ def _process_sample_subprocess(
     NOTE on output format: process_sample() is always called with
     output_format="tsv" and compress=False here. The intermediate files
     written to temp_output_dir are read back by build-pon's aggregation
-    loop using pd.read_csv(sep="\t"). If output_format were "parquet",
-    Rust would write Parquet binary content into .FSD.tsv/.OCF.tsv paths
-    (paths are hardcoded with .tsv extension in unified_processor.py) and
-    pd.read_csv() would fail silently inside bare except blocks, causing
+    loop as TSV (read_exact_table goes by the extension). If output_format
+    were "parquet", Rust would write Parquet binary content into
+    .FSD.tsv/.OCF.tsv paths (paths are hardcoded with .tsv extension in
+    unified_processor.py) and those reads would fail silently inside bare
+    except blocks, causing
     the PON to be built from partial/zero data with no loud error.
 
     WPS outputs ({sample}.WPS.parquet etc.) are always Parquet regardless of
@@ -180,8 +203,7 @@ def _process_sample_subprocess(
 
     # Process sample — intermediate files written to temp_output_dir.
     # output_format is forced to "tsv" so FSD/OCF/FSC.gene outputs are always
-    # plain TSV, matching the pd.read_csv(sep="\t") calls in the aggregation
-    # loop. See docstring above for full failure-mode rationale.
+    # plain TSV, matching the TSV reads in the aggregation loop. See docstring above for full failure-mode rationale.
     proc_logger.debug(
         f"[{short_id}] Calling process_sample (output_format=tsv, pon_mode=True)"
     )
@@ -199,7 +221,7 @@ def _process_sample_subprocess(
         enable_wps=True,
         enable_ocf=True,
         pon_mode=True,  # Skip PON normalization (we're building it)
-        output_format="tsv",  # MUST be tsv — aggregation loop uses pd.read_csv()
+        output_format="tsv",  # MUST be tsv — aggregation loop reads TSV
         compress=False,  # Temp files only — no compression needed
         # Makes the kept cache readable by --from-outputs.
         #
@@ -318,6 +340,17 @@ def build_pon(
         "-T",
         help="BED file with target regions (panel mode - builds dual on/off-target baselines)",
     ),
+    exclude_regions: Optional[Path] = typer.Option(
+        None,
+        "--exclude-regions",
+        "-x",
+        help="Blacklist BED applied when extracting donors (default: the genome's bundled "
+        "blacklist, as run-all applies to the samples scored against the PON; if it is "
+        "missing, that is an error), and the one a BED donor's record must name. To "
+        "exclude nothing, pass an empty file. With "
+        "--from-outputs, the blacklist every donor's record must name; without it, the "
+        "donors' must agree",
+    ),
     cohort_label: str = typer.Option(
         "",
         "--cohort-label",
@@ -367,7 +400,9 @@ def build_pon(
     require_proper_pair: bool = typer.Option(
         False,
         "--require-proper-pair",
-        help="Only extract properly paired reads (default: False for v1 ACCESS compatibility)",
+        help="Only extract properly paired reads (default: False for v1 ACCESS compatibility; "
+        "run-all and extract default to True). A BED or --from-outputs donor must have been "
+        "extracted with the same setting, as with every read filter the build applies",
     ),
     skip_target_regions: bool = typer.Option(
         False,
@@ -398,6 +433,11 @@ def build_pon(
     - Builds DUAL baselines for on-target and off-target regions
     - GC model trained on off-target only (unbiased by capture)
     - FSD/WPS include separate on-target stats
+
+    Every donor is read with the same filters. BAM/CRAM donors are extracted with the build's
+    read filters and blacklist; a BED.gz or --from-outputs donor is refused, by name, unless the
+    record its extraction wrote names the same ones and the GC factor tables extraction fitted
+    (--allow-failures builds without it).
 
     Example:
         krewlyzer build-pon bams.txt --assay xs2 -r hg19.fa -o pon.parquet
@@ -470,32 +510,92 @@ def build_pon(
         logger.debug(f"Validating user-provided target regions: {target_regions}")
         validate_file(target_regions, FileSchema.BED3)
 
+    # The read filters this PON's donors are read with. BAM donors are extracted with them below
+    # (`SampleParams`); a donor read elsewhere, a BED or a --from-outputs folder, is held to them
+    # by the record its extraction wrote (`from_outputs.filters_reason`), as to the blacklist. A
+    # donor read at another mapq or length range holds fragments the others do not.
+    mapq, minlen, maxlen, skip_duplicates = 20, 65, 1000, True
+    pon_filters = filter_settings(
+        mapq=mapq,
+        minlen=minlen,
+        maxlen=maxlen,
+        skip_duplicates=skip_duplicates,
+        require_proper_pair=require_proper_pair,
+    )
+
     # Read the cohort, from whichever source was given.
     #
     # `from_output_dirs` is resolved here rather than later so an incomplete
     # directory fails in seconds, before any setup work.
     from_output_dirs: List[Path] = []
+    collected: Optional[CollectedInputs] = None
     if from_outputs is not None:
         from krewlyzer.pon import from_outputs as _from_outputs
 
         candidates = _from_outputs.discover_samples(from_outputs)
-        from_output_dirs = [
-            d for d in candidates if _from_outputs.incomplete_reason(d) is None
-        ]
-        refused = [
-            (d, _from_outputs.incomplete_reason(d))
-            for d in candidates
-            if _from_outputs.incomplete_reason(d) is not None
-        ]
+        reasons = {d: _from_outputs.incomplete_reason(d) for d in candidates}
+        # The blacklist the donors were extracted with, as run-all scores samples with one: `-x`
+        # names it, and a donor extracted with another is refused. Without `-x` they must agree:
+        # which of two blacklists the PON is for is not the build's to guess, so --allow-failures
+        # does not choose one.
+        blacklists: Dict[Path, str] = {}
+        for d, reason in reasons.items():
+            if reason is not None:
+                continue
+            record = d / f"{_from_outputs.sample_stem(d)}.metadata"
+            # Read with the build's filters, as a BED donor is held to them below; so with each
+            # other's too.
+            reasons[d] = _from_outputs.filters_reason(
+                _from_outputs.recorded_filters(record), pon_filters
+            )
+            digest = _from_outputs.recorded_blacklist(record)
+            if reasons[d] is None and digest:
+                blacklists[d] = digest
+        if exclude_regions is not None:
+            try:
+                require_blacklist_file(exclude_regions)
+            except ValueError as e:
+                console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+                raise typer.Exit(1)
+            wanted = blacklist_digest(exclude_regions)
+            for d, digest in blacklists.items():
+                reasons[d] = _from_outputs.blacklist_reason(
+                    digest, wanted, exclude_regions.name
+                )
+        # Every table the baselines take from each donor, read whole now and kept for the
+        # aggregation below. A donor with one that exists and cannot be read is refused here, as
+        # an incomplete one is, rather than left out of that table's baseline alone.
+        collected, unreadable = _from_outputs.collect(
+            [d for d, reason in reasons.items() if reason is None]
+        )
+        reasons.update(unreadable)
+        # Compared across the donors left, so after `collect`: a donor refused for a table it
+        # cannot read has no say in which blacklist the PON is for, as an incomplete one has none.
+        kept = {d: digest for d, digest in blacklists.items() if reasons[d] is None}
+        if exclude_regions is None and len(set(kept.values())) > 1:
+            seen = Counter(kept.values())
+            console.print(
+                "[bold red]❌ ERROR:[/bold red] the donors were extracted with "
+                f"{len(seen)} different blacklists ("
+                + ", ".join(f"sha256 {k[:12]}...: {n}" for k, n in seen.most_common())
+                + "). Pass the one the PON is for with -x; donors extracted with another "
+                "are then refused."
+            )
+            raise typer.Exit(1)
+        from_output_dirs = [d for d, reason in reasons.items() if reason is None]
+        refused = [(d, reason) for d, reason in reasons.items() if reason is not None]
         for directory, reason in refused:
             logger.warning(f"  skipping {directory.name}: {reason}")
         if refused and not allow_failures:
             logger.error(
-                f"{len(refused)} of {len(candidates)} sample directories are "
-                "incomplete (listed above). A half-written directory "
-                "aggregates into a cohort quietly smaller than its own "
-                "metadata claims. Use --allow-failures to build anyway."
+                f"{len(refused)} of {len(candidates)} sample directories cannot be "
+                "built from (listed above): incomplete, holding a table that cannot be "
+                "read, or not read as this PON's donors are. Use --allow-failures to "
+                "build without them."
             )
+            raise typer.Exit(1)
+        if refused and not from_output_dirs:
+            logger.error("No donors left to build from")
             raise typer.Exit(1)
         samples = [Path(d) for d in from_output_dirs]
     else:
@@ -512,18 +612,6 @@ def build_pon(
         source = "output directory" if from_outputs is not None else "sample list"
         logger.error(f"No samples found in {source}")
         raise typer.Exit(1)
-
-    # What the cohort was made of, recorded in the model.
-    #
-    # Derived here, before `samples` is rewritten to the aggregated sample ids
-    # further down. The gate uses it to decide whether a missing `mds_baseline`
-    # or `region_mds` is legitimate: those need a BAM, so their absence is
-    # expected for a fragment-BED cohort and a defect for a BAM one.
-    if from_outputs is not None:
-        input_kind = "outputs"
-    else:
-        n_bam = sum(1 for s in samples if str(s).endswith((".bam", ".cram")))
-        input_kind = "bam" if n_bam == n_samples else ("bed" if n_bam == 0 else "mixed")
 
     # Initialize AssetManager for bundled asset access
     from krewlyzer.assets import AssetManager
@@ -549,6 +637,85 @@ def build_pon(
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
+
+    # The blacklist, by run-all's rule: a PON fitted on donors with blacklisted fragments kept is a
+    # baseline for a population no scored sample belongs to, since run-all drops them. Only
+    # extraction applies it: --from-outputs (which reads tables already made) checked each
+    # donor's record of it above instead.
+    resolved_exclude_path: Optional[Path] = None
+    exclude_source = "the donors' records, which agree (--from-outputs)"
+    if from_outputs is not None and exclude_regions is not None:
+        resolved_exclude_path = exclude_regions
+        exclude_source = "explicit, every donor's record checked (--from-outputs)"
+    elif from_outputs is None:
+        try:
+            resolved_exclude_path, exclude_source = resolve_exclude_regions(
+                exclude_regions, assets, logger
+            )
+        except ValueError as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+            raise typer.Exit(1)
+
+    # A donor given as a BED is not extracted here, so neither the blacklist above nor the read
+    # filters reach it: it is held to the ones its extraction recorded beside it, by the rule
+    # --from-outputs holds a donor folder to. A BED filtered with none, or with others, is a donor
+    # of another population. Its GC record is judged too, as a donor folder's is: its features are
+    # corrected with the table beside it, which must be one its extraction says it fitted.
+    if from_outputs is None:
+        from krewlyzer.pon import from_outputs as _from_outputs
+
+        assert (
+            resolved_exclude_path is not None
+        )  # resolve_exclude_regions returns or raises
+        wanted = blacklist_digest(resolved_exclude_path)
+        refused_beds = []
+        for sample_path in samples:
+            if str(sample_path).endswith((".bam", ".cram")):
+                continue
+            record = _from_outputs.record_beside_bed(sample_path)
+            try:
+                reason = (
+                    _from_outputs.blacklist_reason(
+                        _from_outputs.recorded_blacklist(record),
+                        wanted,
+                        resolved_exclude_path.name,
+                    )
+                    or _from_outputs.filters_reason(
+                        _from_outputs.recorded_filters(record), pon_filters
+                    )
+                    or _from_outputs.gc_reason(record.parent, record.stem)
+                )
+            except _from_outputs.UnreadableTableError as exc:
+                # A record that cannot be read is not one that does not say: name it.
+                reason = str(exc)
+            if reason is not None:
+                refused_beds.append(sample_path)
+                logger.warning(f"  skipping {sample_path.name}: {reason}")
+        if refused_beds and not allow_failures:
+            logger.error(
+                f"{len(refused_beds)} of {n_samples} donors are BEDs whose records do not "
+                f"show them extracted with this PON's blacklist ({resolved_exclude_path.name}) "
+                "and read filters, and GC-corrected by extraction's tables (listed above). "
+                "Use --allow-failures to build without them."
+            )
+            raise typer.Exit(1)
+        samples = [s for s in samples if s not in refused_beds]
+        n_samples = len(samples)
+        if n_samples < 1:
+            logger.error("No donors left to build from")
+            raise typer.Exit(1)
+
+    # What the cohort was made of, recorded in the model.
+    #
+    # Derived here, before `samples` is rewritten to the aggregated sample ids
+    # further down. The gate uses it to decide whether a missing `mds_baseline`
+    # or `region_mds` is legitimate: those need a BAM, so their absence is
+    # expected for a fragment-BED cohort and a defect for a BAM one.
+    if from_outputs is not None:
+        input_kind = "outputs"
+    else:
+        n_bam = sum(1 for s in samples if str(s).endswith((".bam", ".cram")))
+        input_kind = "bam" if n_bam == n_samples else ("bed" if n_bam == 0 else "mixed")
 
     # Panel mode detection (based on resolved targets)
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
@@ -584,6 +751,7 @@ def build_pon(
             ResolvedAsset(
                 "Targets", resolved_target_path, target_source, target_count_detail
             ),
+            ResolvedAsset("Blacklist", resolved_exclude_path, exclude_source),
         ],
         logger=logger,
     )
@@ -689,16 +857,17 @@ def build_pon(
     # Setup parameters for sample processing
     sample_params = SampleParams(
         genome=genome,
-        mapq=20,
-        minlen=65,
-        maxlen=1000,
-        skip_duplicates=True,
+        mapq=mapq,
+        minlen=minlen,
+        maxlen=maxlen,
+        skip_duplicates=skip_duplicates,
         require_proper_pair=require_proper_pair,
         kmer=4,
         threads=threads_per_sample,
         bin_file=bin_file,
         wps_anchors=wps_regions,  # Use resolved WPS anchors (modern) or transcript file (legacy)
         wps_background=wps_bg_file,  # Bundled Alu regions for NRL baseline
+        exclude_regions=resolved_exclude_path,
     )
 
     # Where each sample's features land. Kept when asked for: extraction is
@@ -818,7 +987,7 @@ def build_pon(
                 try:
                     # output_format forced to "tsv" — see _process_sample_subprocess
                     # docstring for full rationale. FSD/OCF/FSC.gene outputs must be
-                    # TSV so the aggregation loop's pd.read_csv(sep="\t") calls succeed.
+                    # TSV so the aggregation loop's TSV reads succeed.
                     outputs = process_sample(
                         input_path=sample_path,
                         output_dir=Path(temp_output_dir) / sample_name,
@@ -833,7 +1002,7 @@ def build_pon(
                         enable_wps=True,
                         enable_ocf=True,
                         pon_mode=True,  # Skip PON normalization (we're building it)
-                        output_format="tsv",  # MUST be tsv — aggregation loop uses pd.read_csv()
+                        output_format="tsv",  # MUST be tsv — aggregation loop reads TSV
                         compress=False,  # Temp files only — no compression needed
                         # As in the subprocess path above: the cache is only
                         # re-aggregatable if it carries the motif tables.
@@ -952,7 +1121,7 @@ def build_pon(
             # Collect GC data from FSC output
             if feat and feat.fsc_counts and feat.fsc_counts.exists():
                 try:
-                    fsc_df = pd.read_csv(feat.fsc_counts, sep="\t")
+                    fsc_df = _read_donor_table(feat.fsc_counts)
                     if all(
                         col in fsc_df.columns
                         for col in [
@@ -986,7 +1155,7 @@ def build_pon(
             )
             if fsc_counts_on.exists():
                 try:
-                    fsc_on_df = pd.read_csv(fsc_counts_on, sep="\t")
+                    fsc_on_df = _read_donor_table(fsc_counts_on)
                     if all(
                         col in fsc_on_df.columns
                         for col in [
@@ -1023,7 +1192,7 @@ def build_pon(
                 if feat.fsd.exists():
                     fsd_paths.append(str(feat.fsd))  # Collect path for Rust baseline
                     try:
-                        fsd_df = pd.read_csv(feat.fsd, sep="\t")
+                        fsd_df = _read_donor_table(feat.fsd)
                         all_fsd_data.append(fsd_df)
                     except Exception as e:
                         logger.debug(f"  Could not read FSD for {sample_name}: {e}")
@@ -1036,7 +1205,7 @@ def build_pon(
                     str(feat.fsd_ontarget)
                 )  # Collect path for Rust baseline
                 try:
-                    fsd_on_df = pd.read_csv(feat.fsd_ontarget, sep="\t")
+                    fsd_on_df = _read_donor_table(feat.fsd_ontarget)
                     all_fsd_data_ontarget.append(fsd_on_df)
                 except Exception as e:
                     logger.debug(
@@ -1050,7 +1219,7 @@ def build_pon(
             # Collect OCF data
             if feat and feat.ocf and feat.ocf.exists():
                 try:
-                    ocf_df = pd.read_csv(feat.ocf, sep="\t")
+                    ocf_df = _read_donor_table(feat.ocf)
                     if "tissue" in ocf_df.columns and "OCF" in ocf_df.columns:
                         ocf_df = ocf_df.rename(
                             columns={"tissue": "region_id", "OCF": "ocf"}
@@ -1063,7 +1232,7 @@ def build_pon(
             # Collect on-target OCF data (panel mode)
             if feat and feat.ocf_ontarget and feat.ocf_ontarget.exists():
                 try:
-                    ocf_on_df = pd.read_csv(feat.ocf_ontarget, sep="\t")
+                    ocf_on_df = _read_donor_table(feat.ocf_ontarget)
                     if "tissue" in ocf_on_df.columns and "OCF" in ocf_on_df.columns:
                         ocf_on_df = ocf_on_df.rename(
                             columns={"tissue": "region_id", "OCF": "ocf"}
@@ -1079,7 +1248,7 @@ def build_pon(
             # Collect off-target OCF data (panel mode)
             if feat and feat.ocf_offtarget and feat.ocf_offtarget.exists():
                 try:
-                    ocf_off_df = pd.read_csv(feat.ocf_offtarget, sep="\t")
+                    ocf_off_df = _read_donor_table(feat.ocf_offtarget)
                     if "tissue" in ocf_off_df.columns and "OCF" in ocf_off_df.columns:
                         ocf_off_df = ocf_off_df.rename(
                             columns={"tissue": "region_id", "OCF": "ocf"}
@@ -1183,7 +1352,7 @@ def build_pon(
             # Collect FSC gene data (panel mode - normalized depth per gene)
             if feat and feat.fsc_gene and feat.fsc_gene.exists():
                 try:
-                    fsc_gene_df = pd.read_csv(feat.fsc_gene, sep="\t")
+                    fsc_gene_df = _read_donor_table(feat.fsc_gene)
                     if (
                         "gene" in fsc_gene_df.columns
                         and "normalized_depth" in fsc_gene_df.columns
@@ -1201,7 +1370,7 @@ def build_pon(
             # Collect FSC region data (panel mode - normalized depth per exon/probe)
             if feat and feat.fsc_region and feat.fsc_region.exists():
                 try:
-                    fsc_region_df = pd.read_csv(feat.fsc_region, sep="\t")
+                    fsc_region_df = _read_donor_table(feat.fsc_region)
                     if all(
                         c in fsc_region_df.columns
                         for c in ["chrom", "start", "end", "normalized_depth"]
@@ -1243,11 +1412,531 @@ def build_pon(
             logger.info(f"  FSC gene samples: {len(all_fsc_gene_data)}")
             logger.info(f"  FSC region samples: {len(all_fsc_region_data)}")
 
+        # ═══════════════════════════════════════════════════════════════════════
+        # --from-outputs: fill the same collectors by reading files
+        # ═══════════════════════════════════════════════════════════════════════
+        #
+        # Everything below this point is shared. The two routes differ only in how
+        # these lists get filled -- one extracts features from BAMs, the other
+        # reads features someone already extracted -- and they converge here so
+        # neither can drift into producing a model the other cannot.
+        if from_outputs is not None:
+            from krewlyzer.pon import from_outputs as _from_outputs
+
+            logger.info("=" * 60)
+            logger.info(
+                f"AGGREGATING {len(from_output_dirs)} run-all output directories"
+            )
+            logger.info("=" * 60)
+            # Read before any setup, with every donor it refused refused with the rest: what it
+            # holds is exactly the donors in `from_output_dirs`.
+            assert collected is not None
+            logger.info(f"  {_from_outputs.describe(collected)}")
+
+            all_gc_data = collected.gc
+            all_gc_data_ontarget = collected.gc_ontarget
+            all_fsd_data = collected.fsd
+            all_fsd_data_ontarget = collected.fsd_ontarget
+            all_ocf_data = collected.ocf
+            all_ocf_data_ontarget = collected.ocf_ontarget
+            all_ocf_data_offtarget = collected.ocf_offtarget
+            all_mds_data = collected.mds
+            all_mds_data_ontarget = collected.mds_ontarget
+            all_bpm_data = collected.breakpoint_motif
+            all_bpm_data_ontarget = collected.breakpoint_motif_ontarget
+            all_tfbs_data = collected.tfbs
+            all_tfbs_data_ontarget = collected.tfbs_ontarget
+            all_atac_data = collected.atac
+            all_atac_data_ontarget = collected.atac_ontarget
+            all_fsc_gene_data = collected.fsc_gene
+            all_fsc_region_data = collected.fsc_region
+            fsd_paths = collected.fsd_paths
+            fsd_ontarget_paths = collected.fsd_ontarget_paths
+            wps_paths = collected.wps_paths
+            wps_panel_paths = collected.wps_panel_paths
+            wps_background_paths = collected.wps_background_paths
+            mds_gene_paths = collected.mds_gene_paths
+            mds_exon_paths = collected.mds_exon_paths
+
+            # The digest must record what was aggregated, not what was asked for.
+            samples = [Path(stem) for stem in collected.sample_ids]
+
+        if len(all_gc_data) < 1:
+            source = (
+                "aggregated from the output directories"
+                if from_outputs is not None
+                else "processed successfully"
+            )
+            logger.error(f"No samples {source}")
+            raise typer.Exit(1)
+
+        logger.info("=" * 60)
+        logger.info(f"PHASE 3: Model Building ({len(all_gc_data)} samples)")
+        logger.info("=" * 60)
+
+        model_start = time.time()
+
+        # Build GC bias model
+        logger.info("  Computing GC bias curves...")
+        gc_bias = _compute_gc_bias_model(all_gc_data)
+
+        # Build FSD baseline
+        logger.info("  Computing FSD baseline...")
+        fsd_baseline = _compute_fsd_baseline(all_fsd_data, fsd_paths)
+
+        # Build WPS baseline
+        logger.info("  Computing WPS baseline...")
+        wps_baseline, wps_shape_baseline = _compute_wps_baseline(wps_paths)
+
+        # Build OCF baseline
+        ocf_baseline = None
+        if all_ocf_data:
+            logger.info("  Computing OCF baseline...")
+            ocf_baseline = _compute_ocf_baseline(all_ocf_data)
+
+        # Build on-target OCF baseline (panel mode only)
+        ocf_baseline_ontarget = None
+        if is_panel_mode and all_ocf_data_ontarget:
+            logger.info(
+                f"  Computing on-target OCF baseline ({len(all_ocf_data_ontarget)} samples)..."
+            )
+            ocf_baseline_ontarget = _compute_ocf_baseline(all_ocf_data_ontarget)
+
+        # Build off-target OCF baseline (panel mode only)
+        ocf_baseline_offtarget = None
+        if is_panel_mode and all_ocf_data_offtarget:
+            logger.info(
+                f"  Computing off-target OCF baseline ({len(all_ocf_data_offtarget)} samples)..."
+            )
+            ocf_baseline_offtarget = _compute_ocf_baseline(all_ocf_data_offtarget)
+
+        # Build MDS baseline
+        mds_baseline = None
+        if all_mds_data:
+            logger.info("  Computing MDS baseline...")
+            mds_baseline = _compute_mds_baseline(all_mds_data)
+
+        # Build on-target MDS baseline (panel mode only)
+        mds_baseline_ontarget = None
+        if is_panel_mode and all_mds_data_ontarget:
+            logger.info(
+                f"  Computing on-target MDS baseline ({len(all_mds_data_ontarget)} samples)..."
+            )
+            mds_baseline_ontarget = _compute_mds_baseline(all_mds_data_ontarget)
+
+        # Breakpoint-motif baselines. Same aggregation, different distribution:
+        # scoring BreakPointMotif against the end-motif baseline gave median |z|
+        # 5.85 (XS1) and 11.25 (XS2) where a fitted baseline gives ~0.67.
+        breakpoint_motif_baseline = None
+        if all_bpm_data:
+            logger.info(
+                f"  Computing breakpoint-motif baseline ({len(all_bpm_data)} samples)..."
+            )
+            breakpoint_motif_baseline = _compute_mds_baseline(all_bpm_data)
+        breakpoint_motif_baseline_ontarget = None
+        if is_panel_mode and all_bpm_data_ontarget:
+            logger.info(
+                f"  Computing on-target breakpoint-motif baseline "
+                f"({len(all_bpm_data_ontarget)} samples)..."
+            )
+            breakpoint_motif_baseline_ontarget = _compute_mds_baseline(
+                all_bpm_data_ontarget
+            )
+            if mds_baseline_ontarget:
+                logger.debug(
+                    f"    On-target MDS: mean={mds_baseline_ontarget.mds_mean:.4f}"
+                )
+
+        # Build TFBS baseline (off-target / WGS-like)
+        tfbs_baseline = None
+        if all_tfbs_data:
+            logger.info("  Computing TFBS baseline (off-target)...")
+            tfbs_baseline = _compute_tfbs_baseline(all_tfbs_data)
+
+        # Build ATAC baseline (off-target / WGS-like)
+        atac_baseline = None
+        if all_atac_data:
+            logger.info("  Computing ATAC baseline (off-target)...")
+            atac_baseline = _compute_atac_baseline(all_atac_data)
+
+        # =========================================================================
+        # Build on-target TFBS/ATAC baselines (panel mode only)
+        # On-target regions have 1000x-5000x depth vs 0.5x-1x off-target
+        # Using off-target baseline for on-target z-scores would artificially
+        # inflate scores due to variance mismatch
+        # =========================================================================
+        tfbs_baseline_ontarget = None
+        if is_panel_mode and all_tfbs_data_ontarget:
+            logger.info(
+                f"  Computing on-target TFBS baseline ({len(all_tfbs_data_ontarget)} samples)..."
+            )
+            tfbs_baseline_ontarget = _compute_tfbs_baseline(all_tfbs_data_ontarget)
+
+        atac_baseline_ontarget = None
+        if is_panel_mode and all_atac_data_ontarget:
+            logger.info(
+                f"  Computing on-target ATAC baseline ({len(all_atac_data_ontarget)} samples)..."
+            )
+            atac_baseline_ontarget = _compute_atac_baseline(all_atac_data_ontarget)
+
+        # Build on-target FSD baseline (panel mode only)
+        fsd_baseline_ontarget = None
+        if is_panel_mode and all_fsd_data_ontarget:
+            logger.info("  Computing on-target FSD baseline...")
+            fsd_baseline_ontarget = _compute_fsd_baseline(
+                all_fsd_data_ontarget, fsd_ontarget_paths
+            )
+            if fsd_baseline_ontarget:
+                logger.debug(
+                    f"    On-target FSD: {len(fsd_baseline_ontarget.arms)} arms"
+                )
+
+        # Build on-target GC bias (panel mode only)
+        # Note: gc_bias_ontarget uses the same data as gc_bias since FSC already applies
+        # target region filtering. For now, set to None - full implementation requires
+        # separate on-target FSC data collection which is done in extract, not build-pon.
+        gc_bias_ontarget = None
+        if is_panel_mode and all_gc_data_ontarget:
+            logger.info("  Computing on-target GC bias curves...")
+            gc_bias_ontarget = _compute_gc_bias_model(all_gc_data_ontarget)
+
+        # Build WPS background baseline (Alu NRL/periodicity)
+        wps_background_baseline = None
+        if wps_background_paths:
+            logger.info("  Computing WPS background baseline (Alu NRL)...")
+            wps_background_baseline = _compute_wps_background_baseline(
+                wps_background_paths
+            )
+
+        # Build WPS panel baseline (panel mode only)
+        # Uses panel-specific anchors overlapping target regions
+        wps_baseline_panel = None
+        if is_panel_mode and wps_panel_paths:
+            logger.info(
+                f"  Computing WPS panel baseline ({len(wps_panel_paths)} samples)..."
+            )
+            # The panel anchors get their own vector baseline; their shape
+            # statistics are not separately modelled -- 285-326 anchors is too
+            # few to be worth a second block, and they overlap the genome-wide set.
+            wps_baseline_panel, _ = _compute_wps_baseline(wps_panel_paths)
+
+        # A BAM cohort with no MDS files means every region-mds call failed.
+        #
+        # Both baselines are built by globbing files the per-sample step writes, so
+        # "no files" and "no baseline" are the same thing here -- and until now the
+        # build reported success either way. `validate-pon` would catch the missing
+        # blocks afterwards, but four hours later.
+        n_bam_inputs = sum(
+            1 for p, _ in sample_infos if str(p).endswith((".bam", ".cram"))
+        )
+        if n_bam_inputs and not mds_gene_paths:
+            logger.error(
+                f"None of the {n_bam_inputs} BAM/CRAM samples produced an "
+                "MDS.gene file, so the region_mds and region_mds_exon baselines "
+                "would be empty. Check the region-mds warnings above -- a PON "
+                "without them is missing gene- and exon-level scoring entirely."
+            )
+
+        # Build Region MDS baseline (per-gene MDS statistics)
+        region_mds_baseline = None
+        if mds_gene_paths:
+            logger.info("  Computing Region MDS baseline...")
+            try:
+                region_mds_baseline = _compute_region_mds_baseline(mds_gene_paths)
+            except UnreadableTableError:
+                # Stops the build, as it does the FSD baseline's, rather than drop the block with a
+                # warning: the file is named, and a build without that donor keeps the block.
+                raise
+            except Exception as e:
+                logger.warning(f"  Region MDS baseline failed: {e}")
+
+        # Build Region MDS exon baseline (per-exon / per-capture-tile)
+        region_mds_exon_baseline = None
+        if mds_exon_paths:
+            logger.info("  Computing Region MDS exon baseline...")
+            try:
+                region_mds_exon_baseline = _compute_region_mds_exon_baseline(
+                    mds_exon_paths
+                )
+            except UnreadableTableError:
+                # As for the gene baseline above.
+                raise
+            except Exception as e:
+                logger.warning(f"  Region MDS exon baseline failed: {e}")
+
+        # Compute FSC gene/region baselines (panel mode only)
+        fsc_gene_baseline = None
+        fsc_region_baseline = None
+        if is_panel_mode and all_fsc_gene_data:
+            logger.info("  Computing FSC gene baseline...")
+            try:
+                fsc_gene_baseline = _compute_fsc_gene_baseline(all_fsc_gene_data)
+            except Exception as e:
+                logger.warning(f"  FSC gene baseline failed: {e}")
+
+        if is_panel_mode and all_fsc_region_data:
+            logger.info("  Computing FSC region baseline...")
+            try:
+                fsc_region_baseline = _compute_fsc_region_baseline(all_fsc_region_data)
+            except Exception as e:
+                logger.warning(f"  FSC region baseline failed: {e}")
+
+        # Create PON model
+        model = PonModel(
+            schema_version="1.0",
+            assay=assay,
+            build_date=datetime.now().isoformat()[:10],
+            n_samples=len(all_gc_data),
+            reference=reference.name.replace(".fa", "").replace(".fasta", ""),
+            panel_mode=is_panel_mode,
+            target_regions_file=(
+                resolved_target_path.name  # type: ignore[union-attr]  # guarded by is_panel_mode
+                if is_panel_mode
+                else ""
+            ),
+            # Provenance, from the sample list actually read at the top of this
+            # function. The four models already in the repo record only n_samples,
+            # so none of them can be reproduced or checked against a rebuild.
+            # `input_kind` lets the gate tell "not asked for" from "went wrong":
+            # mds_baseline and region_mds need a BAM, so their absence is
+            # legitimate for a fragment-BED cohort and a defect for a BAM one.
+            **build_provenance(samples, __version__, cohort_label, input_kind),
+            gc_bias=gc_bias,
+            fsd_baseline=fsd_baseline,
+            wps_baseline=wps_baseline,
+            wps_shape_baseline=wps_shape_baseline,
+            wps_background_baseline=wps_background_baseline,
+            wps_baseline_panel=wps_baseline_panel,
+            ocf_baseline=ocf_baseline,
+            ocf_baseline_ontarget=ocf_baseline_ontarget,
+            ocf_baseline_offtarget=ocf_baseline_offtarget,
+            mds_baseline=mds_baseline,
+            mds_baseline_ontarget=mds_baseline_ontarget,
+            breakpoint_motif_baseline=breakpoint_motif_baseline,
+            breakpoint_motif_baseline_ontarget=breakpoint_motif_baseline_ontarget,
+            region_mds=region_mds_baseline,
+            region_mds_exon=region_mds_exon_baseline,
+            tfbs_baseline=tfbs_baseline,
+            atac_baseline=atac_baseline,
+            # On-target baselines (panel mode - uses panel-specific regions)
+            tfbs_baseline_ontarget=tfbs_baseline_ontarget,
+            atac_baseline_ontarget=atac_baseline_ontarget,
+            fsc_gene_baseline=fsc_gene_baseline,
+            fsc_region_baseline=fsc_region_baseline,
+            fsd_baseline_ontarget=fsd_baseline_ontarget,
+            gc_bias_ontarget=gc_bias_ontarget,
+        )
+
+        # Validate model
+        errors = model.validate()
+        if errors:
+            for error in errors:
+                logger.warning(f"Validation warning: {error}")
+
+        # Save model
+        logger.info(f"  Saving PON model to {output}")
+        _save_pon_model(model, output)
+
+        model_elapsed = time.time() - model_start
+        logger.info("-" * 60)
+        logger.info(f"Model building complete ({model_elapsed:.1f}s)")
+        logger.info("")
+        logger.info("=" * 60)
+        logger.info("PON MODEL SUMMARY")
+        logger.info("=" * 60)
+        logger.info(f"  Assay: {model.assay}")
+        logger.info(f"  Samples: {model.n_samples}")
+        logger.info(f"  Panel mode: {is_panel_mode}")
+        logger.info(f"  Output: {output}")
+        logger.info("")
+        logger.info("BASELINES GENERATED:")
+        logger.info("-" * 40)
+
+        # Off-target baselines
+        def _baseline_status(name, baseline, detail_fn=None):
+            if baseline is None:
+                return f"  {name}: ❌ Not generated"
+            detail = detail_fn(baseline) if detail_fn else ""
+            return f"  {name}: ✅ {detail}"
+
+        logger.info(
+            _baseline_status(
+                "gc_bias",
+                gc_bias,
+                lambda b: f"{len(b.gc_bins)} bins" if hasattr(b, "gc_bins") else "OK",
+            )
+        )
+        logger.info(
+            _baseline_status(
+                "fsd_baseline",
+                fsd_baseline,
+                lambda b: f"{len(b.arms)} arms" if hasattr(b, "arms") else "OK",
+            )
+        )
+        logger.info(
+            _baseline_status(
+                "wps_baseline",
+                wps_baseline,
+                lambda b: (
+                    f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
+                ),
+            )
+        )
+        logger.info(
+            _baseline_status(
+                "wps_background",
+                wps_background_baseline,
+                lambda b: f"{len(b.groups)} groups" if hasattr(b, "groups") else "OK",
+            )
+        )
+        logger.info(
+            _baseline_status(
+                "ocf_baseline",
+                ocf_baseline,
+                lambda b: (
+                    f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
+                ),
+            )
+        )
+        logger.info(_baseline_status("mds_baseline", mds_baseline, lambda b: "OK"))
+        if is_panel_mode and mds_baseline_ontarget:
+            logger.info(
+                _baseline_status(
+                    "mds_baseline_ontarget",
+                    mds_baseline_ontarget,
+                    lambda b: f"mean={b.mds_mean:.4f}",
+                )
+            )
+        logger.info(
+            _baseline_status(
+                "region_mds",
+                region_mds_baseline,
+                lambda b: (
+                    f"{len(b.gene_baseline)} genes"
+                    if hasattr(b, "gene_baseline")
+                    else "OK"
+                ),
+            )
+        )
+        logger.info(
+            _baseline_status(
+                "region_mds_exon",
+                region_mds_exon_baseline,
+                lambda b: (
+                    f"{len(b.exon_baseline)} exons"
+                    if hasattr(b, "exon_baseline")
+                    else "OK"
+                ),
+            )
+        )
+        logger.info(
+            _baseline_status(
+                "tfbs_baseline",
+                tfbs_baseline,
+                lambda b: f"{len(b.labels)} labels" if hasattr(b, "labels") else "OK",
+            )
+        )
+        logger.info(
+            _baseline_status(
+                "atac_baseline",
+                atac_baseline,
+                lambda b: f"{len(b.labels)} labels" if hasattr(b, "labels") else "OK",
+            )
+        )
+
+        # Panel-mode baselines
+        if is_panel_mode:
+            logger.info("")
+            logger.info("ON-TARGET BASELINES (Panel Mode):")
+            logger.info("-" * 40)
+            logger.info(
+                _baseline_status(
+                    "gc_bias_ontarget",
+                    gc_bias_ontarget,
+                    lambda b: (
+                        f"{len(b.gc_bins)} bins" if hasattr(b, "gc_bins") else "OK"
+                    ),
+                )
+            )
+            logger.info(
+                _baseline_status(
+                    "fsd_baseline_ontarget",
+                    fsd_baseline_ontarget,
+                    lambda b: f"{len(b.arms)} arms" if hasattr(b, "arms") else "OK",
+                )
+            )
+            # On-target Region Entropy baselines (capture-specific distributions)
+            logger.info(
+                _baseline_status(
+                    "tfbs_baseline_ontarget",
+                    tfbs_baseline_ontarget,
+                    lambda b: (
+                        f"{len(b.labels)} labels" if hasattr(b, "labels") else "OK"
+                    ),
+                )
+            )
+            logger.info(
+                _baseline_status(
+                    "atac_baseline_ontarget",
+                    atac_baseline_ontarget,
+                    lambda b: (
+                        f"{len(b.labels)} labels" if hasattr(b, "labels") else "OK"
+                    ),
+                )
+            )
+            logger.info(
+                _baseline_status(
+                    "ocf_baseline_ontarget",
+                    ocf_baseline_ontarget,
+                    lambda b: (
+                        f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
+                    ),
+                )
+            )
+            logger.info(
+                _baseline_status(
+                    "ocf_baseline_offtarget",
+                    ocf_baseline_offtarget,
+                    lambda b: (
+                        f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
+                    ),
+                )
+            )
+            logger.info(
+                _baseline_status(
+                    "wps_baseline_panel",
+                    wps_baseline_panel,
+                    lambda b: (
+                        f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
+                    ),
+                )
+            )
+            logger.info(
+                _baseline_status(
+                    "fsc_gene_baseline",
+                    fsc_gene_baseline,
+                    lambda b: f"{len(b)} genes" if b else "OK",
+                )
+            )
+            logger.info(
+                _baseline_status(
+                    "fsc_region_baseline",
+                    fsc_region_baseline,
+                    lambda b: f"{len(b)} regions" if b else "OK",
+                )
+            )
+
+        logger.info("")
+        logger.info("=" * 60)
+        logger.info(f"✅ PON model built successfully: {output}")
+
     except Exception:
         # On error, cleanup before re-raising -- but never when the caller
         # asked to keep the outputs. A failed build is exactly when the
         # completed samples are worth having: a rerun re-extracts every donor,
-        # while `--from-outputs` reads the kept folders.
+        # while `--from-outputs` reads the kept folders. Over the model build
+        # as well as extraction: a build that stopped there (a table a baseline
+        # could not read, a model it could not save) left the folder behind.
         if keep_sample_outputs is not None:
             logger.info(f"Build failed; per-sample outputs kept in {temp_output_dir}")
         elif temp_output_dir and Path(temp_output_dir).exists():
@@ -1255,510 +1944,26 @@ def build_pon(
             logger.debug(f"Cleaned up temp directory after error: {temp_output_dir}")
         raise
 
-    # ═══════════════════════════════════════════════════════════════════════
-    # --from-outputs: fill the same collectors by reading files
-    # ═══════════════════════════════════════════════════════════════════════
-    #
-    # Everything below this point is shared. The two routes differ only in how
-    # these lists get filled -- one extracts features from BAMs, the other
-    # reads features someone already extracted -- and they converge here so
-    # neither can drift into producing a model the other cannot.
-    if from_outputs is not None:
-        from krewlyzer.pon import from_outputs as _from_outputs
-
-        logger.info("=" * 60)
-        logger.info(f"AGGREGATING {len(from_output_dirs)} run-all output directories")
-        logger.info("=" * 60)
-        collected, skipped = _from_outputs.collect(from_output_dirs)
-        for directory, reason in skipped:
-            logger.warning(f"  skipped {directory.name}: {reason}")
-        logger.info(f"  {_from_outputs.describe(collected)}")
-
-        all_gc_data = collected.gc
-        all_gc_data_ontarget = collected.gc_ontarget
-        all_fsd_data = collected.fsd
-        all_fsd_data_ontarget = collected.fsd_ontarget
-        all_ocf_data = collected.ocf
-        all_ocf_data_ontarget = collected.ocf_ontarget
-        all_ocf_data_offtarget = collected.ocf_offtarget
-        all_mds_data = collected.mds
-        all_mds_data_ontarget = collected.mds_ontarget
-        all_bpm_data = collected.breakpoint_motif
-        all_bpm_data_ontarget = collected.breakpoint_motif_ontarget
-        all_tfbs_data = collected.tfbs
-        all_tfbs_data_ontarget = collected.tfbs_ontarget
-        all_atac_data = collected.atac
-        all_atac_data_ontarget = collected.atac_ontarget
-        all_fsc_gene_data = collected.fsc_gene
-        all_fsc_region_data = collected.fsc_region
-        fsd_paths = collected.fsd_paths
-        fsd_ontarget_paths = collected.fsd_ontarget_paths
-        wps_paths = collected.wps_paths
-        wps_panel_paths = collected.wps_panel_paths
-        wps_background_paths = collected.wps_background_paths
-        mds_gene_paths = collected.mds_gene_paths
-        mds_exon_paths = collected.mds_exon_paths
-
-        # The digest must record what was aggregated, not what was asked for.
-        samples = [Path(stem) for stem in collected.sample_ids]
-
-    if len(all_gc_data) < 1:
-        source = (
-            "aggregated from the output directories"
-            if from_outputs is not None
-            else "processed successfully"
-        )
-        logger.error(f"No samples {source}")
-        raise typer.Exit(1)
-
-    logger.info("=" * 60)
-    logger.info(f"PHASE 3: Model Building ({len(all_gc_data)} samples)")
-    logger.info("=" * 60)
-
-    model_start = time.time()
-
-    # Build GC bias model
-    logger.info("  Computing GC bias curves...")
-    gc_bias = _compute_gc_bias_model(all_gc_data)
-
-    # Build FSD baseline
-    logger.info("  Computing FSD baseline...")
-    fsd_baseline = _compute_fsd_baseline(all_fsd_data, fsd_paths)
-
-    # Build WPS baseline
-    logger.info("  Computing WPS baseline...")
-    wps_baseline, wps_shape_baseline = _compute_wps_baseline(wps_paths)
-
-    # Build OCF baseline
-    ocf_baseline = None
-    if all_ocf_data:
-        logger.info("  Computing OCF baseline...")
-        ocf_baseline = _compute_ocf_baseline(all_ocf_data)
-
-    # Build on-target OCF baseline (panel mode only)
-    ocf_baseline_ontarget = None
-    if is_panel_mode and all_ocf_data_ontarget:
-        logger.info(
-            f"  Computing on-target OCF baseline ({len(all_ocf_data_ontarget)} samples)..."
-        )
-        ocf_baseline_ontarget = _compute_ocf_baseline(all_ocf_data_ontarget)
-
-    # Build off-target OCF baseline (panel mode only)
-    ocf_baseline_offtarget = None
-    if is_panel_mode and all_ocf_data_offtarget:
-        logger.info(
-            f"  Computing off-target OCF baseline ({len(all_ocf_data_offtarget)} samples)..."
-        )
-        ocf_baseline_offtarget = _compute_ocf_baseline(all_ocf_data_offtarget)
-
-    # Build MDS baseline
-    mds_baseline = None
-    if all_mds_data:
-        logger.info("  Computing MDS baseline...")
-        mds_baseline = _compute_mds_baseline(all_mds_data)
-
-    # Build on-target MDS baseline (panel mode only)
-    mds_baseline_ontarget = None
-    if is_panel_mode and all_mds_data_ontarget:
-        logger.info(
-            f"  Computing on-target MDS baseline ({len(all_mds_data_ontarget)} samples)..."
-        )
-        mds_baseline_ontarget = _compute_mds_baseline(all_mds_data_ontarget)
-
-    # Breakpoint-motif baselines. Same aggregation, different distribution:
-    # scoring BreakPointMotif against the end-motif baseline gave median |z|
-    # 5.85 (XS1) and 11.25 (XS2) where a fitted baseline gives ~0.67.
-    breakpoint_motif_baseline = None
-    if all_bpm_data:
-        logger.info(
-            f"  Computing breakpoint-motif baseline ({len(all_bpm_data)} samples)..."
-        )
-        breakpoint_motif_baseline = _compute_mds_baseline(all_bpm_data)
-    breakpoint_motif_baseline_ontarget = None
-    if is_panel_mode and all_bpm_data_ontarget:
-        logger.info(
-            f"  Computing on-target breakpoint-motif baseline "
-            f"({len(all_bpm_data_ontarget)} samples)..."
-        )
-        breakpoint_motif_baseline_ontarget = _compute_mds_baseline(
-            all_bpm_data_ontarget
-        )
-        if mds_baseline_ontarget:
-            logger.debug(
-                f"    On-target MDS: mean={mds_baseline_ontarget.mds_mean:.4f}"
-            )
-
-    # Build TFBS baseline (off-target / WGS-like)
-    tfbs_baseline = None
-    if all_tfbs_data:
-        logger.info("  Computing TFBS baseline (off-target)...")
-        tfbs_baseline = _compute_tfbs_baseline(all_tfbs_data)
-
-    # Build ATAC baseline (off-target / WGS-like)
-    atac_baseline = None
-    if all_atac_data:
-        logger.info("  Computing ATAC baseline (off-target)...")
-        atac_baseline = _compute_atac_baseline(all_atac_data)
-
-    # =========================================================================
-    # Build on-target TFBS/ATAC baselines (panel mode only)
-    # On-target regions have 1000x-5000x depth vs 0.5x-1x off-target
-    # Using off-target baseline for on-target z-scores would artificially
-    # inflate scores due to variance mismatch
-    # =========================================================================
-    tfbs_baseline_ontarget = None
-    if is_panel_mode and all_tfbs_data_ontarget:
-        logger.info(
-            f"  Computing on-target TFBS baseline ({len(all_tfbs_data_ontarget)} samples)..."
-        )
-        tfbs_baseline_ontarget = _compute_tfbs_baseline(all_tfbs_data_ontarget)
-
-    atac_baseline_ontarget = None
-    if is_panel_mode and all_atac_data_ontarget:
-        logger.info(
-            f"  Computing on-target ATAC baseline ({len(all_atac_data_ontarget)} samples)..."
-        )
-        atac_baseline_ontarget = _compute_atac_baseline(all_atac_data_ontarget)
-
-    # Build on-target FSD baseline (panel mode only)
-    fsd_baseline_ontarget = None
-    if is_panel_mode and all_fsd_data_ontarget:
-        logger.info("  Computing on-target FSD baseline...")
-        fsd_baseline_ontarget = _compute_fsd_baseline(
-            all_fsd_data_ontarget, fsd_ontarget_paths
-        )
-        if fsd_baseline_ontarget:
-            logger.debug(f"    On-target FSD: {len(fsd_baseline_ontarget.arms)} arms")
-
-    # Build on-target GC bias (panel mode only)
-    # Note: gc_bias_ontarget uses the same data as gc_bias since FSC already applies
-    # target region filtering. For now, set to None - full implementation requires
-    # separate on-target FSC data collection which is done in extract, not build-pon.
-    gc_bias_ontarget = None
-    if is_panel_mode and all_gc_data_ontarget:
-        logger.info("  Computing on-target GC bias curves...")
-        gc_bias_ontarget = _compute_gc_bias_model(all_gc_data_ontarget)
-
-    # Build WPS background baseline (Alu NRL/periodicity)
-    wps_background_baseline = None
-    if wps_background_paths:
-        logger.info("  Computing WPS background baseline (Alu NRL)...")
-        wps_background_baseline = _compute_wps_background_baseline(wps_background_paths)
-
-    # Build WPS panel baseline (panel mode only)
-    # Uses panel-specific anchors overlapping target regions
-    wps_baseline_panel = None
-    if is_panel_mode and wps_panel_paths:
-        logger.info(
-            f"  Computing WPS panel baseline ({len(wps_panel_paths)} samples)..."
-        )
-        # The panel anchors get their own vector baseline; their shape
-        # statistics are not separately modelled -- 285-326 anchors is too
-        # few to be worth a second block, and they overlap the genome-wide set.
-        wps_baseline_panel, _ = _compute_wps_baseline(wps_panel_paths)
-
-    # A BAM cohort with no MDS files means every region-mds call failed.
-    #
-    # Both baselines are built by globbing files the per-sample step writes, so
-    # "no files" and "no baseline" are the same thing here -- and until now the
-    # build reported success either way. `validate-pon` would catch the missing
-    # blocks afterwards, but four hours later.
-    n_bam_inputs = sum(1 for p, _ in sample_infos if str(p).endswith((".bam", ".cram")))
-    if n_bam_inputs and not mds_gene_paths:
-        logger.error(
-            f"None of the {n_bam_inputs} BAM/CRAM samples produced an "
-            "MDS.gene file, so the region_mds and region_mds_exon baselines "
-            "would be empty. Check the region-mds warnings above -- a PON "
-            "without them is missing gene- and exon-level scoring entirely."
-        )
-
-    # Build Region MDS baseline (per-gene MDS statistics)
-    region_mds_baseline = None
-    if mds_gene_paths:
-        logger.info("  Computing Region MDS baseline...")
-        try:
-            region_mds_baseline = _compute_region_mds_baseline(mds_gene_paths)
-        except Exception as e:
-            logger.warning(f"  Region MDS baseline failed: {e}")
-
-    # Build Region MDS exon baseline (per-exon / per-capture-tile)
-    region_mds_exon_baseline = None
-    if mds_exon_paths:
-        logger.info("  Computing Region MDS exon baseline...")
-        try:
-            region_mds_exon_baseline = _compute_region_mds_exon_baseline(mds_exon_paths)
-        except Exception as e:
-            logger.warning(f"  Region MDS exon baseline failed: {e}")
-
-    # Compute FSC gene/region baselines (panel mode only)
-    fsc_gene_baseline = None
-    fsc_region_baseline = None
-    if is_panel_mode and all_fsc_gene_data:
-        logger.info("  Computing FSC gene baseline...")
-        try:
-            fsc_gene_baseline = _compute_fsc_gene_baseline(all_fsc_gene_data)
-        except Exception as e:
-            logger.warning(f"  FSC gene baseline failed: {e}")
-
-    if is_panel_mode and all_fsc_region_data:
-        logger.info("  Computing FSC region baseline...")
-        try:
-            fsc_region_baseline = _compute_fsc_region_baseline(all_fsc_region_data)
-        except Exception as e:
-            logger.warning(f"  FSC region baseline failed: {e}")
-
-    # Create PON model
-    model = PonModel(
-        schema_version="1.0",
-        assay=assay,
-        build_date=datetime.now().isoformat()[:10],
-        n_samples=len(all_gc_data),
-        reference=reference.name.replace(".fa", "").replace(".fasta", ""),
-        panel_mode=is_panel_mode,
-        target_regions_file=(
-            resolved_target_path.name  # type: ignore[union-attr]  # guarded by is_panel_mode
-            if is_panel_mode
-            else ""
-        ),
-        # Provenance, from the sample list actually read at the top of this
-        # function. The four models already in the repo record only n_samples,
-        # so none of them can be reproduced or checked against a rebuild.
-        # `input_kind` lets the gate tell "not asked for" from "went wrong":
-        # mds_baseline and region_mds need a BAM, so their absence is
-        # legitimate for a fragment-BED cohort and a defect for a BAM one.
-        **build_provenance(samples, __version__, cohort_label, input_kind),
-        gc_bias=gc_bias,
-        fsd_baseline=fsd_baseline,
-        wps_baseline=wps_baseline,
-        wps_shape_baseline=wps_shape_baseline,
-        wps_background_baseline=wps_background_baseline,
-        wps_baseline_panel=wps_baseline_panel,
-        ocf_baseline=ocf_baseline,
-        ocf_baseline_ontarget=ocf_baseline_ontarget,
-        ocf_baseline_offtarget=ocf_baseline_offtarget,
-        mds_baseline=mds_baseline,
-        mds_baseline_ontarget=mds_baseline_ontarget,
-        breakpoint_motif_baseline=breakpoint_motif_baseline,
-        breakpoint_motif_baseline_ontarget=breakpoint_motif_baseline_ontarget,
-        region_mds=region_mds_baseline,
-        region_mds_exon=region_mds_exon_baseline,
-        tfbs_baseline=tfbs_baseline,
-        atac_baseline=atac_baseline,
-        # On-target baselines (panel mode - uses panel-specific regions)
-        tfbs_baseline_ontarget=tfbs_baseline_ontarget,
-        atac_baseline_ontarget=atac_baseline_ontarget,
-        fsc_gene_baseline=fsc_gene_baseline,
-        fsc_region_baseline=fsc_region_baseline,
-        fsd_baseline_ontarget=fsd_baseline_ontarget,
-        gc_bias_ontarget=gc_bias_ontarget,
-    )
-
-    # Validate model
-    errors = model.validate()
-    if errors:
-        for error in errors:
-            logger.warning(f"Validation warning: {error}")
-
-    # Save model
-    logger.info(f"  Saving PON model to {output}")
-    _save_pon_model(model, output)
-
-    model_elapsed = time.time() - model_start
-    logger.info("-" * 60)
-    logger.info(f"Model building complete ({model_elapsed:.1f}s)")
-    logger.info("")
-    logger.info("=" * 60)
-    logger.info("PON MODEL SUMMARY")
-    logger.info("=" * 60)
-    logger.info(f"  Assay: {model.assay}")
-    logger.info(f"  Samples: {model.n_samples}")
-    logger.info(f"  Panel mode: {is_panel_mode}")
-    logger.info(f"  Output: {output}")
-    logger.info("")
-    logger.info("BASELINES GENERATED:")
-    logger.info("-" * 40)
-
-    # Off-target baselines
-    def _baseline_status(name, baseline, detail_fn=None):
-        if baseline is None:
-            return f"  {name}: ❌ Not generated"
-        detail = detail_fn(baseline) if detail_fn else ""
-        return f"  {name}: ✅ {detail}"
-
-    logger.info(
-        _baseline_status(
-            "gc_bias",
-            gc_bias,
-            lambda b: f"{len(b.gc_bins)} bins" if hasattr(b, "gc_bins") else "OK",
-        )
-    )
-    logger.info(
-        _baseline_status(
-            "fsd_baseline",
-            fsd_baseline,
-            lambda b: f"{len(b.arms)} arms" if hasattr(b, "arms") else "OK",
-        )
-    )
-    logger.info(
-        _baseline_status(
-            "wps_baseline",
-            wps_baseline,
-            lambda b: f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK",
-        )
-    )
-    logger.info(
-        _baseline_status(
-            "wps_background",
-            wps_background_baseline,
-            lambda b: f"{len(b.groups)} groups" if hasattr(b, "groups") else "OK",
-        )
-    )
-    logger.info(
-        _baseline_status(
-            "ocf_baseline",
-            ocf_baseline,
-            lambda b: f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK",
-        )
-    )
-    logger.info(_baseline_status("mds_baseline", mds_baseline, lambda b: "OK"))
-    if is_panel_mode and mds_baseline_ontarget:
-        logger.info(
-            _baseline_status(
-                "mds_baseline_ontarget",
-                mds_baseline_ontarget,
-                lambda b: f"mean={b.mds_mean:.4f}",
-            )
-        )
-    logger.info(
-        _baseline_status(
-            "region_mds",
-            region_mds_baseline,
-            lambda b: (
-                f"{len(b.gene_baseline)} genes" if hasattr(b, "gene_baseline") else "OK"
-            ),
-        )
-    )
-    logger.info(
-        _baseline_status(
-            "region_mds_exon",
-            region_mds_exon_baseline,
-            lambda b: (
-                f"{len(b.exon_baseline)} exons" if hasattr(b, "exon_baseline") else "OK"
-            ),
-        )
-    )
-    logger.info(
-        _baseline_status(
-            "tfbs_baseline",
-            tfbs_baseline,
-            lambda b: f"{len(b.labels)} labels" if hasattr(b, "labels") else "OK",
-        )
-    )
-    logger.info(
-        _baseline_status(
-            "atac_baseline",
-            atac_baseline,
-            lambda b: f"{len(b.labels)} labels" if hasattr(b, "labels") else "OK",
-        )
-    )
-
-    # Panel-mode baselines
-    if is_panel_mode:
-        logger.info("")
-        logger.info("ON-TARGET BASELINES (Panel Mode):")
-        logger.info("-" * 40)
-        logger.info(
-            _baseline_status(
-                "gc_bias_ontarget",
-                gc_bias_ontarget,
-                lambda b: f"{len(b.gc_bins)} bins" if hasattr(b, "gc_bins") else "OK",
-            )
-        )
-        logger.info(
-            _baseline_status(
-                "fsd_baseline_ontarget",
-                fsd_baseline_ontarget,
-                lambda b: f"{len(b.arms)} arms" if hasattr(b, "arms") else "OK",
-            )
-        )
-        # On-target Region Entropy baselines (capture-specific distributions)
-        logger.info(
-            _baseline_status(
-                "tfbs_baseline_ontarget",
-                tfbs_baseline_ontarget,
-                lambda b: f"{len(b.labels)} labels" if hasattr(b, "labels") else "OK",
-            )
-        )
-        logger.info(
-            _baseline_status(
-                "atac_baseline_ontarget",
-                atac_baseline_ontarget,
-                lambda b: f"{len(b.labels)} labels" if hasattr(b, "labels") else "OK",
-            )
-        )
-        logger.info(
-            _baseline_status(
-                "ocf_baseline_ontarget",
-                ocf_baseline_ontarget,
-                lambda b: (
-                    f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
-                ),
-            )
-        )
-        logger.info(
-            _baseline_status(
-                "ocf_baseline_offtarget",
-                ocf_baseline_offtarget,
-                lambda b: (
-                    f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
-                ),
-            )
-        )
-        logger.info(
-            _baseline_status(
-                "wps_baseline_panel",
-                wps_baseline_panel,
-                lambda b: (
-                    f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
-                ),
-            )
-        )
-        logger.info(
-            _baseline_status(
-                "fsc_gene_baseline",
-                fsc_gene_baseline,
-                lambda b: f"{len(b)} genes" if b else "OK",
-            )
-        )
-        logger.info(
-            _baseline_status(
-                "fsc_region_baseline",
-                fsc_region_baseline,
-                lambda b: f"{len(b)} regions" if b else "OK",
-            )
-        )
-
-    logger.info("")
-    logger.info("=" * 60)
-    logger.info(f"✅ PON model built successfully: {output}")
-
     # Cleanup, unless the caller asked to keep the sample outputs.
     if keep_sample_outputs is not None:
         # Name the command, because "reuse them" was not actionable and the
         # cache could not in fact be reused until it started carrying the
         # motif tables. Re-aggregating is minutes; re-extracting is hours.
         logger.info(f"Kept per-sample outputs in {temp_output_dir}")
-        # With the targets and the genome this build used: without them the rebuild
-        # resolves its own, a named assay's bundled set or an error, and hg19.
+        # With the targets, the genome and the read filters this build used: without them the
+        # rebuild resolves its own, a named assay's bundled set or an error, and hg19, and refuses
+        # every donor this build read with proper pairs only.
         if target_source == "explicit":
             target_arg = f" -T {resolved_target_path}"
         elif target_source == "skipped":
             target_arg = " --skip-target-regions"
         else:
             target_arg = ""
+        pair_arg = " --require-proper-pair" if require_proper_pair else ""
         _log_rebuild_command(
             f"krewlyzer build-pon --from-outputs {temp_output_dir} "
-            f"--assay {assay} -G {genome}{target_arg} -r {reference} -o {output}",
+            f"--assay {assay} -G {genome}{target_arg}{pair_arg} -r {reference} "
+            f"-o {output}",
             Path(temp_output_dir),
         )
     elif temp_output_dir and Path(temp_output_dir).exists():
@@ -1769,11 +1974,13 @@ def build_pon(
 def _log_rebuild_command(command: str, cache: Path) -> None:
     """Name the command that rebuilds this PON from the kept cache, and the donors it would refuse.
 
-    Judged by what the folders hold, as `--from-outputs` judges them (`incomplete_reason`), not by
-    what the build was given: a donor given as a BED is not extracted, so its folder holds no record
-    and no motif tables, and a BAM donor whose motif or region-mds tables were not written lacks
-    them too. Each refused folder is named with its reason, and with none to rebuild from, no
-    command is offered.
+    Judged by what the folders hold, as `--from-outputs` judges whether they are complete
+    (`incomplete_reason`), not by what the build was given. Their read filters and blacklist are
+    this build's, and the command carries its proper-pair setting, so the rebuild's filter and
+    blacklist checks pass them. A donor given as a BED is not extracted, so its folder holds no
+    record and no motif tables, and a BAM donor whose motif or region-mds tables were not written
+    lacks them too. Each refused folder is named with its reason, and with none to rebuild from,
+    no command is offered.
     """
     from krewlyzer.pon import from_outputs as _from_outputs
 
@@ -1841,33 +2048,34 @@ def _as_plain_tsv(paths: List[str], staging: Path) -> Tuple[List[str], List[str]
     which file it wants, and ``read_table`` is parquet-first, so it would
     happily return a stale sibling instead of the file named here.
 
-    Returns ``(readable, complaints)`` -- nothing is dropped without a reason
-    the caller can print.
+    Every input is read whole, a plain TSV too, which is then passed on as it
+    is. Returns ``(readable, empty)``: a missing or empty table is left out, by
+    name. One that cannot be read raises `UnreadableTableError`, named by its
+    file and the error's class, never the error's message, which can carry the
+    path: a baseline is not fitted from the rest of the donors the model counts.
+    Passed on unread, a plain TSV the Rust reader could not read was skipped at
+    INFO.
     """
     from krewlyzer.core.output_utils import read_exact_table
 
     readable: List[str] = []
-    complaints: List[str] = []
+    empty: List[str] = []
     for raw in paths:
         path = Path(raw)
-        if path.suffix == ".tsv":
-            readable.append(raw)
-            continue
         try:
             frame = read_exact_table(path)
         except Exception as exc:
-            # Reported, never dropped. Silently shrinking the cohort is the
-            # failure this function exists to prevent, not an acceptable
-            # response to one bad file.
-            complaints.append(f"{path.name}: {type(exc).__name__}: {exc}")
-            continue
+            raise UnreadableTableError(path, exc) from exc
         if frame is None or frame.empty:
-            complaints.append(f"{path.name}: unreadable or empty")
+            empty.append(f"{path.name}: {'missing' if frame is None else 'empty'}")
+            continue
+        if path.suffix == ".tsv":
+            readable.append(raw)
             continue
         materialised = staging / f"{len(readable):04d}.{path.name}.tsv"
         frame.to_csv(materialised, sep="\t", index=False)
         readable.append(str(materialised))
-    return readable, complaints
+    return readable, empty
 
 
 def _compute_fsd_baseline(
@@ -1905,11 +2113,14 @@ def _compute_fsd_baseline(
     # Normalising here rather than in each caller keeps the constraint in the
     # one place that knows about it.
     with tempfile.TemporaryDirectory(prefix="krewlyzer-fsd-") as staging:
-        readable, unreadable = _as_plain_tsv(fsd_paths, Path(staging))
+        # A table that cannot be read raises: a baseline without its donor would sit in a model
+        # whose digest and n_samples count it. `--from-outputs` refuses such a donor before
+        # this is reached (`from_outputs.collect`).
+        readable, empty = _as_plain_tsv(fsd_paths, Path(staging))
         if not readable:
             raise RuntimeError(
                 f"None of the {len(fsd_paths)} FSD tables could be read: "
-                f"{unreadable[0] if unreadable else 'unknown'}"
+                f"{empty[0] if empty else 'unknown'}"
             )
         result = _core.pon_builder.compute_fsd_baseline(readable)
 
@@ -2143,8 +2354,9 @@ def _compute_region_mds_exon_baseline(
         try:
             frame = read_exact_table(Path(path))
         except Exception as exc:
-            logger.warning(f"Could not read {Path(path).name}: {exc}")
-            continue
+            # Stopped on, not left out: the model's digest and n_samples count this donor.
+            # `--from-outputs` refuses such a donor before this is reached.
+            raise UnreadableTableError(Path(path), exc) from exc
         if frame is None:
             continue
         missing = [c for c in ("gene", "name", "mds") if c not in frame.columns]
@@ -2238,11 +2450,12 @@ def _compute_region_mds_baseline(
         # `region_mds` block at all. `validate-pon` skips absent blocks, so
         # nothing downstream would have said so.
         with tempfile.TemporaryDirectory(prefix="krewlyzer-mdsgene-") as staging:
-            readable, unreadable = _as_plain_tsv(valid_paths, Path(staging))
+            # As for FSD: never fitted from the rest of the donors the model counts.
+            readable, empty = _as_plain_tsv(valid_paths, Path(staging))
             if not readable:
                 raise RuntimeError(
                     f"none of the {len(valid_paths)} MDS.gene tables could be "
-                    f"read: {unreadable[0] if unreadable else 'unknown'}"
+                    f"read: {empty[0] if empty else 'unknown'}"
                 )
             result = _core.pon_builder.compute_region_mds_baseline(readable)
 
@@ -2275,6 +2488,9 @@ def _compute_region_mds_baseline(
 
         return RegionMdsBaseline(gene_baseline=gene_baseline)
 
+    except UnreadableTableError:
+        # Kept as itself: the build's caller lets it through and drops the block on any other.
+        raise
     except Exception as e:
         logger.error(f"Region-MDS baseline computation failed: {e}")
         raise RuntimeError(f"Region-MDS baseline computation failed: {e}")
@@ -2336,6 +2552,8 @@ def _compute_wps_background_baseline(
         WpsBackgroundBaseline with per-group NRL/periodicity mean/std, plus
         `n_at_band_limit` and `n_nrl_fitted` recording why an NRL is absent
     """
+    from krewlyzer.core.output_utils import read_exact_table
+
     from .model import WpsBackgroundBaseline
 
     if not wps_background_paths:
@@ -2354,12 +2572,17 @@ def _compute_wps_background_baseline(
         all_groups = []
         for path in valid_paths:
             try:
-                df = pd.read_parquet(path)
-                # Expected columns: group_id, nrl, periodicity (or similar)
-                if "group_id" in df.columns:
-                    all_groups.append(df)
+                # By its extension, as `collect` read it: the file it resolved, which is a TSV
+                # when one is beside the Parquet.
+                df = read_exact_table(Path(path))
             except Exception as e:
-                logger.debug(f"Could not read {path}: {e}")
+                # Stops the build (below), as a table it cannot read must: it was left out at
+                # DEBUG while the model's digest and n_samples counted its donor.
+                raise UnreadableTableError(Path(path), e) from e
+            # Expected columns: group_id, nrl, periodicity (or similar). None only for a file gone
+            # since the check above: missing, as one never written is.
+            if df is not None and "group_id" in df.columns:
+                all_groups.append(df)
 
         if not all_groups:
             logger.warning("No valid WPS background data found")
@@ -2461,8 +2684,8 @@ def _compute_wps_background_baseline(
 
         return WpsBackgroundBaseline(groups=groups_df)
 
-    except ValueError:
-        # A refusal above is a build-stopping condition, not a read error --
+    except (ValueError, UnreadableTableError):
+        # A refusal above, or a table that cannot be read, stops the build --
         # returning None here would drop the block and let the build report
         # success, which is the failure mode this refusal exists to prevent.
         raise
@@ -3043,8 +3266,10 @@ def _save_pon_model(model: PonModel, output: Path) -> None:
     if not wps_background_df.empty:
         all_dfs.append(wps_background_df)
 
+    from krewlyzer.core.output_utils import write_parquet
+
     combined_df = pd.concat(all_dfs, ignore_index=True)
-    combined_df.to_parquet(output, index=False)
+    write_parquet(combined_df, output)
 
     # Log summary
     n_gc = len(gc_bias_rows)

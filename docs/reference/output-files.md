@@ -53,6 +53,16 @@ All tabular outputs support three formats controlled by `--output-format`:
 
 The file **content** (columns, rows, values) is identical across formats — only the encoding changes.
 
+!!! note "Name columns are text"
+    Columns that name something — `chrom`, `gene`, `name`, `label`, `tissue`, `Sample`, and the
+    rest of `LABEL_COLUMNS` in `krewlyzer/core/output_utils.py` — are strings in Parquet whatever
+    their values look like: chromosome `1`, gene `01017`. A plain `pd.read_csv` types them by
+    their contents, so `01017` comes back as `1017`, and a long table can come back with a mix of
+    numbers and text in one column. Pass `dtype={"chrom": str, "gene": str}`, or read with
+    `krewlyzer.core.output_utils.read_table`, which does this for every name column. A Parquet an
+    earlier version wrote with names as numbers is refused, with a message to re-run run-all for
+    that sample: its leading zeros are already gone.
+
 ### TSV Compression (`--compress`)
 
 When `--compress` is set alongside `tsv` or `both` output format, every TSV file is
@@ -163,6 +173,25 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 > In WGS mode, `OCF.tsv` = all reads ≈ off-target (no target split exists). In panel mode,
 > `OCF.tsv` mixes on-target (capture-biased) and off-target reads — for unbiased tissue-of-origin
 > signal, use `OCF.offtarget.tsv` instead.
+
+**When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
+FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when it counted some on-target fragment:
+each counts only its own fragments (FSC and FSR in their bins, FSD within an arm and in
+`[65, 400)` bp), so fragments can reach a target and still count for none. OCF
+counts a fragment only where it overlaps an OCF region, so it writes each of its on-target and
+off-target variants only when some fragment on that side of the targets overlapped one: fragments
+can reach the targets and still leave `OCF.ontarget` empty. When none did, the run writes none,
+logs a WARNING saying why (`FSD.ontarget not written for S: no on-target fragment of this run
+was counted`; `OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragment of
+this run overlapped an OCF region`) and naming each file it removed, removes the copy an
+earlier run left in the folder, in every format, and records the stage as `unavailable`
+([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
+that cannot be removed stops the run with exit status 1, naming it. This is what run-all and the
+feature tools do; `build-pon --keep-sample-outputs` writes each donor into a new folder, so it
+has no earlier copy to remove. It holds in the folder a run writes: under Nextflow, run-all
+publishes into `--outdir` by copying and removes nothing there, so a rerun into a used `--outdir`
+can leave an earlier run's copy beside the new record, where `validate-output` reports it
+([Nextflow](../nextflow/index.md)).
 
 ### GC Correction and On-Target
 
@@ -1166,11 +1195,12 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `assay` | str | Assay name (or empty for WGS) |
 | `panel_mode` | bool | Whether target regions were supplied |
 | `target_regions` | str | Path to the target BED, when in panel mode |
+| `target_regions_sha256` | str | The SHA-256 of that target BED, by its bytes: the same file at another path gives the same value, another file of the same name another. A rerun into the folder is refused when it differs, as for `target_regions`. Empty without targets. New in this release: a record without it that names a target BED is compared by name, with a WARNING, and run-all extracts its BED again ([extract](../features/core/extract.md)) |
 | `extraction_time_seconds` | float | Wall-clock extraction time |
 | `mds_score` | float | Genome-wide motif diversity score |
 | `filters_mapq` | int | The minimum MAPQ the extraction applied (`--mapq`). Before this release every record said 20, whatever the run used |
 | `filters_min_length` / `filters_max_length` | int | The fragment length range the extraction applied (`--minlen` / `--maxlen`). Before this release every record said 65 and 1000, whatever the run used |
-| `filters_skip_duplicates` / `filters_require_proper_pair` | bool | Whether the extraction skipped duplicate reads and required proper pairs (`--[no-]skip-duplicates` / `--[no-]require-proper-pair`). New in this release, so a record holding them is one whose filters can be trusted |
+| `filters_skip_duplicates` / `filters_require_proper_pair` | bool | Whether the run skipped duplicate reads and required proper pairs (`--[no-]skip-duplicates` / `--[no-]require-proper-pair`), in extraction and in mFSD alike. New in this release, so a record holding them is one whose filters can be trusted |
 | `filters_blacklist_sha256` | str | The SHA-256 of the blacklist file the extraction applied (`--exclude-regions`, else the genome's bundled one), by its bytes: the same file at another path gives the same value, an edited one another. Empty when none was applied. New in this release |
 | `gc_correction_computed` | bool | Whether extraction wrote an off-target GC factor table for this sample. `False` also when GC correction ran but no length bin had enough fragments to fit, which writes no table (before this release that case recorded `True`). No feature step fits one, so the features then correct nothing with an off-target table (`gc_correction_applied_offtarget=False`) |
 | `gc_factors_offtarget` / `gc_factors_ontarget` | str | Which factor table each population's features correct with, by kind: `parquet`, `tsv.gz`, `tsv` (the table extraction wrote beside the BED), or `none:<reason>`. Written by extraction; a later tool whose tables differ stops before writing ([GC correction](../guides/gc-correction.md)) |
@@ -1187,7 +1217,7 @@ mean.
 | Column | Type | Description |
 |--------|------|-------------|
 | `krewlyzer_version` | str | The build that wrote this sample |
-| `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
+| `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, storing names as numbers, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
 | `pon_model` | str | The PON, by **basename** — never the full path |
 | `pon_cohort_digest` | str | The salted digest of the healthy cohort that PON was fitted to; answers "the same cohort?" without naming anyone |
 | `pon_digest` | str | sha256 of the PON's baseline rows: answers "the same baselines?". A PON rebuilt from the same donors keeps its name and cohort digest and gets a new `pon_digest`; `stamp-pon` leaves it unchanged. run-all reuses cached motif tables only under the same `pon_digest`, and a single tool refuses a PON with another one. Absent from directories written before this release |
@@ -1201,9 +1231,8 @@ the five read filters, the blacklist (by content) and, where gene FSC is written
 `fsc_e1_aggregation`. run-all, `extract` and every feature tool that takes these settings refuse a
 run with others before writing anything, naming the setting; `motif` and `region-mds` compare the
 filters they take (`motif` the blacklist too), since they read the BAM again rather than the BED,
-`mfsd` its mapq and length range (run-all gives it those, runs it without the proper-pair filter,
-and it drops duplicates whatever its flag says), and `uxm` compares the genome, which picks its
-markers. Without that, a rerun that writes fewer tables (a panel folder rerun without its assay)
+`mfsd` its five read filters (run-all gives it the run's), and `uxm` compares the genome, which
+picks its markers. Without that, a rerun that writes fewer tables (a panel folder rerun without its assay)
 left the first run's extra tables -- `TFBS.ontarget`, `FSC.regions.e1only` -- reading as the second
 run's, and a run-all after `extract --mapq 30` kept that BED and wrote its motif tables at mapq 20,
 under one record. The filters are compared only when the record holds all six: one without them may
@@ -1230,8 +1259,10 @@ or a git-annex, DataLad or DVC object in a store that holds no record) holds the
 own folder, read with the table beside the link; a renamed file in another folder holding any
 record is refused as not named for the sample. Into a folder without a record the BED tool runs.
 `extract` and run-all refuse a folder where a file extraction writes -- the BED, its index, the
-record, a GC factor table -- is a link (as Nextflow stages inputs, or `ln -s`): written through, it
-would rewrite the file it points to in another folder. A link to a feature table is not refused: a
+record, a GC factor table -- is a link (as Nextflow stages inputs, or `ln -s`): every check would
+read it as this folder's own, and the record is stamped in place, through a link into the file it
+points to in another folder. Extraction itself moves its files in, replacing a link rather than
+writing through it. A link to a feature table is not refused: a
 tool that writes the table writes through it.
 
 **`extract` rewrites this table only in a folder it wrote alone.** It refuses, before writing
@@ -1256,14 +1287,22 @@ here, so "not requested" and "requested and failed" no longer look the same.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist); `failed` (it raised; run-all carried on) |
+| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for OCF none there overlapped an OCF region); `failed` (it raised; run-all carried on) |
 | `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
-`atac` (each writes its own tables), and `mds_z`, `mds_z_ontarget` and `region_mds_z`
-(the PON z-scores of `MDS`, `MDS.ontarget` and `MDS.gene`). run-all writes every
+`atac` (each writes its own tables); `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
+`ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment
+on that side of the targets was counted -- for OCF, one that overlapped an OCF region there --
+`unavailable` when none did, and, from run-all, `not_requested` with no targets);
+and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
+`MDS.gene`). run-all writes every
 status on every run, except that a rerun reusing cached motif tables leaves
-`mds_z*` as the run that wrote those tables recorded them. A single tool records
+`mds_z*` and `motif_ontarget` as the run that wrote those tables recorded them -- in a panel
+run: without targets, run-all records `motif_ontarget` and `mds_z_ontarget` as
+`not_requested` every time. It reuses
+them only when the record and the folder agree: where `motif_ontarget` is `unavailable`, an
+on-target motif table in the folder is another run's, and the motif step runs again. A single tool records
 only the stages whose outputs it rewrote, each as it ended -- `not_requested`
 included, as `motif --skip-pon` records `mds_z` for the `MDS` it rewrote without
 one -- and only into the copies of this table in the format(s) it wrote its own

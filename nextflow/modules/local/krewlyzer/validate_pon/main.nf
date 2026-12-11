@@ -4,8 +4,8 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     Check the PON before a single sample is scored against it.
 
-    KREWLYZER_VALIDATE_SAMPLE and _COHORT gate the results of a run. Nothing
-    gated the reference those results are measured against -- and every PON
+    KREWLYZER_VALIDATE_SAMPLE and _COHORT check the results of a run. Nothing
+    checked the reference those results are measured against -- and every PON
     defect found in 0.9.0 sat in four shipped files, visible in the file and
     invisible to every check: a wps_background block hardcoded to
     167.0/5.0/0.0/1.0 identical across all 28 groups and all four models,

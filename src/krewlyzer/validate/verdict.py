@@ -30,15 +30,18 @@ measurements. What that means for a patient is not krewlyzer's call.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import pandas as pd
 
-from krewlyzer.core.output_utils import read_table
+from krewlyzer.core.output_utils import read_failure, read_table
 from krewlyzer.validate.contract import OCF_PREFERENCE
+
+logger = logging.getLogger(__name__)
 
 #: Conventional |z| flag. An argument everywhere it is used, never a constant
 #: baked into a comparison -- see the module docstring.
@@ -181,8 +184,21 @@ def compute_verdict(
     directory = Path(directory)
     sample_id = sample_id or directory.name
 
+    unread: Dict[str, str] = {}
+
     def table(suffix: str) -> Optional[pd.DataFrame]:
-        return read_table(directory / f"{sample_id}{suffix}")
+        # A table found but not read (names stored as numbers, a zero-byte or truncated file)
+        # leaves the axis that needs it not assessable, with the failure as its reason.
+        path = directory / f"{sample_id}{suffix}"
+        try:
+            return read_table(path)
+        except Exception as exc:
+            unread[suffix] = read_failure(path, exc)
+            logger.warning("verdict: %s", unread[suffix])
+            return None
+
+    def reason(default: str, *suffixes: str) -> str:
+        return next((unread[s] for s in suffixes if s in unread), default)
 
     axes: List[Axis] = []
 
@@ -203,7 +219,11 @@ def compute_verdict(
             support=_classify(log2, z_threshold, higher_is_tumour=True),
             value=log2,
             detail="genome-wide median; PON-normalised, so ~0 is healthy",
-            reason=None if log2 is not None else "FSR.parquet absent or unnormalised",
+            reason=(
+                None
+                if log2 is not None
+                else reason("FSR.parquet absent or unnormalised", ".FSR.parquet")
+            ),
         )
     )
 
@@ -217,14 +237,22 @@ def compute_verdict(
             support=_classify(mds_z, z_threshold, higher_is_tumour=False),
             value=mds_z,
             detail="motif diversity across the whole sample",
-            reason=None if mds_z is not None else "no PON z-score (needs --pon-model)",
+            reason=(
+                None
+                if mds_z is not None
+                else reason("no PON z-score (needs --pon-model)", ".MDS.parquet")
+            ),
         )
     )
 
     # -- 3. tissue of origin ------------------------------------------------
-    ocf = next(
-        (df for df in (table(sfx) for sfx in OCF_PREFERENCE) if df is not None), None
-    )
+    # The first table on disk decides, read or not: an unreadable off-target table leaves the
+    # axis not assessable rather than letting the on-target one stand in under the same label.
+    ocf: Optional[pd.DataFrame] = None
+    for sfx in OCF_PREFERENCE:
+        ocf = table(sfx)
+        if ocf is not None or sfx in unread:
+            break
     ocf_z, tissue = _extreme(ocf, "ocf_z", "tissue", largest=True)
     axes.append(
         Axis(
@@ -237,7 +265,10 @@ def compute_verdict(
             reason=(
                 None
                 if ocf_z is not None
-                else "OCF absent (hg19 assets only) or carries no PON z-score"
+                else reason(
+                    "OCF absent (hg19 assets only) or carries no PON z-score",
+                    *OCF_PREFERENCE,
+                )
             ),
         )
     )
@@ -253,7 +284,11 @@ def compute_verdict(
             support=_classify(atac_z, z_threshold, higher_is_tumour=True),
             value=atac_z,
             detail=f"strongest type: {cancer_type}" if cancer_type else None,
-            reason=None if atac_z is not None else "ATAC absent or no PON z-score",
+            reason=(
+                None
+                if atac_z is not None
+                else reason("ATAC absent or no PON z-score", ".ATAC.parquet")
+            ),
         )
     )
 

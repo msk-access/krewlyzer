@@ -37,7 +37,7 @@ logger = logging.getLogger("extract")
 from krewlyzer import _core
 
 # Shared BAM utilities
-from .core.bam_utils import check_bam_compatibility
+from .core.bam_utils import refuse_filters_the_bam_cannot_pass
 
 # Asset resolution for --assay auto-loading
 from .core.asset_resolution import resolve_exclude_regions, resolve_target_regions
@@ -171,6 +171,14 @@ def extract(
         logger.error(f"Input must be a .bam file: {bam_input}")
         raise typer.Exit(1)
 
+    # Before anything is written: a BAM htslib cannot read (empty, cut short, no index) is
+    # refused here, by the check every BAM open in the Rust core makes.
+    try:
+        _core.check_bam(str(bam_input))
+    except OSError as e:
+        logger.error(str(e))
+        raise typer.Exit(1)
+
     if not genome_reference.exists():
         logger.error(f"Reference genome not found: {genome_reference}")
         raise typer.Exit(1)
@@ -227,6 +235,7 @@ def extract(
         refuse_a_different_configuration,
         refuse_links_where_extraction_writes,
         refuse_to_replace_a_later_record,
+        target_regions_digest,
     )
 
     try:
@@ -239,6 +248,7 @@ def extract(
                 "genome": genome,
                 "assay": assay,
                 "target_regions": resolved_target_path,
+                "target_regions_sha256": target_regions_digest(resolved_target_path),
                 **filter_settings(
                     mapq=mapq,
                     minlen=minlen,
@@ -261,35 +271,13 @@ def extract(
     try:
         # Pre-check BAM compatibility with current filters
         logger.info("Checking BAM read compatibility with filters...")
-        compat = check_bam_compatibility(
-            bam_input, require_proper_pair, skip_duplicates, mapq
+        refuse_filters_the_bam_cannot_pass(
+            bam_input,
+            require_proper_pair,
+            skip_duplicates,
+            mapq,
+            console=console,
         )
-
-        if compat["pass_rate"] < 0.01 and compat["total_sampled"] > 100:
-            # Critical: Almost no reads would pass!
-            console.print("\n[bold red]⚠️  FILTER COMPATIBILITY WARNING[/bold red]\n")
-            console.print(
-                f"Only [bold]{compat['pass_rate']:.2%}[/bold] of sampled reads would pass current filters.\n"
-            )
-
-            for issue in compat["issues"]:
-                console.print(f"  • {issue}")
-
-            if compat["suggested_flags"]:
-                suggested = " ".join(compat["suggested_flags"])
-                console.print("\n[bold yellow]Suggested command:[/bold yellow]")
-                console.print(
-                    f"  krewlyzer extract {bam_input.name} -r {genome_reference.name} -o {output} [bold]{suggested}[/bold]\n"
-                )
-
-                logger.error(f"Filter mismatch detected. Re-run with: {suggested}")
-                raise typer.Exit(1)
-        elif compat["pass_rate"] < 0.5 and compat["issues"]:
-            # Warning but continue
-            console.print("\n[yellow]⚠️  Filter compatibility note:[/yellow]")
-            for issue in compat["issues"]:
-                console.print(f"  • {issue}")
-            console.print()
 
         logger.info(f"Extracting fragments from {bam_input.name}")
         logger.info(
@@ -301,15 +289,15 @@ def extract(
                 f"Panel mode: GC model will use off-target reads only (targets: {resolved_target_path.name})"
             )
 
-        # Use unified extract_sample() for extraction
-        from .core.sample_processor import (
-            extract_sample,
-            write_extraction_outputs,
-        )
+        # The BED, its index, the record and the GC factor tables (on-target ones too, for a
+        # panel), all or none: a failure leaves an earlier run's in this folder as they were.
+        from .core.sample_processor import extract_to_folder
 
-        result = extract_sample(
-            input_path=bam_input,
-            reference=genome_reference,
+        result, written = extract_to_folder(
+            bam_input,
+            genome_reference,
+            output,
+            sample_name,
             mapq=mapq,
             minlen=minlen,
             maxlen=maxlen,
@@ -319,24 +307,14 @@ def extract(
             require_proper_pair=require_proper_pair,
             target_regions=resolved_target_path,
             exclude_regions=exclude_regions,
-            write_bed=True,
-            output_dir=output,
-            sample_name=sample_name,
-            genome=genome,
-        )
-
-        logger.info(f"Extracted {result.fragment_count:,} fragments")
-
-        # Write extraction outputs (BED index, metadata, GC factors, on-target ones for a panel)
-        written = write_extraction_outputs(
-            result=result,
-            output_dir=output,
             genome=genome,
             assay=assay,
             compute_gc_factors=gc_correct,
             output_format=output_format,
             compress=compress,
         )
+
+        logger.info(f"Extracted {result.fragment_count:,} fragments")
 
         # Name only what was written: `written` holds a factor table only when one exists.
         logger.info(f"Output: {result.bed_path}")

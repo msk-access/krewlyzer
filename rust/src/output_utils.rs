@@ -153,6 +153,23 @@ pub fn tsv_path(base: &Path, compress: bool) -> PathBuf {
     }
 }
 
+/// Remove a file an earlier run left at a name this pass would have written, if one is there.
+///
+/// A writer that skips a table (a panel pass whose fragments reached no target writes no
+/// on-target table) calls this for each file it would have written, so that after the pass the
+/// file is present exactly when this pass wrote it (#143). Returns whether a file was removed.
+/// An absent file is `Ok(false)`; any other failure is an error naming the path, never skipped:
+/// a table that cannot be removed would be read as this run's.
+pub fn remove_if_present(path: &Path) -> Result<bool> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e).with_context(|| {
+            format!("removing {}, which an earlier run left and this one did not write", path.display())
+        }),
+    }
+}
+
 /// Determine output_format from a string slice, with a safe default of "tsv".
 ///
 /// Centralises validation so all modules handle unknown values consistently.
@@ -206,6 +223,27 @@ mod tests {
     use arrow::datatypes::{DataType, Field, Schema};
     use std::sync::Arc;
     use tempfile::tempdir;
+
+    #[test]
+    fn remove_if_present_removes_a_file_and_reports_it() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("S.FSD.ontarget.tsv");
+        std::fs::write(&path, "earlier run\n").unwrap();
+        assert!(remove_if_present(&path).unwrap());
+        assert!(!path.exists());
+        assert!(!remove_if_present(&path).unwrap(), "an absent file is not an error");
+    }
+
+    /// A split table that cannot be removed would ship as this run's: an error naming it.
+    #[test]
+    fn remove_if_present_fails_naming_what_it_could_not_remove() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("S.FSD.ontarget.parquet");
+        std::fs::create_dir(&path).unwrap();
+        let err = remove_if_present(&path).unwrap_err();
+        assert!(format!("{err:#}").contains("S.FSD.ontarget.parquet"), "{err:#}");
+        assert!(path.exists());
+    }
 
     #[test]
     fn test_tsv_path_no_compress() {

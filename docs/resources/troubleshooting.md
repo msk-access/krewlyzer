@@ -9,6 +9,38 @@
 
 ---
 
+### BAM is empty, truncated or cannot be read
+**Error**: `BAM sample.bam is empty (0 bytes)`, `BAM sample.bam is truncated: it has no
+end-of-file marker ...`, `BAM sample.bam has no index htslib can read ...`, or
+`BAM sample.bam: a read in chr1:0-10000000 cannot be decoded ...`
+
+**Cause**: Every BAM is checked before it is read: the file is not empty, htslib can read it,
+its index and its header, and it ends with the BGZF end-of-file marker. extract, motif, run-all,
+mfsd, uxm and region-mds check their input BAM before they write their outputs. run-all's
+`--mfsd-bam` and `--bisulfite-bam` fail their own stage instead, which the sample's record shows
+as `failed`, and build-pon refuses the donor. A BAM without that marker was cut short, usually by
+an interrupted copy or write. Most commands used to read it up to the cut and featurise it as if
+it were whole. A BAM that is whole but has a damaged block passes the check, and fails when the
+extraction reaches the block ("cannot be decoded"); those reads used to be skipped.
+
+**Solution**: Copy or regenerate the BAM and its index again. `samtools quickcheck -v sample.bam`
+makes the same end-of-file check. Outputs an earlier version wrote from such a BAM hold only part
+of the sample, and run-all reuses its cached `.bed.gz` when rerun into the same folder: rerun into
+a new folder, or delete the sample's outputs first.
+
+---
+
+### Reference FASTA is empty, cut short or cannot be indexed
+**Error**: `reference FASTA hg19.fa is empty (0 bytes)`, `... is cut short: its index says ...`,
+or `... cannot be indexed by htslib`
+
+**Solution**: Point `--reference` at the genome FASTA, and keep its `.fai` beside it (or let
+htslib write one: the folder must then be writable). A FASTA is cut short when it ends before
+its `.fai` says it does: copy it again, or rebuild the `.fai` if it came from another file. An
+empty or cut-short reference used to crash with a segmentation fault (exit 139).
+
+---
+
 ### Permission Error
 **Error**: `PermissionError: [Errno 13] Permission denied`
 
@@ -46,6 +78,16 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output/ --threads 4
 
 ---
 
+### Nextflow run on Slurm never ends
+**Issue**: The console shows `NOTE: Error submitting process ... -- Error is ignored`, then nothing more.
+
+**Solution**: Nextflow 26.04 and 26.10 wait for good once Slurm refuses a task that is then
+ignored. Run the pipeline on 26.11.0-edge or later, and check that every sample ran, since such a
+run then ends with exit status 0: see
+[On a Slurm cluster](../nextflow/index.md#refused-submissions).
+
+---
+
 ## Duplex/Consensus BAM Issues {#duplex-bam}
 
 ### "FILTER COMPATIBILITY WARNING: 0% of reads pass"
@@ -68,18 +110,18 @@ krewlyzer run-all -i duplex.bam -r hg19.fa -o output/ \
 
 ### Auto-detection in run-all
 
-The `run-all` command automatically detects this situation:
+`run-all`, `extract`, `motif` and `mfsd` sample the BAM first and detect this situation, naming
+the BAM (for run-all, the main BAM or the `--mfsd-bam`):
 
 ```
-⚠️ FILTER COMPATIBILITY WARNING
-   Only 0.00% of sampled reads would pass current filters.
-   Only 0.0% of reads are marked as proper pairs.
+⚠️ FILTER COMPATIBILITY WARNING: sample.duplex.bam
+   Only 0.00% of the reads sampled from sample.duplex.bam would pass current filters.
+   • Only 0.0% of reads are marked as proper pairs. This is common for duplex/consensus BAMs.
 
-   Suggested command:
-   krewlyzer run-all -i sample.bam ... --no-require-proper-pair
+   Rerun the same command with: --no-require-proper-pair
 ```
 
-If you see this warning, re-run with `--no-require-proper-pair`.
+If you see this warning, rerun the same command with `--no-require-proper-pair`.
 
 ### Which BAM types need --no-require-proper-pair?
 
@@ -95,17 +137,24 @@ If you see this warning, re-run with `--no-require-proper-pair`.
 
 ## GC Correction Issues {#gc-correction}
 
-### "GC correction assets not found"
-**Cause**: Missing GC reference files for the specified genome.
+### "Asset 'gc_reference' not found", "GC reference ... is a Git LFS pointer", "GC reference ... cannot be read" or "Failed to load GC reference"
+**Cause**: Extraction (`extract`, run-all, `build-pon`) fits GC correction factors with the
+genome's GC reference, and the data folder has none for that genome, has only its unfetched Git
+LFS pointer, has one this user may not read, or has a file the fit cannot use ("Failed to load
+GC reference", then the reason: a download cut short, say, "gc_percent ... is outside 0-100", or
+"has no entries in the length bins the fit uses"). The extraction
+fails before its pass over the BAM, rather than writing no factor table.
 
 **Solutions**:
-1. Verify genome build matches bundled assets:
+1. Point `KREWLYZER_DATA_DIR` at a data clone with the LFS files fetched (a pip install carries
+   no data folder), and check the genome build:
    ```bash
    krewlyzer extract -i sample.bam -r hg19.fa -o output/ -G hg19
    ```
-2. Use `--no-gc-correct` to skip GC correction:
+2. Use `--no-gc-correct` to extract without GC correction (`extract` and `run-all` only: a PON
+   is built from GC-corrected features, so `build-pon` needs the reference):
    ```bash
-   krewlyzer fsc -i sample.bed.gz -o output/ --no-gc-correct
+   krewlyzer extract -i sample.bam -r hg19.fa -o output/ --no-gc-correct
    ```
 
 ### Correction factors look wrong

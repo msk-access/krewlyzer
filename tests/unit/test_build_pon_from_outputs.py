@@ -15,8 +15,13 @@ the same reason.
 
 from __future__ import annotations
 
+import dataclasses
 import gzip
+import hashlib
 import logging
+import os
+import re
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +34,18 @@ from krewlyzer.pon import from_outputs
 N_SAMPLES = 4
 GENES = ("TP53", "EGFR", "KRAS")
 KMERS = ["".join(p) for p in __import__("itertools").product("ACTG", repeat=4)]
+# The blacklist every donor of the corpus was extracted with, as its record names it.
+BLACKLIST = b"17\t7000100\t7000200\n"
+BLACKLIST_SHA = hashlib.sha256(BLACKLIST).hexdigest()
+# The read filters every donor of the corpus was extracted with, as its record names them: the ones
+# build-pon extracts its own donors with, without `--require-proper-pair`.
+READ_FILTERS = {
+    "filters_mapq": 20,
+    "filters_min_length": 65,
+    "filters_max_length": 1000,
+    "filters_skip_duplicates": True,
+    "filters_require_proper_pair": False,
+}
 
 
 def _write_pair(frame: pd.DataFrame, base: Path) -> None:
@@ -321,7 +338,8 @@ def _sample_dir(root: Path, index: int, *, band_limited: bool = False) -> Path:
         ),
         Path(f"{base}.FSC.regions"),
     )
-    # What a run after the GC-lookup fix records: both populations corrected, by kind.
+    # What a run after the GC-lookup fix records: both populations corrected, by kind; and the
+    # blacklist and read filters extraction applied, the blacklist by its content.
     pd.DataFrame(
         [
             {
@@ -330,6 +348,8 @@ def _sample_dir(root: Path, index: int, *, band_limited: bool = False) -> Path:
                 "gc_factors_ontarget": "parquet",
                 "gc_correction_applied_offtarget": True,
                 "gc_correction_applied_ontarget": True,
+                **READ_FILTERS,
+                "filters_blacklist_sha256": BLACKLIST_SHA,
             }
         ]
     ).to_parquet(directory / f"{stem}.metadata.parquet")
@@ -455,7 +475,7 @@ def test_the_mds_score_is_recomputed_when_its_table_is_absent(corpus):
 # ---------------------------------------------------------------------------
 
 
-def _build(corpus: Path, output: Path):
+def _build(corpus: Path, output: Path, *extra: str):
     """Always panel mode, on an explicit target BED.
 
     Without one, panel mode depends on whether the assay's bundled targets
@@ -491,6 +511,7 @@ def _build(corpus: Path, output: Path):
             str(targets),
             "--cohort-label",
             "synthetic",
+            *extra,
         ],
     )
 
@@ -512,6 +533,479 @@ def test_a_model_is_built_and_passes_its_own_gate(corpus, tmp_path):
     assert exit_code(findings) == 0, [f"{f.id} {f.table}.{f.column}" for f in findings]
 
 
+def test_gene_names_that_look_like_numbers_are_kept_as_written(tmp_path, monkeypatch):
+    """Gene keys are text in every baseline, whatever they look like.
+
+    The aggregation loop read FSC.gene with pandas' inference, so `01017` came back as the
+    integer 1017. The region-MDS reader kept it as text from Parquet, which left one column of
+    the PON holding both kinds, and saving the model failed:
+    ``Could not convert '7157' with type str: tried to convert to int64``.
+    """
+    genes = ("01017", "1018", "7157")
+    monkeypatch.setitem(globals(), "GENES", genes)
+    corpus = tmp_path / "runall"
+    for i in range(N_SAMPLES):
+        _sample_dir(corpus, i, band_limited=True)
+
+    output = tmp_path / "numeric.pon.parquet"
+    result = _build(corpus, output)
+    assert result.exit_code == 0, (result.output, result.exception)
+
+    pon = pd.read_parquet(output)
+    for table in ("fsc_gene_baseline", "region_mds", "region_mds_exon"):
+        keys = pon.loc[pon["table"] == table, "gene"]
+        assert sorted(keys.unique()) == sorted(genes), table
+
+
+def _parquet_only(corpus: Path) -> None:
+    """Drop each ``.tsv.gz`` that has a Parquet beside it, so the build reads the Parquet."""
+    for tsv in corpus.rglob("*.tsv.gz"):
+        if Path(str(tsv)[: -len(".tsv.gz")] + ".parquet").exists():
+            tsv.unlink()
+
+
+def _corpus_with_a_numeric_gene(tmp_path, monkeypatch, suffix, layout):
+    """Donor 0's ``{suffix}`` Parquet as an older krewlyzer left gene 01017: the integer 1017."""
+    monkeypatch.setitem(globals(), "GENES", ("01017", "1018", "7157"))
+    corpus = tmp_path / "runall"
+    for i in range(N_SAMPLES):
+        _sample_dir(corpus, i, band_limited=True)
+    if layout == "parquet-only":
+        _parquet_only(corpus)
+    old = corpus / "DONOR0-T" / f"DONOR0-T{suffix}.parquet"
+    frame = pd.read_parquet(old)
+    frame["gene"] = frame["gene"].astype("int64")
+    frame.to_parquet(old)
+    return corpus
+
+
+@pytest.mark.parametrize("suffix", [".MDS.gene", ".MDS.exon", ".FSC.gene"])
+@pytest.mark.parametrize("layout", ["parquet-only", "both"])
+def test_a_donor_with_names_stored_as_numbers_stops_the_build(
+    tmp_path, monkeypatch, caplog, suffix, layout
+):
+    """The build refuses the folder before it reads any table, names the file, and writes nothing.
+
+    Without the screen, one such table dropped the whole region-MDS baseline, and the build
+    still exited 0. `both` keeps the `.tsv.gz` beside each Parquet: aggregation reads the TSV,
+    so this proves the screen judges the Parquet regardless.
+    """
+    corpus = _corpus_with_a_numeric_gene(tmp_path, monkeypatch, suffix, layout)
+    output = tmp_path / "numeric.pon.parquet"
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, output)
+    assert result.exit_code != 0
+    assert f"{suffix}.parquet: name column 'gene' is stored as numbers" in caplog.text
+    assert "DONOR0" in caplog.text
+    assert not output.exists()
+
+
+def test_with_allow_failures_a_donor_with_names_stored_as_numbers_is_left_out(
+    tmp_path, monkeypatch, caplog
+):
+    """The existing opt-out, and the positive control: the rest of the corpus builds."""
+    corpus = _corpus_with_a_numeric_gene(tmp_path, monkeypatch, ".FSC.gene", "both")
+    output = tmp_path / "numeric.pon.parquet"
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, output, "--allow-failures")
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert output.exists()
+    assert (
+        "skipping DONOR0-T: DONOR0-T.FSC.gene.parquet: name column 'gene'"
+        in caplog.text
+    )
+
+
+def _zero_bytes(corpus: Path, suffix: str) -> None:
+    """Donor 0's ``{suffix}`` Parquet as a full disk or a killed rerun leaves it: zero bytes."""
+    (corpus / "DONOR0-T" / f"DONOR0-T{suffix}.parquet").write_bytes(b"")
+
+
+@pytest.mark.parametrize("layout", ["parquet-only", "both"])
+def test_an_unreadable_parquet_of_a_table_the_build_reads_stops_the_build_by_name(
+    corpus, tmp_path, caplog, layout
+):
+    """The screen read every Parquet's schema and caught nothing: one zero-byte file stopped the
+    build with ``ArrowInvalid`` and no file named, and --allow-failures could not skip it.
+
+    In `parquet-only` the emptied Parquet is the file the build reads. In `both` the build reads
+    the `.tsv.gz` beside it, and the Parquet is judged all the same: it is the only record of how
+    that table's names were stored.
+    """
+    if layout == "parquet-only":
+        _parquet_only(corpus)
+    _zero_bytes(corpus, ".FSC.gene")
+    output = tmp_path / "a.pon.parquet"
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, output)
+    assert result.exit_code != 0
+    assert "DONOR0-T.FSC.gene.parquet: cannot be read" in caplog.text
+    assert not output.exists()
+
+
+def test_with_allow_failures_an_unreadable_table_is_left_out_by_name(
+    corpus, tmp_path, caplog
+):
+    _zero_bytes(corpus, ".FSC.gene")
+    output = tmp_path / "a.pon.parquet"
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, output, "--allow-failures")
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert output.exists()
+    assert "skipping DONOR0-T: DONOR0-T.FSC.gene.parquet: cannot be read" in caplog.text
+
+
+def test_an_unreadable_table_the_build_never_reads_is_not_judged(corpus, tmp_path):
+    """UXM enters no baseline, so a broken one is no reason to refuse its donor."""
+    _zero_bytes(corpus, ".UXM")
+    output = tmp_path / "a.pon.parquet"
+    result = _build(corpus, output)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert output.exists()
+
+
+def test_an_old_table_the_build_never_reads_does_not_refuse_its_donor(corpus, tmp_path):
+    """An older krewlyzer stored mFSD's ``Chrom`` as numbers on bare autosome names. mFSD enters
+    no baseline, and re-running run-all on a donor for it costs hours."""
+    pd.DataFrame({"Chrom": [1, 2], "Pos": [100, 200]}).to_parquet(
+        corpus / "DONOR0-T" / "DONOR0-T.mFSD.parquet"
+    )
+    output = tmp_path / "a.pon.parquet"
+    result = _build(corpus, output)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert output.exists()
+
+
+def test_the_screen_judges_exactly_the_tables_the_build_reads(corpus, monkeypatch):
+    """Every table `collect` asks for, by either reader, and no other.
+
+    A table read but not screened reaches the readers that turn a failed read into a warning and
+    drop it; a table screened but never read refuses donors for nothing. Equality, not inclusion,
+    so neither can creep in.
+    """
+    asked = []
+    for name in ("_read", "resolve_table_path"):
+        real = getattr(from_outputs, name)
+
+        def record(base, *args, _real=real, **kwargs):
+            asked.append(Path(base).name)
+            return _real(base, *args, **kwargs)
+
+        monkeypatch.setattr(from_outputs, name, record)
+
+    donor = from_outputs.discover_samples(corpus)[0]
+    stem = from_outputs.sample_stem(donor)
+    collected, skipped = from_outputs.collect([donor])
+    assert not skipped and collected.sample_ids == [stem]
+
+    suffixes = set()
+    for name in asked:
+        assert name.startswith(stem), name
+        suffix = name[len(stem) :]
+        for extension in (".tsv.gz", ".tsv", ".parquet"):
+            suffix = suffix.removesuffix(extension)
+        suffixes.add(suffix)
+    assert suffixes == set(from_outputs.SCREENED_SUFFIXES)
+
+
+# ---------------------------------------------------------------------------
+# a table that exists but cannot be read refuses its donor, whole
+# ---------------------------------------------------------------------------
+#
+# Each reader here turned a failed read into a warning, or less, and left that one table out while
+# the donor still counted everywhere else: in the cohort digest, and in every baseline whose table
+# did read. One damaged `.fsc_counts` left its donor in the digest and out of the GC model, whose
+# length is the model's `n_samples`.
+
+#: Binary bytes after a gzip member: a second member's header, then nothing a decoder takes. Unlike
+#: the plain-text footer an old krewlyzer appended, no reader recovers the table from these.
+GZIP_DAMAGE = b"\x1f\x8b\x08\x00\xde\xad\xbe\xef\x00\xff" * 4
+
+
+def _read_by_the_build(directory: Path, suffix: str) -> Path:
+    """The file `--from-outputs` reads for ``suffix``: the first of `.tsv`, `.tsv.gz`, `.parquet`."""
+    for extension in (".tsv", ".tsv.gz", ".parquet"):
+        candidate = directory / f"{directory.name}{suffix}{extension}"
+        if candidate.exists():
+            return candidate
+    raise AssertionError(f"{directory.name} has no {suffix}")
+
+
+def _damage(path: Path) -> None:
+    """Leave ``path`` in place, and unreadable by a reader that reads it whole.
+
+    A gzip gets binary bytes after its member. A Parquet keeps its footer, so its schema reads and
+    the names screen (`names_reason`) passes it, and loses the header of its last column's first
+    data page: damage only a whole read finds.
+    """
+    if path.name.endswith(".gz"):
+        with open(path, "ab") as handle:
+            handle.write(GZIP_DAMAGE)
+        return
+    import pyarrow.parquet as pq
+
+    row_group = pq.ParquetFile(path).metadata.row_group(0)
+    offset = row_group.column(row_group.num_columns - 1).data_page_offset
+    data = bytearray(path.read_bytes())
+    data[offset : offset + 8] = b"\xff" * 8
+    path.write_bytes(bytes(data))
+
+
+def _read_error(path: Path) -> str:
+    """The class of the error that reading ``path`` whole raises."""
+    from krewlyzer.core.output_utils import read_exact_table
+
+    with pytest.raises(Exception) as raised:
+        read_exact_table(path)
+    return type(raised.value).__name__
+
+
+@pytest.mark.parametrize("layout", ["both", "parquet-only"])
+@pytest.mark.parametrize("suffix", from_outputs.SCREENED_SUFFIXES)
+def test_a_donor_with_an_unreadable_table_is_refused_whole(corpus, layout, suffix):
+    """Refused by the file's name and the error's class, and in no input at all.
+
+    Every input collected from the rest equals what the cohort without that donor gives, so the
+    digest (`sample_ids`), `n_samples` (the GC records) and every baseline agree on who went in.
+    `both` damages the `.tsv.gz` the build reads beside each Parquet; `parquet-only` the Parquet,
+    past the schema the names screen reads.
+    """
+    if layout == "parquet-only":
+        _parquet_only(corpus)
+    donors = from_outputs.discover_samples(corpus)
+    victim = donors[1]
+    damaged = _read_by_the_build(victim, suffix)
+    expected, _ = from_outputs.collect([d for d in donors if d != victim])
+    _damage(damaged)
+
+    collected, skipped = from_outputs.collect(donors)
+
+    assert [d for d, _ in skipped] == [victim], skipped
+    reason = skipped[0][1]
+    assert reason.startswith(f"{damaged.name}: cannot be read ("), reason
+    assert f"{_read_error(damaged)})" in reason, reason
+    assert str(corpus) not in reason, reason
+    for name in (f.name for f in dataclasses.fields(from_outputs.CollectedInputs)):
+        assert len(getattr(collected, name)) == len(getattr(expected, name)), name
+    assert collected.sample_ids == expected.sample_ids
+    assert collected.fsd_paths == expected.fsd_paths
+    assert collected.wps_paths == expected.wps_paths
+
+
+def test_a_damaged_record_beside_a_good_parquet_is_named_not_called_absent(corpus):
+    """The record the GC, blacklist and read-filter checks read resolves to its `.tsv.gz`, and a
+    damaged one read as no record at all: the donor was refused as written before the GC-lookup
+    fix, and its blacklist and read filters as never recorded."""
+    victim = from_outputs.discover_samples(corpus)[0]
+    stem = victim.name
+    frame = pd.read_parquet(victim / f"{stem}.metadata.parquet")
+    tsv = victim / f"{stem}.metadata.tsv.gz"
+    with gzip.open(tsv, "wt") as handle:
+        frame.to_csv(handle, sep="\t", index=False)
+    _damage(tsv)
+
+    reason = from_outputs.incomplete_reason(victim) or ""
+    assert reason.startswith(f"{tsv.name}: cannot be read ("), reason
+    assert "GC-lookup" not in reason, reason
+    record = victim / f"{stem}.metadata"
+    for read in (from_outputs.recorded_blacklist, from_outputs.recorded_filters):
+        with pytest.raises(
+            from_outputs.UnreadableTableError, match=re.escape(tsv.name)
+        ):
+            read(record)
+
+
+def test_a_table_is_read_from_the_file_the_build_resolves_and_no_other(corpus):
+    """`.tsv`, then `.tsv.gz`, then `.parquet`, as `resolve_table_path` takes them: the file Rust
+    is handed for the tables it reads by path, and the one a refusal names. `read_table` swapped a
+    bare `.tsv` for the `.parquet` beside it, so which of the two a donor's table came from
+    depended on the reader."""
+    victim = from_outputs.discover_samples(corpus)[0]
+    stem = victim.name
+    frame = pd.read_parquet(victim / f"{stem}.FSC.gene.parquet")
+    frame["normalized_depth"] = 9.0
+    frame.to_csv(victim / f"{stem}.FSC.gene.tsv", sep="\t", index=False)
+
+    collected, skipped = from_outputs.collect([victim])
+
+    assert not skipped, skipped
+    assert set(collected.fsc_gene[0].values()) == {9.0}
+
+
+def test_the_reason_names_the_file_and_not_the_folder_it_is_in(corpus):
+    """Sample folders are named for the patient, and an operating system's error carries the
+    whole path: the reason gives the file's name and the error's class, never its message.
+    """
+    victim = from_outputs.discover_samples(corpus)[0]
+    damaged = _read_by_the_build(victim, ".OCF")
+    damaged.chmod(0)
+    try:
+        if os.access(damaged, os.R_OK):
+            pytest.skip("this user reads a file whatever its mode")
+        _, skipped = from_outputs.collect([victim])
+    finally:
+        damaged.chmod(0o644)
+
+    assert skipped, "a table that cannot be opened did not refuse its donor"
+    reason = skipped[0][1]
+    assert reason.startswith(
+        f"{damaged.name}: cannot be read (PermissionError)"
+    ), reason
+    assert str(victim.parent) not in reason, reason
+
+
+def test_an_unreadable_table_stops_the_build_by_name_and_writes_no_model(
+    corpus, tmp_path, caplog
+):
+    """Held to the rule every other refusal is: the build stops unless --allow-failures."""
+    victim = from_outputs.discover_samples(corpus)[0]
+    damaged = _read_by_the_build(victim, ".FSD")
+    _damage(damaged)
+    output = tmp_path / "a.pon.parquet"
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, output)
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert f"skipping {victim.name}: {damaged.name}: cannot be read (" in caplog.text
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("suffix", [".fsc_counts", ".FSD", ".WPS", ".MDS.gene"])
+def test_with_allow_failures_the_refused_donor_is_in_no_part_of_the_model(
+    corpus, tmp_path, suffix
+):
+    """The model equals the one built from the cohort without that donor: digest, `n_samples` and
+    every baseline. A damaged `.fsc_counts` left the donor in the digest and the other baselines
+    and out of the GC model, whose length is `n_samples`; a damaged `.FSD` or `.MDS.gene` left it
+    out of that one baseline, which named it only when no table read; the Rust WPS reader, handed
+    a `.WPS` damaged past its footer, retried it without end.
+    """
+    victim = from_outputs.discover_samples(corpus)[1]
+    without = tmp_path / "without"
+    shutil.copytree(corpus, without)
+    shutil.rmtree(without / victim.name)
+    _damage(_read_by_the_build(victim, suffix))
+
+    refused = tmp_path / "refused.pon.parquet"
+    clean = tmp_path / "clean.pon.parquet"
+    result = _build(corpus, refused, "--allow-failures")
+    assert result.exit_code == 0, (result.output, result.exception)
+    result = _build(without, clean)
+    assert result.exit_code == 0, (result.output, result.exception)
+
+    pd.testing.assert_frame_equal(
+        _rows_in_a_fixed_order(pd.read_parquet(refused)),
+        _rows_in_a_fixed_order(pd.read_parquet(clean)),
+    )
+
+
+def _rows_in_a_fixed_order(frame: pd.DataFrame) -> pd.DataFrame:
+    """A model's rows in an order of their own: the FSD arms come out in no fixed order.
+
+    Ordered by each row's text, then compared on the values themselves, so a tie the text cannot
+    break fails the comparison rather than passing it.
+    """
+    key = frame.astype(str).agg("\x1f".join, axis=1)
+    return frame.loc[key.sort_values(kind="stable").index].reset_index(drop=True)
+
+
+def _baseline_from(name: str, paths: list):
+    from krewlyzer.pon import build as pon_build
+
+    if name == "_compute_fsd_baseline":
+        return pon_build._compute_fsd_baseline([], paths)
+    return getattr(pon_build, name)(paths)
+
+
+@pytest.mark.parametrize(
+    "suffix, builder",
+    [
+        (".FSD", "_compute_fsd_baseline"),
+        (".MDS.gene", "_compute_region_mds_baseline"),
+        (".MDS.exon", "_compute_region_mds_exon_baseline"),
+        (".WPS_background", "_compute_wps_background_baseline"),
+    ],
+)
+def test_a_baseline_given_a_table_it_cannot_read_stops_rather_than_leaving_it_out(
+    corpus, suffix, builder
+):
+    """`collect` refuses such a donor before any baseline is built; this is the line behind it.
+    Each builder left one unreadable table out and fitted the rest -- FSD and MDS.gene unless every
+    one failed, MDS.exon with a warning, WPS_background at DEBUG -- a baseline from fewer donors
+    than the model's digest names."""
+    paths = [
+        str(_read_by_the_build(d, suffix))
+        for d in from_outputs.discover_samples(corpus)
+    ]
+    _damage(Path(paths[0]))
+    with pytest.raises(
+        from_outputs.UnreadableTableError,
+        match=re.escape(f"{Path(paths[0]).name}: cannot be read ("),
+    ):
+        _baseline_from(builder, paths)
+
+
+@pytest.mark.parametrize(
+    "suffix", [".FSD", ".MDS.gene", ".MDS.exon", ".WPS_background"]
+)
+def test_a_table_that_cannot_be_read_when_its_baseline_is_built_stops_the_build(
+    corpus, tmp_path, monkeypatch, suffix
+):
+    """The line behind `collect`, through the calls `build_pon` makes to the builders. The
+    Region-MDS baselines' callers drop their block with a warning on any other failure, and so
+    dropped it for this one: the build succeeded without gene- or exon-level MDS. Reached when a
+    table is damaged after `collect` read it, as here, and in-process, where no screen reads a
+    donor's tables before its baselines."""
+    victim = from_outputs.discover_samples(corpus)[0]
+    damaged = _read_by_the_build(victim, suffix)
+    collect = from_outputs.collect
+
+    def collect_then_damage(sample_dirs):
+        collected = collect(sample_dirs)
+        _damage(damaged)
+        return collected
+
+    monkeypatch.setattr(from_outputs, "collect", collect_then_damage)
+    output = tmp_path / "a.pon.parquet"
+    result = _build(corpus, output)
+
+    assert isinstance(result.exception, from_outputs.UnreadableTableError), (
+        result.output,
+        result.exception,
+    )
+    assert str(result.exception).startswith(f"{damaged.name}: cannot be read (")
+    assert not output.exists()
+
+
+def test_a_build_that_fails_building_the_model_leaves_no_temporary_folder(
+    corpus, tmp_path, monkeypatch, caplog
+):
+    """This route makes the build's `pon_build_*` folder too, and the model build both routes
+    share was under no cleanup: a build that stopped there left the folder in `--temp-dir`. The
+    in-process half is in tests/invariants/test_pon_build_temp_folder.py."""
+    victim = from_outputs.discover_samples(corpus)[0]
+    damaged = _read_by_the_build(victim, ".FSD")
+    collect = from_outputs.collect
+
+    def collect_then_damage(sample_dirs):
+        collected = collect(sample_dirs)
+        _damage(damaged)
+        return collected
+
+    monkeypatch.setattr(from_outputs, "collect", collect_then_damage)
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    with caplog.at_level(logging.INFO, logger="build-pon"):
+        result = _build(corpus, tmp_path / "a.pon.parquet", "--temp-dir", str(temp))
+
+    assert isinstance(result.exception, from_outputs.UnreadableTableError), (
+        result.output,
+        result.exception,
+    )
+    made = re.search(r"Temporary output directory: (\S+)", caplog.text)
+    assert made and Path(made.group(1)).parent == temp, caplog.text
+    assert not list(temp.iterdir()), [p.name for p in temp.iterdir()]
+
+
 def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):
     """Part A, reached through the whole command rather than the builder."""
     output = tmp_path / "synthetic.pon.parquet"
@@ -526,6 +1020,29 @@ def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):
     # ...while the groups that measured one keep theirs.
     measured = block[block["group_id"] == "Global_All"].iloc[0]
     assert np.isfinite(measured["nrl_mean"]) and measured["nrl_mean"] < 250.0
+
+
+def test_a_wps_background_the_build_resolves_to_a_tsv_is_read_as_one(corpus, tmp_path):
+    """`collect` reads the first of `.tsv`, `.tsv.gz` and `.parquet` and hands that file on. The
+    builder read it as Parquet whatever it was, so a TSV that `collect` had read stopped the build
+    as unreadable. krewlyzer writes this table only as Parquet, so a TSV of it was put there by
+    other means; the two readers take the same files all the same."""
+    parquet_only = tmp_path / "parquet.pon.parquet"
+    assert _build(corpus, parquet_only).exit_code == 0
+
+    for table in corpus.rglob("*.WPS_background.parquet"):
+        with gzip.open(
+            Path(str(table)[: -len(".parquet")] + ".tsv.gz"), "wt"
+        ) as handle:
+            pd.read_parquet(table).to_csv(handle, sep="\t", index=False)
+    with_tsv = tmp_path / "tsv.pon.parquet"
+    result = _build(corpus, with_tsv)
+    assert result.exit_code == 0, (result.output, result.exception)
+
+    pd.testing.assert_frame_equal(
+        _rows_in_a_fixed_order(pd.read_parquet(with_tsv)),
+        _rows_in_a_fixed_order(pd.read_parquet(parquet_only)),
+    )
 
 
 def test_giving_both_inputs_is_refused(corpus, tmp_path):
@@ -671,6 +1188,233 @@ def test_a_donor_whose_extraction_wrote_its_table_is_accepted(tmp_path):
         gc_correction_computed=True,
     )
     assert from_outputs.gc_reason(d, "s") is None
+
+
+# The blacklist: `run-all` scores every sample with one applied, and the in-process build extracts
+# its donors with the same one (`resolve_exclude_regions`). `--from-outputs` read no record of it,
+# so donors with none applied, or with different ones, made a PON that exited 0.
+
+
+def _set_blacklist(directory: Path, value) -> None:
+    meta = next(directory.glob("*.metadata.parquet"))
+    frame = pd.read_parquet(meta)
+    if value is None:
+        frame = frame.drop(columns="filters_blacklist_sha256")
+    else:
+        frame["filters_blacklist_sha256"] = value
+    frame.to_parquet(meta)
+
+
+@pytest.mark.parametrize(
+    "recorded, says",
+    [("", "no blacklist applied"), (None, "no record of its blacklist")],
+    ids=["none-applied", "not-recorded"],
+)
+def test_a_donor_with_no_blacklist_recorded_is_refused(corpus, recorded, says):
+    """`""` is a run that applied none; no column is a run from before the blacklist was
+    recorded, so which one it applied cannot be known. Either is a donor of another population
+    than the samples run-all scores."""
+    victim = sorted(corpus.iterdir())[0]
+    _set_blacklist(victim, recorded)
+
+    reason = from_outputs.incomplete_reason(victim)
+    assert reason is not None and says in reason, reason
+    assert from_outputs.incomplete_reason(sorted(corpus.iterdir())[1]) is None
+
+
+def test_donors_extracted_with_different_blacklists_stop_the_build(corpus, tmp_path):
+    """Which of two blacklists the PON is for is not the build's to guess, so --allow-failures
+    does not choose one: `-x` names it."""
+    victim = sorted(corpus.iterdir())[0]
+    _set_blacklist(victim, "0" * 64)
+
+    result = _build(corpus, tmp_path / "a.pon.parquet", "--allow-failures")
+
+    assert result.exit_code == 1, result.output
+    assert "different blacklists" in result.output, result.output
+    assert not (tmp_path / "a.pon.parquet").exists()
+
+
+def test_a_donor_refused_for_a_table_it_cannot_read_has_no_say_in_the_blacklist(
+    corpus, tmp_path, caplog
+):
+    """It is refused with the incomplete donors, which the blacklists are not compared across. Its
+    record was: one with another blacklist stopped the build as two blacklists, so
+    --allow-failures could not build from the donors that agree, and without it the build named
+    the blacklists rather than the table."""
+    victim = sorted(corpus.iterdir())[0]
+    _set_blacklist(victim, "0" * 64)
+    damaged = _read_by_the_build(victim, ".FSD")
+    _damage(damaged)
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        stopped = _build(corpus, tmp_path / "a.pon.parquet")
+    assert stopped.exit_code == 1, stopped.output
+    assert "different blacklists" not in stopped.output, stopped.output
+    assert _refused(caplog) == [victim.name], caplog.text
+    assert f"{damaged.name}: cannot be read (" in caplog.text, caplog.text
+
+    built = _build(corpus, tmp_path / "b.pon.parquet", "--allow-failures")
+    assert built.exit_code == 0, (built.output, built.exception)
+
+
+def test_exclude_regions_names_the_blacklist_every_donor_must_carry(
+    corpus, tmp_path, caplog
+):
+    """`-x` with `--from-outputs` was read by nothing. It now names the blacklist: a donor
+    extracted with another is refused, and the same file builds."""
+    other = tmp_path / "other.bed"
+    other.write_text("1\t1\t2\n")
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        refused = _build(corpus, tmp_path / "a.pon.parquet", "-x", str(other))
+    assert refused.exit_code == 1, refused.output
+    assert "extracted with another blacklist" in caplog.text, caplog.text
+
+    same = tmp_path / "same.bed"
+    same.write_bytes(BLACKLIST)
+    built = _build(corpus, tmp_path / "b.pon.parquet", "-x", str(same))
+    assert built.exit_code == 0, built.output
+
+
+# The read filters: build-pon extracts its BAM donors with its own (the mapq, length range and
+# duplicate filter it fixes, and `--require-proper-pair`), and holds a donor it did not extract to
+# them by its record, as to the blacklist. `--from-outputs` compared none of them, so a donor
+# folder run at `--mapq 30` entered a PON whose donors were read at 20, and the build exited 0.
+
+
+def _set_record(directory: Path, drop=(), **columns) -> None:
+    meta = next(directory.glob("*.metadata.parquet"))
+    frame = pd.read_parquet(meta).drop(columns=list(drop))
+    for column, value in columns.items():
+        frame[column] = value
+    frame.to_parquet(meta)
+
+
+def _refused(caplog) -> list:
+    """The donor folders the build logged as skipped."""
+    return [
+        r.getMessage().split("skipping ", 1)[1].split(":", 1)[0]
+        for r in caplog.records
+        if "skipping " in r.getMessage()
+    ]
+
+
+def test_a_donor_read_at_another_mapq_is_refused_by_name(corpus, tmp_path, caplog):
+    victim = sorted(corpus.iterdir())[1]
+    _set_record(victim, filters_mapq=30)
+    output = tmp_path / "a.pon.parquet"
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, output)
+
+    assert result.exit_code == 1, result.output
+    assert _refused(caplog) == [victim.name], caplog.text
+    assert "filters_mapq" in caplog.text, caplog.text
+    assert not output.exists()
+
+
+def test_a_donor_whose_record_names_no_read_filters_is_refused(
+    corpus, tmp_path, caplog
+):
+    """A record written before the duplicate and proper-pair filters were recorded said 20/65/1000
+    whatever its run used (`output_provenance.filters_vouched`): it cannot say how the donor was
+    read."""
+    victim = sorted(corpus.iterdir())[2]
+    _set_record(victim, drop=("filters_skip_duplicates", "filters_require_proper_pair"))
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, tmp_path / "a.pon.parquet")
+
+    assert result.exit_code == 1, result.output
+    assert _refused(caplog) == [victim.name], caplog.text
+    assert "no record of the read filters" in caplog.text, caplog.text
+
+
+def test_with_allow_failures_the_refused_donor_is_left_out_and_not_counted(
+    corpus, tmp_path, caplog
+):
+    from krewlyzer.pon.model import PonModel
+
+    victim = sorted(corpus.iterdir())[0]
+    _set_record(victim, filters_min_length=100)
+    output = tmp_path / "a.pon.parquet"
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, output, "--allow-failures")
+
+    assert result.exit_code == 0, result.output
+    assert _refused(caplog) == [victim.name], caplog.text
+    assert PonModel.load(output).n_samples == N_SAMPLES - 1
+
+
+def test_require_proper_pair_names_the_setting_every_donor_must_carry(corpus, tmp_path):
+    """Two settings of the build, two outcomes on the same donors: the build's own filters are the
+    reference, not a constant. A cohort run-all read with proper pairs only (its default) is
+    refused by a build without `--require-proper-pair`, and builds with it."""
+    for donor in corpus.iterdir():
+        _set_record(donor, filters_require_proper_pair=True)
+
+    refused = _build(corpus, tmp_path / "a.pon.parquet")
+    built = _build(corpus, tmp_path / "b.pon.parquet", "--require-proper-pair")
+
+    assert refused.exit_code == 1, refused.output
+    assert built.exit_code == 0, built.output
+
+
+@pytest.mark.parametrize(
+    "recorded, flag", [(True, ()), (False, ("--require-proper-pair",))]
+)
+def test_a_donor_differing_only_in_proper_pairs_is_told_the_build_setting_that_takes_it(
+    corpus, tmp_path, caplog, recorded, flag
+):
+    """Re-extracting a cohort takes hours, and for one run-all read with its defaults it is the
+    wrong way round: run-all scores samples with proper pairs only, as those donors were read. The
+    build's own setting is the other remedy, so a donor that differs from the PON in proper pairs
+    alone is told which setting takes it as it was read, either way round."""
+    for donor in corpus.iterdir():
+        _set_record(donor, filters_require_proper_pair=recorded)
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, tmp_path / "a.pon.parquet", *flag)
+
+    assert result.exit_code == 1, result.output
+    reasons = [r.getMessage() for r in caplog.records if "skipping " in r.getMessage()]
+    assert len(reasons) == N_SAMPLES, caplog.text
+    side = "with" if recorded else "without"
+    assert all(
+        f"build the PON {side} --require-proper-pair" in r for r in reasons
+    ), reasons
+
+
+def test_a_donor_differing_in_more_than_proper_pairs_is_told_to_re_extract_and_none_reads_none():
+    """No setting of the build takes a donor read at another mapq, so none is offered; a filter its
+    record holds empty is named as none, as the configuration checks name it."""
+    from krewlyzer.pon.from_outputs import filters_reason
+
+    wanted = {"filters_mapq": 20, "filters_require_proper_pair": False}
+    reason = filters_reason(
+        {"filters_mapq": float("nan"), "filters_require_proper_pair": True}, wanted
+    )
+
+    assert reason is not None
+    assert "filters_mapq (none) (the PON's 20)" in reason, reason
+    assert "--require-proper-pair" not in reason and "re-extract it" in reason, reason
+
+
+def test_with_allow_failures_a_cohort_refused_whole_is_said_to_leave_no_donor(
+    corpus, tmp_path, caplog
+):
+    """The folders were found, and refused: "No samples found" sent the reader looking for a wrong
+    path."""
+    for donor in corpus.iterdir():
+        _set_record(donor, filters_mapq=30)
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, tmp_path / "a.pon.parquet", "--allow-failures")
+
+    assert result.exit_code == 1, result.output
+    assert len(_refused(caplog)) == N_SAMPLES, caplog.text
+    assert "No donors left to build from" in caplog.text, caplog.text
 
 
 # The command a kept cache (`--keep-sample-outputs`) is rebuilt with, judged by what its folders

@@ -56,7 +56,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for auto-loading bundled targets. A named assay whose bundled targets are missing is an error, not WGS; `wgs` has none by design |
 | `--target-regions` | `-T` | PATH | | Target BED (panel mode: GC from off-target) |
 | `--skip-target-regions` | | FLAG | | Disable panel mode even when --assay is specified |
-| `--gc-correct` | | FLAG | True | Compute GC correction factors. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
+| `--gc-correct` | | FLAG | True | Compute GC correction factors. The genome's GC reference must then be in the data folder (`KREWLYZER_DATA_DIR`, or the copy in the package): a missing one, an unfetched LFS pointer, or a file the fit cannot read, fails the run before the pass over the BAM. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
 | `--exclude-regions` | `-x` | PATH | bundled blacklist | BED file of regions to exclude (default: the genome's bundled blacklist, with or without `--gc-correct`; if it is missing, that is an error). To exclude nothing, pass an empty file or `/dev/null`. A directory is refused, and so is anything else not a regular file (a pipe, as process substitution gives, or a device): its bytes are read for the record's digest and again by the filter |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
@@ -89,9 +89,47 @@ written.
 tool has written into: a new BED would leave the tables made from the old one looking current, and
 replacing that record would drop its provenance and stage columns. Rerunning `extract` over a
 folder it wrote alone is allowed, with the same genome, assay, targets, format and filters; other
-filters are refused like any other setting. run-all reuses a BED `extract` wrote only when the
-filters match; with others it is refused. Both refuse a folder where the BED, its index, the record
-or a GC factor table is a link to a file elsewhere, which writing would rewrite.
+filters are refused like any other setting. The targets are compared by file name and by content
+(`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same file at
+another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
+filters match; with others it is refused.
+
+A record written before `target_regions_sha256` names its target BED by file name only, which
+cannot show which target BED split the BED. run-all extracts such a BED again, under this run's
+target BED, and rewrites or removes every table it was split for: a panel folder from an earlier
+release is extracted again on its first run-all, one more read of the BAM. A run-all stopped
+between moving the new BED in and writing its own record leaves that BED's record beside the
+earlier run's tables, until the next run-all, as a run that re-extracts for a missing GC factor
+table does. The tools reading the BED cannot extract: under such a record, the folder's or the one beside
+a BED they are given from another folder, they compare the target BED by name only and say so
+in a WARNING, and their on-target tables are corrected with the GC
+factors fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record
+or a GC factor table is a link to a file elsewhere: every check would read it as this folder's own,
+and the record is stamped in place, through the link into the other folder.
+
+A rerun writes its BED, index, GC factor tables and record into a hidden folder inside the output
+folder (`.{sample}.extracting.*`) and moves them in only once every one is written, so a rerun
+that fails before then (a BAM damaged mid-file, a full disk while the BED, its index, a GC factor
+table or the record is written, a GC reference that cannot be read, Ctrl-C) exits non-zero and
+leaves the earlier files byte-identical, still matching each other. Only a population with no
+fragments, or none that can be fitted, writes no table and goes on with a warning; like any rerun
+that writes none, it removes the earlier one. The earlier record is removed before anything moves
+and the new one moves in last, so a record is in the folder only once every other file of its run
+is. If a move
+itself fails, or is interrupted, the folder holds no record, so
+nothing vouches for what is left, and the error says to run again into a fresh output folder (a
+folder holding feature tables refuses `extract` and run-all without a record). With
+`--output-format both`, a move failing between the record's two copies leaves the new set whole,
+and the error names the copy that is in; if a copy of the earlier record cannot be removed, nothing
+has moved, and the error names the copies left. A successful rerun replaces the index, and removes
+the earlier tables whether or not it fitted its own, since a table belongs to the BED it was fitted
+on. The
+earlier BED stays until the new one is moved in, so the folder needs room for both. The hidden
+folder is removed however the run fails, unless the process is ended by a signal (a scheduler's
+time limit or cancellation, `kill`): then it is left behind, with what it held, a BED among it.
+Nothing reads it, and the next extraction of the sample into the folder names it in a warning;
+once no extraction is running into the folder, it can be deleted. run-all's extraction, and the
+PON build's for each donor, work the same way.
 
 `--chromosomes` was removed. It was accepted and ignored, so a run asking for one chromosome
 wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:

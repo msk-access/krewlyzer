@@ -27,6 +27,58 @@ include { samplesheetRows } from './subworkflows/local/input_check/main'
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    PARAMETER TYPES
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+*/
+
+// Nextflow 26.04's parser converts a command-line value only for a param typed here. Untyped,
+// `--skip_pon false` arrived as the String "false", which is true: every boolean below came out
+// wrong for `false`, with exit 0, and `--mapq lots` reached the tasks. Typed, a value of another
+// kind, or a param that neither this file nor a config declares, stops the run at launch.
+//
+// The types apply after the modules are included: a process directive that is not a closure
+// still sees the text (tests/unit/test_nextflow_directives.py).
+//
+// Types only. Every default is in nextflow.config, which a profile overrides; a Boolean with
+// none there is false. tests/unit/test_nextflow_booleans.py holds this block, the config, the
+// schema, the parameters page and the help text to one another.
+params {
+    help: Boolean
+    use_runall: Boolean
+    gc_correct: Boolean
+    skip_duplicates: Boolean
+    require_proper_pair: Boolean
+    duplex: Boolean
+    no_tfbs: Boolean
+    no_atac: Boolean
+    skip_pon: Boolean
+    skip_target_regions: Boolean
+    disable_e1_aggregation: Boolean
+    region_mds_e1_only: Boolean
+    verbose: Boolean
+    silent: Boolean
+    generate_json: Boolean
+    strict_validation: Boolean
+    compress_tsv: Boolean
+
+    mapq: Integer
+    minlen: Integer
+    maxlen: Integer
+    min_baseq: Integer
+    bait_padding: Integer
+    threads: Integer
+    queue_size: Integer
+    validate_min_samples: Integer
+
+    // The institutional profile's (-profile iris), which reads them in its queue closure; the
+    // closure sees each value as typed here. Untyped, `--isolated false` chose the isolated
+    // queue for every task.
+    isolated: Boolean
+    preemptable: Boolean
+}
+
+/*
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     HELP MESSAGE
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
@@ -108,6 +160,16 @@ workflow NFCORE_KREWLYZER {
         .parseText(file("${projectDir}/nextflow_schema.json").text)['properties']['genome']['enum']
     if (!(params.genome in genomes)) {
         log.error "ERROR: --genome '${params.genome}' is not one of: ${genomes.join(', ')}"
+        System.exit(1)
+    }
+
+    // Every PON's baselines are GC-corrected, so the CLI refuses --no-gc-correct with a PON, and
+    // an assay loads its bundled PON without one being named. Refused per sample, that became a
+    // run that "finished" with no samples, as an unknown genome did. Refused here for every run,
+    // one without a PON included: --skip_pon then skips nothing.
+    if (params.gc_correct == false && !params.skip_pon) {
+        log.error "ERROR: --gc_correct false needs --skip_pon: every PON's baselines are " +
+            "GC-corrected, so uncorrected features cannot be z-scored against them"
         System.exit(1)
     }
 

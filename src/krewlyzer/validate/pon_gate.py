@@ -30,6 +30,8 @@ from typing import List, Optional
 import numpy as np
 import pandas as pd
 
+from krewlyzer.core.output_utils import REBUILD_PON, number_names_reason
+
 from .findings import Category, Finding, Severity
 
 logger = logging.getLogger("validate.pon")
@@ -156,6 +158,18 @@ def check_pon(path: Path) -> List[Finding]:
             )
         ]
 
+    # The run's loader refuses such a PON (`PonModel.load`), so the gate fails it too, rather than
+    # passing a model nothing can score against.
+    reason = number_names_reason(table)
+    if reason:
+        findings.append(
+            Finding(
+                id="PON.NAMES_AS_NUMBERS",
+                severity=Severity.ERROR,
+                category=Category.SCHEMA,
+                message=f"{reason} {REBUILD_PON}",
+            )
+        )
     findings.extend(_check_provenance(table, path))
     findings.extend(_check_required_blocks(table))
     findings.extend(_check_blocks(table))
