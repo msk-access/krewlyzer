@@ -453,6 +453,14 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **The on-target FSC counts belong to `fsc_ontarget`, and one lookup names each table's
+  stage.** run-all wrote `{sample}.fsc_counts.ontarget` and removed it with the on-target FSC
+  stage, but no stage declared it, so `validate-output` never looked at it and a reader could
+  not tell an earlier run's copy from this run's. It is now one of `fsc_ontarget`'s tables and
+  is listed among those with no column rules: absent beside `fsc_ontarget=unavailable` is
+  accounted for, present beside it is an earlier run's (`STAGE.UNEXPECTED_TABLE`).
+  `contract.stage_of` is the one map from a table to the stage that writes it; the gate's own
+  copy of that map is gone.
 - **An on-target table is this run's or absent, and `validate-output` says which (#143).** A panel
   run writes an on-target table (and OCF an off-target one) only when it counted some fragment on
   that side of the targets (for OCF, one that overlapped an OCF region there), and nothing removed

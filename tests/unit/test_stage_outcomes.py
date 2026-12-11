@@ -192,6 +192,23 @@ def test_every_stage_table_is_declared_somewhere():
             assert suffix in known, f"{stage}: {suffix} is in neither list"
 
 
+@pytest.mark.parametrize(
+    "suffix, stage",
+    [
+        # Written by the core pass, but only for the two on-target FSC stages, and removed with
+        # them when a panel run counts no on-target fragment (#143).
+        (".fsc_counts.ontarget.parquet", "fsc_ontarget"),
+        (".FSD.ontarget.parquet", "fsd_ontarget"),
+        (".MDS.gene.parquet", "region_mds"),
+        (".FSD.parquet", None),
+    ],
+)
+def test_each_table_names_the_stage_that_writes_it(suffix, stage):
+    from krewlyzer.validate.contract import stage_of
+
+    assert stage_of(suffix) == stage
+
+
 def test_the_status_columns_are_in_the_contract():
     metadata = next(r for r in CONTRACT if r.suffix == ".metadata.parquet")
     columns = {c.name: c for c in metadata.columns}
