@@ -279,6 +279,8 @@ def test_a_split_table_beside_unavailable_is_flagged(tmp_path, stage):
     for f in found:
         expected = Severity.ERROR if f.table in consumed else Severity.WARN
         assert f.severity is expected, f.table
+        # Left by an earlier run, of this configuration or another: not only a configuration.
+        assert "left by an earlier run in this directory" in f.message, f.message
 
 
 def test_every_stage_has_a_meaning_for_unavailable():

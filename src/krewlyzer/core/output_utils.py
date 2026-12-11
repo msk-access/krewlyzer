@@ -565,8 +565,10 @@ def drop_tables(
     run's (#143). Called once the run has decided, after the pass that would have written them,
     never before it starts, so a run that fails earlier leaves the folder as the record describes
     it. Logs one WARNING with ``reason``, whether or not anything was removed: a table absent for
-    a reason is not the same as a table that was not asked for. Returns the paths removed. An
-    `OSError` propagates: a table that cannot be removed would be read as this run's.
+    a reason is not the same as a table that was not asked for. Returns the paths removed. A
+    table that cannot be removed would be read as this run's, so it raises `RuntimeError` naming
+    it: the class a failed feature pass raises, which the tools and run-all catch and log (an
+    `OSError` escaped the tools' handlers as a bare traceback).
     """
     removed = []
     for stem in stems:
@@ -576,6 +578,11 @@ def drop_tables(
                 path.unlink()
             except FileNotFoundError:
                 continue
+            except OSError as e:
+                raise RuntimeError(
+                    f"cannot remove {path.name}, which an earlier run left and this run did not "
+                    f"write ({e.strerror or e}); it would be read as this run's"
+                ) from e
             removed.append(path)
     message = f"{', '.join(stems)} not written for {sample}: {reason}"
     if removed:

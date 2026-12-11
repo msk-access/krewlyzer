@@ -316,7 +316,11 @@ impl FsdConsumer {
             } else {
                 for (wanted, path) in [(should_write_tsv(fmt), &on_tsv), (should_write_parquet(fmt), &on_parquet)] {
                     if wanted && remove_if_present(path)? {
-                        info!("FSD on-target: no fragment reached a target; removed {:?}, an earlier run's", path);
+                        // A WARNING, as Python's for the copies in other formats: the user reads both.
+                        log::warn!(
+                            "FSD on-target: no fragment reached a target; removed {}, which an earlier run left",
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        );
                     }
                 }
             }

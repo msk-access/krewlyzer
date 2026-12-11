@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -28,6 +29,9 @@ pytestmark = pytest.mark.invariant
 
 EARLIER = "EARLIER_RUN"
 NO_TARGET = "no fragment of this run reached a target"
+#: OCF counts a fragment only where it overlaps an OCF region, so its split needs more than a
+#: target: fragments can reach targets and still leave OCF's on-target table empty.
+NO_OCF_ON_TARGET = "no on-target fragment of this run overlapped an OCF region"
 
 #: The split tables `run_features` writes, by the stage that records them.
 FEATURE_SPLITS = {
@@ -144,27 +148,67 @@ def test_no_fragment_on_target_leaves_no_earlier_split_table(
     for stem in ("OCF.offtarget", "OCF.offtarget.sync"):
         assert (out / f"{SAMPLE}.{stem}{ext}").exists(), stem
     assert f"not written for {SAMPLE}: {NO_TARGET}" in caplog.text
+    # Each removal reaches the WARNING a user reads, whichever writer made it: Rust removes the
+    # copy in this run's format before Python removes the rest.
+    warned = " ".join(
+        r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING
+    )
+    for stem in PLANTED:
+        for ext in TABLE_EXTENSIONS:
+            # Whole names: `S.x.tsv` is also the start of `S.x.tsv.gz`.
+            name = re.escape(f"{SAMPLE}.{stem}{ext}") + r"(?![\w.])"
+            assert re.search(name, warned), f"{stem}{ext} removed unannounced"
 
 
-def test_split_tables_are_written_when_fragments_reach_a_target(sample, tmp_path):
-    """The positive control: the same run with the sample's own targets writes each table, and
-    the record says `ran` where the run with an unreachable target said `unavailable`.
+def _targets_and_first_ocf_regions(sample, directory: Path) -> Path:
+    """The sample's targets plus the first OCF region of each contig: on-target fragments that
+    overlap an OCF region, and off-target ones that overlap the others."""
+    first = {}
+    for line in sample.assets.regions.read_text().splitlines():
+        chrom, start, end = line.split("\t")[:3]
+        first.setdefault(chrom, f"{chrom}\t{start}\t{end}\n")
+    path = directory / "targets_and_ocf.bed"
+    path.write_text(sample.assets.targets.read_text() + "".join(first.values()))
+    return path
+
+
+@pytest.mark.parametrize("targets", ["own", "own_and_ocf"])
+def test_split_tables_are_written_when_fragments_reach_their_side(
+    sample, tmp_path, caplog, targets
+):
+    """The positive control: with targets fragments reach, each split table is written and its
+    stage `ran` where the unreachable target left it `unavailable`. OCF also needs an on-target
+    fragment over an OCF region: the sample's own targets miss every one, so OCF on-target is
+    the split they leave empty, and the run says so in OCF's terms, not as "no fragment reached a
+    target". With an OCF region among the targets, it is written too.
     """
+    bed = (
+        sample.assets.targets
+        if targets == "own"
+        else _targets_and_first_ocf_regions(sample, tmp_path)
+    )
     out = tmp_path / "out"
-    _run_all(sample, out, sample.assets.targets)
+    _run_all(sample, out, bed)
     for stem in PLANTED:
         _plant(out, stem)
-    _run_all(sample, out, sample.assets.targets)
+    with caplog.at_level(logging.WARNING):
+        _run_all(sample, out, bed)
 
-    for stem in ("fsc_counts.ontarget", "FSC.ontarget", "FSR.ontarget", "FSD.ontarget"):
+    written = ["fsc_counts.ontarget", "FSC.ontarget", "FSR.ontarget", "FSD.ontarget"]
+    if targets == "own_and_ocf":
+        written += ["OCF.ontarget", "OCF.ontarget.sync"]
+    for stem in written:
         table = pd.read_parquet(out / f"{SAMPLE}.{stem}.parquet")
-        assert EARLIER not in table.astype(str).to_numpy(), stem
+        assert len(table) and EARLIER not in table.astype(str).to_numpy(), stem
     statuses = _statuses(out)
     for stage in ("fsc_ontarget", "fsr_ontarget", "fsd_ontarget", "ocf_offtarget"):
         assert statuses.get(stage) == "ran", stage
-    # The synthetic OCF regions lie off target, so no fragment reaches both: OCF on-target is
-    # the one split the sample's own targets leave empty.
-    assert statuses.get("ocf_ontarget") == "unavailable"
+    if targets == "own":
+        assert statuses.get("ocf_ontarget") == "unavailable"
+        assert f"not written for {SAMPLE}: {NO_OCF_ON_TARGET}" in caplog.text
+        assert NO_TARGET not in caplog.text, "a reason that is false for this run"
+    else:
+        assert statuses.get("ocf_ontarget") == "ran"
 
 
 def test_wgs_records_the_split_stages_as_not_requested(sample, tmp_path):
@@ -209,13 +253,20 @@ def test_a_single_tool_drops_only_its_own_split_tables(sample, far_targets, tmp_
     assert after.get("fsc_ontarget") == before.get("fsc_ontarget")
 
 
+@pytest.mark.parametrize(
+    "ext",
+    [".parquet", ".tsv"],
+    ids=["format-written-rust-removes", "other-format-python-removes"],
+)
 def test_a_split_table_that_cannot_be_removed_fails_the_run(
-    sample, far_targets, tmp_path, caplog
+    sample, far_targets, tmp_path, caplog, ext
 ):
-    """A table that cannot be removed would be read as this run's: the run stops, naming it."""
+    """A table that cannot be removed would be read as this run's: the run stops, naming it in
+    the log, whichever writer met it -- not as a traceback the tool's handler never saw.
+    """
     out = tmp_path / "out"
     _run_all(sample, out, far_targets)
-    (out / f"{SAMPLE}.FSD.ontarget.parquet").mkdir()
+    (out / f"{SAMPLE}.FSD.ontarget{ext}").mkdir()
     arms = write_arms(sample.directory / "arms.validated.bed", sample)
 
     with caplog.at_level(logging.ERROR):
@@ -236,8 +287,11 @@ def test_a_split_table_that_cannot_be_removed_fails_the_run(
             "parquet",
         )
 
-    assert result.exit_code != 0
-    assert f"{SAMPLE}.FSD.ontarget.parquet" in caplog.text
+    assert result.exit_code == 1
+    errors = " ".join(
+        r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
+    )
+    assert f"{SAMPLE}.FSD.ontarget{ext}" in errors, errors
 
 
 def test_fsd_leaves_another_runs_fsc_counts_alone(sample, far_targets, tmp_path):
@@ -293,7 +347,9 @@ def test_validate_output_explains_the_absent_split_tables(
 MOTIF_SPLITS = ("EndMotif.ontarget", "BreakPointMotif.ontarget", "MDS.ontarget")
 
 
-def _motif(sample, out, targets):
+def _motif(sample, out, targets=None):
+    """`motif` with ``targets``, or in WGS without."""
+    where = ("-T", targets) if targets else ("--skip-target-regions",)
     return _cli(
         "motif",
         "-i",
@@ -306,8 +362,7 @@ def _motif(sample, out, targets):
         SAMPLE,
         "-x",
         sample.assets.blacklist,
-        "-T",
-        targets,
+        *where,
         "--skip-pon",
         "-F",
         "parquet",
@@ -356,7 +411,34 @@ def test_runall_twice_with_no_fragment_on_target(sample, far_targets, tmp_path):
     assert _statuses(out).get("motif_ontarget") == "unavailable"
 
 
-def test_wgs_records_motif_ontarget_as_not_requested(sample, tmp_path):
+@pytest.mark.parametrize("route", ["runall", "motif"])
+def test_wgs_records_motif_ontarget_as_not_requested_by_runall_only(
+    sample, tmp_path, route
+):
+    """run-all, owning the record, says which stages were not requested; a single tool records
+    only what it was asked to do, as `fsc`, `fsr`, `fsd` and `ocf` do."""
     out = tmp_path / "out"
-    assert synth_run_all(sample, out) is None
-    assert _statuses(out).get("motif_ontarget") == "not_requested"
+    if route == "runall":
+        assert synth_run_all(sample, out) is None
+        assert _statuses(out).get("motif_ontarget") == "not_requested"
+        return
+    extracted = _cli(
+        "extract",
+        "-i",
+        sample.bam,
+        "-r",
+        sample.reference,
+        "-o",
+        out,
+        "-s",
+        SAMPLE,
+        "-x",
+        sample.assets.blacklist,
+        "--skip-target-regions",
+        "-F",
+        "parquet",
+    )
+    assert extracted.exit_code == 0, extracted.output
+    result = _motif(sample, out)
+    assert result.exit_code == 0, result.output
+    assert "motif_ontarget" not in _statuses(out)

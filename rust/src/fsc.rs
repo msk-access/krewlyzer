@@ -296,7 +296,11 @@ impl FscConsumer {
                 self.write_counts(&self.on_target_counts, &on_path)?;
                 info!("FSC on-target: {:?}", on_path);
             } else if remove_if_present(&on_path)? {
-                info!("FSC on-target: no fragment reached a target; removed {:?}, an earlier run's", on_path);
+                // A WARNING, as Python's for the copies in other formats: the user reads both.
+                log::warn!(
+                    "FSC on-target: no fragment reached a target; removed {}, which an earlier run left",
+                    on_path.file_name().unwrap_or_default().to_string_lossy()
+                );
             }
         }
         

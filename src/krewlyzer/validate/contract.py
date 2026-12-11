@@ -292,8 +292,9 @@ MOTIF_TABLES: Tuple[str, ...] = (
 #: - The optional stages run-all carries on past. run-all keeps going when one of these fails,
 #:   by design, so that one stage cannot cost a sample its other features.
 #: - The target-split tables (`*_ontarget`, `ocf_offtarget`). A panel run writes one only when
-#:   some fragment fell on that side of the targets, and removes an earlier run's copy when none
-#:   did (#143), so each is this run's or absent; the record says which.
+#:   some fragment fell on that side of the targets (for OCF, and overlapped an OCF region
+#:   there), and removes an earlier run's copy when none did (#143), so each is this run's or
+#:   absent; the record says which.
 #:
 #: What happened is recorded per sample as `{stage}_status` and `{stage}_error` in
 #: `{sample}.metadata` (`output_provenance.record_stage_outcomes`), and the gate reads it: a
@@ -342,9 +343,11 @@ STAGE_UNAVAILABLE: Dict[str, str] = {
     "fsc_ontarget": _NO_FRAGMENT_ON_TARGET,
     "fsr_ontarget": _NO_FRAGMENT_ON_TARGET,
     "fsd_ontarget": _NO_FRAGMENT_ON_TARGET,
-    "ocf_ontarget": _NO_FRAGMENT_ON_TARGET,
+    # OCF counts a fragment only where it overlaps an OCF region: fragments can reach the
+    # targets and still leave a side of OCF empty.
+    "ocf_ontarget": "no on-target fragment of this run overlapped an OCF region",
     "motif_ontarget": _NO_FRAGMENT_ON_TARGET,
-    "ocf_offtarget": "no fragment of this run fell outside the targets",
+    "ocf_offtarget": "no off-target fragment of this run overlapped an OCF region",
 }
 
 #: ``ran``; ``not_requested`` (no input for it, e.g. no `--variants`); ``no_variants`` (a

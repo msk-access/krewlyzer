@@ -305,7 +305,7 @@ All notable changes to this project will be documented in this file.
   Three cases newly fail under `--strict-validation` (off by default in Nextflow): a consumed
   table **present** beside a stage that failed in the same run (`STAGE.STALE_TABLE`: a previous
   run's table, or a partial one, that downstream would read as this run's) or beside a stage that
-  did not run in it (`STAGE.UNEXPECTED_TABLE`: left from an earlier configuration), and a failed
+  did not run in it (`STAGE.UNEXPECTED_TABLE`: left by an earlier run in this directory), and a failed
   MDS z-score.
   One requirement is **loosened**: `MDS.gene`'s `mds_z` and `mds_e1_z` were required
   unconditionally, though they are written only with a PON that has a `region_mds` baseline, so
@@ -445,24 +445,28 @@ All notable changes to this project will be documented in this file.
 
 - **An on-target table is this run's or absent, and `validate-output` says which (#143).** A panel
   run writes an on-target table (and OCF an off-target one) only when some fragment fell on that
-  side of the targets, and nothing removed an earlier run's copy, so a rerun into the same folder
+  side of the targets (for OCF, and overlapped an OCF region there), and nothing removed an earlier
+  run's copy, so a rerun into the same folder
   whose fragments reached no target shipped the earlier run's tables as its own, under exit status
   0. Each family of these tables is now a stage in `{sample}.metadata`: `fsc_ontarget`,
   `fsr_ontarget`, `fsd_ontarget`, `ocf_ontarget`, `ocf_offtarget` and `motif_ontarget`.
   `validate-output` reports one present beside a record that says this run wrote none as
   `STAGE.UNEXPECTED_TABLE` (ERROR), and an absent one, still an ERROR, now says why: `no fragment
-  of this run reached a target`.
+  of this run reached a target`, or for OCF `no on-target (off-target) fragment of this run
+  overlapped an OCF region`.
   The FSC, FSD and OCF writers now remove, after a pass that succeeded, each on-target (and OCF
   off-target) file they would have written and did not, and an earlier run's file that cannot be
-  removed fails the run, naming it (the Rust error now reaches the log with its whole context,
-  where it kept only the outermost). run-all and the `fsc`, `fsr`, `fsd` and `ocf` tools then
-  remove that table in every format, log one WARNING per family saying why it was not written,
-  and record the stage `ran`, `unavailable`, or (run-all with no targets) `not_requested`. A
+  removed fails the run with exit status 1, naming it in the log (the Rust error now reaches the
+  log with its whole context, where it kept only the outermost). run-all and the `fsc`, `fsr`,
+  `fsd` and `ocf` tools then remove that table in every format, and every removal, by either
+  writer, is logged at WARNING with the file's name and why the table was not written; and they
+  record the stage `ran`, `unavailable`, or (run-all with no targets) `not_requested`. A
   single tool records and removes only its own. `fsd` no longer rewrites, in its own format, the
   on-target FSC counts another run left (#110 L014), and its "FSD on-target table not found"
   warning, which named no reason, is replaced by that WARNING (#110 L015). The motif step does
   the same for the on-target `EndMotif`, `BreakPointMotif` and `MDS` tables (`motif_ontarget`),
-  in run-all and the `motif` tool, and run-all reuses its cached motif tables only when the
+  in run-all and the `motif` tool (which, like the other tools, records no `not_requested`), and
+  run-all reuses its cached motif tables only when the
   record and the folder agree: an on-target table beside a record that says the step wrote none
   is another run's, and the step runs again. The record also holds the target BED's SHA-256
   (`target_regions_sha256`), and a rerun is checked against it as well as against the file name:

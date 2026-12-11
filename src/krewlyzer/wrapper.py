@@ -937,6 +937,10 @@ def run_all(
                     output_format=resolved_output_format,
                     compress=resolved_compress,
                 )
+                # run-all, owning the record, says which stages were not requested (as
+                # `run_features` does for the other target splits); the motif tool never does.
+                if not extraction_result.is_panel_mode:
+                    motif_outcomes["motif_ontarget"] = Outcome("not_requested")
 
                 fragment_count = extraction_result.fragment_count
                 progress.update(

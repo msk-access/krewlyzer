@@ -5125,8 +5125,9 @@ Before the ontarget OCF run, the genome-wide OCR atlas (~50,000 regions) is filt
 | `{sample}.OCF.offtarget.tsv` | Off-target only | All ~50K | Off-target baseline |
 | `{sample}.OCF.offtarget.sync.tsv` | Off-target only | All ~50K | Off-target detail |
 
-Each split is absent when no fragment of the run fell on that side of the targets: the run
-says so and removes an earlier run's copies ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
+Each split is absent when no fragment of the run on that side of the targets overlapped an OCF
+region, which can happen although fragments reached the targets: the run says so and removes an
+earlier run's copies ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! note
     The `ontarget` naming is consistent with other features (FSD.ontarget, FSC.ontarget).
@@ -10417,12 +10418,16 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 > signal, use `OCF.offtarget.tsv` instead.
 
 **When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
-FSR, FSD, OCF, `EndMotif`, `BreakPointMotif` and `MDS` only when some fragment reached a target, and OCF's off-target variant only when
-some fragment fell outside them. When none did, the run writes none, logs a WARNING saying why
-(`FSD.ontarget not written for S: no fragment of this run reached a target`), removes the copy an
-earlier run left in the folder, in every format, and records the stage as `unavailable`
+FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when some fragment reached a target. OCF
+counts a fragment only where it overlaps an OCF region, so it writes each of its on-target and
+off-target variants only when some fragment on that side of the targets overlapped one: fragments
+can reach the targets and still leave `OCF.ontarget` empty. When none did, the run writes none,
+logs a WARNING saying why (`FSD.ontarget not written for S: no fragment of this run reached a
+target`; `OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragment of this run
+overlapped an OCF region`) and naming each file it removed, removes the copy an earlier run left
+in the folder, in every format, and records the stage as `unavailable`
 ([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
-that cannot be removed stops the run, naming it.
+that cannot be removed stops the run with exit status 1, naming it.
 
 ### GC Correction and On-Target
 
@@ -11523,7 +11528,8 @@ here, so "not requested" and "requested and failed" no longer look the same.
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
 `atac` (each writes its own tables); `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
 `ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment
-fell on that side of the targets, `unavailable` when none did, `not_requested` with no targets);
+fell on that side of the targets -- for OCF, and overlapped an OCF region there -- `unavailable`
+when none did, and, from run-all, `not_requested` with no targets);
 and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
 `MDS.gene`). run-all writes every
 status on every run, except that a rerun reusing cached motif tables leaves

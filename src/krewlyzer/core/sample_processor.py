@@ -714,11 +714,14 @@ def write_motif_tables(
         # means there was nothing to score.
         outcomes["mds_z_ontarget"] = Outcome("unavailable")
     # The on-target tables are this run's or absent (#143): with no on-target fragment, an
-    # earlier run's are removed and the record says why. Without targets there are none to ask
-    # for; a caller that asks for none in panel mode (a PON build's donors) records nothing.
-    if not result.is_panel_mode:
-        outcomes["motif_ontarget"] = Outcome("not_requested")
-    elif include_ontarget and sum(result.em_counts_ontarget.values()) == 0:
+    # earlier run's are removed and the record says why. Without targets none was asked for, and
+    # this records nothing: run-all says which stages were not requested, a single tool never
+    # does. A caller that asks for none in panel mode (a PON build's donors) records nothing.
+    if (
+        result.is_panel_mode
+        and include_ontarget
+        and sum(result.em_counts_ontarget.values()) == 0
+    ):
         from krewlyzer.validate.contract import STAGE_TABLES, STAGE_UNAVAILABLE
 
         drop_tables(

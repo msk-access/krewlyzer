@@ -534,8 +534,8 @@ def _stage_findings(
                         category=Category.COMPLETION,
                         message=(
                             f"{name} is present although {stage} was {status.replace('_', ' ')} "
-                            "in this run: left from an earlier configuration of this directory, "
-                            "and would be read as this run's"
+                            "in this run: left by an earlier run in this directory, and would be "
+                            "read as this run's"
                         ),
                         table=suffix,
                         samples=[sample],

@@ -810,7 +810,8 @@ def refuse_a_bed_the_record_does_not_describe(
     - **Another sample's BED** (not named for this sample) is refused, whatever filters made it:
       nothing shows its fragments are this sample's.
     - **A BED from another folder** is compared with the folder's record by the record beside it,
-      over `genome`, `assay`, `target_regions` and `FILTER_FIELDS`: the GC factor table beside it
+      over `genome`, `assay`, `target_regions`, `target_regions_sha256` and `FILTER_FIELDS`: the
+      GC factor table beside it
       comes with it. A record that does not hold all six filters
       (`filters_vouched`), none beside the BED, or one that cannot be read, cannot be compared,
       and is refused too.

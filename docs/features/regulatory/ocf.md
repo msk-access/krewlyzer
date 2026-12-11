@@ -212,8 +212,9 @@ Before the ontarget OCF run, the genome-wide OCR atlas (~50,000 regions) is filt
 | `{sample}.OCF.offtarget.tsv` | Off-target only | All ~50K | Off-target baseline |
 | `{sample}.OCF.offtarget.sync.tsv` | Off-target only | All ~50K | Off-target detail |
 
-Each split is absent when no fragment of the run fell on that side of the targets: the run
-says so and removes an earlier run's copies ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
+Each split is absent when no fragment of the run on that side of the targets overlapped an OCF
+region, which can happen although fragments reached the targets: the run says so and removes an
+earlier run's copies ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! note
     The `ontarget` naming is consistent with other features (FSD.ontarget, FSC.ontarget).

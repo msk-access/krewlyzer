@@ -424,9 +424,11 @@ impl OcfConsumer {
         // would have written for it is removed, so each is this pass's or absent (#143).
         if self.target_tree.is_some() {
             for (stats, side, none_there, summary_name, sync_name) in [
-                (&self.stats_on, "on-target", "no fragment reached a target",
+                // OCF counts a fragment only where it overlaps an OCF region: a side can be
+                // empty although fragments reached (or missed) the targets.
+                (&self.stats_on, "on-target", "no on-target fragment overlapped an OCF region",
                  "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv"),
-                (&self.stats_off, "off-target", "no fragment fell outside the targets",
+                (&self.stats_off, "off-target", "no off-target fragment overlapped an OCF region",
                  "all.ocf.offtarget.tsv", "all.sync.offtarget.tsv"),
             ] {
                 if stats.iter().any(|s| s.total_starts > 0.0 || s.total_ends > 0.0) {
@@ -445,7 +447,10 @@ impl OcfConsumer {
                         (should_write_parquet(fmt), name.replace(".tsv", ".parquet")),
                     ] {
                         if wanted && remove_if_present(&output_dir.join(&file))? {
-                            log::info!("OCF {side}: {none_there}; removed {file}, an earlier run's");
+                            log::warn!(
+                                "OCF {side}: {none_there}; removed {file}, which an earlier run left in {}",
+                                output_dir.file_name().unwrap_or_default().to_string_lossy()
+                            );
                         }
                     }
                 }
