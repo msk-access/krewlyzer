@@ -216,10 +216,12 @@ def _check_required_blocks(table: pd.DataFrame) -> List[Finding]:
         raw = meta.iloc[0].get("panel_mode")
         panel_mode = bool(raw) and str(raw).lower() not in ("false", "0", "nan")
 
-    expected_error = list(CORE_BLOCKS) + (list(PANEL_BLOCKS) if panel_mode else [])
-    expected_warn = list(BAM_ONLY_BLOCKS) + (
-        list(PANEL_BAM_ONLY_BLOCKS) if panel_mode else []
-    )
+    # What any cohort holds, then what only a BAM/CRAM cohort adds: its absence is an error or a
+    # warning by `input_kind`, below.
+    expected_error = expected_blocks(panel_mode, "")
+    expected_warn = [
+        b for b in expected_blocks(panel_mode, FROM_BAMS[0]) if b not in expected_error
+    ]
 
     missing = [b for b in expected_error if b not in present]
     if missing:

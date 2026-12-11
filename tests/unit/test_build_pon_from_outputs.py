@@ -28,8 +28,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from krewlyzer.pon import from_outputs
-from krewlyzer.validate.contract import STAGES
+from krewlyzer.pon import build, from_outputs
+from krewlyzer.validate.contract import STAGE_TABLES, STAGES
+from krewlyzer.validate.pon_gate import expected_blocks
 
 # Enough samples to clear MIN_SAMPLES_PER_KEY with one to spare.
 N_SAMPLES = 4
@@ -59,8 +60,26 @@ def _write_pair(frame: pd.DataFrame, base: Path) -> None:
         frame.to_csv(handle, sep="\t", index=False)
 
 
-def _sample_dir(root: Path, index: int, *, band_limited: bool = False) -> Path:
-    """One run-all-shaped sample directory whose values vary with ``index``.
+#: The stages a run without targets records `not_requested`, and writes no table for.
+WGS_NOT_REQUESTED = (
+    "fsc_ontarget",
+    "fsr_ontarget",
+    "fsd_ontarget",
+    "ocf_ontarget",
+    "ocf_offtarget",
+    "motif_ontarget",
+    "mds_z_ontarget",
+    "gene_fsc",
+    "panel_wps",
+)
+
+
+def _sample_dir(
+    root: Path, index: int, *, band_limited: bool = False, wgs: bool = False
+) -> Path:
+    """One run-all-shaped sample directory whose values vary with ``index``: a panel run's, or
+    with ``wgs`` a run's without targets, which writes none of its stages' tables
+    (`WGS_NOT_REQUESTED`) and records them not requested.
 
     Each entry is drawn independently rather than shifted by a per-sample
     constant. A constant offset gives every gene and exon the *identical*
@@ -342,21 +361,33 @@ def _sample_dir(root: Path, index: int, *, band_limited: bool = False) -> Path:
         ),
         Path(f"{base}.FSC.regions"),
     )
+    if wgs:
+        for stage in WGS_NOT_REQUESTED:
+            for suffix in STAGE_TABLES.get(stage) or ():
+                for written in directory.glob(
+                    f"{stem}{suffix.removesuffix('.parquet')}.*"
+                ):
+                    written.unlink()
     # What a run after the GC-lookup fix records: both populations corrected, by kind; the
     # blacklist and read filters extraction applied, the blacklist by its content; the genome,
     # assay and target BED `_build` gives the build, and run-all's E1 setting; and every stage
-    # as run, as run-all records each on every run.
+    # as run-all records each on every run: run, or not requested without targets.
     pd.DataFrame(
         [
             {
                 "sample_id": stem,
-                "panel_mode": True,
+                "panel_mode": not wgs,
                 "genome": "hg19",
                 "assay": "xs1",
-                "target_regions": "targets.bed",
-                "target_regions_sha256": TARGETS_SHA,
+                "target_regions": "" if wgs else "targets.bed",
+                "target_regions_sha256": "" if wgs else TARGETS_SHA,
                 "fsc_e1_aggregation": False,
-                **{f"{stage}_status": "ran" for stage in STAGES},
+                **{
+                    f"{stage}_status": (
+                        "not_requested" if wgs and stage in WGS_NOT_REQUESTED else "ran"
+                    )
+                    for stage in STAGES
+                },
                 **{f"{stage}_error": "" for stage in STAGES},
                 "gc_factors_offtarget": "parquet",
                 "gc_factors_ontarget": "parquet",
@@ -502,8 +533,8 @@ def test_the_mds_score_is_recomputed_when_its_table_is_absent(corpus):
 # ---------------------------------------------------------------------------
 
 
-def _build(corpus: Path, output: Path, *extra: str):
-    """Always panel mode, on an explicit target BED.
+def _build(corpus: Path, output: Path, *extra: str, panel: bool = True):
+    """Panel mode, on an explicit target BED; without ``panel``, `--skip-target-regions`.
 
     Without one, panel mode depends on whether the assay's bundled targets
     happen to be present -- which they are locally and are not in CI, where
@@ -534,8 +565,11 @@ def _build(corpus: Path, output: Path, *extra: str):
             "/dev/null",
             "-o",
             str(output),
-            "--target-regions",
-            str(targets),
+            *(
+                ["--target-regions", str(targets)]
+                if panel
+                else ["--skip-target-regions"]
+            ),
             "--cohort-label",
             "synthetic",
             *extra,
@@ -543,12 +577,12 @@ def _build(corpus: Path, output: Path, *extra: str):
     )
 
 
-def _built(corpus: Path, tmp_path: Path, *extra: str):
+def _built(corpus: Path, tmp_path: Path, *extra: str, panel: bool = True):
     """The model `_build` writes, which must have exited 0."""
     from krewlyzer.pon.model import PonModel
 
     output = tmp_path / "built.pon.parquet"
-    result = _build(corpus, output, *extra)
+    result = _build(corpus, output, *extra, panel=panel)
     assert result.exit_code == 0, result.output
     return PonModel.load(output)
 
@@ -1035,6 +1069,104 @@ def test_a_build_that_fails_building_the_model_leaves_no_temporary_folder(
     made = re.search(r"Temporary output directory: (\S+)", caplog.text)
     assert made and Path(made.group(1)).parent == temp, caplog.text
     assert not list(temp.iterdir()), [p.name for p in temp.iterdir()]
+
+
+class _Failed(Exception):
+    """What a baseline's builder raises here."""
+
+
+def _fail(*_args, **_kwargs):
+    raise _Failed("this baseline could not be built")
+
+
+@pytest.mark.parametrize(
+    "builder, block",
+    [
+        ("_compute_region_mds_baseline", "region_mds"),
+        ("_compute_region_mds_exon_baseline", "region_mds_exon"),
+        ("_compute_fsc_gene_baseline", "fsc_gene_baseline"),
+        ("_compute_fsc_region_baseline", "fsc_region_baseline"),
+        ("_compute_wps_background_baseline", "wps_background"),
+    ],
+)
+@pytest.mark.parametrize("failure", ["raises", "returns_none"])
+def test_a_baseline_that_cannot_be_built_fails_the_build(
+    corpus, tmp_path, monkeypatch, builder, block, failure
+):
+    """A baseline whose builder failed was dropped with a warning (Region-MDS, gene and region
+    FSC) or as None (WPS background), and one that built nothing was not written: the build
+    wrote a PON without it, exit 0, for `validate-pon` to refuse afterwards (#99). Now it stops
+    the build, and no PON is written. Both routes build their baselines here."""
+    monkeypatch.setattr(
+        build, builder, _fail if failure == "raises" else lambda *a, **k: None
+    )
+    output = tmp_path / "pon.parquet"
+
+    result = _build(corpus, output)
+
+    assert result.exit_code == 1, result.output
+    assert not output.exists()
+    if failure == "raises":
+        assert isinstance(result.exception, _Failed), result.exception
+    else:
+        assert isinstance(result.exception, build.IncompletePonError), result.exception
+        assert result.exception.missing == [block]
+        assert (
+            f"no {block} block (input from {N_SAMPLES} of {N_SAMPLES} donors)"
+            in str(result.exception)
+        ), str(
+            result.exception
+        )
+
+
+def test_a_wps_background_it_cannot_aggregate_stops_the_build(corpus, tmp_path):
+    """Inside the WPS background builder, any failure but a refusal returned None, and the build
+    went on without the block, exit 0. The cases above replace each builder whole, so this is the
+    one that reaches inside it: a table that reads, with every column, and an NRL that is text.
+    """
+    victim = from_outputs.discover_samples(corpus)[0]
+    table = victim / f"{victim.name}.WPS_background.parquet"
+    frame = pd.read_parquet(table)
+    frame["nrl_bp"] = "not a length"
+    frame.to_parquet(table)
+    output = tmp_path / "pon.parquet"
+
+    result = _build(corpus, output)
+
+    assert result.exit_code == 1, result.output
+    assert not output.exists()
+    assert isinstance(result.exception, TypeError), result.exception
+
+
+def test_a_model_its_own_validation_rejects_is_not_written(
+    corpus, tmp_path, monkeypatch
+):
+    from krewlyzer.pon.model import PonModel
+
+    monkeypatch.setattr(PonModel, "validate", lambda self: ["fsd_baseline is empty"])
+    output = tmp_path / "pon.parquet"
+
+    result = _build(corpus, output)
+
+    assert result.exit_code == 1, result.output
+    assert not output.exists()
+    assert isinstance(result.exception, build.IncompletePonError), result.exception
+    assert result.exception.errors == ["fsd_baseline is empty"]
+    assert "fsd_baseline is empty" in str(result.exception)
+
+
+def test_a_wgs_cohort_expects_no_on_target_block(tmp_path):
+    """The pin on the other side: a cohort run without targets is built in WGS mode, and no
+    on-target block is expected of it, or missing from it."""
+    wgs = tmp_path / "wgs"
+    for i in range(N_SAMPLES):
+        _sample_dir(wgs, i, wgs=True)
+
+    pon = _built(wgs, tmp_path, panel=False)
+
+    assert pon.n_samples == N_SAMPLES and not pon.panel_mode
+    assert pon.fsd_baseline_ontarget is None and pon.fsc_gene_baseline is None
+    assert set(pon.baseline_donors) == set(expected_blocks(False, "outputs"))
 
 
 def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):

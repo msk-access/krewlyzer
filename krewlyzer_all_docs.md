@@ -11823,6 +11823,17 @@ See [build-pon CLI](../guides/building-pon.md) for detailed options.
 - Same assay/panel as samples to be processed
 - Same reference genome
 
+**A PON is written whole or not at all.** It must hold every block its build
+should: the core ones, the on-target ones in panel mode, and the ones that need
+BAM/CRAM input (motifs and Region-MDS) when its donors were read from BAMs, the
+same list `validate-pon` checks (`PON.BLOCK_MISSING`). A baseline whose builder
+fails stops the build. One that comes out empty, because no donor gave it input
+or no entry was backed by 3 donors, is missing, and the build stops before
+writing the PON, naming each missing block and the donors its input came from.
+So does a model its own validation rejects. Both routes, `--from-outputs` and
+from BAMs, exit 1 and write no PON; `--allow-failures` does not change this,
+since it leaves donors out, not blocks.
+
 ### Rebuilding without re-reading the BAMs (`--from-outputs`)
 
 A from-scratch build re-extracts every fragment and takes roughly 15 hours for

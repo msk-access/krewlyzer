@@ -56,6 +56,28 @@ def synth_build_pon(
     return CliRunner().invoke(app, [str(a) for a in args])
 
 
+def past_the_model(monkeypatch) -> List:
+    """Let an in-process build of synthetic donors go past its model, and return the models it
+    would have written.
+
+    No PON of synthetic donors is whole: their fragments reach no gene of the assay, so a donor's
+    Region-MDS table has no rows and that baseline cannot be built, and one donor backs no entry of
+    a block that needs three (`IncompletePonError`). A test of what the build does with its donors
+    gets past both: the Region-MDS baseline is not built, and the model is kept here instead of
+    being checked and written. `monkeypatch.undo()` restores both.
+    """
+    from krewlyzer.pon import build
+
+    models: List = []
+    monkeypatch.setattr(build, "_compute_region_mds_baseline", lambda paths: None)
+    monkeypatch.setattr(
+        build,
+        "_save_pon_model",
+        lambda model, output, expected=(): models.append(model),
+    )
+    return models
+
+
 def kept_bed(sample: SynthSample, workdir: Path) -> Path:
     return workdir / "kept" / sample.bam.stem / f"{sample.bam.stem}.bed.gz"
 

@@ -28,6 +28,7 @@ from .buildpon import (
     build_with_a_bed_donor,
     edit_record,
     kept_bed,
+    past_the_model,
     synth_build_pon,
 )
 from .pon_donor import dense_panel
@@ -159,25 +160,26 @@ def test_a_linked_bed_donor_with_its_record_beside_the_bed_it_reaches_goes_on(
 
 @requires_data
 def test_a_donor_that_failed_is_counted_neither_in_the_pon_nor_in_any_baseline(
-    tmp_path,
+    tmp_path, monkeypatch
 ):
     """In process, with --allow-failures: a donor whose processing failed is not one of the PON's.
     `n_samples` counted the GC records and the cohort digest every input asked for, so the PON
-    named a donor it was not built from. Every baseline counts the one donor it was."""
-    from krewlyzer.pon.model import PonModel
+    named a donor it was not built from. Every baseline counts the one donor it was. (The model,
+    as the build would write it: `past_the_model`.)"""
     from krewlyzer.pon.provenance import cohort_digest
     from krewlyzer.validate.pon_gate import expected_blocks
 
     dense, _ = dense_panel(tmp_path)
     broken = tmp_path / "broken.bam"
     broken.write_text("not a BAM\n")
+    models = past_the_model(monkeypatch)
 
     built = synth_build_pon(
         dense, tmp_path / "build", "--allow-failures", donors=[broken], keep=False
     )
 
     assert built.exit_code == 0, built.output
-    pon = PonModel.load(tmp_path / "build" / "pon.parquet")
+    (pon,) = models
     assert (pon.n_samples, pon.cohort_digest) == (1, cohort_digest([dense.bam]))
     assert pon.baseline_donors == {
         block: {"used": 1, "excluded": {}} for block in expected_blocks(False, "bam")
@@ -186,23 +188,26 @@ def test_a_donor_that_failed_is_counted_neither_in_the_pon_nor_in_any_baseline(
 
 @requires_data
 def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
-    tmp_path, caplog
+    tmp_path, caplog, monkeypatch
 ):
     """A kept cache's rebuild command named the build's targets and genome, not its read filters:
     a build with `--require-proper-pair` printed a `--from-outputs` command that refused every
     donor it had just extracted. Run as printed, it must not refuse them for their filters. (The
     dense panel is the synthetic donor the bundled GC reference fits a table for, so the build
-    completes. Its fragments reach no xs2 gene and no panel anchor, so its Region-MDS and panel
-    WPS tables have no rows, which `validate-output` refuses (`ROWS`) and so does the rebuild.)
+    reaches its model, and goes past it (`past_the_model`). Its fragments reach no xs2 gene and no
+    panel anchor, so its Region-MDS and panel WPS tables have no rows, which `validate-output`
+    refuses (`ROWS`) and so does the rebuild.)
     """
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
 
     dense, _ = dense_panel(tmp_path)
+    past_the_model(monkeypatch)
     with caplog.at_level(logging.INFO, logger="build-pon"):
         built = synth_build_pon(dense, tmp_path / "build", "--require-proper-pair")
     assert built.exit_code == 0, built.output
+    monkeypatch.undo()
     offered = [
         r.getMessage() for r in caplog.records if "Rebuild from" in r.getMessage()
     ]

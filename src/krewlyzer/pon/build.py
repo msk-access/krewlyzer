@@ -8,7 +8,7 @@ import json
 import typer
 from collections import Counter
 from pathlib import Path
-from typing import Callable, Optional, List, Dict, Tuple
+from typing import Callable, Optional, List, Dict, Sequence, Tuple
 from datetime import datetime
 import logging
 import tempfile
@@ -51,6 +51,32 @@ logger = logging.getLogger("build-pon")
 #: acquired it in 4cd634b. Named here so the four agree by construction
 #: rather than by three separate literals happening to match.
 MIN_SAMPLES_PER_KEY = 3
+
+
+class IncompletePonError(Exception):
+    """A PON short of a block its build should hold (``missing``), or that its own validation
+    rejects (``errors``). It is not written: `validate-pon` would refuse it afterwards
+    (`PON.BLOCK_MISSING`), and a run that skips the gate would apply it (#99)."""
+
+    def __init__(self, model: PonModel, missing: List[str], errors: List[str]) -> None:
+        self.missing = missing
+        self.errors = errors
+        found = []
+        for block in missing:
+            tally = model.baseline_donors.get(block)
+            found.append(
+                f"no {block} block"
+                + (
+                    f" (input from {donors_text(tally, model.n_samples)})"
+                    if tally
+                    else ""
+                )
+            )
+        super().__init__(
+            "the PON was not written: "
+            + "; ".join(found + errors)
+            + ". The warnings above say why a donor was left out, or a baseline came out empty."
+        )
 
 
 def sample_std_or_nan(values) -> float:
@@ -127,6 +153,7 @@ from krewlyzer.pon.from_outputs import (
     CollectedInputs,
     UnreadableTableError,
     baseline_donors,
+    donors_text,
     stage_exclusions,
     stage_outcomes,
     unwritten_reason,
@@ -1572,16 +1599,11 @@ def build_pon(
         # Every donor in each baseline the model holds is counted, and every one left out of a
         # baseline is counted by its reason; one in neither raises, by block (`baseline_donors`).
         n_samples = len(samples)
-        donor_counts = baseline_donors(
-            collected, n_samples, expected_blocks(is_panel_mode, input_kind)
-        )
+        blocks = expected_blocks(is_panel_mode, input_kind)
+        donor_counts = baseline_donors(collected, n_samples, blocks)
         for block, tally in donor_counts.items():
             if tally["excluded"]:
-                left = ", ".join(f"{why} ({k})" for why, k in tally["excluded"].items())
-                logger.warning(
-                    f"  {block}: built from {tally['used']} of {n_samples} donors; "
-                    f"left out: {left}"
-                )
+                logger.warning(f"  {block}: built from {donors_text(tally, n_samples)}")
 
         logger.info("=" * 60)
         logger.info(f"PHASE 3: Model Building ({n_samples} samples)")
@@ -1733,66 +1755,31 @@ def build_pon(
             # few to be worth a second block, and they overlap the genome-wide set.
             wps_baseline_panel, _ = _compute_wps_baseline(wps_panel_paths)
 
-        # A BAM cohort with no MDS files means every region-mds call failed.
-        #
-        # Both baselines are built by globbing files the per-sample step writes, so
-        # "no files" and "no baseline" are the same thing here -- and until now the
-        # build reported success either way. `validate-pon` would catch the missing
-        # blocks afterwards, but four hours later.
-        n_bam_inputs = sum(
-            1 for p, _ in sample_infos if str(p).endswith((".bam", ".cram"))
-        )
-        if n_bam_inputs and not mds_gene_paths:
-            logger.error(
-                f"None of the {n_bam_inputs} BAM/CRAM samples produced an "
-                "MDS.gene file, so the region_mds and region_mds_exon baselines "
-                "would be empty. Check the region-mds warnings above -- a PON "
-                "without them is missing gene- and exon-level scoring entirely."
-            )
-
-        # Build Region MDS baseline (per-gene MDS statistics)
+        # A baseline that cannot be built stops the build, as every other one does: these four
+        # once dropped their block with a warning, and the build wrote a PON without it, exit 0.
+        # One that builds nothing (no input, or no entry its donors back) is caught by the
+        # packing list before the PON is written (`_save_pon_model`).
         region_mds_baseline = None
         if mds_gene_paths:
             logger.info("  Computing Region MDS baseline...")
-            try:
-                region_mds_baseline = _compute_region_mds_baseline(mds_gene_paths)
-            except UnreadableTableError:
-                # Stops the build, as it does the FSD baseline's, rather than drop the block with a
-                # warning: the file is named, and a build without that donor keeps the block.
-                raise
-            except Exception as e:
-                logger.warning(f"  Region MDS baseline failed: {e}")
+            region_mds_baseline = _compute_region_mds_baseline(mds_gene_paths)
 
-        # Build Region MDS exon baseline (per-exon / per-capture-tile)
+        # Per exon, or per capture tile.
         region_mds_exon_baseline = None
         if mds_exon_paths:
             logger.info("  Computing Region MDS exon baseline...")
-            try:
-                region_mds_exon_baseline = _compute_region_mds_exon_baseline(
-                    mds_exon_paths
-                )
-            except UnreadableTableError:
-                # As for the gene baseline above.
-                raise
-            except Exception as e:
-                logger.warning(f"  Region MDS exon baseline failed: {e}")
+            region_mds_exon_baseline = _compute_region_mds_exon_baseline(mds_exon_paths)
 
-        # Compute FSC gene/region baselines (panel mode only)
+        # Panel mode only.
         fsc_gene_baseline = None
         fsc_region_baseline = None
         if is_panel_mode and all_fsc_gene_data:
             logger.info("  Computing FSC gene baseline...")
-            try:
-                fsc_gene_baseline = _compute_fsc_gene_baseline(all_fsc_gene_data)
-            except Exception as e:
-                logger.warning(f"  FSC gene baseline failed: {e}")
+            fsc_gene_baseline = _compute_fsc_gene_baseline(all_fsc_gene_data)
 
         if is_panel_mode and all_fsc_region_data:
             logger.info("  Computing FSC region baseline...")
-            try:
-                fsc_region_baseline = _compute_fsc_region_baseline(all_fsc_region_data)
-            except Exception as e:
-                logger.warning(f"  FSC region baseline failed: {e}")
+            fsc_region_baseline = _compute_fsc_region_baseline(all_fsc_region_data)
 
         # Create PON model
         model = PonModel(
@@ -1842,15 +1829,10 @@ def build_pon(
             gc_bias_ontarget=gc_bias_ontarget,
         )
 
-        # Validate model
-        errors = model.validate()
-        if errors:
-            for error in errors:
-                logger.warning(f"Validation warning: {error}")
-
-        # Save model
+        # Written only whole: every block this build should hold, and nothing its own validation
+        # rejects (`IncompletePonError`, which the cleanup below lets through).
         logger.info(f"  Saving PON model to {output}")
-        _save_pon_model(model, output)
+        _save_pon_model(model, output, expected=blocks)
 
         model_elapsed = time.time() - model_start
         logger.info("-" * 60)
@@ -2605,7 +2587,7 @@ def _compute_region_mds_baseline(
         return RegionMdsBaseline(gene_baseline=gene_baseline)
 
     except UnreadableTableError:
-        # Kept as itself: the build's caller lets it through and drops the block on any other.
+        # Kept as itself, so the build names the file it could not read.
         raise
     except Exception as e:
         logger.error(f"Region-MDS baseline computation failed: {e}")
@@ -2667,6 +2649,12 @@ def _compute_wps_background_baseline(
     Returns:
         WpsBackgroundBaseline with per-group NRL/periodicity mean/std, plus
         `n_at_band_limit` and `n_nrl_fitted` recording why an NRL is absent
+
+    Raises:
+        ValueError: the tables lack a column the block is built from.
+        UnreadableTableError: a table cannot be read.
+        Any other failure propagates too. It once returned None, and the build wrote a PON
+        without the block and reported success.
     """
     from krewlyzer.core.output_utils import read_exact_table
 
@@ -2683,131 +2671,119 @@ def _compute_wps_background_baseline(
 
     logger.info(f"Computing WPS background baseline from {len(valid_paths)} samples...")
 
-    try:
-        # Load and aggregate WPS background data across samples
-        all_groups = []
-        for path in valid_paths:
-            try:
-                # By its extension, as `collect` read it: the file it resolved, which is a TSV
-                # when one is beside the Parquet.
-                df = read_exact_table(Path(path))
-            except Exception as e:
-                # Stops the build (below), as a table it cannot read must: it was left out at
-                # DEBUG while the model's digest and n_samples counted its donor.
-                raise UnreadableTableError(Path(path), e) from e
-            # Expected columns: group_id, nrl, periodicity (or similar). None only for a file gone
-            # since the check above: missing, as one never written is.
-            if df is not None and "group_id" in df.columns:
-                all_groups.append(df)
+    # Load and aggregate WPS background data across samples
+    all_groups = []
+    for path in valid_paths:
+        try:
+            # By its extension, as `collect` read it: the file it resolved, which is a TSV
+            # when one is beside the Parquet.
+            df = read_exact_table(Path(path))
+        except Exception as e:
+            # Stops the build (below), as a table it cannot read must: it was left out at
+            # DEBUG while the model's digest and n_samples counted its donor.
+            raise UnreadableTableError(Path(path), e) from e
+        # Expected columns: group_id, nrl, periodicity (or similar). None only for a file gone
+        # since the check above: missing, as one never written is.
+        if df is not None and "group_id" in df.columns:
+            all_groups.append(df)
 
-        if not all_groups:
-            logger.warning("No valid WPS background data found")
-            return None
-
-        # Concatenate all samples
-        combined = pd.concat(all_groups, ignore_index=True)
-
-        # The columns this block is built from, as WPS_background actually
-        # writes them. They were previously guessed as `nrl`/`period_score`;
-        # neither has ever existed, so the `else` arm fired on every build and
-        # every shipped PON carried a hardcoded 167.0/5.0/0.0/1.0 -- identical
-        # across all four models and all 28 groups, from cohorts of 21 and 47.
-        # Combined with the 0.8.x nrl_bp degeneracy that made nrl_z exactly
-        # -3.4 for every sample ever produced.
-        #
-        # Named once, and their absence is fatal. A baseline that silently
-        # substitutes a literal is worse than a missing one: it is present,
-        # plausible, and passes every schema check.
-        nrl_col, periodicity_col = "nrl_bp", "periodicity_score"
-        limit_col = "nrl_at_band_limit"
-        missing = [
-            c
-            for c in (nrl_col, periodicity_col, limit_col)
-            if c not in combined.columns
-        ]
-        if missing:
-            hint = ""
-            if missing == [limit_col]:
-                # By far the likeliest cause, and worth naming: pre-0.9.0
-                # output has every other column. Met immediately on the 0.8.3
-                # healthy-control corpus, which cannot seed this block.
-                hint = (
-                    " This table looks like pre-0.9.0 output: everything else "
-                    "is present. Without the flag there is no way to tell a "
-                    "repeat length from the edge of the window it was searched "
-                    "in, so re-run WPS_background with 0.9.0 to build this "
-                    "block."
-                )
-            raise ValueError(
-                f"WPS_background is missing {missing}; found "
-                f"{sorted(combined.columns)}. Refusing to substitute a default "
-                "-- a fabricated baseline cannot be told apart from a measured "
-                f"one once it is written.{hint}"
-            )
-
-        # Aggregate by group_id.
-        #
-        # The NRL is fitted from the rows that measured one. `nrl_bp = 250` is
-        # the top of the FFT search band, not a repeat length: across the xs2
-        # duplex cohort all 174 band-limited rows carry exactly 250.0, one
-        # unique value with zero variance, while the 414 others spread
-        # 194.9 +/- 24.0. Averaging the two together reports the edge of the
-        # search as the healthy expectation -- invariant #3, with the irony
-        # that `nrl_at_band_limit` exists because of the original `nrl_bp`
-        # degeneracy.
-        #
-        # Periodicity is fitted from *all* rows, including band-limited ones.
-        # It was measured, not floored: the same 174 rows hold 174 distinct
-        # periodicity values spanning 0.37-0.86. Only the peak position hit the
-        # band edge; the peak's strength is still a measurement, and dropping
-        # it would discard 30% of the cohort for no reason.
-        group_stats = []
-        for group_id in combined["group_id"].unique():
-            group_data = combined[combined["group_id"] == group_id]
-            at_limit = group_data[limit_col].fillna(False).astype(bool)
-            nrl_fit = group_data.loc[~at_limit, nrl_col]
-
-            # Below the floor there is no cohort to speak of, so the mean goes
-            # too -- not just the spread. A "healthy baseline" averaged over
-            # one donor is the same fabrication as a hardcoded one, and five
-            # xs2 duplex groups land here (four with no usable row at all,
-            # Chr13_All with exactly one).
-            fittable = len(nrl_fit.dropna()) >= MIN_SAMPLES_PER_KEY
-
-            group_stats.append(
-                {
-                    "group_id": group_id,
-                    "n_samples": int(group_data[nrl_col].notna().sum()),
-                    # Recorded so the model says *why* a baseline is absent.
-                    # Without it an all-limited group is indistinguishable from
-                    # one that simply failed, and the reader cannot tell that
-                    # xs1 measured a group xs2 could not.
-                    "n_at_band_limit": int(at_limit.sum()),
-                    "n_nrl_fitted": int(len(nrl_fit.dropna())),
-                    # No floor. An unmeasurable spread yields NaN, which
-                    # propagates to an absent z rather than an enormous one --
-                    # dividing by a placeholder turns "no information" into
-                    # "infinite precision".
-                    "nrl_mean": float(nrl_fit.mean()) if fittable else float("nan"),
-                    "nrl_std": sample_std_or_nan(nrl_fit) if fittable else float("nan"),
-                    "periodicity_mean": group_data[periodicity_col].mean(),
-                    "periodicity_std": sample_std_or_nan(group_data[periodicity_col]),
-                }
-            )
-
-        groups_df = pd.DataFrame(group_stats)
-        _log_baseline_quality("WPS background", groups_df, "nrl_std", "group_id")
-
-        return WpsBackgroundBaseline(groups=groups_df)
-
-    except (ValueError, UnreadableTableError):
-        # A refusal above, or a table that cannot be read, stops the build --
-        # returning None here would drop the block and let the build report
-        # success, which is the failure mode this refusal exists to prevent.
-        raise
-    except Exception as e:
-        logger.error(f"WPS background baseline computation failed: {e}")
+    if not all_groups:
+        logger.warning("No valid WPS background data found")
         return None
+
+    # Concatenate all samples
+    combined = pd.concat(all_groups, ignore_index=True)
+
+    # The columns this block is built from, as WPS_background actually
+    # writes them. They were previously guessed as `nrl`/`period_score`;
+    # neither has ever existed, so the `else` arm fired on every build and
+    # every shipped PON carried a hardcoded 167.0/5.0/0.0/1.0 -- identical
+    # across all four models and all 28 groups, from cohorts of 21 and 47.
+    # Combined with the 0.8.x nrl_bp degeneracy that made nrl_z exactly
+    # -3.4 for every sample ever produced.
+    #
+    # Named once, and their absence is fatal. A baseline that silently
+    # substitutes a literal is worse than a missing one: it is present,
+    # plausible, and passes every schema check.
+    nrl_col, periodicity_col = "nrl_bp", "periodicity_score"
+    limit_col = "nrl_at_band_limit"
+    missing = [
+        c for c in (nrl_col, periodicity_col, limit_col) if c not in combined.columns
+    ]
+    if missing:
+        hint = ""
+        if missing == [limit_col]:
+            # By far the likeliest cause, and worth naming: pre-0.9.0
+            # output has every other column. Met immediately on the 0.8.3
+            # healthy-control corpus, which cannot seed this block.
+            hint = (
+                " This table looks like pre-0.9.0 output: everything else "
+                "is present. Without the flag there is no way to tell a "
+                "repeat length from the edge of the window it was searched "
+                "in, so re-run WPS_background with 0.9.0 to build this "
+                "block."
+            )
+        raise ValueError(
+            f"WPS_background is missing {missing}; found "
+            f"{sorted(combined.columns)}. Refusing to substitute a default "
+            "-- a fabricated baseline cannot be told apart from a measured "
+            f"one once it is written.{hint}"
+        )
+
+    # Aggregate by group_id.
+    #
+    # The NRL is fitted from the rows that measured one. `nrl_bp = 250` is
+    # the top of the FFT search band, not a repeat length: across the xs2
+    # duplex cohort all 174 band-limited rows carry exactly 250.0, one
+    # unique value with zero variance, while the 414 others spread
+    # 194.9 +/- 24.0. Averaging the two together reports the edge of the
+    # search as the healthy expectation -- invariant #3, with the irony
+    # that `nrl_at_band_limit` exists because of the original `nrl_bp`
+    # degeneracy.
+    #
+    # Periodicity is fitted from *all* rows, including band-limited ones.
+    # It was measured, not floored: the same 174 rows hold 174 distinct
+    # periodicity values spanning 0.37-0.86. Only the peak position hit the
+    # band edge; the peak's strength is still a measurement, and dropping
+    # it would discard 30% of the cohort for no reason.
+    group_stats = []
+    for group_id in combined["group_id"].unique():
+        group_data = combined[combined["group_id"] == group_id]
+        at_limit = group_data[limit_col].fillna(False).astype(bool)
+        nrl_fit = group_data.loc[~at_limit, nrl_col]
+
+        # Below the floor there is no cohort to speak of, so the mean goes
+        # too -- not just the spread. A "healthy baseline" averaged over
+        # one donor is the same fabrication as a hardcoded one, and five
+        # xs2 duplex groups land here (four with no usable row at all,
+        # Chr13_All with exactly one).
+        fittable = len(nrl_fit.dropna()) >= MIN_SAMPLES_PER_KEY
+
+        group_stats.append(
+            {
+                "group_id": group_id,
+                "n_samples": int(group_data[nrl_col].notna().sum()),
+                # Recorded so the model says *why* a baseline is absent.
+                # Without it an all-limited group is indistinguishable from
+                # one that simply failed, and the reader cannot tell that
+                # xs1 measured a group xs2 could not.
+                "n_at_band_limit": int(at_limit.sum()),
+                "n_nrl_fitted": int(len(nrl_fit.dropna())),
+                # No floor. An unmeasurable spread yields NaN, which
+                # propagates to an absent z rather than an enormous one --
+                # dividing by a placeholder turns "no information" into
+                # "infinite precision".
+                "nrl_mean": float(nrl_fit.mean()) if fittable else float("nan"),
+                "nrl_std": sample_std_or_nan(nrl_fit) if fittable else float("nan"),
+                "periodicity_mean": group_data[periodicity_col].mean(),
+                "periodicity_std": sample_std_or_nan(group_data[periodicity_col]),
+            }
+        )
+
+    groups_df = pd.DataFrame(group_stats)
+    _log_baseline_quality("WPS background", groups_df, "nrl_std", "group_id")
+
+    return WpsBackgroundBaseline(groups=groups_df)
 
 
 def _compute_fsc_gene_baseline(
@@ -2986,8 +2962,17 @@ def _compute_atac_baseline(all_atac_data: List[dict]) -> "Optional[AtacBaseline]
     return AtacBaseline(baseline=baseline)
 
 
-def _save_pon_model(model: PonModel, output: Path) -> None:
-    """Save PON model to Parquet file."""
+def _save_pon_model(
+    model: PonModel, output: Path, expected: Sequence[str] = ()
+) -> None:
+    """Save PON model to Parquet file.
+
+    A build passes the blocks its PON should hold (``expected``, `pon_gate.expected_blocks`), and
+    the model is held to them, by the table about to be written, and to its own validation:
+    short of either, `IncompletePonError`, and nothing is written. A block that came out empty is
+    not written, so it is missing too. Without ``expected`` the model is written as it is, one
+    block alone included.
+    """
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
 
@@ -3389,6 +3374,12 @@ def _save_pon_model(model: PonModel, output: Path) -> None:
     from krewlyzer.core.output_utils import write_parquet
 
     combined_df = pd.concat(all_dfs, ignore_index=True)
+    if expected:
+        present = set(combined_df["table"])
+        missing = [block for block in expected if block not in present]
+        errors = model.validate()
+        if missing or errors:
+            raise IncompletePonError(model, missing, errors)
     write_parquet(combined_df, output)
 
     # Log summary

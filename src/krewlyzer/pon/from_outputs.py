@@ -312,6 +312,17 @@ def unwritten_reason(name: str) -> str:
     return f"{stage_of(f'{suffix}.parquet')} wrote no {suffix[1:]} table"
 
 
+def donors_text(tally: Mapping[str, Any], n_admitted: int) -> str:
+    """One block's count (`baseline_donors`) in words: ``"3 of 4 donors; left out: gene_fsc
+    failed (KeyError) (1)"``."""
+    text = f"{tally['used']} of {n_admitted} donors"
+    if tally["excluded"]:
+        text += "; left out: " + ", ".join(
+            f"{why} ({k})" for why, k in tally["excluded"].items()
+        )
+    return text
+
+
 def baseline_donors(
     collected: CollectedInputs, n_admitted: int, blocks: Sequence[str]
 ) -> Dict[str, Dict[str, Any]]:

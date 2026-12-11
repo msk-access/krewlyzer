@@ -453,6 +453,18 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A PON that is missing a block is not written (#99).** The Region-MDS (gene and exon) and
+  gene and region FSC baselines were dropped with a warning when their builder failed, the WPS
+  background baseline returned None on any failure but a refusal, and a baseline that came out
+  empty was simply not written. Either way `build-pon` wrote a PON without the block and exited
+  0, for `validate-pon` to refuse afterwards (`PON.BLOCK_MISSING`), or for a run that skips the
+  gate to apply. A baseline whose builder fails now stops the build. Before writing, the build
+  checks the PON against the blocks it should hold, the list `validate-pon` checks
+  (`expected_blocks`: the core ones, the on-target ones in panel mode, the BAM-only ones for a
+  cohort read from BAMs), and against the model's own validation, which only warned. Short of
+  either, it exits 1 and writes nothing, naming each missing block and the donors its input
+  came from. This replaces the error the in-process build logged when no donor wrote a
+  Region-MDS table, and went on.
 - **A PON records how many donors each baseline was built from, and `validate-pon` holds each
   to the floor (#99).** `n_samples` counted the donors with a GC table, and said nothing of a
   baseline that a stage had left short: a model of 21 donors could hold an on-target OCF
