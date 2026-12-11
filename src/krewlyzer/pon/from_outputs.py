@@ -105,7 +105,7 @@ class UnreadableTableError(Exception):
 
 
 class UnusableTableError(Exception):
-    """A table the donor's run wrote (`_not_run`) is absent, has no rows, or lacks the columns its
+    """A table the donor's run wrote (`_written`) is absent, has no rows, or lacks the columns its
     input is built from. Refuses the donor whole, as `UnreadableTableError` does and for the same
     reason: left out of that one input, it was still counted in the cohort digest and the rest.
 
@@ -162,7 +162,7 @@ SCREENED_SUFFIXES = (
 #: `.MDS` and `.MDS.ontarget`, which `_motif_record` recomputes exactly from the motif table, and
 #: the on-target TFBS and ATAC tables, which those stages write only for an assay with entropy
 #: regions of its own. Every other table above is required of a donor whose run wrote it
-#: (`_not_run`): a table of the core pass always, and a stage's table when the record says it ran.
+#: (`_written`): a table of the core pass always, and a stage's table when the record says it ran.
 OPTIONAL_SUFFIXES = (".MDS", ".MDS.ontarget", ".TFBS.ontarget", ".ATAC.ontarget")
 
 #: The stages that write a table this route reads. A donor's record must say what each did
@@ -227,6 +227,116 @@ class CollectedInputs:
     excluded: Dict[str, List[str]] = field(default_factory=dict)
 
 
+#: The table, by suffix of the donor's stem, each input of `CollectedInputs` is read from in a
+#: donor's folder. Whether the donor's run wrote it is asked of the stage that writes it
+#: (`stage_of`); a table of the core pass has none, and every run writes it.
+INPUT_TABLES: Dict[str, str] = {
+    "fsd_paths": ".FSD",
+    "fsd": ".FSD",
+    "fsd_ontarget_paths": ".FSD.ontarget",
+    "fsd_ontarget": ".FSD.ontarget",
+    "wps_paths": ".WPS",
+    "wps_panel_paths": ".WPS.panel",
+    "wps_background_paths": ".WPS_background",
+    "mds_gene_paths": ".MDS.gene",
+    "mds_exon_paths": ".MDS.exon",
+    "gc": ".fsc_counts",
+    "gc_ontarget": ".fsc_counts.ontarget",
+    "ocf": ".OCF",
+    "ocf_ontarget": ".OCF.ontarget",
+    "ocf_offtarget": ".OCF.offtarget",
+    "mds": ".EndMotif",
+    "mds_ontarget": ".EndMotif.ontarget",
+    "breakpoint_motif": ".BreakPointMotif",
+    "breakpoint_motif_ontarget": ".BreakPointMotif.ontarget",
+    "tfbs": ".TFBS",
+    "tfbs_ontarget": ".TFBS.ontarget",
+    "atac": ".ATAC",
+    "atac_ontarget": ".ATAC.ontarget",
+    "fsc_gene": ".FSC.gene",
+    "fsc_region": ".FSC.regions",
+}
+
+#: The input of `CollectedInputs` each block of a PON is built from, by the block's name in the
+#: PON (`validate.pon_gate`). The donors a block was built from are the donors in that input.
+BLOCK_INPUTS: Dict[str, str] = {
+    "gc_bias": "gc",
+    "fsd_baseline": "fsd_paths",
+    "wps_baseline": "wps_paths",
+    "wps_shape_baseline": "wps_paths",
+    "wps_background": "wps_background_paths",
+    "ocf_baseline": "ocf",
+    "tfbs_baseline": "tfbs",
+    "atac_baseline": "atac",
+    "mds_baseline": "mds",
+    "breakpoint_motif_baseline": "breakpoint_motif",
+    "region_mds": "mds_gene_paths",
+    "region_mds_exon": "mds_exon_paths",
+    "gc_bias_ontarget": "gc_ontarget",
+    "fsd_baseline_ontarget": "fsd_ontarget_paths",
+    "wps_baseline_panel": "wps_panel_paths",
+    "ocf_baseline_ontarget": "ocf_ontarget",
+    "ocf_baseline_offtarget": "ocf_offtarget",
+    "fsc_gene_baseline": "fsc_gene",
+    "fsc_region_baseline": "fsc_region",
+    "tfbs_baseline_ontarget": "tfbs_ontarget",
+    "atac_baseline_ontarget": "atac_ontarget",
+    "mds_baseline_ontarget": "mds_ontarget",
+    "breakpoint_motif_baseline_ontarget": "breakpoint_motif_ontarget",
+}
+
+
+def stage_exclusions(outcomes: Mapping[str, Tuple[str, str]]) -> Dict[str, str]:
+    """``{input: reason}`` for each input of `CollectedInputs` whose table's stage the donor's
+    record (``outcomes``, `stage_outcomes`) says did not run: ``"gene_fsc failed (KeyError)"``.
+
+    The reason is all that is kept of a donor left out, and never its name, so it can be counted
+    into the PON (`baseline_donors`). A stage the record holds no status for gives no reason; this
+    route refuses such a donor before asking (`incomplete_reason`).
+    """
+    reasons: Dict[str, str] = {}
+    for name, suffix in INPUT_TABLES.items():
+        stage = stage_of(f"{suffix}.parquet")
+        if stage is not None and stage in outcomes and outcomes[stage][0] != "ran":
+            status, error = outcomes[stage]
+            failed = status == "failed" and error
+            reasons[name] = f"{stage} {status}" + (f" ({error})" if failed else "")
+    return reasons
+
+
+def unwritten_reason(name: str) -> str:
+    """Why a donor whose record says the stage ran gives no ``name`` input (a field of
+    `CollectedInputs`): the stage wrote no table for it. An on-target entropy table is written
+    only for an assay with regions of its own (`OPTIONAL_SUFFIXES`)."""
+    suffix = INPUT_TABLES[name]
+    return f"{stage_of(f'{suffix}.parquet')} wrote no {suffix[1:]} table"
+
+
+def baseline_donors(
+    collected: CollectedInputs, n_admitted: int, blocks: Sequence[str]
+) -> Dict[str, Dict[str, Any]]:
+    """``{block: {"used": n, "excluded": {reason: count}}}``: for each of ``blocks``, how many of
+    the ``n_admitted`` donors it was built from, and why it left out any of the rest.
+
+    Every admitted donor is either in a block's input or left out of it with a reason
+    (`CollectedInputs.excluded`). One that is neither was dropped without a word, the failure this
+    exists to end, so the counts that do not add up raise `ValueError`, by block.
+    """
+    counts: Dict[str, Dict[str, Any]] = {}
+    for block in blocks:
+        name = BLOCK_INPUTS[block]
+        used = len(getattr(collected, name))
+        excluded = dict(Counter(collected.excluded.get(name, [])))
+        if used + sum(excluded.values()) != n_admitted:
+            raise ValueError(
+                f"{block}: {used} donors used and {sum(excluded.values())} left out with a "
+                f"reason ({excluded}), of {n_admitted}. A donor was dropped from its "
+                f"{name} input without one."
+            )
+        counts[block] = {"used": used, "excluded": excluded}
+    return counts
+
+
 def discover_samples(directory: Path) -> List[Path]:
     """Per-sample subdirectories of ``directory``, sorted.
 
@@ -262,7 +372,7 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     swallows exceptions and yields an empty feature dict.
 
     The record says which tables the donor must hold: every table of the core pass, and each table
-    of a stage it records as run (`_not_run`), unless optional (`OPTIONAL_SUFFIXES`). A record
+    of a stage it records as run (`_written`), unless optional (`OPTIONAL_SUFFIXES`). A record
     without a status for a stage this route reads was written before stage outcomes were recorded,
     and cannot say whether a table beside it is this run's or an earlier one's.
     """
@@ -275,7 +385,7 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
         reason = names_reason(sample_dir, stem)
         if reason:
             return reason
-        outcomes = _outcomes(sample_dir, stem)
+        outcomes = stage_outcomes(sample_dir, stem)
         unrecorded = [stage for stage in _STAGES_READ if stage not in outcomes]
         if unrecorded:
             named = ", ".join(f"{stage}_status" for stage in unrecorded)
@@ -284,7 +394,7 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
             suffix
             for suffix in SCREENED_SUFFIXES
             if suffix not in (*OPTIONAL_SUFFIXES, COMPLETION_MARKER)
-            and _not_run(suffix, outcomes) is None
+            and _written(suffix, outcomes)
             and _table_path(sample_dir / f"{stem}{suffix}") is None
         ]
         if missing:
@@ -546,26 +656,21 @@ def _read(base: Path) -> Optional[pd.DataFrame]:
         raise UnreadableTableError(path, exc) from exc
 
 
-def _outcomes(sample_dir: Path, stem: str) -> Dict[str, Tuple[str, str]]:
+def stage_outcomes(sample_dir: Path, stem: str) -> Dict[str, Tuple[str, str]]:
     """What the donor's record says each stage did (`recorded_outcomes`). Raises
     `UnreadableTableError` for a record that cannot be read."""
     record = _read(sample_dir / f"{stem}{COMPLETION_MARKER}")
     return recorded_outcomes(record) if record is not None else {}
 
 
-def _not_run(
-    suffix: str, outcomes: Dict[str, Tuple[str, str]]
-) -> Optional[Tuple[str, str, str]]:
-    """None when the donor's run wrote ``{stem}{suffix}``: a table of the core pass, or of a stage
-    its record says ran. Otherwise ``(stage, status, error_class)``: what the record says instead.
+def _written(suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> bool:
+    """Whether the donor's run wrote ``{stem}{suffix}``: a table of the core pass, or of a stage
+    its record says ran.
 
     A stage the record holds no status for is refused before this is asked (`incomplete_reason`).
     """
     stage = stage_of(f"{suffix}.parquet")
-    if stage is None or outcomes[stage][0] == "ran":
-        return None
-    status, error = outcomes[stage]
-    return stage, status, error
+    return stage is None or outcomes[stage][0] == "ran"
 
 
 def _usable(base: Path, frame: Optional[pd.DataFrame]) -> pd.DataFrame:
@@ -768,29 +873,32 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     (`UnusableTableError`), before any of the donor's inputs reach the cohort's.
     """
     donor = CollectedInputs(sample_ids=[stem])
-    outcomes = _outcomes(sample_dir, stem)
+    outcomes = stage_outcomes(sample_dir, stem)
+    left_out = stage_exclusions(outcomes)
 
-    def path(suffix: str) -> Path:
-        return sample_dir / f"{stem}{suffix}"
+    def path(name: str) -> Path:
+        """The donor's table the input ``name`` (a field of `CollectedInputs`) is read from."""
+        return sample_dir / f"{stem}{INPUT_TABLES[name]}"
 
-    def wrote(suffix: str, *inputs: str) -> bool:
-        """Whether the donor's run wrote ``{stem}{suffix}``, which ``inputs`` (fields of
-        `CollectedInputs`) are built from. When not, the donor is left out of each, with what its
-        record says of the stage, and a file there is another run's and is not read."""
-        not_run = _not_run(suffix, outcomes)
-        if not_run is None:
-            return True
-        stage, status, error = not_run
-        reason = f"{stage} {status}" + (
-            f" ({error})" if status == "failed" and error else ""
-        )
+    def leave_out(reason: str, *inputs: str) -> None:
         for name in inputs:
             donor.excluded.setdefault(name, []).append(reason)
-        left = _table_path(path(suffix))
+
+    def wrote(*inputs: str) -> bool:
+        """Whether the donor's run wrote the one table ``inputs`` (fields of `CollectedInputs`)
+        are built from. When not, the donor is left out of each, with what its record says of the
+        stage, and a file there is another run's and is not read."""
+        reason = left_out.get(inputs[0])
+        if reason is None:
+            return True
+        leave_out(reason, *inputs)
+        stage = stage_of(f"{INPUT_TABLES[inputs[0]]}.parquet")
+        assert stage is not None  # a reason comes only from a stage's status
+        left = _table_path(path(inputs[0]))
         message = f"  {stem}: left out of {', '.join(inputs)}: {reason}"
         if left is not None:
             logger.warning(f"{message}; {left.name} is another run's and was not read")
-        elif status == "not_requested":
+        elif outcomes[stage][0] == "not_requested":
             # A configuration, not a failure: a WGS run asks for no on-target table.
             logger.debug(message)
         else:
@@ -798,16 +906,16 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
         return False
 
     # --- tables Rust reads by path -----------------------------------
-    # The input each path goes to, and the input its frame goes to for the FSD tables (the
-    # Python-side aggregate).
-    path_targets: Tuple[Tuple[str, str, Optional[str]], ...] = (
-        (".FSD", "fsd_paths", "fsd"),
-        (".FSD.ontarget", "fsd_ontarget_paths", "fsd_ontarget"),
-        (".WPS", "wps_paths", None),
-        (".WPS.panel", "wps_panel_paths", None),
-        (".WPS_background", "wps_background_paths", None),
-        (".MDS.gene", "mds_gene_paths", None),
-        (".MDS.exon", "mds_exon_paths", None),
+    # Each path input, and the input its frame goes to for the FSD tables (the Python-side
+    # aggregate).
+    path_targets: Tuple[Tuple[str, Optional[str]], ...] = (
+        ("fsd_paths", "fsd"),
+        ("fsd_ontarget_paths", "fsd_ontarget"),
+        ("wps_paths", None),
+        ("wps_panel_paths", None),
+        ("wps_background_paths", None),
+        ("mds_gene_paths", None),
+        ("mds_exon_paths", None),
     )
     # Paths handed on verbatim. WPS goes to a Rust parquet reader and FSD
     # to a Rust plain-TSV one; `_compute_fsd_baseline` normalises whatever
@@ -819,30 +927,32 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     # without end; the Python builders left one out with a warning or less. A
     # damaged table left its donor out of that one baseline and in every other,
     # or the build never finished.
-    for suffix, path_input, frame_input in path_targets:
+    for path_input, frame_input in path_targets:
         inputs = (path_input, frame_input) if frame_input else (path_input,)
-        if not wrote(suffix, *inputs):
+        if not wrote(*inputs):
             continue
-        frame = _usable(path(suffix), _read(path(suffix)))
-        getattr(donor, path_input).append(str(_table_path(path(suffix))))
+        base = path(path_input)
+        frame = _usable(base, _read(base))
+        getattr(donor, path_input).append(str(_table_path(base)))
         if frame_input:
             getattr(donor, frame_input).append(frame)
 
     # --- GC bias and OCF, shaped from their frames ----------------------
-    shaped_targets: Tuple[Tuple[str, str, Callable[[pd.DataFrame], Any]], ...] = (
-        (".fsc_counts", "gc", _gc_record),
-        (".fsc_counts.ontarget", "gc_ontarget", _gc_record),
-        (".OCF", "ocf", _ocf_record),
-        (".OCF.ontarget", "ocf_ontarget", _ocf_record),
-        (".OCF.offtarget", "ocf_offtarget", _ocf_record),
+    shaped_targets: Tuple[Tuple[str, Callable[[pd.DataFrame], Any]], ...] = (
+        ("gc", _gc_record),
+        ("gc_ontarget", _gc_record),
+        ("ocf", _ocf_record),
+        ("ocf_ontarget", _ocf_record),
+        ("ocf_offtarget", _ocf_record),
     )
-    for suffix, name, shape in shaped_targets:
-        if not wrote(suffix, name):
+    for name, shape in shaped_targets:
+        if not wrote(name):
             continue
-        record = shape(_usable(path(suffix), _read(path(suffix))))
+        base = path(name)
+        record = shape(_usable(base, _read(base)))
         if record is None:
             raise UnusableTableError(
-                path(suffix), f"lacks the columns the {name} input is built from"
+                base, f"lacks the columns the {name} input is built from"
             )
         getattr(donor, name).append(record)
 
@@ -854,33 +964,29 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
         ("BreakPointMotif", ".ontarget", "breakpoint_motif_ontarget"),
     )
     for table, suffix, name in motif_targets:
-        if wrote(f".{table}{suffix}", name):
+        if wrote(name):
             getattr(donor, name).append(
                 _motif_record(sample_dir, stem, suffix, table=table)
             )
 
     # --- region entropy -------------------------------------------------
-    entropy_targets: Tuple[Tuple[str, str], ...] = (
-        (".TFBS", "tfbs"),
-        (".TFBS.ontarget", "tfbs_ontarget"),
-        (".ATAC", "atac"),
-        (".ATAC.ontarget", "atac_ontarget"),
-    )
-    for suffix, name in entropy_targets:
-        if not wrote(suffix, name):
+    for name in ("tfbs", "tfbs_ontarget", "atac", "atac_ontarget"):
+        if not wrote(name):
             continue
-        entropy = _entropy_record(path(suffix))
-        if entropy is not None:  # an on-target table its assay has no regions for
+        entropy = _entropy_record(path(name))
+        if entropy is not None:
             getattr(donor, name).append(entropy)
+        else:
+            # An on-target table, which its stage writes only for an assay with entropy regions
+            # of its own (`OPTIONAL_SUFFIXES`): the assay's, not the donor's, so not a warning.
+            reason = unwritten_reason(name)
+            leave_out(reason, name)
+            logger.debug(f"  {stem}: left out of {name}: {reason}")
 
     # --- FSC depth maps -------------------------------------------------
-    depth_targets: Tuple[Tuple[str, str, str], ...] = (
-        (".FSC.gene", "fsc_gene", "gene"),
-        (".FSC.regions", "fsc_region", "region"),
-    )
-    for suffix, name, key in depth_targets:
-        if wrote(suffix, name):
-            getattr(donor, name).append(_depth_map(path(suffix), key))
+    for name, key in (("fsc_gene", "gene"), ("fsc_region", "region")):
+        if wrote(name):
+            getattr(donor, name).append(_depth_map(path(name), key))
 
     return donor
 

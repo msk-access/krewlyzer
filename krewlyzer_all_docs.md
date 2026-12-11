@@ -314,6 +314,8 @@ structural.
 | `krewlyzer_version` recorded | 0.9.0 changes what every feature *means* |
 | `cohort_digest` recorded | Otherwise the model cannot be reproduced or compared |
 | entries backed by ≥ 3 samples | Below that a baseline entry is an anecdote |
+| each baseline built from ≥ 3 donors (`PON.BASELINE_FEW_DONORS`) | A model of 21 donors can hold an on-target OCF baseline that a stage left to two, which no per-entry count shows; `baseline_donors` says why each donor was left out |
+| donors recorded per baseline (`PON.NO_DONOR_COUNTS`, a warning) | Without them only the model as a whole is held to the floor. Every model built before they were recorded warns |
 | name columns hold text (`PON.NAMES_AS_NUMBERS`) | A sample's names are read as text, so names an older krewlyzer stored as numbers match none of them; the run refuses such a PON too. Rebuild with `build-pon` |
 
 !!! warning "Every PON shipped before 0.9.0 fails this"
@@ -11748,7 +11750,9 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | `cohort_digest` | A salted, non-reversible fingerprint of the donor set. Two builds from the same cohort match; it reveals nothing about who is in it |
 | `cohort_label` | Optional free-text name |
 | `input_kind` | `bam`, `bed`, `mixed` or `outputs` — what the cohort was made of, so the gate can tell a block that was never asked for from one that failed |
-| `n_samples`, `build_date`, `assay`, `panel_mode` | As named |
+| `n_samples` | The donors the PON was built from: not one it refused, or one that failed under `--allow-failures` |
+| `baseline_donors` | Per baseline, how many of those donors it was built from and why it left out any of the rest, as JSON: `{"fsc_gene_baseline": {"used": 20, "excluded": {"gene_fsc failed (KeyError)": 1}}, ...}`. `validate-pon` holds each baseline to the floor `n_samples` is held to |
+| `build_date`, `assay`, `panel_mode` | As named |
 | `target_regions_file`, `target_regions_sha256` | The target BED the PON was built for, by name and by content (`""` without one). Its donors were run with that content; a sample scored against the PON should be too |
 
 ### Version compatibility
@@ -11871,8 +11875,11 @@ as a run that did not finish. The record also says what each optional stage did
 (`{stage}_status`), and a stage's tables are read only from a donor whose record
 says it ran. A stage that fails or cannot run leaves an earlier run's table where
 it was, and that table is not read: the donor is left out of that stage's
-baselines alone, and the build log counts it with the reason, for example
-`gene_fsc failed (KeyError)`. A record with no status for a stage the build reads
+baselines alone, and the build log and the PON (`baseline_donors`) count it with
+the reason, for example `gene_fsc failed (KeyError)`. The in-process build takes
+its donors' tables the same way, so a PON rebuilt from its kept cache holds the
+same donors. A donor neither in a baseline nor left out of it with a reason stops
+the build. A record with no status for a stage the build reads
 was written before stage outcomes were recorded; its donor is refused, and must be
 rerun.
 

@@ -453,6 +453,20 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A PON records how many donors each baseline was built from, and `validate-pon` holds each
+  to the floor (#99).** `n_samples` counted the donors with a GC table, and said nothing of a
+  baseline that a stage had left short: a model of 21 donors could hold an on-target OCF
+  baseline fitted to two, and pass. (The gene FSC, Region-MDS and WPS blocks count donors per
+  entry, which `validate-pon` already checked; the rest count none.) The PON now records, per baseline, how many of its donors
+  it was built from and why it left out any of the rest (`baseline_donors`, JSON in the
+  metadata row), and the build log names each baseline left short. `validate-pon` fails a
+  baseline built from fewer than 3 donors (`PON.BASELINE_FEW_DONORS`), and warns for a model
+  that records no counts (`PON.NO_DONOR_COUNTS`), as every model built before this does. Every
+  donor is either in a baseline's input or left out of it with a reason; one in neither stops
+  the build. `n_samples` is the donors the PON was built from: the in-process build (from
+  BAMs) counted, in its cohort digest, a donor that failed under `--allow-failures`. That build
+  also takes a stage's tables only from a donor whose record says the stage ran, as
+  `--from-outputs` does, so a PON rebuilt from its kept cache holds the same donors.
 - **A PON donor must have been made with the build's genome, assay and target BED (#99).**
   `build-pon` held a donor it does not extract, a BED or a `--from-outputs` folder, to the
   build's blacklist and read filters only: a donor run on another genome, for another assay or
@@ -477,8 +491,7 @@ All notable changes to this project will be documented in this file.
   without the columns left the donor out of that one baseline, and only a summary line said so.
   A `--keep-sample-outputs` cache now records what its Region-MDS and on-target motif stages
   did, as `run-all` does, so the rebuild the build prints can read it. A donor whose Region-MDS
-  cannot run or fails has an earlier run's Region-MDS tables removed, so the in-process
-  aggregation, which takes them where they are, cannot read them either.
+  cannot run or fails has an earlier run's Region-MDS tables removed.
 - **`build-pon --from-outputs` reads each donor's Parquet, the table `validate-output` judges.**
   A table was read from the first of `.tsv`, `.tsv.gz` and `.parquet` in the folder, so a stray
   or stale TSV beside a Parquet went into the baseline in its place, values the gate never saw.

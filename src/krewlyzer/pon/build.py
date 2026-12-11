@@ -4,6 +4,7 @@ PON model building from healthy plasma samples.
 This module provides the CLI and logic for building unified PON models.
 """
 
+import json
 import typer
 from collections import Counter
 from pathlib import Path
@@ -122,7 +123,15 @@ from krewlyzer.core.output_utils import drop_tables
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
 
-from krewlyzer.pon.from_outputs import CollectedInputs, UnreadableTableError
+from krewlyzer.pon.from_outputs import (
+    CollectedInputs,
+    UnreadableTableError,
+    baseline_donors,
+    stage_exclusions,
+    stage_outcomes,
+    unwritten_reason,
+)
+from krewlyzer.validate.pon_gate import expected_blocks
 
 
 def _read_donor_table(path: Path) -> pd.DataFrame:
@@ -1072,7 +1081,6 @@ def build_pon(
                         write_motif_files=True,
                     )
 
-                    all_outputs.append(outputs)
                     elapsed = time.time() - sample_start
                     logger.info(
                         f"  ✓ Done in {elapsed:.1f}s ({outputs.fragment_count:,} frags)"
@@ -1087,6 +1095,9 @@ def build_pon(
                         sample_name,
                         sample_params,
                     )
+                    # Last, as in the subprocess path, where region-MDS runs in the worker: a
+                    # donor is either built from or failed, never both.
+                    all_outputs.append(outputs)
 
                 except Exception as e:
                     logger.warning(f"  ✗ Failed: {e}")
@@ -1108,6 +1119,10 @@ def build_pon(
         if from_outputs is None and len(all_outputs) < 1:
             logger.error("No samples processed successfully")
             raise typer.Exit(1)
+        # The donors the PON is built from: the cohort digest and `n_samples` count these, not
+        # the ones --allow-failures went on without.
+        failed = {sample_path for sample_path, _ in failed_samples}
+        samples = [s for s in samples if s not in failed]
 
         # ═══════════════════════════════════════════════════════════════════════════
         # COLLECT DATA FOR BASELINE AGGREGATION
@@ -1117,54 +1132,72 @@ def build_pon(
         logger.info(f"COLLECTING BASELINE DATA ({len(all_outputs)} samples)")
         logger.info("=" * 60)
 
-        all_gc_data = []
-        all_fsd_data = []
-
-        all_ocf_data = []
-
-        # On-target/off-target OCF data collectors (panel mode only)
-        # OCF splits fragments by target overlap; each requires a separate baseline
-        all_ocf_data_ontarget = []
-        all_ocf_data_offtarget = []
-
-        all_mds_data = []
+        # One set of inputs for both routes: --from-outputs read its donors' tables before setup
+        # (`from_outputs.collect`), and this route fills an empty one below. The names here are its
+        # fields, so Phase 3 builds and counts both routes' donors from the same lists.
+        if collected is None:
+            collected = CollectedInputs()
+        all_gc_data = collected.gc
+        all_gc_data_ontarget = collected.gc_ontarget
+        all_fsd_data = collected.fsd
+        all_fsd_data_ontarget = collected.fsd_ontarget
+        # OCF splits fragments by target overlap; each part needs a separate baseline.
+        all_ocf_data = collected.ocf
+        all_ocf_data_ontarget = collected.ocf_ontarget
+        all_ocf_data_offtarget = collected.ocf_offtarget
+        all_mds_data = collected.mds
+        all_mds_data_ontarget = collected.mds_ontarget
         # Breakpoint 4-mers need their own baseline: they span the cut site and
         # include reference bases the fragment does not, so they are a
         # different distribution from end motifs (correlation 0.696).
-        all_bpm_data: List[dict] = []
-        all_bpm_data_ontarget: List[dict] = []
-        all_tfbs_data = []
-        all_atac_data = []
-        all_fsd_data_ontarget = []
-        all_gc_data_ontarget = []
-
-        # On-target MDS data (panel mode only)
-        # Uses on-target k-mer frequencies for panel-specific MDS baseline
-        all_mds_data_ontarget = []
-
-        # On-target entropy data collectors (panel mode only)
-        # These build separate baselines for on-target regions which have
-        # fundamentally different depth/variance due to capture enrichment
-        all_tfbs_data_ontarget = []
-        all_atac_data_ontarget = []
-
-        # Collect file paths for Rust-based baseline computation
-        fsd_paths = []
-        wps_paths = []
-        fsd_ontarget_paths = []  # On-target FSD for panel mode
-        wps_background_paths = []  # WPS Alu background for NRL baseline
-        wps_panel_paths = []  # Panel-specific WPS parquets (panel mode only)
-        mds_gene_paths = []  # Region MDS per-gene files
-        mds_exon_paths = []  # Region MDS per-exon files (written alongside)
-
-        # FSC gene/region data collectors (panel mode only)
-        # Collect normalized_depth from FSC.gene.tsv and FSC.regions.tsv
-        all_fsc_gene_data = []  # List[Dict[gene, depth]]
-        all_fsc_region_data = []  # List[Dict[region_id, depth]]
+        all_bpm_data = collected.breakpoint_motif
+        all_bpm_data_ontarget = collected.breakpoint_motif_ontarget
+        # On-target entropy has fundamentally different depth and variance, from capture
+        # enrichment, so it has baselines of its own.
+        all_tfbs_data = collected.tfbs
+        all_tfbs_data_ontarget = collected.tfbs_ontarget
+        all_atac_data = collected.atac
+        all_atac_data_ontarget = collected.atac_ontarget
+        # normalized_depth per gene and per region, from FSC.gene and FSC.regions.
+        all_fsc_gene_data = collected.fsc_gene
+        all_fsc_region_data = collected.fsc_region
+        # File paths, for the baselines Rust computes.
+        fsd_paths = collected.fsd_paths
+        fsd_ontarget_paths = collected.fsd_ontarget_paths
+        wps_paths = collected.wps_paths
+        wps_panel_paths = collected.wps_panel_paths
+        wps_background_paths = collected.wps_background_paths
+        mds_gene_paths = collected.mds_gene_paths
+        mds_exon_paths = collected.mds_exon_paths
+        # The input path of each donor, by name: whether motifs were counted depends on it.
+        input_paths = {name: path for path, name in sample_infos}
 
         for outputs in all_outputs:
             sample_name = outputs.sample_id
             feat = outputs.feature_outputs
+
+            # A stage the donor's record says did not run gives no input, whatever is in its
+            # folder, and leaves the donor out of the inputs built from it, with the reason: as
+            # --from-outputs takes the same donor from the same folder (`stage_exclusions`), so a
+            # PON rebuilt from a kept cache holds the donors this one does.
+            left_out = stage_exclusions(
+                stage_outcomes(Path(temp_output_dir) / sample_name, sample_name)
+            )
+            for name, reason in left_out.items():
+                collected.excluded.setdefault(name, []).append(reason)
+            from_bam = str(input_paths[sample_name]).lower().endswith((".bam", ".cram"))
+
+            def ran(name: str) -> bool:
+                """Whether the donor's record says the stage that writes ``name``'s table ran,
+                or there is none: the core pass's tables are always this run's."""
+                return name not in left_out
+
+            def counted_none(name: str, what: str) -> None:
+                """The donor gave no ``name`` k-mers: say why, unless its record already has."""
+                if ran(name):
+                    collected.excluded.setdefault(name, []).append(
+                        f"counted no {what}" if from_bam else "input is a fragment BED"
+                    )
 
             # Collect GC data from FSC output
             if feat and feat.fsc_counts and feat.fsc_counts.exists():
@@ -1201,7 +1234,7 @@ def build_pon(
                 / sample_name
                 / f"{sample_name}.fsc_counts.ontarget.tsv"
             )
-            if fsc_counts_on.exists():
+            if ran("gc_ontarget") and fsc_counts_on.exists():
                 try:
                     fsc_on_df = _read_donor_table(fsc_counts_on)
                     if all(
@@ -1248,7 +1281,12 @@ def build_pon(
                     logger.warning(f"  FSD path set but file missing: {feat.fsd}")
 
             # Collect on-target FSD (panel mode)
-            if feat and feat.fsd_ontarget and feat.fsd_ontarget.exists():
+            if (
+                ran("fsd_ontarget")
+                and feat
+                and feat.fsd_ontarget
+                and feat.fsd_ontarget.exists()
+            ):
                 fsd_ontarget_paths.append(
                     str(feat.fsd_ontarget)
                 )  # Collect path for Rust baseline
@@ -1278,7 +1316,12 @@ def build_pon(
                     logger.debug(f"  Could not read OCF for {sample_name}: {e}")
 
             # Collect on-target OCF data (panel mode)
-            if feat and feat.ocf_ontarget and feat.ocf_ontarget.exists():
+            if (
+                ran("ocf_ontarget")
+                and feat
+                and feat.ocf_ontarget
+                and feat.ocf_ontarget.exists()
+            ):
                 try:
                     ocf_on_df = _read_donor_table(feat.ocf_ontarget)
                     if "tissue" in ocf_on_df.columns and "OCF" in ocf_on_df.columns:
@@ -1294,7 +1337,12 @@ def build_pon(
                     )
 
             # Collect off-target OCF data (panel mode)
-            if feat and feat.ocf_offtarget and feat.ocf_offtarget.exists():
+            if (
+                ran("ocf_offtarget")
+                and feat
+                and feat.ocf_offtarget
+                and feat.ocf_offtarget.exists()
+            ):
                 try:
                     ocf_off_df = _read_donor_table(feat.ocf_offtarget)
                     if "tissue" in ocf_off_df.columns and "OCF" in ocf_off_df.columns:
@@ -1317,14 +1365,19 @@ def build_pon(
                 wps_background_paths.append(str(feat.wps_background))
 
             # Collect WPS panel parquets (panel mode only)
-            if feat and feat.wps_panel and feat.wps_panel.exists():
+            if (
+                ran("wps_panel_paths")
+                and feat
+                and feat.wps_panel
+                and feat.wps_panel.exists()
+            ):
                 wps_panel_paths.append(str(feat.wps_panel))
 
             # Collect region MDS gene paths (generated during processing)
             sample_mds_gene = (
                 Path(temp_output_dir) / sample_name / f"{sample_name}.MDS.gene.tsv"
             )
-            if sample_mds_gene.exists():
+            if ran("mds_gene_paths") and sample_mds_gene.exists():
                 mds_gene_paths.append(str(sample_mds_gene))
 
             # The exon table is written by the same run_region_mds call, so it
@@ -1333,7 +1386,7 @@ def build_pon(
             sample_mds_exon = (
                 Path(temp_output_dir) / sample_name / f"{sample_name}.MDS.exon.tsv"
             )
-            if sample_mds_exon.exists():
+            if ran("mds_exon_paths") and sample_mds_exon.exists():
                 mds_exon_paths.append(str(sample_mds_exon))
 
             # Collect MDS data (from extraction)
@@ -1341,27 +1394,42 @@ def build_pon(
                 all_mds_data.append(
                     {"kmers": outputs.mds_counts, "mds": outputs.mds_score}
                 )
+            else:
+                counted_none("mds", "end motifs")
 
             # Breakpoint motifs, genome-wide and on-target. `mds` is None: MDS
             # is defined on end motifs, and a number here would be a different
             # statistic wearing the same name.
-            for counts, bucket in (
-                (getattr(outputs, "bpm_counts", None), all_bpm_data),
-                (getattr(outputs, "bpm_counts_ontarget", None), all_bpm_data_ontarget),
+            for counts, bucket, name, what in (
+                (
+                    outputs.bpm_counts,
+                    all_bpm_data,
+                    "breakpoint_motif",
+                    "breakpoint motifs",
+                ),
+                (
+                    outputs.bpm_counts_ontarget,
+                    all_bpm_data_ontarget,
+                    "breakpoint_motif_ontarget",
+                    "on-target breakpoint motifs",
+                ),
             ):
                 total = sum(counts.values()) if counts else 0
-                if counts and total > 0:
+                if ran(name) and counts and total > 0:
                     bucket.append(
                         {
                             "kmers": {k: v / total for k, v in counts.items()},
                             "mds": None,
                         }
                     )
+                else:
+                    counted_none(name, what)
 
             # Collect on-target MDS data (panel mode)
             # Uses on-target k-mer frequencies for separate panel-mode baseline
             if (
-                outputs.em_counts_ontarget
+                ran("mds_ontarget")
+                and outputs.em_counts_ontarget
                 and sum(outputs.em_counts_ontarget.values()) > 0
             ):
                 from krewlyzer.core.motif_processor import (
@@ -1379,26 +1447,29 @@ def build_pon(
                 logger.debug(
                     f"  Collected on-target MDS data from {sample_name}: MDS={mds_on_val:.4f}"
                 )
+            else:
+                counted_none("mds_ontarget", "on-target end motifs")
 
-            # Collect TFBS entropy data (off-target / WGS-like)
-            if outputs.tfbs_data:
-                all_tfbs_data.append(outputs.tfbs_data)
-
-            # Collect ATAC entropy data (off-target / WGS-like)
-            if outputs.atac_data:
-                all_atac_data.append(outputs.atac_data)
-
-            # Collect on-target TFBS entropy data (panel mode)
-            # Uses panel-specific regions (pre-intersected with targets) for higher signal
-            if outputs.tfbs_data_ontarget:
-                all_tfbs_data_ontarget.append(outputs.tfbs_data_ontarget)
-
-            # Collect on-target ATAC entropy data (panel mode)
-            if outputs.atac_data_ontarget:
-                all_atac_data_ontarget.append(outputs.atac_data_ontarget)
+            # Region entropy, which process_sample read back from the tables it wrote: genome-wide
+            # (off-target / WGS-like), and on target from the panel's own regions (pre-intersected
+            # with the targets, for higher signal), written only for an assay that has them.
+            for name, data, bucket in (
+                ("tfbs", outputs.tfbs_data, all_tfbs_data),
+                ("atac", outputs.atac_data, all_atac_data),
+                ("tfbs_ontarget", outputs.tfbs_data_ontarget, all_tfbs_data_ontarget),
+                ("atac_ontarget", outputs.atac_data_ontarget, all_atac_data_ontarget),
+            ):
+                if not ran(name):
+                    continue
+                if data:
+                    bucket.append(data)
+                else:
+                    collected.excluded.setdefault(name, []).append(
+                        unwritten_reason(name)
+                    )
 
             # Collect FSC gene data (panel mode - normalized depth per gene)
-            if feat and feat.fsc_gene and feat.fsc_gene.exists():
+            if ran("fsc_gene") and feat and feat.fsc_gene and feat.fsc_gene.exists():
                 try:
                     fsc_gene_df = _read_donor_table(feat.fsc_gene)
                     if (
@@ -1416,7 +1487,12 @@ def build_pon(
                     logger.debug(f"  Could not read FSC gene for {sample_name}: {e}")
 
             # Collect FSC region data (panel mode - normalized depth per exon/probe)
-            if feat and feat.fsc_region and feat.fsc_region.exists():
+            if (
+                ran("fsc_region")
+                and feat
+                and feat.fsc_region
+                and feat.fsc_region.exists()
+            ):
                 try:
                     fsc_region_df = _read_donor_table(feat.fsc_region)
                     if all(
@@ -1461,11 +1537,11 @@ def build_pon(
             logger.info(f"  FSC region samples: {len(all_fsc_region_data)}")
 
         # ═══════════════════════════════════════════════════════════════════════
-        # --from-outputs: fill the same collectors by reading files
+        # --from-outputs: what was read
         # ═══════════════════════════════════════════════════════════════════════
         #
         # Everything below this point is shared. The two routes differ only in how
-        # these lists get filled -- one extracts features from BAMs, the other
+        # `collected` got filled -- one extracts features from BAMs, the other
         # reads features someone already extracted -- and they converge here so
         # neither can drift into producing a model the other cannot.
         if from_outputs is not None:
@@ -1481,31 +1557,6 @@ def build_pon(
             assert collected is not None
             logger.info(f"  {_from_outputs.describe(collected)}")
 
-            all_gc_data = collected.gc
-            all_gc_data_ontarget = collected.gc_ontarget
-            all_fsd_data = collected.fsd
-            all_fsd_data_ontarget = collected.fsd_ontarget
-            all_ocf_data = collected.ocf
-            all_ocf_data_ontarget = collected.ocf_ontarget
-            all_ocf_data_offtarget = collected.ocf_offtarget
-            all_mds_data = collected.mds
-            all_mds_data_ontarget = collected.mds_ontarget
-            all_bpm_data = collected.breakpoint_motif
-            all_bpm_data_ontarget = collected.breakpoint_motif_ontarget
-            all_tfbs_data = collected.tfbs
-            all_tfbs_data_ontarget = collected.tfbs_ontarget
-            all_atac_data = collected.atac
-            all_atac_data_ontarget = collected.atac_ontarget
-            all_fsc_gene_data = collected.fsc_gene
-            all_fsc_region_data = collected.fsc_region
-            fsd_paths = collected.fsd_paths
-            fsd_ontarget_paths = collected.fsd_ontarget_paths
-            wps_paths = collected.wps_paths
-            wps_panel_paths = collected.wps_panel_paths
-            wps_background_paths = collected.wps_background_paths
-            mds_gene_paths = collected.mds_gene_paths
-            mds_exon_paths = collected.mds_exon_paths
-
             # The digest must record what was aggregated, not what was asked for.
             samples = [Path(stem) for stem in collected.sample_ids]
 
@@ -1518,8 +1569,22 @@ def build_pon(
             logger.error(f"No samples {source}")
             raise typer.Exit(1)
 
+        # Every donor in each baseline the model holds is counted, and every one left out of a
+        # baseline is counted by its reason; one in neither raises, by block (`baseline_donors`).
+        n_samples = len(samples)
+        donor_counts = baseline_donors(
+            collected, n_samples, expected_blocks(is_panel_mode, input_kind)
+        )
+        for block, tally in donor_counts.items():
+            if tally["excluded"]:
+                left = ", ".join(f"{why} ({k})" for why, k in tally["excluded"].items())
+                logger.warning(
+                    f"  {block}: built from {tally['used']} of {n_samples} donors; "
+                    f"left out: {left}"
+                )
+
         logger.info("=" * 60)
-        logger.info(f"PHASE 3: Model Building ({len(all_gc_data)} samples)")
+        logger.info(f"PHASE 3: Model Building ({n_samples} samples)")
         logger.info("=" * 60)
 
         model_start = time.time()
@@ -1734,7 +1799,7 @@ def build_pon(
             schema_version="1.0",
             assay=assay,
             build_date=datetime.now().isoformat()[:10],
-            n_samples=len(all_gc_data),
+            n_samples=n_samples,
             reference=reference.name.replace(".fa", "").replace(".fasta", ""),
             panel_mode=is_panel_mode,
             target_regions_file=(
@@ -1750,6 +1815,7 @@ def build_pon(
             # mds_baseline and region_mds need a BAM, so their absence is
             # legitimate for a fragment-BED cohort and a defect for a BAM one.
             **build_provenance(samples, __version__, cohort_label, input_kind),
+            baseline_donors=donor_counts,
             gc_bias=gc_bias,
             fsd_baseline=fsd_baseline,
             wps_baseline=wps_baseline,
@@ -2945,6 +3011,9 @@ def _save_pon_model(model: PonModel, output: Path) -> None:
                 "cohort_digest": model.cohort_digest,
                 "input_kind": model.input_kind,
                 "cohort_label": model.cohort_label,
+                # JSON: one cell per field. Null in every baseline row, so `baseline_digest`
+                # skips it, as it does every metadata field.
+                "baseline_donors": json.dumps(model.baseline_donors, sort_keys=True),
             }
         ]
     )

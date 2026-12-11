@@ -158,6 +158,33 @@ def test_a_linked_bed_donor_with_its_record_beside_the_bed_it_reaches_goes_on(
 
 
 @requires_data
+def test_a_donor_that_failed_is_counted_neither_in_the_pon_nor_in_any_baseline(
+    tmp_path,
+):
+    """In process, with --allow-failures: a donor whose processing failed is not one of the PON's.
+    `n_samples` counted the GC records and the cohort digest every input asked for, so the PON
+    named a donor it was not built from. Every baseline counts the one donor it was."""
+    from krewlyzer.pon.model import PonModel
+    from krewlyzer.pon.provenance import cohort_digest
+    from krewlyzer.validate.pon_gate import expected_blocks
+
+    dense, _ = dense_panel(tmp_path)
+    broken = tmp_path / "broken.bam"
+    broken.write_text("not a BAM\n")
+
+    built = synth_build_pon(
+        dense, tmp_path / "build", "--allow-failures", donors=[broken], keep=False
+    )
+
+    assert built.exit_code == 0, built.output
+    pon = PonModel.load(tmp_path / "build" / "pon.parquet")
+    assert (pon.n_samples, pon.cohort_digest) == (1, cohort_digest([dense.bam]))
+    assert pon.baseline_donors == {
+        block: {"used": 1, "excluded": {}} for block in expected_blocks(False, "bam")
+    }
+
+
+@requires_data
 def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
     tmp_path, caplog
 ):

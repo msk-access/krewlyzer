@@ -17,6 +17,7 @@ in March.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from conftest import is_hydrated
@@ -221,23 +222,64 @@ def test_a_missing_version_is_an_error(tmp_path):
     assert exit_code(findings) == 1
 
 
-def test_a_missing_cohort_digest_warns_but_does_not_gate(tmp_path):
-    """Not reproducible is bad; not comparable is worse. Only one blocks."""
+@pytest.mark.parametrize(
+    "overrides, finding",
+    [
+        ({"cohort_digest": ""}, "PON.NO_COHORT"),
+        # Every model built before each baseline's donors were counted.
+        (
+            {"baseline_donors": json.dumps({"gc_bias": {"used": 21, "excluded": {}}})},
+            "",
+        ),
+        ({}, "PON.NO_DONOR_COUNTS"),
+    ],
+    ids=["no-cohort-digest", "donor-counts", "no-donor-counts"],
+)
+def test_a_missing_provenance_field_warns_but_does_not_gate(
+    tmp_path, overrides, finding
+):
+    """Not reproducible is bad; not comparable is worse. Only one blocks. A model that does not
+    say how many donors each baseline was built from cannot be held to the floor per baseline.
+    """
     path = _write(
-        tmp_path, _metadata(cohort_digest=""), _background([4.0, 5.0, 6.0, 4.5, 5.5])
+        tmp_path, _metadata(**overrides), _background([4.0, 5.0, 6.0, 4.5, 5.5])
     )
     findings = check_pon(path)
-    assert any(
-        f.id == "PON.NO_COHORT" and f.severity is Severity.WARN for f in findings
-    )
+    warned = {f.id for f in findings if f.severity is Severity.WARN}
+    assert (finding in warned) if finding else "PON.NO_DONOR_COUNTS" not in warned
     assert exit_code(findings) == 0
 
 
-def test_too_few_samples_is_an_error(tmp_path):
+@pytest.mark.parametrize("donors, flagged", [(2, True), (3, False)])
+@pytest.mark.parametrize(
+    "recorded, finding",
+    [
+        (lambda n: {"n_samples": float(n)}, "PON.TOO_FEW_SAMPLES"),
+        (
+            lambda n: {
+                "baseline_donors": json.dumps(
+                    {
+                        "ocf_baseline_ontarget": {
+                            "used": n,
+                            "excluded": {"ocf_ontarget unavailable": 19},
+                        }
+                    }
+                )
+            },
+            "PON.BASELINE_FEW_DONORS",
+        ),
+    ],
+    ids=["model", "baseline"],
+)
+def test_too_few_donors_is_an_error(tmp_path, recorded, finding, donors, flagged):
+    """Below the floor a baseline is an anecdote, for the model and for each baseline: a model of
+    21 donors whose on-target OCF baseline was built from two of them is one, and that block
+    counts no donors per entry to show it."""
     path = _write(
-        tmp_path, _metadata(n_samples=2.0), _background([4.0, 5.0, 6.0, 4.5, 5.5])
+        tmp_path, _metadata(**recorded(donors)), _background([4.0, 5.0, 6.0, 4.5, 5.5])
     )
-    assert any(f.id == "PON.TOO_FEW_SAMPLES" for f in check_pon(path))
+    errors = {f.id for f in check_pon(path) if f.severity is Severity.ERROR}
+    assert (finding in errors) is flagged, errors
     assert MIN_SAMPLES == 3
 
 

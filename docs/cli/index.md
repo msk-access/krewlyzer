@@ -299,6 +299,8 @@ structural.
 | `krewlyzer_version` recorded | 0.9.0 changes what every feature *means* |
 | `cohort_digest` recorded | Otherwise the model cannot be reproduced or compared |
 | entries backed by ≥ 3 samples | Below that a baseline entry is an anecdote |
+| each baseline built from ≥ 3 donors (`PON.BASELINE_FEW_DONORS`) | A model of 21 donors can hold an on-target OCF baseline that a stage left to two, which no per-entry count shows; `baseline_donors` says why each donor was left out |
+| donors recorded per baseline (`PON.NO_DONOR_COUNTS`, a warning) | Without them only the model as a whole is held to the floor. Every model built before they were recorded warns |
 | name columns hold text (`PON.NAMES_AS_NUMBERS`) | A sample's names are read as text, so names an older krewlyzer stored as numbers match none of them; the run refuses such a PON too. Rebuild with `build-pon` |
 
 !!! warning "Every PON shipped before 0.9.0 fails this"

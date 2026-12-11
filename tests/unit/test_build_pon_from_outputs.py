@@ -543,6 +543,16 @@ def _build(corpus: Path, output: Path, *extra: str):
     )
 
 
+def _built(corpus: Path, tmp_path: Path, *extra: str):
+    """The model `_build` writes, which must have exited 0."""
+    from krewlyzer.pon.model import PonModel
+
+    output = tmp_path / "built.pon.parquet"
+    result = _build(corpus, output, *extra)
+    assert result.exit_code == 0, result.output
+    return PonModel.load(output)
+
+
 def test_a_model_is_built_and_passes_its_own_gate(corpus, tmp_path):
     """End to end, and then through `validate-pon`.
 
@@ -1443,18 +1453,20 @@ def test_a_donor_whose_record_does_not_name_a_setting_is_refused(
 def test_with_allow_failures_the_refused_donor_is_left_out_and_not_counted(
     corpus, tmp_path, caplog
 ):
-    from krewlyzer.pon.model import PonModel
-
+    """Counted in no baseline either: a refused donor is not one of the PON's, so no baseline
+    counts it as used or as left out."""
     victim = sorted(corpus.iterdir())[0]
     _set_record(victim, filters_min_length=100)
-    output = tmp_path / "a.pon.parquet"
 
     with caplog.at_level(logging.WARNING, logger="build-pon"):
-        result = _build(corpus, output, "--allow-failures")
+        pon = _built(corpus, tmp_path, "--allow-failures")
 
-    assert result.exit_code == 0, result.output
     assert _refused(caplog) == [victim.name], caplog.text
-    assert PonModel.load(output).n_samples == N_SAMPLES - 1
+    assert pon.n_samples == N_SAMPLES - 1
+    assert pon.baseline_donors and all(
+        counts == {"used": N_SAMPLES - 1, "excluded": {}}
+        for counts in pon.baseline_donors.values()
+    ), pon.baseline_donors
 
 
 def test_require_proper_pair_names_the_setting_every_donor_must_carry(corpus, tmp_path):
@@ -1659,6 +1671,44 @@ def test_a_failed_stage_leaves_its_donor_out_of_that_baseline_only(corpus):
     assert len(collected.fsc_gene) == len(collected.fsc_region) == N_SAMPLES - 1
     assert collected.excluded["fsc_gene"] == ["gene_fsc failed (KeyError)"]
     assert len(collected.gc) == len(collected.wps_paths) == N_SAMPLES
+
+
+def test_the_pon_counts_each_baselines_donors_and_why_one_was_left_out(
+    corpus, tmp_path
+):
+    """`n_samples` is the donors the PON was built from, and each baseline says how many of them
+    it used and why it left any out: one stage that failed for one donor leaves that stage's
+    baselines one donor short, and no other."""
+    donors = from_outputs.discover_samples(corpus)
+    _set_stage(donors[0], "gene_fsc", "failed", "KeyError")
+
+    pon = _built(corpus, tmp_path)
+
+    assert pon.n_samples == N_SAMPLES
+    short = {"used": N_SAMPLES - 1, "excluded": {"gene_fsc failed (KeyError)": 1}}
+    assert pon.baseline_donors["fsc_gene_baseline"] == short
+    assert pon.baseline_donors["fsc_region_baseline"] == short
+    others = {
+        block: counts
+        for block, counts in pon.baseline_donors.items()
+        if block not in ("fsc_gene_baseline", "fsc_region_baseline")
+    }
+    assert others and all(
+        counts == {"used": N_SAMPLES, "excluded": {}} for counts in others.values()
+    ), others
+
+
+def test_a_donor_neither_used_nor_left_out_with_a_reason_stops_the_count():
+    """The count is the backstop for a drop still silent: an admitted donor that is neither in a
+    baseline's input nor left out of it with a reason raises, by block, rather than leave the
+    baseline a donor short and say nothing."""
+    collected = from_outputs.CollectedInputs(gc=[{}], excluded={"gc": ["fsc failed"]})
+
+    assert from_outputs.baseline_donors(collected, 2, ["gc_bias"]) == {
+        "gc_bias": {"used": 1, "excluded": {"fsc failed": 1}}
+    }
+    with pytest.raises(ValueError, match="gc_bias: 1 donors used and 1 left out"):
+        from_outputs.baseline_donors(collected, 3, ["gc_bias"])
 
 
 def test_a_stale_table_beside_an_unavailable_stage_is_not_read(corpus):
