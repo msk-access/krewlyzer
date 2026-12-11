@@ -1440,7 +1440,7 @@ Use mouse to pan and zoom
 <td></td>
 <td>FLAG</td>
 <td>True</td>
-<td>Compute <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction factors. <code>--no-gc-correct</code> skips only the factor tables: <code>--assay</code> targets and the blacklist still apply, as in <code>run-all</code></td>
+<td>Compute <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction factors. The genome's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference must then be in the data folder (<code>KREWLYZER_DATA_DIR</code>, or the copy in the package): a missing one, an unfetched LFS pointer, or a file the fit cannot read, fails the run before the pass over the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>. <code>--no-gc-correct</code> skips only the factor tables: <code>--assay</code> targets and the blacklist still apply, as in <code>run-all</code></td>
 </tr>
 <tr>
 <td><code>--exclude-regions</code></td>
@@ -1551,19 +1551,21 @@ or a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">
 and the record is stamped in place, through the link into the other folder.</p>
 <p>A rerun writes its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, index, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables and record into a hidden folder inside the output
 folder (<code>.{sample}.extracting.*</code>) and moves them in only once every one is written, so a rerun
-that fails before then (a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> damaged mid-file, a full disk while the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> or record is written,
-Ctrl-C) exits non-zero and leaves the earlier files byte-identical, still matching each other. A
-<abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table or index that cannot be written, a full disk among the causes, is a warning and
-not a failure, as before: the rerun goes on without it and, like any rerun that writes none,
-removes the earlier one. The earlier record is removed before anything moves and the new one
-moves in last, so a record is in the folder only once every other file of its run is. If a move
+that fails before then (a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> damaged mid-file, a full disk while the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, its index, a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor
+table or the record is written, a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference that cannot be read, Ctrl-C) exits non-zero and
+leaves the earlier files byte-identical, still matching each other. Only a population with no
+fragments, or none that can be fitted, writes no table and goes on with a warning; like any rerun
+that writes none, it removes the earlier one. The earlier record is removed before anything moves
+and the new one moves in last, so a record is in the folder only once every other file of its run
+is. If a move
 itself fails, or is interrupted, the folder holds no record, so
 nothing vouches for what is left, and the error says to run again into a fresh output folder (a
 folder holding feature tables refuses <code>extract</code> and run-all without a record). With
 <code>--output-format both</code>, a move failing between the record's two copies leaves the new set whole,
 and the error names the copy that is in; if a copy of the earlier record cannot be removed, nothing
-has moved, and the error names the copies left. A successful rerun removes the earlier tables and
-index whether or not it wrote its own, since a table belongs to the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> it was fitted on. The
+has moved, and the error names the copies left. A successful rerun replaces the index, and removes
+the earlier tables whether or not it fitted its own, since a table belongs to the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> it was fitted
+on. The
 earlier <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> stays until the new one is moved in, so the folder needs room for both. The hidden
 folder is removed however the run fails, unless the process is ended by a signal (a scheduler's
 time limit or cancellation, <code>kill</code>): then it is left behind, with what it held, a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> among it.
@@ -1741,7 +1743,7 @@ Use mouse to pan and zoom
 <span class="md-icon" title="Last update">
 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
 </span>
-<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 02:50:48 UTC"><span class="timeago" datetime="2026-12-05T02:50:48+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 02:50:48 UTC">2026-12-05</span>
+<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 21:26:08 UTC"><span class="timeago" datetime="2026-12-09T21:26:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 21:26:08 UTC">2026-12-09</span>
 </span>
 <span class="md-source-file__fact">
 <span class="md-icon" title="Created">

@@ -3720,7 +3720,64 @@ this release has none, and no later tool adds them: re-extract it before
   task fails there and the run says it wrote no report.</p>
 </li>
 <li>
-<p><strong>A failed <code>extract</code> rerun replaces nothing.</strong> Rerun into a folder an earlier run wrote,
+<p><strong>A <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table, index or <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference that cannot be written or read fails the
+  extraction.</strong> <code>extract</code>, run-all's extraction and the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> build's per-donor extraction caught
+  every error from the factor-table writer (<code>write_gc_factor_table</code>) and from tabix indexing, and
+  logged it as a warning. A full disk while a table or the index was written left a rerun that
+  exited 0 without them, having removed the earlier run's, under a record saying no table was
+  written, so every feature then ran uncorrected. A data folder without the genome's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference,
+  or with only its unfetched LFS pointer, did the same on every run, and so did one with no entries
+  in the fit's length bins: the fit read it, expected nothing and warned that no factor could be
+  fitted for the sample, naming the sample and not the reference. A reference with a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> percent
+  outside the 0-100 the fit looks up is now refused too, and a length of 1340 bp or more is no
+  longer read as a shorter one: both were narrowed to a byte first (356% read as 100%, 1340 bp as
+  60 bp). The bundled references hold neither (60-995 bp, 0-100%), so their factors do not
+  change. Each now fails the extraction
+  (<code>extract</code> and run-all exit 1), and the earlier run's files stay byte-identical, as for any
+  failure before the move (see the next entry). With <code>--gc-correct</code> (the default) the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference
+  is required, as the blacklist already is, and checked as it is, before the pass over the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>
+  (<code>require_gc_reference</code>, which loads it with the fit's own loader,
+  <code>_core.gc.validate_gc_reference</code>): found only where the factors are fitted, a reference that
+  could not be used failed each sample after the whole pass, a parallel <code>build-pon</code> every
+  donor's, and an LFS pointer as a corrupt Parquet file rather than with <code>git lfs pull</code>. Each
+  error names the ways out: <code>KREWLYZER_DATA_DIR</code>, or <code>--no-gc-correct</code> for <code>extract</code> and run-all
+  (a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> build needs <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction); a reference that cannot be opened now names them too, where
+  it failed in the LFS pointer check with the OS's error alone. A population with no fragments,
+  or none that can be fitted,
+  still writes no table and warns. The Rust writer's
+  error, and the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference's, now carry the OS's reason (<code>No space left on device</code>) instead of
+  only their own context (<code>Finalizing Parquet file</code>): it is all the extraction's error says. A
+  compressed <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> table (<code>--compress</code>) whose gzip trailer could not be written was reported as
+  written, cut short, since the trailer was written as the encoder was dropped and its error
+  ignored; with <code>-F both</code> only the Parquet table is read back, so it was moved in and the run
+  exited 0. The trailer is now written, and its error raised, before the table counts. Extraction
+  no longer resolves the genome's valid regions, which the fit never read (Rust took the path as a
+  reserved argument, now dropped from <code>_core.gc.compute_and_write_gc_factors</code>): requiring the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
+  reference would otherwise have required them too. A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> donor whose table cannot be written
+  now fails at its extraction, with the cause, before its features are computed; <code>build-pon</code>
+  stops, or drops it with <code>--allow-failures</code>, as it did when such a donor reached the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> gate
+  later as having "no off-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table", which named no cause. A donor whose index
+  cannot be written is now stopped or dropped the same way: it was kept, since the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> build
+  reads no index. An index pysam cannot build says so, with the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s name, but not why: pysam
+  gives no reason. Held
+  by <code>tests/invariants/test_atomic_extract_outputs.py</code> (a full disk raised in place of the Rust
+  writer for each population, a table the Rust writer itself cannot create, an index pysam itself
+  cannot build, a missing <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference, an LFS pointer, a file the fit cannot read, one with no
+  entries and one without read permission in its place, each checked by exit code and every file of the earlier run by SHA-256 through <code>extract</code>;
+  the real writer and index failures through run-all and the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> build too, the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> build's
+  error being the one injected and not a later one, and the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference refused before any
+  extraction pass on all three), by <code>tests/invariants/test_extract_record.py</code> (a data folder without the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
+  reference raises and writes no record) and by
+  <code>gc_correction::tests::a_factor_table_that_cannot_be_written_says_why</code>,
+  <code>a_gc_reference_that_cannot_be_read_says_why</code>, <code>a_gc_reference_with_no_entry_the_fit_can_use_is_refused</code>,
+  <code>a_gc_reference_with_a_gc_percent_outside_0_to_100_is_refused</code>
+  and <code>a_table_cut_short_by_a_full_disk_is_an_error</code>.
+  Nine tests, and the modules <code>test_rerun_reads_this_run.py</code> and
+  <code>test_pon_cache_is_reaggregatable.py</code>, extract with <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction on and are now marked
+  <code>requires_data</code>: without the bundled data, or with only its LFS pointers, they ran uncorrected,
+  and they would now fail at the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference.</p>
+</li>
+<li><strong>A failed <code>extract</code> rerun replaces nothing.</strong> Rerun into a folder an earlier run wrote,
   extraction removed that run's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables before the engine read anything, so a rerun that
   then failed (a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> damaged mid-file, a full disk, any error after the up-front <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> check) exited 1
   and left the earlier <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, index and record without their tables. The record still said a table was
@@ -3730,17 +3787,15 @@ this release has none, and no later tool adds them: re-extract it before
   while fitting, a full disk while writing the record) left the new <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> under the earlier record.
   The <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, its index, the factor tables and the record are now written into a hidden folder inside
   the output folder (<code>.{sample}.extracting.*</code>) and moved in only once all are written, so a rerun
-  that fails before then leaves the earlier set byte-identical. A factor table or index that cannot
-  be written (a full disk among the causes) is still a warning, not a failure: the rerun goes on
-  without it and removes the earlier one, as any rerun that writes none does. The earlier record is
+  that fails before then leaves the earlier set byte-identical; a factor table or index that cannot
+  be written is such a failure (see the entry above). The earlier record is
   removed before anything moves and the new one moved in last, so a record is in the folder only
   once every other file of its run is. If a move itself fails, or is interrupted, the folder holds
   no record and the error says to run again into a fresh output folder; with <code>--output-format both</code>,
   a move failing between the record's two copies leaves the new set whole, and the error names the
   copy that is in; if a copy of the earlier record cannot be removed, nothing has moved, and the
   error names the copies left. A successful rerun still replaces every file, and removes the earlier
-  tables and index whether or not it wrote its own: an index that could not be made (a warning, not
-  an error) used to leave the earlier <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s <code>.tbi</code> beside the new <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>. The earlier <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> stays until
+  tables whether or not it fitted its own. The earlier <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> stays until
   the new one moves in, so the folder needs room for both. The hidden folder is removed however the
   run fails, unless the process is ended by a signal (a scheduler's time limit or cancellation,
   <code>kill</code>): then it is left behind, a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> among what it holds, and nothing reads it; the next
@@ -3753,8 +3808,7 @@ this release has none, and no later tool adds them: re-extract it before
   rerun fails through <code>extract</code> at five points (before the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is written, while it is, an interrupt
   after it, an interrupt after a table, while the record is written), and through run-all and the
   <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> build while the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is written, checking each failure was reached; it also fails or interrupts
-  the move itself, and checks a successful re-extraction by each of the three replaces every file.</p>
-</li>
+  the move itself, and checks a successful re-extraction by each of the three replaces every file.</li>
 <li><strong>A region <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> that cannot be read to its end is an error naming it, not a shorter region
   set.</strong> Extract's target and blacklist loader and region entropy's target loader skipped a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
   they could not open, and stopped without a word at the first line they could not read (a gzip
