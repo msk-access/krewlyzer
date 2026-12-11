@@ -454,7 +454,13 @@ All notable changes to this project will be documented in this file.
   of this run reached a target`.
   The FSC, FSD and OCF writers now remove, after a pass that succeeded, each on-target (and OCF
   off-target) file they would have written and did not, and an earlier run's file that cannot be
-  removed fails the run, naming it.
+  removed fails the run, naming it (the Rust error now reaches the log with its whole context,
+  where it kept only the outermost). run-all and the `fsc`, `fsr`, `fsd` and `ocf` tools then
+  remove that table in every format, log one WARNING per family saying why it was not written,
+  and record the stage `ran`, `unavailable`, or (run-all with no targets) `not_requested`. A
+  single tool records and removes only its own. `fsd` no longer rewrites, in its own format, the
+  on-target FSC counts another run left (#110 L014), and its "FSD on-target table not found"
+  warning, which named no reason, is replaced by that WARNING (#110 L015).
 
 - **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
   sample whose run-all was refused or failed and then ignored, as the institutional profile does

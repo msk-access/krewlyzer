@@ -174,6 +174,14 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 > `OCF.tsv` mixes on-target (capture-biased) and off-target reads — for unbiased tissue-of-origin
 > signal, use `OCF.offtarget.tsv` instead.
 
+**When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
+FSR, FSD and OCF only when some fragment reached a target, and OCF's off-target variant only when
+some fragment fell outside them. When none did, the run writes none, logs a WARNING saying why
+(`FSD.ontarget not written for S: no fragment of this run reached a target`), removes the copy an
+earlier run left in the folder, in every format, and records the stage as `unavailable`
+([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
+that cannot be removed stops the run, naming it.
+
 ### GC Correction and On-Target
 
 GC correction is trained on **off-target reads only**, then applied to both pools:
@@ -1266,12 +1274,15 @@ here, so "not requested" and "requested and failed" no longer look the same.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist); `failed` (it raised; run-all carried on) |
+| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment fell on that side of the targets); `failed` (it raised; run-all carried on) |
 | `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
-`atac` (each writes its own tables), and `mds_z`, `mds_z_ontarget` and `region_mds_z`
-(the PON z-scores of `MDS`, `MDS.ontarget` and `MDS.gene`). run-all writes every
+`atac` (each writes its own tables); `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
+`ocf_ontarget` and `ocf_offtarget` (a panel run's target-split tables: `ran` when some fragment
+fell on that side of the targets, `unavailable` when none did, `not_requested` with no targets);
+and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
+`MDS.gene`). run-all writes every
 status on every run, except that a rerun reusing cached motif tables leaves
 `mds_z*` as the run that wrote those tables recorded them. A single tool records
 only the stages whose outputs it rewrote, each as it ended -- `not_requested`

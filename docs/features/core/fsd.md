@@ -137,6 +137,9 @@ krewlyzer run-all -i sample.bam -r ref.fa -o out/ \
 
 Same schema as above, but for fragments overlapping target regions.
 
+Absent when no fragment of the run reached a target: the run says so and removes an earlier
+run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
+
 !!! important
     **Off-target = unbiased** (preferred for biomarkers)  
     **On-target = capture-biased** (use cautiously for local analysis only)
