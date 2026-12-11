@@ -290,7 +290,9 @@ krewlyzer validate-pon src/krewlyzer/data/pon/GRCh37/*/*.parquet --json-report p
 ```
 
 Same exit codes as `validate-output`: `0` satisfied, `1` violation, `2`
-structural.
+structural. Its JSON report counts the models it checked, as `n_models` and
+`models` (their file names), where `validate-output`'s counts `n_samples` and
+`samples`.
 
 | Check | Why |
 |---|---|

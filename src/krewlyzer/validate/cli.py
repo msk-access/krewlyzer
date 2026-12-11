@@ -302,7 +302,13 @@ def validate_pon(
         n_checked=len(pon_model),
     )
     if json_report is not None:
-        report.to_json(result, json_report, __version__)
+        report.to_json(
+            result,
+            json_report,
+            __version__,
+            unit="model",
+            checked=[path.name for path in pon_model],
+        )
         console.print(f"[dim]wrote {json_report}[/dim]")
 
     raise typer.Exit(exit_code(result.findings))

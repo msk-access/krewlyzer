@@ -465,6 +465,11 @@ All notable changes to this project will be documented in this file.
   either, it exits 1 and writes nothing, naming each missing block and the donors its input
   came from. This replaces the error the in-process build logged when no donor wrote a
   Region-MDS table, and went on.
+- **`validate-pon`'s JSON report says how many models it checked (#99).** It wrote
+  `n_samples: 0` and an empty `samples` list whatever it checked, as its console summary once
+  read "0 sample(s)". It now writes `n_models` and `models`, the file names of the PONs it
+  checked, in their place. `validate-output` and `validate-cohort` reports are unchanged. Test:
+  `tests/unit/test_validate_report_lines.py`.
 - **The PON builders refuse a table they cannot read, and the WPS one no longer loops on one
   (#99).** The Rust readers behind the FSD, WPS and Region-MDS baselines skipped, with an INFO
   line, a table they could not open or read, and fitted the rest; the WPS reader retried a page

@@ -98,13 +98,27 @@ def render(
         console.print(f"\n[bold]Note:[/bold] {degeneracy_note}")
 
 
-def to_json(result: Result, path: Path, version: str) -> None:
+def to_json(
+    result: Result,
+    path: Path,
+    version: str,
+    *,
+    unit: str = "sample",
+    checked: Optional[List[str]] = None,
+) -> None:
+    """Write the report as JSON, with what it checked as ``n_{unit}s`` and ``{unit}s``:
+    ``checked``, or by default ``result.samples``.
+
+    As for `render`: `validate-pon` checks models, and its report said ``n_samples: 0`` of
+    every PON it checked (#99).
+    """
+    names = result.samples if checked is None else checked
     payload: Dict[str, Any] = {
         "schema_version": "1",
         "krewlyzer_version": version,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "n_samples": len(result.samples),
-        "samples": result.samples,
+        f"n_{unit}s": len(names),
+        f"{unit}s": names,
         "summary": result.counts(),
         "exit_code": result.exit_code,
         "findings": [f.to_dict() for f in _sorted(result.findings)],
