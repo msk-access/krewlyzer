@@ -133,8 +133,9 @@ def cell_spread(
     """SD of z over exactly ``k`` patients per cell, drawn at random from those
     with a value; NaN where fewer than ``k`` have one.
 
-    A fixed ``k`` because a p99 of SDs grows with the number of patients, and
-    cells differ in how many patients have a row. Returns ``(spread, n_valid)``.
+    A fixed ``k`` because an SD over more patients scatters less, so a p99 of
+    SDs falls as patients are added, and cells differ in how many patients have
+    a row. Returns ``(spread, n_valid)``.
     """
     valid = ~np.isnan(z)
     n_valid = valid.sum(axis=0)

@@ -65,6 +65,44 @@ def test_zero_support_is_its_own_bin_and_small_bins_merge():
     assert counts.min() >= 200, f"a bin under the minimum survived: {counts}"
 
 
+@pytest.mark.parametrize(
+    "small_value, joins_value, not_value",
+    [
+        (20.0, 5.0, 50.0),  # above the median: joins the bin below it
+        (5.0, 20.0, 2.0),  # below the median: joins the bin above it
+    ],
+)
+def test_a_small_bin_merges_toward_the_median(small_value, joins_value, not_value):
+    """Half-decade bins at 2, 5, 20 and 50 (keys 0-3); the small one holds 50 anchors.
+
+    Merging toward the median keeps the bins near the bulk of the anchors, where the
+    threshold is decided, from absorbing a sparse tail of a different support.
+    """
+    values = [2.0, 5.0, 20.0, 50.0]
+    support = np.concatenate(
+        [np.full(50 if v == small_value else 500, v) for v in values]
+    )
+    edges = bin_edges(support, min_anchors=200)
+    bin_of = dict(zip(values, assign_bins(np.array(values), edges)))
+    assert bin_of[small_value] == bin_of[joins_value], (edges, bin_of)
+    assert bin_of[small_value] != bin_of[not_value], (edges, bin_of)
+
+
+def test_a_cells_spread_does_not_depend_on_how_many_patients_it_has():
+    """The same z distribution, in cells with 10 patients and in cells with 200.
+
+    An SD over every patient scatters less where there are more of them, so the p99
+    of the well-covered cells would come out ~0.72x the others' and read as a lower
+    spread that is only a larger sample.
+    """
+    z = np.random.default_rng(0).normal(size=(200, 4000))
+    z[10:, :2000] = np.nan  # the first 2000 cells have 10 patients
+    spread, n_valid = cell_spread(z, k=10, seed=0)
+    assert set(n_valid[:2000]) == {10} and set(n_valid[2000:]) == {200}
+    ratio = np.percentile(spread[2000:], 99) / np.percentile(spread[:2000], 99)
+    assert 0.85 < ratio < 1.18, ratio
+
+
 # --- the rule --------------------------------------------------------------
 
 
@@ -128,6 +166,7 @@ def test_the_plateau_ignores_on_target_anchors():
     z, _ = _cohort(support, sd)
     _, table = _table(z, support, ~on)
     assert table.attrs["plateau"] < 2.0, table.attrs["plateau"]
+    assert table.attrs["plateau_ok"], "the per-bin agreement check ignores them too"
 
 
 def test_a_plateau_whose_bins_disagree_is_not_a_plateau():
