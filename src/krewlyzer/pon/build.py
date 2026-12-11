@@ -109,7 +109,13 @@ from krewlyzer.core.asset_resolution import (
     resolve_exclude_regions,
     resolve_target_regions,
 )
-from krewlyzer.core.output_provenance import blacklist_digest, filter_settings
+from krewlyzer.core.output_provenance import (
+    Outcome,
+    blacklist_digest,
+    filter_settings,
+    record_stage_outcomes,
+)
+from krewlyzer.core.output_utils import drop_tables
 
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
@@ -129,6 +135,79 @@ def _read_donor_table(path: Path) -> pd.DataFrame:
     if frame is None:
         raise FileNotFoundError(path)
     return frame
+
+
+def _region_mds_for_donor(
+    sample_path: Path,
+    reference: Path,
+    gene_bed: Optional[Path],
+    assay: Optional[str],
+    output_dir: Path,
+    sample_name: str,
+    params: SampleParams,
+) -> None:
+    """Region-MDS for one donor, into its folder, and what it did into the donor's record
+    (`region_mds`), as run-all records it.
+
+    Its tables are the only source of the region_mds and region_mds_exon baselines, read from the
+    folder: by the aggregation here, which takes them where they are, and by `--from-outputs`,
+    which takes them only from a donor whose record says the stage ran. So when it cannot run, or
+    fails, an earlier run's tables are removed and the log says why (`drop_tables`). Not raised, so
+    one bad donor does not lose a four-hour build; the count is reconciled at aggregation, where a
+    baseline with no inputs is an error.
+    """
+    if not str(sample_path).endswith((".bam", ".cram")):
+        outcome = Outcome("unavailable")
+        why = "the input is a fragment BED, and region-mds reads alignment records"
+    elif gene_bed is None or not gene_bed.exists():
+        outcome = Outcome("unavailable")
+        why = f"no gene BED resolved for assay {assay!r}"
+    else:
+        try:
+            _core.region_mds.run_region_mds(
+                str(sample_path),  # BAM/CRAM path
+                str(reference),  # Reference FASTA
+                str(gene_bed),  # Gene BED file
+                str(output_dir / f"{sample_name}.MDS.exon.tsv"),  # Per-exon output
+                str(output_dir / f"{sample_name}.MDS.gene.tsv"),  # Per-gene output
+                e1_only=False,
+                mapq=params.mapq,
+                min_len=params.minlen,
+                # The sample's own cap, not a hardcoded 400.
+                #
+                # `run-all` runs region-mds at maxlen=1000, and `run-all` is
+                # how every sample is measured at scoring time. A baseline
+                # fitted over 65-400bp and a sample measured over 65-1000bp
+                # are not the same quantity: MDS is normalised entropy, so the
+                # wider window sees more fragments and reads higher.
+                #
+                # Measured on the xs2 duplex cohort, same 21 donors both ways:
+                # every one of 146 genes shifted up, +0.0043 +/- 0.0016, which
+                # against the baseline's own sigma of 0.0043 is a median z bias
+                # of +1.15 -- 86 genes past 1 sigma and 11 past 2 -- in every
+                # healthy sample, from the cap alone. Invariant #6.
+                max_len=params.maxlen,
+                silent=True,
+            )
+            outcome, why = Outcome("ran"), ""
+        except Exception as exc:
+            outcome = Outcome.failed(exc)
+            why = f"region-mds failed: {type(exc).__name__}: {exc}"
+    if outcome.status != "ran":
+        drop_tables(
+            output_dir,
+            sample_name,
+            ("MDS.gene", "MDS.exon"),
+            f"{why}; this donor enters neither the region_mds nor the region_mds_exon baseline",
+        )
+    # A donor given as a BED has no record, and this writes none (`record_stage_outcomes`).
+    record_stage_outcomes(
+        output_dir,
+        sample_name,
+        {"region_mds": outcome},
+        output_format="tsv",
+        compress=False,
+    )
 
 
 def _process_sample_subprocess(
@@ -240,64 +319,9 @@ def _process_sample_subprocess(
         f"[{short_id}] DONE | {elapsed:.0f}s | Mem: {end_mem:.1f}GB (+{end_mem - start_mem:.1f}GB) | {outputs.fragment_count:,} frags"
     )
 
-    # Run region-mds for per-gene MDS baseline (BAM/CRAM only)
-    is_bam_input = str(sample_path).endswith((".bam", ".cram"))
-    if is_bam_input and gene_bed and gene_bed.exists():
-        try:
-            mds_exon_output = output_dir / f"{sample_name}.MDS.exon.tsv"
-            mds_gene_output = output_dir / f"{sample_name}.MDS.gene.tsv"
-
-            _core.region_mds.run_region_mds(
-                str(sample_path),  # BAM/CRAM path
-                str(reference),  # Reference FASTA
-                str(gene_bed),  # Gene BED file
-                str(mds_exon_output),  # Per-exon output
-                str(mds_gene_output),  # Per-gene output
-                e1_only=False,
-                mapq=sample_params.mapq,
-                min_len=sample_params.minlen,
-                # The sample's own cap, not a hardcoded 400.
-                #
-                # `run-all` runs region-mds at maxlen=1000, and `run-all` is
-                # how every sample is measured at scoring time. A baseline
-                # fitted over 65-400bp and a sample measured over 65-1000bp
-                # are not the same quantity: MDS is normalised entropy, so the
-                # wider window sees more fragments and reads higher.
-                #
-                # Measured on the xs2 duplex cohort, same 21 donors both ways:
-                # every one of 146 genes shifted up, +0.0043 +/- 0.0016, which
-                # against the baseline's own sigma of 0.0043 is a median z bias
-                # of +1.15 -- 86 genes past 1 sigma and 11 past 2 -- in every
-                # healthy sample, from the cap alone. Invariant #6.
-                max_len=sample_params.maxlen,
-                silent=True,
-            )
-        except Exception as exc:
-            # Not "non-critical": region_mds is the only source of the
-            # region_mds and region_mds_exon baselines, and both are built by
-            # globbing the files this writes. Swallowing the error produces a
-            # PON silently missing two blocks, which is the exact failure mode
-            # the rest of this release exists to remove.
-            #
-            # Warned rather than raised so one bad sample does not lose a
-            # four-hour build; the count is reconciled at aggregation, where a
-            # baseline with no inputs is now an error.
-            logger.warning(
-                f"[{sample_name}] region-mds failed, so this sample "
-                f"contributes to neither the region_mds nor the "
-                f"region_mds_exon baseline: {type(exc).__name__}: {exc}"
-            )
-    elif is_bam_input and not (gene_bed and gene_bed.exists()):
-        logger.warning(
-            f"[{sample_name}] no gene BED resolved for assay {assay!r}; "
-            "region_mds and region_mds_exon baselines will be empty"
-        )
-    elif not is_bam_input:
-        logger.warning(
-            f"[{sample_name}] input is not a BAM/CRAM, so region-mds cannot "
-            "run. The region_mds and region_mds_exon baselines need alignment "
-            "records, not a fragment BED."
-        )
+    _region_mds_for_donor(
+        sample_path, reference, gene_bed, assay, output_dir, sample_name, sample_params
+    )
 
     return outputs
 
@@ -1015,30 +1039,15 @@ def build_pon(
                         f"  ✓ Done in {elapsed:.1f}s ({outputs.fragment_count:,} frags)"
                     )
 
-                    # Run region-mds for per-gene MDS baseline (BAM/CRAM only)
-                    is_bam_input = str(sample_path).endswith((".bam", ".cram"))
-                    if is_bam_input and gene_bed and gene_bed.exists():
-                        try:
-                            sample_out_dir = Path(temp_output_dir) / sample_name
-                            _core.region_mds.run_region_mds(
-                                str(sample_path),
-                                str(reference),
-                                str(gene_bed),
-                                str(sample_out_dir / f"{sample_name}.MDS.exon.tsv"),
-                                str(sample_out_dir / f"{sample_name}.MDS.gene.tsv"),
-                                e1_only=False,
-                                mapq=sample_params.mapq,
-                                min_len=sample_params.minlen,
-                                # As above: match run-all, or the baseline
-                                # measures something the samples do not.
-                                max_len=sample_params.maxlen,
-                                silent=True,
-                            )
-                        except Exception as e:
-                            logger.warning(
-                                f"    region-mds failed for {sample_name}: "
-                                f"{type(e).__name__}: {e}"
-                            )
+                    _region_mds_for_donor(
+                        sample_path,
+                        reference,
+                        gene_bed,
+                        assay,
+                        Path(temp_output_dir) / sample_name,
+                        sample_name,
+                        sample_params,
+                    )
 
                 except Exception as e:
                     logger.warning(f"  ✗ Failed: {e}")
@@ -1978,9 +1987,10 @@ def _log_rebuild_command(command: str, cache: Path) -> None:
     (`incomplete_reason`), not by what the build was given. Their read filters and blacklist are
     this build's, and the command carries its proper-pair setting, so the rebuild's filter and
     blacklist checks pass them. A donor given as a BED is not extracted, so its folder holds no
-    record and no motif tables, and a BAM donor whose motif or region-mds tables were not written
-    lacks them too. Each refused folder is named with its reason, and with none to rebuild from,
-    no command is offered.
+    record and no motif tables, and a BAM donor whose motif tables were not written lacks them
+    too. (One whose Region-MDS did not run is not refused: its record says so, and the rebuild
+    leaves it out of those two baselines.) Each refused folder is named with its reason, and with
+    none to rebuild from, no command is offered.
     """
     from krewlyzer.pon import from_outputs as _from_outputs
 

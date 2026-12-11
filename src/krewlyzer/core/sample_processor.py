@@ -11,7 +11,7 @@ Architecture:
     extract_to_folder()       - Extract into a sample's folder: BED, index, tables and record,
                                 all or none (extract, run-all and the PON build)
     extract_sample()          - Core extraction, returns ExtractionResult
-    write_motif_outputs()     - Write motif files from ExtractionResult
+    write_motif_tables()      - Write motif files from ExtractionResult, and their stage outcomes
     write_extraction_outputs() - Write the record, BED index and GC factor tables (every path)
     process_sample()          - High-level orchestrator (backward compatible)
 
@@ -48,6 +48,7 @@ from .output_provenance import (
     Outcome,
     blacklist_digest,
     gc_fields,
+    record_stage_outcomes,
     target_regions_digest,
 )
 from .motif_processor import compute_mds
@@ -556,24 +557,10 @@ def extract_sample(
 # =============================================================================
 
 
-def write_motif_outputs(
-    result: ExtractionResult,
-    output_dir: Path,
-    *,
-    pon: Optional[Any] = None,
-    include_ontarget: bool = True,
-    output_format: str,
-    compress: bool,
-) -> Dict[str, Path]:
-    """Write the motif tables; returns ``{kind: path}``. See `write_motif_tables`."""
-    return write_motif_tables(
-        result,
-        output_dir,
-        pon=pon,
-        include_ontarget=include_ontarget,
-        output_format=output_format,
-        compress=compress,
-    )[0]
+#: The motif stages only a run with targets asks for. A caller that owns the sample's record (run-all,
+#: and the PON build for its donors) records them `not_requested` without targets; the motif tool,
+#: which owns no record, never does.
+ONTARGET_MOTIF_STAGES = ("motif_ontarget", "mds_z_ontarget")
 
 
 def write_motif_tables(
@@ -1336,6 +1323,8 @@ def process_sample(
 
     # Initialize outputs
     outputs = SampleOutputs(sample_id=sample_name, bed_path=input_path)
+    #: What the motif stages did, for the donor's record (`write_motif_files` only).
+    motif_outcomes: Dict[str, Outcome] = {}
 
     # Short sample ID for logging (first 20 chars)
     short_id = sample_name[:20] + "..." if len(sample_name) > 20 else sample_name
@@ -1398,7 +1387,7 @@ def process_sample(
 
         # Write the motif tables, when asked.
         #
-        # This has to live here: `write_motif_outputs` takes an
+        # This has to live here: `write_motif_tables` takes an
         # `ExtractionResult`, which is live at this point and never returned,
         # so no caller can do it afterwards. `run-all` calls it itself and
         # `build-pon` did not, which is why a `--keep-sample-outputs` cache has
@@ -1412,12 +1401,15 @@ def process_sample(
         #
         # Default False so `run-all` keeps writing them at its own call site
         # and nothing is written twice.
+        #
+        # Their outcomes go into the donor's record, as run-all's do:
+        # `--from-outputs` reads the on-target tables only through it.
         if write_motif_files:
             try:
-                written = write_motif_outputs(
+                written, motif_outcomes = write_motif_tables(
                     result,
                     output_dir,
-                    include_ontarget=bool(result.em_counts_ontarget),
+                    include_ontarget=result.is_panel_mode,
                     output_format=output_format,
                     compress=compress,
                 )
@@ -1433,6 +1425,11 @@ def process_sample(
                     f"{type(exc).__name__}: {exc}. This sample's cache will be "
                     "rejected by build-pon --from-outputs."
                 )
+                if result.is_panel_mode:
+                    motif_outcomes = {"motif_ontarget": Outcome.failed(exc)}
+            if not result.is_panel_mode:
+                for stage in ONTARGET_MOTIF_STAGES:
+                    motif_outcomes.setdefault(stage, Outcome("not_requested"))
 
         # Log checkpoint after extraction
         elapsed = time.time() - phase_start
@@ -1478,6 +1475,14 @@ def process_sample(
     )
 
     outputs.feature_outputs = feature_outputs
+    # After `run_features`, which records this donor's other stages in the same record.
+    record_stage_outcomes(
+        output_dir,
+        sample_name,
+        motif_outcomes,
+        output_format=output_format,
+        compress=compress,
+    )
 
     # A donor whose GC factors were not found would enter the baseline uncorrected, and corrected
     # samples would be scored against it. Refuse it here, before any of its features are kept.

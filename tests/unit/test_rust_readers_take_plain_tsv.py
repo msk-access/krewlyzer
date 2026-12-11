@@ -52,7 +52,7 @@ def _write_every_format(frame: pd.DataFrame, base: Path) -> dict:
 
     Extensions are appended, never `with_suffix`. On a compound base like
     ``s0.MDS.gene`` that call replaces ``.gene`` and yields ``s0.MDS.tsv`` --
-    the trap `write_motif_outputs` documents, met here while writing this file.
+    the trap `write_motif_tables` documents, met here while writing this file.
     """
     plain = Path(f"{base}.tsv")
     frame.to_csv(plain, sep="\t", index=False)

@@ -47,7 +47,7 @@ import logging
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from .output_utils import (
     read_exact_table,
@@ -58,6 +58,9 @@ from .output_utils import (
     table_paths,
     write_table,
 )
+
+if TYPE_CHECKING:  # pandas is imported where it is used, as everywhere in this module
+    import pandas as pd
 
 logger = logging.getLogger("core.output_provenance")
 
@@ -1064,6 +1067,26 @@ def recorded_status(
     if frame is None or frame.empty or column not in frame.columns:
         return None
     return _as_text(frame[column].iloc[0]) or None
+
+
+def recorded_outcomes(record: "pd.DataFrame") -> Dict[str, Tuple[str, str]]:
+    """``{stage: (status, error_class)}`` for each stage the record (a sample's metadata table, as
+    read) holds a status for. Empty for one written before stage outcomes were recorded.
+
+    One reading for every reader of the record: the gate's (`validate-output`) and the PON build's
+    (`--from-outputs`). An empty field reads back from TSV as NaN, which reads as no status.
+    """
+    from krewlyzer.validate.contract import STAGES
+
+    if record.empty:
+        return {}
+    row = record.iloc[0]
+    found = {}
+    for stage in STAGES:
+        status = _as_text(row.get(f"{stage}_status"))
+        if status:
+            found[stage] = (status, _as_text(row.get(f"{stage}_error")))
+    return found
 
 
 def record_pon_used(

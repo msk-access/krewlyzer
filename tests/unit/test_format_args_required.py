@@ -15,7 +15,6 @@ import pytest
 REQUIRED = {
     "krewlyzer.core.sample_processor": (
         "write_motif_tables",
-        "write_motif_outputs",
         "process_sample",
         "write_gc_factor_table",
     ),

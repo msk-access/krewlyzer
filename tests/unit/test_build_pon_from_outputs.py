@@ -29,6 +29,7 @@ import pandas as pd
 import pytest
 
 from krewlyzer.pon import from_outputs
+from krewlyzer.validate.contract import STAGES
 
 # Enough samples to clear MIN_SAMPLES_PER_KEY with one to spare.
 N_SAMPLES = 4
@@ -338,12 +339,16 @@ def _sample_dir(root: Path, index: int, *, band_limited: bool = False) -> Path:
         ),
         Path(f"{base}.FSC.regions"),
     )
-    # What a run after the GC-lookup fix records: both populations corrected, by kind; and the
-    # blacklist and read filters extraction applied, the blacklist by its content.
+    # What a run after the GC-lookup fix records: both populations corrected, by kind; the
+    # blacklist and read filters extraction applied, the blacklist by its content; and every
+    # stage as run, as run-all records each on every run.
     pd.DataFrame(
         [
             {
                 "sample_id": stem,
+                "panel_mode": True,
+                **{f"{stage}_status": "ran" for stage in STAGES},
+                **{f"{stage}_error": "" for stage in STAGES},
                 "gc_factors_offtarget": "parquet",
                 "gc_factors_ontarget": "parquet",
                 "gc_correction_applied_offtarget": True,
@@ -443,13 +448,16 @@ def test_a_run_that_never_finished_is_refused(corpus):
 
 def test_a_donor_without_region_mds_tables_is_not_refused_as_unfinished(corpus):
     """Region-MDS is optional, and its `.MDS.gene` was the completion marker: a donor run without
-    it was refused as a run that never finished."""
+    it was refused as a run that never finished. Its record says it was not requested.
+    """
     donors = from_outputs.discover_samples(corpus)
-    for table in donors[0].glob("*.MDS.gene.*"):
-        table.unlink()
+    for suffix in (".MDS.gene", ".MDS.exon"):
+        _spoil(donors[0], suffix, "absent")
+    _set_stage(donors[0], "region_mds", "not_requested")
     collected, skipped = from_outputs.collect(donors)
     assert not skipped, skipped
     assert len(collected.mds_gene_paths) == N_SAMPLES - 1
+    assert collected.excluded["mds_gene_paths"] == ["region_mds not_requested"]
 
 
 def test_the_motif_record_comes_back_off_disk(corpus):
@@ -1292,6 +1300,36 @@ def _set_record(directory: Path, drop=(), **columns) -> None:
     frame.to_parquet(meta)
 
 
+def _set_stage(directory: Path, stage: str, status: str, error_class: str = "") -> None:
+    _set_record(directory, **{f"{stage}_status": status, f"{stage}_error": error_class})
+
+
+def _drop_status_columns(directory: Path) -> None:
+    """The record as a run before stage outcomes were recorded left it."""
+    meta = next(directory.glob("*.metadata.parquet"))
+    frame = pd.read_parquet(meta)
+    _set_record(
+        directory,
+        drop=[c for c in frame.columns if c.endswith(("_status", "_error"))],
+    )
+
+
+def _spoil(directory: Path, suffix: str, kind: str) -> None:
+    """The donor's ``suffix`` table as `kind` leaves it: ``absent`` (no file in any format),
+    ``empty`` (no rows) or ``no_columns`` (none of the columns a baseline takes)."""
+    stem = directory.name
+    if kind == "absent":
+        for table in directory.glob(f"{stem}{suffix}.*"):
+            table.unlink()
+        return
+    parquet = directory / f"{stem}{suffix}.parquet"
+    frame = pd.read_parquet(parquet)
+    if kind == "empty":
+        frame.iloc[0:0].to_parquet(parquet)
+    else:
+        pd.DataFrame({"unrelated": [1.0] * len(frame)}).to_parquet(parquet)
+
+
 def _refused(caplog) -> list:
     """The donor folders the build logged as skipped."""
     return [
@@ -1420,8 +1458,8 @@ def test_with_allow_failures_a_cohort_refused_whole_is_said_to_leave_no_donor(
 
 
 # The command a kept cache (`--keep-sample-outputs`) is rebuilt with, judged by what its folders
-# hold, as `--from-outputs` judges them: a donor given as a BED, or one whose motif or region-mds
-# tables were not written, is refused by that rebuild.
+# hold, as `--from-outputs` judges them: a donor given as a BED, or one whose motif tables were not
+# written, is refused by that rebuild.
 
 REBUILD = "krewlyzer build-pon --from-outputs CACHE"
 
@@ -1531,3 +1569,54 @@ def test_a_new_or_empty_kept_directory_is_not_refused(tmp_path, caplog, state):
         _build_keeping(tmp_path, keep)
 
     assert not _refusals(caplog, keep), caplog.text
+
+
+# ---------------------------------------------------------------------------
+# a donor enters a baseline only through a stage its record says ran
+# ---------------------------------------------------------------------------
+#
+# A stage that fails leaves an earlier run's table where it was, and the route read every table by
+# its presence: a failed stage's stale table went into the baseline as this run's (#99).
+
+
+def test_a_failed_stage_leaves_its_donor_out_of_that_baseline_only(corpus):
+    donors = from_outputs.discover_samples(corpus)
+    _set_stage(
+        donors[0], "gene_fsc", "failed", "KeyError"
+    )  # its FSC.gene stays on disk
+    collected, skipped = from_outputs.collect(donors)
+    assert not skipped, skipped
+    assert len(collected.fsc_gene) == len(collected.fsc_region) == N_SAMPLES - 1
+    assert collected.excluded["fsc_gene"] == ["gene_fsc failed (KeyError)"]
+    assert len(collected.gc) == len(collected.wps_paths) == N_SAMPLES
+
+
+def test_a_stale_table_beside_an_unavailable_stage_is_not_read(corpus):
+    donors = from_outputs.discover_samples(corpus)
+    _set_stage(donors[0], "fsd_ontarget", "unavailable")
+    collected, _ = from_outputs.collect(donors)
+    assert len(collected.fsd_ontarget) == len(collected.fsd_ontarget_paths) == 3
+    assert collected.excluded["fsd_ontarget"] == ["fsd_ontarget unavailable"]
+
+
+def test_a_donor_with_no_stage_record_is_refused(corpus):
+    donors = from_outputs.discover_samples(corpus)
+    _drop_status_columns(donors[0])
+    _, skipped = from_outputs.collect(donors)
+    assert [d for d, _ in skipped] == [donors[0]]
+    assert "_status" in skipped[0][1]
+
+
+@pytest.mark.parametrize(
+    "suffix", [".FSC.gene", ".OCF"], ids=["ran-stage", "core-pass"]
+)
+@pytest.mark.parametrize("damage", ["absent", "empty", "no_columns"])
+def test_a_table_the_donor_should_have_that_is_unusable_refuses_it(
+    corpus, suffix, damage
+):
+    """Left out of that one input, the donor still counted in the digest and every other input."""
+    donors = from_outputs.discover_samples(corpus)
+    _spoil(donors[0], suffix, damage)
+    _, skipped = from_outputs.collect(donors)
+    assert [d for d, _ in skipped] == [donors[0]]
+    assert suffix in skipped[0][1]

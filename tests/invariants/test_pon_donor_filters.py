@@ -161,8 +161,10 @@ def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
 ):
     """A kept cache's rebuild command named the build's targets and genome, not its read filters:
     a build with `--require-proper-pair` printed a `--from-outputs` command that refused every
-    donor it had just extracted. Run as printed, it must rebuild from them. (The dense panel is
-    the synthetic donor the bundled GC reference fits a table for, so the build completes.)
+    donor it had just extracted. Run as printed, it must not refuse them for their filters. (The
+    dense panel is the synthetic donor the bundled GC reference fits a table for, so the build
+    completes. Its fragments reach no xs2 gene and no panel anchor, so its Region-MDS and panel
+    WPS tables have no rows, which `validate-output` refuses (`ROWS`) and so does the rebuild.)
     """
     from typer.testing import CliRunner
 
@@ -180,7 +182,10 @@ def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
     assert argv[:2] == ["krewlyzer", "build-pon"], argv
     argv[argv.index("-o") + 1] = str(tmp_path / "rebuilt.pon.parquet")
 
-    rebuilt = CliRunner().invoke(app, argv[1:])
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        CliRunner().invoke(app, argv[1:])
 
-    assert rebuilt.exit_code == 0, rebuilt.output
-    assert (tmp_path / "rebuilt.pon.parquet").exists()
+    refusals = [r.getMessage() for r in caplog.records if "skipping " in r.getMessage()]
+    assert refusals, caplog.text
+    assert all("has no rows" in refusal for refusal in refusals), refusals

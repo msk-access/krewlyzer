@@ -41,7 +41,7 @@ from .contract import (
     TableRule,
     stage_of,
 )
-from ..core.output_provenance import TABLE_FORMATS
+from ..core.output_provenance import TABLE_FORMATS, recorded_outcomes
 from ..core.output_utils import (
     LABEL_COLUMNS,
     REGENERATE_SAMPLE,
@@ -420,19 +420,9 @@ def _stage_outcomes(sample_dir: Path, sample: str) -> Dict[str, Tuple[str, str]]
         frame = pd.read_parquet(marker, columns=columns) if columns else None
     except Exception:
         return {}  # an unreadable marker is reported where the contract reads it
-    if frame is None or frame.empty:
+    if frame is None:
         return {}
-
-    def text(column: str) -> str:
-        value = frame[column].iloc[0] if column in frame.columns else None
-        return value if isinstance(value, str) else ""
-
-    found = {}
-    for stage in STAGES:
-        status = text(f"{stage}_status")
-        if status:
-            found[stage] = (status, text(f"{stage}_error"))
-    return found
+    return recorded_outcomes(frame)
 
 
 #: The tables kreview reads (`TableRule.consumed`).

@@ -5,7 +5,7 @@ minutes per sample, roughly 15 hours for a 47-sample cohort. Every defect found
 in the 0.9.0 models has been in *aggregation*, so re-checking one should cost
 minutes.
 
-It could not. `process_sample` never called `write_motif_outputs` -- `run-all`
+It could not. `process_sample` never wrote the motif tables -- `run-all`
 did it at its own call site and `build-pon` did not -- so a kept cache had no
 ``EndMotif`` or ``MDS`` table, even though the same k-mer counts reached the
 model through memory. The one input `--from-outputs` cannot reconstruct was the
@@ -74,6 +74,16 @@ def test_the_motif_tables_are_written(processed_sample):
         assert from_outputs.resolve_table_path(
             processed_sample / f"{stem}.{name}"
         ), f"{name} table absent; the cache is not re-aggregatable"
+
+
+def test_the_record_says_what_the_on_target_motif_stage_did(processed_sample):
+    """`--from-outputs` reads the on-target motif tables through the donor's record, and refuses a
+    record that does not say what that stage did. Without targets, none was asked for.
+    """
+    import pandas as pd
+
+    record = pd.read_csv(processed_sample / "DONOR1.metadata.tsv", sep="\t").iloc[0]
+    assert record.get("motif_ontarget_status") == "not_requested", dict(record)
 
 
 def test_the_end_motif_table_holds_real_frequencies(processed_sample):

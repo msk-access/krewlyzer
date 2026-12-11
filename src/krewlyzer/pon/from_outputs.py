@@ -41,7 +41,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from collections import Counter
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import pandas as pd
 
@@ -52,6 +53,7 @@ from krewlyzer.core.output_provenance import (
     comparable_setting,
     extraction_wrote_no_factor_table,
     filters_vouched,
+    recorded_outcomes,
 )
 from krewlyzer.core.output_utils import (
     LABEL_COLUMNS,
@@ -64,6 +66,7 @@ from krewlyzer.core.output_utils import (
     read_exact_table,
     resolve_table_path,
 )
+from krewlyzer.validate.contract import stage_of
 
 logger = logging.getLogger("build-pon")
 
@@ -102,25 +105,24 @@ class UnreadableTableError(Exception):
         super().__init__(unreadable_reason(path, exc))
 
 
+class UnusableTableError(Exception):
+    """A table the donor's run wrote (`_not_run`) is absent, has no rows, or lacks the columns its
+    input is built from. Refuses the donor whole, as `UnreadableTableError` does and for the same
+    reason: left out of that one input, it was still counted in the cohort digest and the rest.
+
+    ``base`` is the table's path without its extension; the message names the file read.
+    """
+
+    def __init__(self, base: Path, why: str) -> None:
+        super().__init__(f"{(_table_path(base) or base).name}: {why}")
+
+
 #: The record every run writes beside its tables, ``{stem}.metadata``: run-all and `extract` at
 #: extraction, and the in-process build for each donor it keeps. Held without an extension and
 #: found in any format (`_table_path`), since `--output-format` decides which. Not ``.MDS.gene``,
 #: the last table run-all writes: Region-MDS is an optional stage, so a donor run without it was
 #: refused as a run that never finished.
 COMPLETION_MARKER = ".metadata"
-
-#: Files an aggregation cannot proceed without, beyond the marker.
-#:
-#: Deliberately short. A sample missing an optional on-target table is a
-#: panel-mode question, not a broken sample, and refusing it would make this
-#: route unusable on WGS output.
-REQUIRED_SUFFIXES = (
-    ".fsc_counts",
-    ".FSD",
-    ".WPS",
-    ".WPS_background",
-    ".EndMotif",
-)
 
 #: Every table this route reads from a donor folder: what `collect` asks for, and the metadata
 #: table the GC, blacklist and read-filter checks read. `names_reason` judges the Parquet of each
@@ -155,6 +157,25 @@ SCREENED_SUFFIXES = (
     ".FSC.gene",
     ".FSC.regions",
     ".metadata",
+)
+
+#: Tables a run may leave unwritten though their stage ran, so their absence refuses no donor:
+#: `.MDS` and `.MDS.ontarget`, which `_motif_record` recomputes exactly from the motif table, and
+#: the on-target TFBS and ATAC tables, which those stages write only for an assay with entropy
+#: regions of its own. Every other table above is required of a donor whose run wrote it
+#: (`_not_run`): a table of the core pass always, and a stage's table when the record says it ran.
+OPTIONAL_SUFFIXES = (".MDS", ".MDS.ontarget", ".TFBS.ontarget", ".ATAC.ontarget")
+
+#: The stages that write a table this route reads. A donor's record must say what each did
+#: (`{stage}_status`), or nothing tells this run's tables from an earlier run's.
+_STAGES_READ = tuple(
+    sorted(
+        {
+            stage
+            for suffix in SCREENED_SUFFIXES
+            if (stage := stage_of(f"{suffix}.parquet")) is not None
+        }
+    )
 )
 
 
@@ -201,6 +222,11 @@ class CollectedInputs:
     #: hold what was actually aggregated rather than what was asked for.
     sample_ids: List[str] = field(default_factory=list)
 
+    #: Per input above, one reason for each donor left out of it because its record says the stage
+    #: that writes the input did not run: ``"gene_fsc failed (KeyError)"``. Reasons only, never
+    #: donor names, so they can be counted into the PON.
+    excluded: Dict[str, List[str]] = field(default_factory=dict)
+
 
 def discover_samples(directory: Path) -> List[Path]:
     """Per-sample subdirectories of ``directory``, sorted.
@@ -235,22 +261,37 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     build that drops a sample silently is how a cohort ends up smaller than
     its own metadata claims -- the same class as the downstream reader that
     swallows exceptions and yields an empty feature dict.
+
+    The record says which tables the donor must hold: every table of the core pass, and each table
+    of a stage it records as run (`_not_run`), unless optional (`OPTIONAL_SUFFIXES`). A record
+    without a status for a stage this route reads was written before stage outcomes were recorded,
+    and cannot say whether a table beside it is this run's or an earlier one's.
     """
     stem = sample_stem(sample_dir)
     if stem is None:
         return f"no {COMPLETION_MARKER} -- the run did not finish"
-    missing = [
-        s for s in REQUIRED_SUFFIXES if _table_path(sample_dir / f"{stem}{s}") is None
-    ]
-    if missing:
-        return f"missing {', '.join(missing)}"
-    # Names first: the GC and blacklist checks read the metadata table, and a reader refuses a
-    # table that stores names as numbers by raising.
+    # Names first: every check after it reads the metadata table, and a reader refuses a table
+    # that stores names as numbers by raising.
     try:
-        return (
-            names_reason(sample_dir, stem)
-            or gc_reason(sample_dir, stem)
-            or blacklist_reason(recorded_blacklist(sample_dir / f"{stem}.metadata"))
+        reason = names_reason(sample_dir, stem)
+        if reason:
+            return reason
+        outcomes = _outcomes(sample_dir, stem)
+        unrecorded = [stage for stage in _STAGES_READ if stage not in outcomes]
+        if unrecorded:
+            named = ", ".join(f"{stage}_status" for stage in unrecorded)
+            return f"records no {named}: written before stage outcomes were recorded; rerun it"
+        missing = [
+            suffix
+            for suffix in SCREENED_SUFFIXES
+            if suffix not in (*OPTIONAL_SUFFIXES, COMPLETION_MARKER)
+            and _not_run(suffix, outcomes) is None
+            and _table_path(sample_dir / f"{stem}{suffix}") is None
+        ]
+        if missing:
+            return f"missing {', '.join(missing)}"
+        return gc_reason(sample_dir, stem) or blacklist_reason(
+            recorded_blacklist(sample_dir / f"{stem}.metadata")
         )
     except UnreadableTableError as exc:
         return str(exc)
@@ -496,6 +537,36 @@ def _read(base: Path) -> Optional[pd.DataFrame]:
         raise UnreadableTableError(path, exc) from exc
 
 
+def _outcomes(sample_dir: Path, stem: str) -> Dict[str, Tuple[str, str]]:
+    """What the donor's record says each stage did (`recorded_outcomes`). Raises
+    `UnreadableTableError` for a record that cannot be read."""
+    record = _read(sample_dir / f"{stem}{COMPLETION_MARKER}")
+    return recorded_outcomes(record) if record is not None else {}
+
+
+def _not_run(
+    suffix: str, outcomes: Dict[str, Tuple[str, str]]
+) -> Optional[Tuple[str, str, str]]:
+    """None when the donor's run wrote ``{stem}{suffix}``: a table of the core pass, or of a stage
+    its record says ran. Otherwise ``(stage, status, error_class)``: what the record says instead.
+
+    A stage the record holds no status for is refused before this is asked (`incomplete_reason`).
+    """
+    stage = stage_of(f"{suffix}.parquet")
+    if stage is None or outcomes[stage][0] == "ran":
+        return None
+    status, error = outcomes[stage]
+    return stage, status, error
+
+
+def _usable(base: Path, frame: Optional[pd.DataFrame]) -> pd.DataFrame:
+    """``frame``, read for ``base``, a table the donor's run wrote: absent or without rows, it
+    refuses the donor (`UnusableTableError`)."""
+    if frame is None or frame.empty:
+        raise UnusableTableError(base, "absent" if frame is None else "has no rows")
+    return frame
+
+
 def _gc_record(frame: pd.DataFrame) -> Optional[dict]:
     """The GC-bias input, in the same shape the in-process path builds.
 
@@ -528,25 +599,26 @@ def _motif_record(
     stem: str,
     suffix: str = "",
     table: str = "EndMotif",
-) -> Optional[dict]:
+) -> dict:
     """K-mer frequencies and the MDS score, from the files rather than memory.
 
-    This is the one input the in-process path never wrote: ``process_sample``
-    does not call ``write_motif_outputs``, so a ``--keep-sample-outputs`` cache
-    has no ``EndMotif`` table even though the counts reached the model through
-    memory. A ``run-all`` directory has it.
+    The one input the in-process path takes from memory: it writes these
+    tables into a ``--keep-sample-outputs`` cache (``write_motif_files``) only
+    for this route to read. A ``run-all`` directory has them too.
 
     The MDS score is read when present and recomputed otherwise. Recomputing is
     exact, not an approximation: ``compute_mds`` normalises its input, so
     frequencies and counts give the same entropy. An MDS table that is present
     and cannot be read is not absent: it refuses the donor (`_read`), as an
-    unreadable motif table does.
+    unreadable motif table does. So does a motif table without rows or without
+    its ``Motif`` and ``Frequency`` columns (`UnusableTableError`).
     """
     from krewlyzer.core.motif_processor import compute_mds
 
-    frame = _read(sample_dir / f"{stem}.{table}{suffix}")
-    if frame is None or not {"Motif", "Frequency"}.issubset(frame.columns):
-        return None
+    base = sample_dir / f"{stem}.{table}{suffix}"
+    frame = _usable(base, _read(base))
+    if not {"Motif", "Frequency"}.issubset(frame.columns):
+        raise UnusableTableError(base, "has no Motif and Frequency columns")
     kmers = dict(zip(frame["Motif"], frame["Frequency"]))
 
     # MDS is defined on *end* motifs, so it is not computed for breakpoints:
@@ -567,11 +639,14 @@ def _motif_record(
 
 
 def _entropy_record(base: Path) -> Optional[dict]:
-    """``{label: entropy}``, via the same two functions ``run-all`` uses.
+    """``{label: entropy}``, via the same two functions ``run-all`` uses, or None when the table is
+    absent: an on-target entropy table is written only for an assay with regions of its own
+    (`OPTIONAL_SUFFIXES`).
 
     ``process_sample`` builds ``tfbs_data`` by reading the file it just wrote,
     so calling the same pair here is not a reimplementation -- it is the same
-    code on the same input, and cannot drift from it.
+    code on the same input, and cannot drift from it. A table without rows, or
+    without a label and an entropy to take, refuses the donor (`UnusableTableError`).
     """
     from krewlyzer.core.region_entropy_processor import (
         extract_entropy_data,
@@ -588,33 +663,37 @@ def _entropy_record(base: Path) -> Optional[dict]:
         frame = load_entropy_tsv(path)
     except Exception as exc:
         raise UnreadableTableError(path, exc) from exc
+    _usable(base, frame)
     try:
-        return extract_entropy_data(frame)
+        record = extract_entropy_data(frame)
     except Exception as exc:
         # Read, but without the columns this baseline takes: not unreadable.
-        logger.warning(
-            f"  {path.name} has no label and entropy to take ({type(exc).__name__})"
-        )
-        return None
+        raise UnusableTableError(
+            base, f"has no label and entropy to take ({type(exc).__name__})"
+        ) from exc
+    if not record:
+        raise UnusableTableError(base, "has no label and entropy to take")
+    return record
 
 
-def _depth_map(base: Path, key: str) -> Optional[Dict[str, float]]:
+def _depth_map(base: Path, key: str) -> Dict[str, float]:
     """``{key: normalized_depth}`` for the FSC gene and region tables.
 
     ``key`` is ``"gene"`` for the gene table; the region table has no single
     id column, so its key is built from coordinates exactly as the in-process
-    path builds it.
+    path builds it. A table without rows or without those columns refuses the
+    donor (`UnusableTableError`).
     """
-    frame = _read(base)
-    if frame is None or "normalized_depth" not in frame.columns:
-        return None
+    frame = _usable(base, _read(base))
+    needed = {
+        "normalized_depth",
+        *(("gene",) if key == "gene" else ("chrom", "start", "end")),
+    }
+    if not needed.issubset(frame.columns):
+        raise UnusableTableError(base, f"has no {', '.join(sorted(needed))} columns")
     if key == "gene":
-        if "gene" not in frame.columns:
-            return None
         ids = frame["gene"]
     else:
-        if not {"chrom", "start", "end"}.issubset(frame.columns):
-            return None
         ids = (
             frame["chrom"].astype(str)
             + ":"
@@ -637,8 +716,10 @@ def collect(sample_dirs: List[Path]) -> Tuple[CollectedInputs, List[Tuple[Path, 
     gives no input. Left out of that table's input alone, it was counted by
     the cohort digest (`sample_ids`) and the inputs whose tables did read, and
     `n_samples` (the GC records) and the baselines disagreed on who went in.
-    An empty table, or one without the columns an input takes, still leaves
-    its donor out of that input alone.
+    So does a table its run wrote that has no rows, or lacks the columns its
+    input takes (`UnusableTableError`). A stage its record says did not run
+    leaves the donor out of that stage's inputs alone, with the reason
+    (`CollectedInputs.excluded`).
     """
     collected = CollectedInputs()
     skipped: List[Tuple[Path, str]] = []
@@ -653,119 +734,144 @@ def collect(sample_dirs: List[Path]) -> Tuple[CollectedInputs, List[Tuple[Path, 
         assert stem is not None  # incomplete_reason would have caught it
         try:
             donor = _donor_inputs(sample_dir, stem)
-        except UnreadableTableError as exc:
+        except (UnreadableTableError, UnusableTableError) as exc:
             skipped.append((sample_dir, str(exc)))
             continue
         for name in (f.name for f in fields(CollectedInputs)):
-            getattr(collected, name).extend(getattr(donor, name))
+            if name == "excluded":
+                for input_name, reasons in donor.excluded.items():
+                    collected.excluded.setdefault(input_name, []).extend(reasons)
+            else:
+                getattr(collected, name).extend(getattr(donor, name))
 
     return collected, skipped
 
 
 def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
-    """One donor's inputs, each table read whole.
+    """One donor's inputs, each table read whole, each through what its record says of the stage
+    that writes it.
 
-    Raises `UnreadableTableError` for a table that exists and cannot be read,
-    before any of the donor's inputs reach the cohort's.
+    A stage the record says did not run gives no input, whatever its folder holds: a stage that
+    fails leaves an earlier run's table where it was, and read by its presence that table went
+    into the baseline as this run's (#99). The donor is left out of that stage's inputs alone, with
+    the reason (`CollectedInputs.excluded`). A table its run wrote refuses the donor when it cannot
+    be read (`UnreadableTableError`), or has no rows or lacks the columns its input is built from
+    (`UnusableTableError`), before any of the donor's inputs reach the cohort's.
     """
     donor = CollectedInputs(sample_ids=[stem])
+    outcomes = _outcomes(sample_dir, stem)
 
     def path(suffix: str) -> Path:
         return sample_dir / f"{stem}{suffix}"
 
+    def wrote(suffix: str, *inputs: str) -> bool:
+        """Whether the donor's run wrote ``{stem}{suffix}``, which ``inputs`` (fields of
+        `CollectedInputs`) are built from. When not, the donor is left out of each, with what its
+        record says of the stage, and a file there is another run's and is not read."""
+        not_run = _not_run(suffix, outcomes)
+        if not_run is None:
+            return True
+        stage, status, error = not_run
+        reason = f"{stage} {status}" + (
+            f" ({error})" if status == "failed" and error else ""
+        )
+        for name in inputs:
+            donor.excluded.setdefault(name, []).append(reason)
+        left = _table_path(path(suffix))
+        message = f"  {stem}: left out of {', '.join(inputs)}: {reason}"
+        if left is not None:
+            logger.warning(f"{message}; {left.name} is another run's and was not read")
+        elif status == "not_requested":
+            # A configuration, not a failure: a WGS run asks for no on-target table.
+            logger.debug(message)
+        else:
+            logger.warning(message)
+        return False
+
     # --- tables Rust reads by path -----------------------------------
-    path_targets: Tuple[Tuple[str, List[str]], ...] = (
-        (".FSD", donor.fsd_paths),
-        (".FSD.ontarget", donor.fsd_ontarget_paths),
-        (".WPS", donor.wps_paths),
-        (".WPS.panel", donor.wps_panel_paths),
-        (".WPS_background", donor.wps_background_paths),
-        (".MDS.gene", donor.mds_gene_paths),
-        (".MDS.exon", donor.mds_exon_paths),
+    # The input each path goes to, and the input its frame goes to for the FSD tables (the
+    # Python-side aggregate).
+    path_targets: Tuple[Tuple[str, str, Optional[str]], ...] = (
+        (".FSD", "fsd_paths", "fsd"),
+        (".FSD.ontarget", "fsd_ontarget_paths", "fsd_ontarget"),
+        (".WPS", "wps_paths", None),
+        (".WPS.panel", "wps_panel_paths", None),
+        (".WPS_background", "wps_background_paths", None),
+        (".MDS.gene", "mds_gene_paths", None),
+        (".MDS.exon", "mds_exon_paths", None),
     )
     # Paths handed on verbatim. WPS goes to a Rust parquet reader and FSD
     # to a Rust plain-TSV one; `_compute_fsd_baseline` normalises whatever
     # arrives (`_as_plain_tsv`), the `.FSD.parquet` of a run-all folder or
     # the `.FSD.tsv` the in-process build keeps.
     #
-    # Each is read whole here first, the FSD tables as the frames below. The
-    # Rust WPS reader skips a file it cannot open with an INFO line, and
-    # retries one damaged past its footer without end; the Python builders left
-    # one out with a warning or less. A damaged table left its donor out of that
-    # one baseline and in every other, or the build never finished.
-    read_as_frames = {".FSD", ".FSD.ontarget"}
-    for suffix, path_bucket in path_targets:
-        resolved = _table_path(path(suffix))
-        if resolved is None:
+    # Each is read whole here first. The Rust WPS reader skips a file it
+    # cannot open with an INFO line, and retries one damaged past its footer
+    # without end; the Python builders left one out with a warning or less. A
+    # damaged table left its donor out of that one baseline and in every other,
+    # or the build never finished.
+    for suffix, path_input, frame_input in path_targets:
+        inputs = (path_input, frame_input) if frame_input else (path_input,)
+        if not wrote(suffix, *inputs):
             continue
-        if suffix not in read_as_frames:
-            _read(path(suffix))
-        path_bucket.append(str(resolved))
+        frame = _usable(path(suffix), _read(path(suffix)))
+        getattr(donor, path_input).append(str(_table_path(path(suffix))))
+        if frame_input:
+            getattr(donor, frame_input).append(frame)
 
-    # --- GC bias ------------------------------------------------------
-    gc_targets: Tuple[Tuple[str, List[dict]], ...] = (
-        (".fsc_counts", donor.gc),
-        (".fsc_counts.ontarget", donor.gc_ontarget),
+    # --- GC bias and OCF, shaped from their frames ----------------------
+    shaped_targets: Tuple[Tuple[str, str, Callable[[pd.DataFrame], Any]], ...] = (
+        (".fsc_counts", "gc", _gc_record),
+        (".fsc_counts.ontarget", "gc_ontarget", _gc_record),
+        (".OCF", "ocf", _ocf_record),
+        (".OCF.ontarget", "ocf_ontarget", _ocf_record),
+        (".OCF.offtarget", "ocf_offtarget", _ocf_record),
     )
-    for suffix, gc_bucket in gc_targets:
-        frame = _read(path(suffix))
-        gc_record = _gc_record(frame) if frame is not None else None
-        if gc_record is not None:
-            gc_bucket.append(gc_record)
-
-    # --- FSD frames (the Python-side aggregate) -----------------------
-    fsd_targets: Tuple[Tuple[str, List[pd.DataFrame]], ...] = (
-        (".FSD", donor.fsd),
-        (".FSD.ontarget", donor.fsd_ontarget),
-    )
-    for suffix, frames in fsd_targets:
-        frame = _read(path(suffix))
-        if frame is not None:
-            frames.append(frame)
-
-    # --- OCF ----------------------------------------------------------
-    ocf_targets: Tuple[Tuple[str, List[pd.DataFrame]], ...] = (
-        (".OCF", donor.ocf),
-        (".OCF.ontarget", donor.ocf_ontarget),
-        (".OCF.offtarget", donor.ocf_offtarget),
-    )
-    for suffix, frames in ocf_targets:
-        frame = _read(path(suffix))
-        ocf_frame = _ocf_record(frame) if frame is not None else None
-        if ocf_frame is not None:
-            frames.append(ocf_frame)
+    for suffix, name, shape in shaped_targets:
+        if not wrote(suffix, name):
+            continue
+        record = shape(_usable(path(suffix), _read(path(suffix))))
+        if record is None:
+            raise UnusableTableError(
+                path(suffix), f"lacks the columns the {name} input is built from"
+            )
+        getattr(donor, name).append(record)
 
     # --- motifs -------------------------------------------------------
-    motif_targets: Tuple[Tuple[str, str, List[dict]], ...] = (
-        ("EndMotif", "", donor.mds),
-        ("EndMotif", ".ontarget", donor.mds_ontarget),
-        ("BreakPointMotif", "", donor.breakpoint_motif),
-        ("BreakPointMotif", ".ontarget", donor.breakpoint_motif_ontarget),
+    motif_targets: Tuple[Tuple[str, str, str], ...] = (
+        ("EndMotif", "", "mds"),
+        ("EndMotif", ".ontarget", "mds_ontarget"),
+        ("BreakPointMotif", "", "breakpoint_motif"),
+        ("BreakPointMotif", ".ontarget", "breakpoint_motif_ontarget"),
     )
-    for table, suffix, motif_bucket in motif_targets:
-        motif = _motif_record(sample_dir, stem, suffix, table=table)
-        if motif is not None:
-            motif_bucket.append(motif)
+    for table, suffix, name in motif_targets:
+        if wrote(f".{table}{suffix}", name):
+            getattr(donor, name).append(
+                _motif_record(sample_dir, stem, suffix, table=table)
+            )
 
     # --- region entropy -------------------------------------------------
-    entropy_targets: Tuple[Tuple[str, List[dict]], ...] = (
-        (".TFBS", donor.tfbs),
-        (".TFBS.ontarget", donor.tfbs_ontarget),
-        (".ATAC", donor.atac),
-        (".ATAC.ontarget", donor.atac_ontarget),
+    entropy_targets: Tuple[Tuple[str, str], ...] = (
+        (".TFBS", "tfbs"),
+        (".TFBS.ontarget", "tfbs_ontarget"),
+        (".ATAC", "atac"),
+        (".ATAC.ontarget", "atac_ontarget"),
     )
-    for suffix, entropy_bucket in entropy_targets:
+    for suffix, name in entropy_targets:
+        if not wrote(suffix, name):
+            continue
         entropy = _entropy_record(path(suffix))
-        if entropy:
-            entropy_bucket.append(entropy)
+        if entropy is not None:  # an on-target table its assay has no regions for
+            getattr(donor, name).append(entropy)
 
     # --- FSC depth maps -------------------------------------------------
-    gene_map = _depth_map(path(".FSC.gene"), "gene")
-    if gene_map:
-        donor.fsc_gene.append(gene_map)
-    region_map = _depth_map(path(".FSC.regions"), "region")
-    if region_map:
-        donor.fsc_region.append(region_map)
+    depth_targets: Tuple[Tuple[str, str, str], ...] = (
+        (".FSC.gene", "fsc_gene", "gene"),
+        (".FSC.regions", "fsc_region", "region"),
+    )
+    for suffix, name, key in depth_targets:
+        if wrote(suffix, name):
+            getattr(donor, name).append(_depth_map(path(suffix), key))
 
     return donor
 
@@ -796,4 +902,9 @@ def describe(collected: CollectedInputs) -> str:
     line = f"collected from {n} samples: {full}"
     if short:
         line += f"\n  short of the cohort: {', '.join(short)}"
+    for name, reasons in sorted(collected.excluded.items()):
+        counted = ", ".join(
+            f"{k} {reason}" for reason, k in Counter(reasons).most_common()
+        )
+        line += f"\n  left out of {name} by their records: {counted}"
     return line

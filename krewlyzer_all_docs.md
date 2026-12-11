@@ -9387,7 +9387,7 @@ The Python layer provides:
 
 | File | Purpose |
 |------|---------|
-| `sample_processor.py` | **Unified BAM extraction** - `extract_sample()`, `write_motif_outputs()`, `write_extraction_outputs()` |
+| `sample_processor.py` | **Unified BAM extraction** - `extract_sample()`, `write_motif_tables()`, `write_extraction_outputs()` |
 | `unified_processor.py` | **Central feature runner** - single-pass FSC/FSR/FSD/WPS/OCF via `run_features()` |
 | `asset_resolution.py` | **Centralized asset resolution** - `resolve_target_regions()`, `resolve_pon_model()` for auto-loading |
 | `logging.py` | **Logging utilities** - `log_startup_banner()`, `ResolvedAsset` dataclass |
@@ -11857,7 +11857,22 @@ with its defaults with `--require-proper-pair`. A donor that differs from the
 build in proper pairs alone is told so, with the setting that takes it.
 
 A donor folder is one with a record, `{sample}.metadata`; one without is refused
-as a run that did not finish. The Region-MDS tables are optional, as the stage is.
+as a run that did not finish. The record also says what each optional stage did
+(`{stage}_status`), and a stage's tables are read only from a donor whose record
+says it ran. A stage that fails or cannot run leaves an earlier run's table where
+it was, and that table is not read: the donor is left out of that stage's
+baselines alone, and the build log counts it with the reason, for example
+`gene_fsc failed (KeyError)`. A record with no status for a stage the build reads
+was written before stage outcomes were recorded; its donor is refused, and must be
+rerun.
+
+Every table a donor's run wrote is required: each core table, and each table of a
+stage it ran. One that is absent, has no rows, or lacks the columns its baseline is
+built from refuses the donor, as `validate-output` refuses such a table. Two kinds
+are optional even then: `.MDS` and `.MDS.ontarget`, which are recomputed exactly
+from the motif table, and the on-target TFBS and ATAC tables, which only an assay
+with entropy regions of its own writes. A `--keep-sample-outputs` cache records
+its stages as `run-all` does.
 
 Every table a donor's baselines take is read whole before the build starts, from
 the file the build resolves for it: its `.parquet`, the table `validate-output`

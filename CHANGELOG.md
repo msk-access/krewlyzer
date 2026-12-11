@@ -453,6 +453,21 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A donor enters a PON baseline only through a stage its record says ran (#99).** `build-pon
+  --from-outputs` read every table it found, and ignored `{stage}_status`: a stage that failed
+  left an earlier run's table in the folder, and that table went into the baseline as this
+  run's (a donor recorded `gene_fsc=failed` with an old `FSC.gene` entered the gene-FSC
+  baseline). A stage's tables are now read only from a donor whose record says it ran. A donor
+  whose stage did not run is left out of that stage's baselines alone, and the build log counts
+  it with the reason, for example `gene_fsc failed (KeyError)`. A record with no status for a
+  stage the build reads is refused: it was written before stage outcomes were recorded. A table
+  the donor's run wrote that is absent, has no rows, or lacks the columns its baseline is built
+  from refuses the donor, as `validate-output` refuses the table. Before, an empty table or one
+  without the columns left the donor out of that one baseline, and only a summary line said so.
+  A `--keep-sample-outputs` cache now records what its Region-MDS and on-target motif stages
+  did, as `run-all` does, so the rebuild the build prints can read it. A donor whose Region-MDS
+  cannot run or fails has an earlier run's Region-MDS tables removed, so the in-process
+  aggregation, which takes them where they are, cannot read them either.
 - **`build-pon --from-outputs` reads each donor's Parquet, the table `validate-output` judges.**
   A table was read from the first of `.tsv`, `.tsv.gz` and `.parquet` in the folder, so a stray
   or stale TSV beside a Parquet went into the baseline in its place, values the gate never saw.
