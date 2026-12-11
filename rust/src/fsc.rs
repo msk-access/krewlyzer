@@ -296,9 +296,10 @@ impl FscConsumer {
                 self.write_counts(&self.on_target_counts, &on_path)?;
                 info!("FSC on-target: {:?}", on_path);
             } else if remove_if_present(&on_path)? {
-                // A WARNING, as Python's for the copies in other formats: the user reads both.
+                // A WARNING naming the file, as Python's for the copies in other formats, which
+                // also says why: the reason lives there alone (`STAGE_UNAVAILABLE`).
                 log::warn!(
-                    "FSC on-target: no fragment reached a target; removed {}, which an earlier run left",
+                    "FSC on-target: removed {}, which an earlier run left",
                     on_path.file_name().unwrap_or_default().to_string_lossy()
                 );
             }

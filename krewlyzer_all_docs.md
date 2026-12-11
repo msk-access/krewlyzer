@@ -206,7 +206,7 @@ of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 |---------|----------|------|
 | `STAGE.FAILED` | ERROR if kreview reads one of the stage's tables, else WARN | The stage was run and failed. Replaces the "absent" finding for its tables, with the exception's class as the reason, at the severity the absence had. A failed MDS z-score is new: nothing reported it before |
 | `STAGE.STALE_TABLE` | ERROR if kreview reads that table, else WARN | One of the stage's tables is present although it failed in this run: a previous run's, or partial. `features.json` carries it as this run's either way |
-| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested, had no input, or (for an on-target or off-target table) had no fragment on that side of the targets in this run: left from another run or configuration, and read as this run's (by `features.json`, and by kreview if it reads that table) |
+| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested, had no input, or (for an on-target or off-target table) wrote nothing in this run, having no fragment on that side of the targets (for OCF, none there over an OCF region): left by an earlier run, and read as this run's (by `features.json`, and by kreview if it reads that table) |
 | `STAGE.UNAVAILABLE` | WARN | UXM or mFSD was asked for but its input was missing; replaces the inventory "absent" WARN |
 | `FORMAT.MIXED` | ERROR | A table or record is present in an extension outside the record's `table_formats`: a later run wrote into the folder with another `--output-format` (under Nextflow, published over an earlier `--outdir`), so the Parquet downstream reads may be the earlier run's. Only tables the contract names count, not BED, JSON or logs |
 | `FORMAT.UNJUDGED` | SKIP | A record from before `table_formats` was recorded, with tables in more than one extension: a `both` run and two runs in different formats look the same, so the folder could not be checked |
@@ -11522,7 +11522,7 @@ here, so "not requested" and "requested and failed" no longer look the same.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment fell on that side of the targets); `failed` (it raised; run-all carried on) |
+| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment fell on that side of the targets, or for OCF none there overlapped an OCF region); `failed` (it raised; run-all carried on) |
 | `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
@@ -11533,7 +11533,9 @@ when none did, and, from run-all, `not_requested` with no targets);
 and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
 `MDS.gene`). run-all writes every
 status on every run, except that a rerun reusing cached motif tables leaves
-`mds_z*` and `motif_ontarget` as the run that wrote those tables recorded them. It reuses
+`mds_z*` and `motif_ontarget` as the run that wrote those tables recorded them -- in a panel
+run: without targets, run-all records `motif_ontarget` and `mds_z_ontarget` as
+`not_requested` every time. It reuses
 them only when the record and the folder agree: where `motif_ontarget` is `unavailable`, an
 on-target motif table in the folder is another run's, and the motif step runs again. A single tool records
 only the stages whose outputs it rewrote, each as it ended -- `not_requested`

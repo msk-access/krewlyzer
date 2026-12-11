@@ -301,17 +301,35 @@ def test_motif_with_another_blacklist_is_refused(sample, tmp_path):
     assert _files(out) == before
 
 
-@pytest.mark.parametrize("tool", ["extract", "motif", "run-all"])
-def test_a_directory_as_the_blacklist_is_refused_in_one_line(sample, tmp_path, tool):
-    """Read as a file to take its digest, a directory raised `IsADirectoryError` (fourth review).
-    Refused where the blacklist is resolved, as a missing file is."""
+@pytest.mark.parametrize(
+    "option, tool",
+    [
+        ("-x", "extract"),
+        ("-x", "motif"),
+        ("-x", "run-all"),
+        ("-T", "extract"),
+        ("-T", "motif"),
+    ],
+)
+def test_a_directory_as_a_region_file_is_refused_in_one_line(
+    sample, tmp_path, option, tool
+):
+    """Read as a file to take its digest, a directory raised `IsADirectoryError` (fourth review;
+    for the target BED, #143's review). Refused where the file is resolved, as a missing one is.
+    """
     out, directory = tmp_path / "out", tmp_path / "regions"
     directory.mkdir()
     if tool == "run-all":
         assert synth_run_all(sample, out, exclude_regions=directory) == 1
         return
-    args = _extract_args if tool == "extract" else _motif_args
-    result = _cli(*args(sample, out, directory))
+    build = _extract_args if tool == "extract" else _motif_args
+    if option == "-x":
+        args = list(build(sample, out, directory))
+    else:
+        args = list(build(sample, out, sample.assets.blacklist))
+        at = args.index("--skip-target-regions")
+        args[at : at + 1] = ["-T", directory]
+    result = _cli(*args)
 
     assert isinstance(result.exception, SystemExit), result.exception
     assert result.exit_code != 0, _message(result)

@@ -1195,7 +1195,8 @@ def run_features(
             )
 
         # Each split is this run's or absent (#143): the Rust pass removed the intermediates of
-        # a side no fragment fell on, so a side with no summary moved here wrote nothing.
+        # a side it wrote nothing for (for OCF, no fragment on it overlapped an OCF region), so
+        # a side with no summary moved here wrote nothing.
         if is_panel_mode:
             for stage, moved, stems in (
                 (

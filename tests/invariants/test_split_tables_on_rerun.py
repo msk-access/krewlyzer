@@ -84,6 +84,11 @@ def _plant(out: Path, stem: str) -> None:
     frame.to_csv(f"{base}.tsv.gz", sep="\t", index=False, compression="gzip")
 
 
+def _named(name: str, text: str) -> bool:
+    """Whether ``text`` names the file ``name`` whole: `S.x.tsv` is also the start of `S.x.tsv.gz`."""
+    return re.search(r"(?<![\w.])" + re.escape(name) + r"(?![\w.])", text) is not None
+
+
 def _left(out: Path, stems) -> list:
     return sorted(
         f"{SAMPLE}.{stem}{ext}"
@@ -108,9 +113,11 @@ def _statuses(out: Path) -> dict:
 
 
 def _tools(sample, out, targets, fmt):
-    """`fsc`, `fsr`, `fsd` and `ocf` on run-all's BED, as Nextflow's tool-level mode runs them."""
+    """`fsc`, `fsr`, `fsd` and `ocf` on the folder's BED, as Nextflow's tool-level mode runs
+    them: with ``targets``, or without any."""
     bed = out / f"{SAMPLE}.bed.gz"
-    common = ("-o", out, "-s", SAMPLE, "-T", targets, "--skip-pon", "-F", fmt)
+    where = ("-T", targets) if targets else ("--skip-target-regions",)
+    common = ("-o", out, "-s", SAMPLE, *where, "--skip-pon", "-F", fmt)
     arms = write_arms(sample.directory / "arms.validated.bed", sample)
     for tool, extra in (
         ("fsc", ("-b", sample.assets.bins)),
@@ -155,9 +162,9 @@ def test_no_fragment_on_target_leaves_no_earlier_split_table(
     )
     for stem in PLANTED:
         for ext in TABLE_EXTENSIONS:
-            # Whole names: `S.x.tsv` is also the start of `S.x.tsv.gz`.
-            name = re.escape(f"{SAMPLE}.{stem}{ext}") + r"(?![\w.])"
-            assert re.search(name, warned), f"{stem}{ext} removed unannounced"
+            assert _named(
+                f"{SAMPLE}.{stem}{ext}", warned
+            ), f"{stem}{ext} removed unannounced"
 
 
 def _targets_and_first_ocf_regions(sample, directory: Path) -> Path:
@@ -180,7 +187,9 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
     stage `ran` where the unreachable target left it `unavailable`. OCF also needs an on-target
     fragment over an OCF region: the sample's own targets miss every one, so OCF on-target is
     the split they leave empty, and the run says so in OCF's terms, not as "no fragment reached a
-    target". With an OCF region among the targets, it is written too.
+    target". With the first OCF region of each contig among the targets (five fragments reach
+    them, deterministically), it is written too. The motif tables are not planted: run-all reuses
+    whatever completes its cached set, by design.
     """
     bed = (
         sample.assets.targets
@@ -194,14 +203,28 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
     with caplog.at_level(logging.WARNING):
         _run_all(sample, out, bed)
 
-    written = ["fsc_counts.ontarget", "FSC.ontarget", "FSR.ontarget", "FSD.ontarget"]
+    written = [
+        "fsc_counts.ontarget",
+        "FSC.ontarget",
+        "FSR.ontarget",
+        "FSD.ontarget",
+        *MOTIF_SPLITS,
+    ]
     if targets == "own_and_ocf":
         written += ["OCF.ontarget", "OCF.ontarget.sync"]
     for stem in written:
+        # This run's format only: a planted copy in another one stays beside it (#110).
         table = pd.read_parquet(out / f"{SAMPLE}.{stem}.parquet")
         assert len(table) and EARLIER not in table.astype(str).to_numpy(), stem
     statuses = _statuses(out)
-    for stage in ("fsc_ontarget", "fsr_ontarget", "fsd_ontarget", "ocf_offtarget"):
+    ran = (
+        "fsc_ontarget",
+        "fsr_ontarget",
+        "fsd_ontarget",
+        "ocf_offtarget",
+        "motif_ontarget",
+    )
+    for stage in ran:
         assert statuses.get(stage) == "ran", stage
     if targets == "own":
         assert statuses.get("ocf_ontarget") == "unavailable"
@@ -209,14 +232,55 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
         assert NO_TARGET not in caplog.text, "a reason that is false for this run"
     else:
         assert statuses.get("ocf_ontarget") == "ran"
+        assert "not written" not in caplog.text, caplog.text
 
 
-def test_wgs_records_the_split_stages_as_not_requested(sample, tmp_path):
+#: What a run without targets asks nothing of: the target splits, and the on-target MDS z-score.
+WGS_UNASKED = (
+    *FEATURE_SPLITS,
+    "ocf_offtarget",
+    "motif_ontarget",
+    "mds_z_ontarget",
+)
+
+
+@pytest.mark.parametrize("route", ["runall", "tools"])
+def test_wgs_records_the_split_stages_as_not_requested_by_runall_only(
+    sample, tmp_path, route
+):
+    """run-all, owning the record, says which stages were not requested, on every run, cached
+    motif tables or not; a single tool records only what it was asked to do."""
     out = tmp_path / "out"
+    if route == "tools":
+        extracted = _cli(
+            "extract",
+            "-i",
+            sample.bam,
+            "-r",
+            sample.reference,
+            "-o",
+            out,
+            "-s",
+            SAMPLE,
+            "-x",
+            sample.assets.blacklist,
+            "--skip-target-regions",
+            "-F",
+            "parquet",
+        )
+        assert extracted.exit_code == 0, extracted.output
+        _tools(sample, out, None, "parquet")
+        result = _motif(sample, out)
+        assert result.exit_code == 0, result.output
+        recorded = _statuses(out)
+        assert {s: recorded[s] for s in WGS_UNASKED if s in recorded} == {}
+
     assert synth_run_all(sample, out) is None
+
     statuses = _statuses(out)
-    for stage in (*FEATURE_SPLITS, "ocf_offtarget"):
-        assert statuses.get(stage) == "not_requested", stage
+    assert {s: statuses.get(s) for s in WGS_UNASKED} == {
+        s: "not_requested" for s in WGS_UNASKED
+    }
 
 
 def test_a_single_tool_drops_only_its_own_split_tables(sample, far_targets, tmp_path):
@@ -254,44 +318,65 @@ def test_a_single_tool_drops_only_its_own_split_tables(sample, far_targets, tmp_
 
 
 @pytest.mark.parametrize(
-    "ext",
-    [".parquet", ".tsv"],
+    "blocked",
+    [".parquet", ".tsv.gz"],
     ids=["format-written-rust-removes", "other-format-python-removes"],
 )
+@pytest.mark.parametrize("route", ["runall", "fsd"])
 def test_a_split_table_that_cannot_be_removed_fails_the_run(
-    sample, far_targets, tmp_path, caplog, ext
+    sample, far_targets, tmp_path, caplog, route, blocked
 ):
-    """A table that cannot be removed would be read as this run's: the run stops, naming it in
-    the log, whichever writer met it -- not as a traceback the tool's handler never saw.
+    """A table that cannot be removed would be read as this run's: the run stops with exit
+    status 1 and names it in the log, whichever writer met it -- not as a traceback the tool's
+    handler never saw -- and names the copies it removed before it, which no other line would.
     """
     out = tmp_path / "out"
     _run_all(sample, out, far_targets)
-    (out / f"{SAMPLE}.FSD.ontarget{ext}").mkdir()
+    (out / f"{SAMPLE}.FSD.ontarget{blocked}").mkdir()
+    removed_first = (
+        out / f"{SAMPLE}.FSD.ontarget.tsv"
+    )  # Python tries .tsv before .tsv.gz
+    if blocked == ".tsv.gz":
+        removed_first.write_text(f"region\tvalue\n{EARLIER}\t1\n")
     arms = write_arms(sample.directory / "arms.validated.bed", sample)
 
     with caplog.at_level(logging.ERROR):
-        result = _cli(
-            "fsd",
-            "-i",
-            out / f"{SAMPLE}.bed.gz",
-            "-o",
-            out,
-            "-s",
-            SAMPLE,
-            "-a",
-            arms,
-            "-T",
-            far_targets,
-            "--skip-pon",
-            "-F",
-            "parquet",
-        )
+        if route == "runall":
+            code = synth_run_all(
+                sample,
+                out,
+                output_format="parquet",
+                skip_target_regions=False,
+                target_regions=far_targets,
+            )
+        else:
+            code = _cli(
+                "fsd",
+                "-i",
+                out / f"{SAMPLE}.bed.gz",
+                "-o",
+                out,
+                "-s",
+                SAMPLE,
+                "-a",
+                arms,
+                "-T",
+                far_targets,
+                "--skip-pon",
+                "-F",
+                "parquet",
+            ).exit_code
 
-    assert result.exit_code == 1
+    assert code == 1
     errors = " ".join(
         r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
     )
-    assert f"{SAMPLE}.FSD.ontarget{ext}" in errors, errors
+    assert _named(f"{SAMPLE}.FSD.ontarget{blocked}", errors), errors
+    if blocked == ".tsv.gz":
+        assert not removed_first.exists()
+        assert _named(
+            removed_first.name, errors
+        ), "a copy removed before it went unreported"
 
 
 def test_fsd_leaves_another_runs_fsc_counts_alone(sample, far_targets, tmp_path):
@@ -392,15 +477,6 @@ def test_no_fragment_on_target_leaves_no_earlier_motif_table(
     assert f"not written for {SAMPLE}: {NO_TARGET}" in caplog.text
 
 
-def test_motif_tables_are_written_when_fragments_reach_a_target(sample, tmp_path):
-    out = tmp_path / "out"
-    _run_all(sample, out, sample.assets.targets)
-    for stem in MOTIF_SPLITS:
-        table = pd.read_parquet(out / f"{SAMPLE}.{stem}.parquet")
-        assert len(table) and EARLIER not in table.astype(str).to_numpy(), stem
-    assert _statuses(out).get("motif_ontarget") == "ran"
-
-
 def test_runall_twice_with_no_fragment_on_target(sample, far_targets, tmp_path):
     """Review Focus 5: with no on-target motif table to find, the second run-all still ends
     with none, the record says why, and it exits 0."""
@@ -409,36 +485,3 @@ def test_runall_twice_with_no_fragment_on_target(sample, far_targets, tmp_path):
     _run_all(sample, out, far_targets)
     assert _left(out, MOTIF_SPLITS) == []
     assert _statuses(out).get("motif_ontarget") == "unavailable"
-
-
-@pytest.mark.parametrize("route", ["runall", "motif"])
-def test_wgs_records_motif_ontarget_as_not_requested_by_runall_only(
-    sample, tmp_path, route
-):
-    """run-all, owning the record, says which stages were not requested; a single tool records
-    only what it was asked to do, as `fsc`, `fsr`, `fsd` and `ocf` do."""
-    out = tmp_path / "out"
-    if route == "runall":
-        assert synth_run_all(sample, out) is None
-        assert _statuses(out).get("motif_ontarget") == "not_requested"
-        return
-    extracted = _cli(
-        "extract",
-        "-i",
-        sample.bam,
-        "-r",
-        sample.reference,
-        "-o",
-        out,
-        "-s",
-        SAMPLE,
-        "-x",
-        sample.assets.blacklist,
-        "--skip-target-regions",
-        "-F",
-        "parquet",
-    )
-    assert extracted.exit_code == 0, extracted.output
-    result = _motif(sample, out)
-    assert result.exit_code == 0, result.output
-    assert "motif_ontarget" not in _statuses(out)

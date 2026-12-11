@@ -567,10 +567,11 @@ def drop_tables(
     it. Logs one WARNING with ``reason``, whether or not anything was removed: a table absent for
     a reason is not the same as a table that was not asked for. Returns the paths removed. A
     table that cannot be removed would be read as this run's, so it raises `RuntimeError` naming
-    it: the class a failed feature pass raises, which the tools and run-all catch and log (an
-    `OSError` escaped the tools' handlers as a bare traceback).
+    it, and the copies it removed before it, which no other line reports: the class a failed
+    feature pass raises, which the tools and run-all catch and log (an `OSError` escaped the
+    tools' handlers as a bare traceback).
     """
-    removed = []
+    removed: List[Path] = []
     for stem in stems:
         for ext in TABLE_EXTENSIONS:
             path = Path(output_dir) / f"{sample}.{stem}{ext}"
@@ -579,9 +580,14 @@ def drop_tables(
             except FileNotFoundError:
                 continue
             except OSError as e:
+                already = (
+                    f" (removed before it: {', '.join(p.name for p in removed)})"
+                    if removed
+                    else ""
+                )
                 raise RuntimeError(
                     f"cannot remove {path.name}, which an earlier run left and this run did not "
-                    f"write ({e.strerror or e}); it would be read as this run's"
+                    f"write ({e.strerror or e}); it would be read as this run's{already}"
                 ) from e
             removed.append(path)
     message = f"{', '.join(stems)} not written for {sample}: {reason}"

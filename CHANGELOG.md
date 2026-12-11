@@ -456,17 +456,20 @@ All notable changes to this project will be documented in this file.
   overlapped an OCF region`.
   The FSC, FSD and OCF writers now remove, after a pass that succeeded, each on-target (and OCF
   off-target) file they would have written and did not, and an earlier run's file that cannot be
-  removed fails the run with exit status 1, naming it in the log (the Rust error now reaches the
+  removed fails the run with exit status 1, naming it in the log with any copy removed before
+  it (the Rust error now reaches the
   log with its whole context, where it kept only the outermost). run-all and the `fsc`, `fsr`,
-  `fsd` and `ocf` tools then remove that table in every format, and every removal, by either
-  writer, is logged at WARNING with the file's name and why the table was not written; and they
+  `fsd` and `ocf` tools then remove that table in every format, log one WARNING per call saying
+  why it was not written and naming each copy an earlier run left that was removed (the Rust
+  writers name the copies they remove in a WARNING of their own); and they
   record the stage `ran`, `unavailable`, or (run-all with no targets) `not_requested`. A
   single tool records and removes only its own. `fsd` no longer rewrites, in its own format, the
   on-target FSC counts another run left (#110 L014), and its "FSD on-target table not found"
   warning, which named no reason, is replaced by that WARNING (#110 L015). The motif step does
   the same for the on-target `EndMotif`, `BreakPointMotif` and `MDS` tables (`motif_ontarget`),
-  in run-all and the `motif` tool (which, like the other tools, records no `not_requested`), and
-  run-all reuses its cached motif tables only when the
+  in run-all and the `motif` tool, which, like the other tools, now records nothing for a stage
+  it was not asked to run (it recorded `motif_ontarget` and `mds_z_ontarget` as `not_requested`
+  without targets; run-all records them, every run), and run-all reuses its cached motif tables only when the
   record and the folder agree: an on-target table beside a record that says the step wrote none
   is another run's, and the step runs again. The record also holds the target BED's SHA-256
   (`target_regions_sha256`), and a rerun is checked against it as well as against the file name:

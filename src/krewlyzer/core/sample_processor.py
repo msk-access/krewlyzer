@@ -617,8 +617,9 @@ def write_motif_tables(
     Returns:
         ``(paths, outcomes)``: the dict mapping output type to file path
         ({'edm': Path, 'bpm': Path, 'mds': Path, ...}), and what the MDS z-scores and the
-        on-target tables did, for `record_stage_outcomes` (stages ``mds_z``, ``mds_z_ontarget``
-        and ``motif_ontarget``). A z-score that fails
+        on-target tables did, for `record_stage_outcomes` (stage ``mds_z``, and in a panel run
+        ``mds_z_ontarget`` and ``motif_ontarget``: without targets the caller says whether they
+        were requested, which only run-all does). A z-score that fails
         is logged and the tables are still written, so the outcome is the only place a caller
         can learn of it.
 
@@ -672,10 +673,11 @@ def write_motif_tables(
     logger.debug(f"  Off-target: {total_em:,} EM, {total_bpm:,} BPM, MDS={mds:.4f}")
 
     # Compute MDS z-score if PON provided
-    outcomes: Dict[str, Outcome] = {
-        "mds_z": Outcome("not_requested"),
-        "mds_z_ontarget": Outcome("not_requested"),
-    }
+    outcomes: Dict[str, Outcome] = {"mds_z": Outcome("not_requested")}
+    # The on-target z-score is a column of `MDS.ontarget`, which only a panel run writes: without
+    # targets this records nothing for it, as for `motif_ontarget` below.
+    if result.is_panel_mode:
+        outcomes["mds_z_ontarget"] = Outcome("not_requested")
     if pon is not None and not getattr(pon, "mds_baseline", None):
         outcomes["mds_z"] = Outcome("unavailable")  # a BED-built PON has none
     elif pon is not None and mds is None:

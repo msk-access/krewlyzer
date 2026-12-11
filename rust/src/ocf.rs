@@ -420,16 +420,15 @@ impl OcfConsumer {
         log::info!("OCF: Wrote primary output files (all fragments)");
 
         // ── on-target and off-target (panel mode) ─────────────────────────────
-        // Each side is written when some fragment fell on it; otherwise every file this pass
-        // would have written for it is removed, so each is this pass's or absent (#143).
+        // Each side is written when some fragment on it overlapped an OCF region (the stats count
+        // nothing else, so a side can be empty although fragments reached the targets);
+        // otherwise every file this pass would have written for it is removed from this pass's
+        // folder, so each is this pass's or absent (#143). Python says why, once, in the
+        // stage's own words (`STAGE_UNAVAILABLE`).
         if self.target_tree.is_some() {
-            for (stats, side, none_there, summary_name, sync_name) in [
-                // OCF counts a fragment only where it overlaps an OCF region: a side can be
-                // empty although fragments reached (or missed) the targets.
-                (&self.stats_on, "on-target", "no on-target fragment overlapped an OCF region",
-                 "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv"),
-                (&self.stats_off, "off-target", "no off-target fragment overlapped an OCF region",
-                 "all.ocf.offtarget.tsv", "all.sync.offtarget.tsv"),
+            for (stats, side, summary_name, sync_name) in [
+                (&self.stats_on, "on-target", "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv"),
+                (&self.stats_off, "off-target", "all.ocf.offtarget.tsv", "all.sync.offtarget.tsv"),
             ] {
                 if stats.iter().any(|s| s.total_starts > 0.0 || s.total_ends > 0.0) {
                     if should_write_tsv(fmt) {
@@ -446,11 +445,10 @@ impl OcfConsumer {
                         (should_write_tsv(fmt), name.to_string()),
                         (should_write_parquet(fmt), name.replace(".tsv", ".parquet")),
                     ] {
+                        // An intermediate in this pass's own folder, which only an earlier pass
+                        // that stopped short leaves: not a table anyone reads, so INFO.
                         if wanted && remove_if_present(&output_dir.join(&file))? {
-                            log::warn!(
-                                "OCF {side}: {none_there}; removed {file}, which an earlier run left in {}",
-                                output_dir.file_name().unwrap_or_default().to_string_lossy()
-                            );
+                            log::info!("OCF {side}: removed {file}, which an earlier pass left");
                         }
                     }
                 }
