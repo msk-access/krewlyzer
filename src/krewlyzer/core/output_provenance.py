@@ -287,26 +287,36 @@ FILTER_FIELDS = (
 #: names them. A rerun with other values writes another set of tables, and whatever the first run
 #: wrote that the second does not is left looking current: a panel folder rerun without its assay
 #: rewrites `TFBS` but not `TFBS.ontarget`, under one `tfbs=ran` (Greptile on #98). `genome`,
-#: `assay`, `target_regions` and the filters are written at extraction; `fsc_e1_aggregation` by
-#: run-all's own stamp.
+#: `assay`, `target_regions`, `target_regions_sha256` and the filters are written at extraction;
+#: `fsc_e1_aggregation` by run-all's own stamp. The target BED is compared by name and by content
+#: (`target_regions_digest`): by name alone, another `targets.bed` passed as the same one, and a
+#: rerun it gave no on-target fragment kept the first run's on-target tables (#143).
 CONFIGURATION_FIELDS = (
     "genome",
     "assay",
     "target_regions",
+    "target_regions_sha256",
     "fsc_e1_aggregation",
     *FILTER_FIELDS,
 )
 
 
-def blacklist_digest(path: Optional[Path]) -> str:
-    """The `filters_blacklist_sha256` of a blacklist: the SHA-256 of its bytes, or "" for none
-    applied. The same file at any path gives the same value, and an edited one another.
-    """
-    if path is None:
-        return ""
+def _file_sha256(path: Path) -> str:
+    """The SHA-256 of a file's bytes: the same file at any path gives the same value, and an
+    edited one another."""
     import hashlib
 
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def blacklist_digest(path: Optional[Path]) -> str:
+    """The `filters_blacklist_sha256` of a blacklist (`_file_sha256`), or "" for none applied."""
+    return "" if path is None else _file_sha256(path)
+
+
+def target_regions_digest(path: Optional[Path]) -> str:
+    """The `target_regions_sha256` of a target BED (`_file_sha256`), or "" for none (WGS)."""
+    return "" if path is None else _file_sha256(path)
 
 
 def filter_settings(
@@ -433,7 +443,7 @@ def comparable_setting(field: str, value: Any) -> str:
         return Path(text).name if text else ""
     if field in ("filters_mapq", "filters_min_length", "filters_max_length"):
         return text
-    if field == "filters_blacklist_sha256":
+    if field in ("filters_blacklist_sha256", "target_regions_sha256"):
         return text.lower()
     # fsc_e1_aggregation and the two filter flags. Not `bool(text)`: "False" read back from a TSV
     # record is truthy.
@@ -873,7 +883,13 @@ def refuse_a_bed_the_record_does_not_describe(
     differing = []
     # What extraction recorded: the BED's fragments, and the GC factor table beside it, fitted on
     # the off-target fragments the targets left (`resolve_gc_factors` looks only beside the BED).
-    for field in ("genome", "assay", "target_regions", *FILTER_FIELDS):
+    for field in (
+        "genome",
+        "assay",
+        "target_regions",
+        "target_regions_sha256",
+        *FILTER_FIELDS,
+    ):
         if field not in ours.columns or field not in theirs.columns:
             continue  # in a record written before the field was recorded
         recorded = comparable_setting(field, ours[field].iloc[0])
@@ -1136,6 +1152,7 @@ def stamp_metadata(
 #: back as an integer, and a status column must never become a number either.
 _RECORD_TEXT = (
     "filters_blacklist_sha256",
+    "target_regions_sha256",
     "pon_model",
     "pon_cohort_digest",
     "pon_digest",

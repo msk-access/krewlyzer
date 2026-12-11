@@ -89,7 +89,9 @@ written.
 tool has written into: a new BED would leave the tables made from the old one looking current, and
 replacing that record would drop its provenance and stage columns. Rerunning `extract` over a
 folder it wrote alone is allowed, with the same genome, assay, targets, format and filters; other
-filters are refused like any other setting. run-all reuses a BED `extract` wrote only when the
+filters are refused like any other setting. The targets are compared by file name and by content
+(`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same file at
+another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
 filters match; with others it is refused. Both refuse a folder where the BED, its index, the record
 or a GC factor table is a link to a file elsewhere: every check would read it as this folder's own,
 and the record is stamped in place, through the link into the other folder.

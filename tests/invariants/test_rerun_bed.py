@@ -1271,3 +1271,84 @@ def test_feature_table_suffixes_are_the_tables_made_from_fragments():
     assert ".UXM.parquet" not in suffixes
     # The tables `motif` replaces are declared, so it is told apart from every other step.
     assert set(MOTIF_TABLES) <= suffixes
+
+
+# ── The target BED is compared by its bytes (#143) ────────────────────────────────────────────
+
+
+def _targets_named_alike(sample, tmp_path):
+    """The sample's targets as `A/targets.bed`, and another set under the same name in `B/`,
+    which no fragment reaches."""
+    a = tmp_path / "A" / "targets.bed"
+    b = tmp_path / "B" / "targets.bed"
+    a.parent.mkdir()
+    b.parent.mkdir()
+    shutil.copyfile(sample.assets.targets, a)
+    contig = (
+        sample.assets.targets.read_text().split("\t", 1)[0]
+        if sample.assets.targets.read_text().strip()
+        else "chr1"
+    )
+    b.write_text(f"{contig}\t1\t2\n")
+    return a, b
+
+
+def _with_targets(sample, out, targets):
+    return synth_run_all(sample, out, skip_target_regions=False, target_regions=targets)
+
+
+def test_another_target_bed_of_the_same_name_is_refused(sample, tmp_path, capsys):
+    """#143's way in: a rerun with another targets.bed kept the first run's on-target tables,
+    since the record compared only the file name."""
+    a, b = _targets_named_alike(sample, tmp_path)
+    out = tmp_path / "out"
+    assert _with_targets(sample, out, a) is None
+    before = _files(out)
+    capsys.readouterr()
+
+    assert _with_targets(sample, out, b) == 1
+
+    said = " ".join("".join(capsys.readouterr()).split())
+    assert "target_regions_sha256=" in said, said
+    assert "Use a fresh output folder" in said, said
+    assert _files(out) == before, "a refused run-all wrote into the folder"
+
+
+def test_the_same_target_bed_at_another_path_is_accepted(sample, tmp_path):
+    """Nextflow stages every input at a new path: the same bytes elsewhere are the same BED."""
+    a, _ = _targets_named_alike(sample, tmp_path)
+    c = tmp_path / "C" / "targets.bed"
+    c.parent.mkdir()
+    shutil.copyfile(a, c)
+    out = tmp_path / "out"
+    assert _with_targets(sample, out, a) is None
+
+    assert _with_targets(sample, out, c) is None
+
+
+def test_two_target_beds_give_two_digests(sample, tmp_path):
+    """Invariant #1: the recorded digest varies with the BED, and is empty without one."""
+    from krewlyzer.core.output_provenance import target_regions_digest
+
+    a, b = _targets_named_alike(sample, tmp_path)
+    assert target_regions_digest(a) != target_regions_digest(b)
+    assert target_regions_digest(None) == ""
+    out_a, out_b = tmp_path / "out_a", tmp_path / "out_b"
+    assert _with_targets(sample, out_a, a) is None
+    assert _with_targets(sample, out_b, b) is None
+    assert record(out_a)["target_regions_sha256"] == target_regions_digest(a)
+    assert record(out_b)["target_regions_sha256"] == target_regions_digest(b)
+
+
+def test_a_record_without_the_digest_compares_the_name_only(sample, tmp_path):
+    """A record written before the digest existed is compared on what it holds."""
+    a, b = _targets_named_alike(sample, tmp_path)
+    out = tmp_path / "out"
+    assert _with_targets(sample, out, a) is None
+    path = out / f"{SAMPLE}.metadata.parquet"
+    frame = pd.read_parquet(path)
+    frame.drop(columns=["target_regions_sha256"], errors="ignore").to_parquet(
+        path, index=False
+    )
+
+    assert _with_targets(sample, out, b) is None

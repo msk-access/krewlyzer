@@ -464,7 +464,11 @@ All notable changes to this project will be documented in this file.
   the same for the on-target `EndMotif`, `BreakPointMotif` and `MDS` tables (`motif_ontarget`),
   in run-all and the `motif` tool, and run-all reuses its cached motif tables only when the
   record and the folder agree: an on-target table beside a record that says the step wrote none
-  is another run's, and the step runs again.
+  is another run's, and the step runs again. The record also holds the target BED's SHA-256
+  (`target_regions_sha256`), and a rerun is checked against it as well as against the file name:
+  another `targets.bed` under the same name, the way into #143, is refused with the other
+  settings, while the same file at another path is accepted. A record from before the field is
+  compared on what it holds.
 
 - **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
   sample whose run-all was refused or failed and then ignored, as the institutional profile does

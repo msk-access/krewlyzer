@@ -467,6 +467,7 @@ def run_all(
         filter_settings,
         refuse_a_different_configuration,
         refuse_links_where_extraction_writes,
+        target_regions_digest,
     )
 
     try:
@@ -479,6 +480,7 @@ def run_all(
                 "genome": genome,
                 "assay": resolved_assay,
                 "target_regions": resolved_target_path,
+                "target_regions_sha256": target_regions_digest(resolved_target_path),
                 # The filters and the blacklist, so a BED another run extracted is reused only
                 # if it holds the fragments this run's would.
                 **filter_settings(

@@ -43,7 +43,13 @@ from .output_utils import (
 
 from krewlyzer import _core
 from .unified_processor import run_features, FeatureOutputs
-from .output_provenance import TABLE_FORMATS, Outcome, blacklist_digest, gc_fields
+from .output_provenance import (
+    TABLE_FORMATS,
+    Outcome,
+    blacklist_digest,
+    gc_fields,
+    target_regions_digest,
+)
 from .motif_processor import compute_mds
 from .asset_resolution import require_blacklist_file
 from ..assets import AssetManager
@@ -959,6 +965,10 @@ def write_extraction_outputs(
         "assay": str(assay or ""),
         "panel_mode": result.is_panel_mode,
         "target_regions": str(result.target_regions_path or ""),
+        # By content too: another BED of the same name is another configuration (#143).
+        "target_regions_sha256": target_regions_digest(
+            Path(result.target_regions_path) if result.target_regions_path else None
+        ),
         "extraction_time_seconds": round(result.extraction_time_seconds, 2),
         "mds_score": round(result.mds_score, 6),
         "filters_mapq": result.mapq,

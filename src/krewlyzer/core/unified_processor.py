@@ -243,12 +243,14 @@ def run_features(
         from .output_provenance import (
             refuse_a_bed_the_record_does_not_describe,
             refuse_a_different_configuration,
+            target_regions_digest,
         )
 
         settings: Dict[str, Any] = {
             "genome": genome,
             "assay": resolved_assay,
             "target_regions": resolved_target_regions,
+            "target_regions_sha256": target_regions_digest(resolved_target_regions),
         }
         if gene_fsc_requested:  # E1 decides a table only gene FSC writes
             settings["fsc_e1_aggregation"] = not disable_e1_aggregation

@@ -210,12 +210,18 @@ def region_entropy(
         from .core.output_provenance import (
             refuse_a_bed_the_record_does_not_describe,
             refuse_a_different_configuration,
+            target_regions_digest,
         )
 
         refuse_a_different_configuration(
             output,
             sample_name,
-            {"genome": genome, "assay": assay, "target_regions": resolved_target_path},
+            {
+                "genome": genome,
+                "assay": assay,
+                "target_regions": resolved_target_path,
+                "target_regions_sha256": target_regions_digest(resolved_target_path),
+            },
             output_format=output_format,
             compress=compress,
         )
