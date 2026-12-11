@@ -426,7 +426,9 @@ def test_build_pon_runs_region_mds_at_the_sample_fragment_cap():
 
     source = open((build.__file__ or "").replace(".pyc", ".py")).read()
     assert "max_len=400" not in source, "region-mds cap is hardcoded again"
-    assert source.count("max_len=sample_params.maxlen") == 2, "both call sites"
+    # One call, which the subprocess and the sequential paths share (`_region_mds_for_donor`).
+    assert source.count("run_region_mds(") == 1, "a second call site"
+    assert "max_len=params.maxlen" in source
 
     # And the default it now inherits is the one run-all uses.
     assert SampleParams().maxlen == 1000
