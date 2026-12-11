@@ -5629,6 +5629,24 @@ JSON generation is independent of <code>--output-format</code> — you can use b
 <code>OCF.tsv</code> mixes on-target (capture-biased) and off-target reads — for unbiased tissue-of-origin
 signal, use <code>OCF.offtarget.tsv</code> instead.</p>
 </blockquote>
+<p><strong>When a variant is absent.</strong> A panel run writes the on-target variant of <code>fsc_counts</code>, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>,
+<abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <code>EndMotif</code>, <code>BreakPointMotif</code> and <code>MDS</code> only when it counted some on-target fragment:
+each counts only its own fragments (<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr> in their bins, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> within an arm and in
+<code>[65, 400)</code> bp), so fragments can reach a target and still count for none. <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>
+counts a fragment only where it overlaps an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region, so it writes each of its on-target and
+off-target variants only when some fragment on that side of the targets overlapped one: fragments
+can reach the targets and still leave <code>OCF.ontarget</code> empty. When none did, the run writes none,
+logs a WARNING saying why (<code>FSD.ontarget not written for S: no on-target fragment of this run
+was counted</code>; <code>OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragment of
+this run overlapped an OCF region</code>) and naming each file it removed, removes the copy an
+earlier run left in the folder, in every format, and records the stage as <code>unavailable</code>
+(<a href="#metadata-tsv">Optional stages</a>). Before, that copy stayed and was read as this run's. A table
+that cannot be removed stops the run with exit status 1, naming it. This is what run-all and the
+feature tools do; <code>build-pon --keep-sample-outputs</code> writes each donor into a new folder, so it
+has no earlier copy to remove. It holds in the folder a run writes: under Nextflow, run-all
+publishes into <code>--outdir</code> by copying and removes nothing there, so a rerun into a used <code>--outdir</code>
+can leave an earlier run's copy beside the new record, where <code>validate-output</code> reports it
+(<a href="../../nextflow/">Nextflow</a>).</p>
 <h3 id="gc-correction-and-on-target"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Correction and On-Target</h3>
 <p><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction is trained on <strong>off-target reads only</strong>, then applied to both pools:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>Off-target reads → GC model training → correction_factors.tsv
@@ -7048,6 +7066,11 @@ no warning, no error. Never delete it to "clean up" a directory.</p>
 <td>Path to the target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, when in panel mode</td>
 </tr>
 <tr>
+<td><code>target_regions_sha256</code></td>
+<td>str</td>
+<td>The SHA-256 of that target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, by its bytes: the same file at another path gives the same value, another file of the same name another. A rerun into the folder is refused when it differs, as for <code>target_regions</code>. Empty without targets. New in this release: a record without it that names a target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is compared by name, with a WARNING, and run-all extracts its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> again (<a href="../../features/core/extract/">extract</a>)</td>
+</tr>
+<tr>
 <td><code>extraction_time_seconds</code></td>
 <td>float</td>
 <td>Wall-clock extraction time</td>
@@ -7233,7 +7256,7 @@ here, so "not requested" and "requested and failed" no longer look the same.</p>
 <tr>
 <td><code>{stage}_status</code></td>
 <td>str</td>
-<td><code>ran</code>; <code>not_requested</code> (nothing asked for it, e.g. no <code>--variants</code>); <code>no_variants</code> (<abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>: a variants file with none in it); <code>unavailable</code> (asked for, but an input or asset it needs is missing, e.g. a <code>--bisulfite-bam</code> path that does not exist); <code>failed</code> (it raised; run-all carried on)</td>
+<td><code>ran</code>; <code>not_requested</code> (nothing asked for it, e.g. no <code>--variants</code>); <code>no_variants</code> (<abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>: a variants file with none in it); <code>unavailable</code> (asked for, but an input or asset it needs is missing, e.g. a <code>--bisulfite-bam</code> path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> none there overlapped an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region); <code>failed</code> (it raised; run-all carried on)</td>
 </tr>
 <tr>
 <td><code>{stage}_error</code></td>
@@ -7243,10 +7266,18 @@ here, so "not requested" and "requested and failed" no longer look the same.</p>
 </tbody>
 </table>
 <p><code>{stage}</code> is one of <code>uxm</code>, <code>mfsd</code>, <code>region_mds</code>, <code>gene_fsc</code>, <code>panel_wps</code>, <code>tfbs</code>,
-<code>atac</code> (each writes its own tables), and <code>mds_z</code>, <code>mds_z_ontarget</code> and <code>region_mds_z</code>
-(the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> z-scores of <code>MDS</code>, <code>MDS.ontarget</code> and <code>MDS.gene</code>). run-all writes every
+<code>atac</code> (each writes its own tables); <code>fsc_ontarget</code>, <code>fsr_ontarget</code>, <code>fsd_ontarget</code>,
+<code>ocf_ontarget</code>, <code>ocf_offtarget</code> and <code>motif_ontarget</code> (a panel run's target-split tables: <code>ran</code> when some fragment
+on that side of the targets was counted -- for <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, one that overlapped an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region there --
+<code>unavailable</code> when none did, and, from run-all, <code>not_requested</code> with no targets);
+and <code>mds_z</code>, <code>mds_z_ontarget</code> and <code>region_mds_z</code> (the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> z-scores of <code>MDS</code>, <code>MDS.ontarget</code> and
+<code>MDS.gene</code>). run-all writes every
 status on every run, except that a rerun reusing cached motif tables leaves
-<code>mds_z*</code> as the run that wrote those tables recorded them. A single tool records
+<code>mds_z*</code> and <code>motif_ontarget</code> as the run that wrote those tables recorded them -- in a panel
+run: without targets, run-all records <code>motif_ontarget</code> and <code>mds_z_ontarget</code> as
+<code>not_requested</code> every time. It reuses
+them only when the record and the folder agree: where <code>motif_ontarget</code> is <code>unavailable</code>, an
+on-target motif table in the folder is another run's, and the motif step runs again. A single tool records
 only the stages whose outputs it rewrote, each as it ended -- <code>not_requested</code>
 included, as <code>motif --skip-pon</code> records <code>mds_z</code> for the <code>MDS</code> it rewrote without
 one -- and only into the copies of this table in the format(s) it wrote its own
@@ -7359,7 +7390,7 @@ produced by one build against one baseline.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 00:19:20 UTC"><span class="timeago" datetime="2026-12-05T00:19:20+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 00:19:20 UTC">2026-12-05</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 16:42:51 UTC"><span class="timeago" datetime="2026-12-11T16:42:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 16:42:51 UTC">2026-12-11</span>
   </span>
 
     

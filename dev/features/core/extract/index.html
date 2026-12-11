@@ -1545,8 +1545,20 @@ written.</p>
 tool has written into: a new <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> would leave the tables made from the old one looking current, and
 replacing that record would drop its provenance and stage columns. Rerunning <code>extract</code> over a
 folder it wrote alone is allowed, with the same genome, assay, targets, format and filters; other
-filters are refused like any other setting. run-all reuses a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> <code>extract</code> wrote only when the
-filters match; with others it is refused. Both refuse a folder where the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, its index, the record
+filters are refused like any other setting. The targets are compared by file name and by content
+(<code>target_regions_sha256</code>): another <code>targets.bed</code> of the same name is refused, and the same file at
+another path, as Nextflow stages it, is accepted. run-all reuses a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> <code>extract</code> wrote only when the
+filters match; with others it is refused.</p>
+<p>A record written before <code>target_regions_sha256</code> names its target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> by file name only, which
+cannot show which target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> split the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>. run-all extracts such a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> again, under this run's
+target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and rewrites or removes every table it was split for: a panel folder from an earlier
+release is extracted again on its first run-all, one more read of the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>. A run-all stopped
+between moving the new <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> in and writing its own record leaves that <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s record beside the
+earlier run's tables, until the next run-all, as a run that re-extracts for a missing <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor
+table does. The tools reading the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> cannot extract: under such a record, the folder's or the one beside
+a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> they are given from another folder, they compare the target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> by name only and say so
+in a WARNING, and their on-target tables are corrected with the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
+factors fitted on the earlier split until run-all extracts the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> again. Both refuse a folder where the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, its index, the record
 or a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table is a link to a file elsewhere: every check would read it as this folder's own,
 and the record is stamped in place, through the link into the other folder.</p>
 <p>A rerun writes its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, index, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables and record into a hidden folder inside the output
@@ -1743,7 +1755,7 @@ Use mouse to pan and zoom
 <span class="md-icon" title="Last update">
 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
 </span>
-<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 21:26:08 UTC"><span class="timeago" datetime="2026-12-09T21:26:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 21:26:08 UTC">2026-12-09</span>
+<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 16:42:51 UTC"><span class="timeago" datetime="2026-12-11T16:42:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 16:42:51 UTC">2026-12-11</span>
 </span>
 <span class="md-source-file__fact">
 <span class="md-icon" title="Created">

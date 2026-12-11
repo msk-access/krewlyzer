@@ -2850,7 +2850,7 @@ of <code>{sample}.metadata</code> (<a href="../reference/output-files/#metadata-
 <tr>
 <td><code>STAGE.UNEXPECTED_TABLE</code></td>
 <td>ERROR if kreview reads that table, else WARN</td>
-<td>A table is present although its stage was not requested (or had no input) in this run: left from another configuration, and read as this run's (by <code>features.json</code>, and by kreview if it reads that table)</td>
+<td>A table is present although its stage was not requested, had no input, or (for an on-target or off-target table) wrote nothing in this run, having no fragment on that side of the targets (for <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, none there over an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region): left by an earlier run, and read as this run's (by <code>features.json</code>, and by kreview if it reads that table)</td>
 </tr>
 <tr>
 <td><code>STAGE.UNAVAILABLE</code></td>
@@ -2871,6 +2871,9 @@ of <code>{sample}.metadata</code> (<a href="../reference/output-files/#metadata-
 </table>
 <p>A stage that was not requested gives no finding when kreview reads none of its
 tables (<abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>, <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>); a consumed table such as <code>MDS.gene</code> is still reported absent.
+An absent table whose stage the record says was <code>unavailable</code> keeps its severity
+and says why: <code>FSD.ontarget.parquet is absent: no on-target fragment of this run was counted
+(fsd_ontarget=unavailable)</code>.
 The z-score columns other stages add — <code>mds_z</code> in <code>MDS</code> and <code>MDS.ontarget</code>,
 <code>mds_z</code> / <code>mds_e1_z</code> in <code>MDS.gene</code> — are required where the record says that
 z-scoring ran, and not otherwise. A directory written before these columns
@@ -3074,7 +3077,7 @@ file that ships should be the file that was checked.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 20:22:57 UTC"><span class="timeago" datetime="2026-12-10T20:22:57+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 20:22:57 UTC">2026-12-10</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 16:42:51 UTC"><span class="timeago" datetime="2026-12-11T16:42:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 16:42:51 UTC">2026-12-11</span>
   </span>
 
     

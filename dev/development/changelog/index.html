@@ -3572,7 +3572,7 @@ this release has none, and no later tool adds them: re-extract it before
 <p>Three cases newly fail under <code>--strict-validation</code> (off by default in Nextflow): a consumed
   table <strong>present</strong> beside a stage that failed in the same run (<code>STAGE.STALE_TABLE</code>: a previous
   run's table, or a partial one, that downstream would read as this run's) or beside a stage that
-  did not run in it (<code>STAGE.UNEXPECTED_TABLE</code>: left from an earlier configuration), and a failed
+  did not run in it (<code>STAGE.UNEXPECTED_TABLE</code>: left by an earlier run in this directory), and a failed
   <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> z-score.
   One requirement is <strong>loosened</strong>: <code>MDS.gene</code>'s <code>mds_z</code> and <code>mds_e1_z</code> were required
   unconditionally, though they are written only with a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> that has a <code>region_mds</code> baseline, so
@@ -3713,6 +3713,52 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>An on-target table is this run's or absent, and <code>validate-output</code> says which (#143).</strong> A panel
+  run writes an on-target table (and <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> an off-target one) only when it counted some fragment on
+  that side of the targets (for <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, one that overlapped an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region there), and nothing removed
+  an earlier run's copy, so a rerun into the same folder
+  whose fragments reached no target shipped the earlier run's tables as its own, under exit status</li>
+<li>
+<p>Each family of these tables is now a stage in <code>{sample}.metadata</code>: <code>fsc_ontarget</code>,
+  <code>fsr_ontarget</code>, <code>fsd_ontarget</code>, <code>ocf_ontarget</code>, <code>ocf_offtarget</code> and <code>motif_ontarget</code>.
+  <code>validate-output</code> reports one present beside a record that says this run wrote none as
+  <code>STAGE.UNEXPECTED_TABLE</code> (ERROR), and an absent one, still an ERROR, now says why: <code>no on-target
+  fragment of this run was counted</code> (each feature counts only its own fragments: <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr> in
+  their bins, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> within an arm and in <code>[65, 400)</code> bp), or for <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> <code>no on-target (off-target)
+  fragment of this run overlapped an OCF region</code>.
+  The <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> and <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> writers now remove, after a pass that succeeded, each on-target (and <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>
+  off-target) file they would have written and did not, and an earlier run's file that cannot be
+  removed fails the run with exit status 1, naming it in the log with any copy removed before
+  it (the Rust error now reaches the
+  log with its whole context, where it kept only the outermost). run-all and the <code>fsc</code>, <code>fsr</code>,
+  <code>fsd</code> and <code>ocf</code> tools then remove that table in every format, log one WARNING per call saying
+  why it was not written and naming each copy an earlier run left that was removed (the <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>
+  and <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> writers name the copies they remove in a WARNING of their own); and they
+  record the stage <code>ran</code>, <code>unavailable</code>, or (run-all with no targets) <code>not_requested</code>; an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>
+  pass that leaves nothing for the mover to read records both <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> splits <code>failed</code>, not
+  <code>unavailable</code> with <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>'s reason, and removes their earlier copies all the same. A
+  single tool records and removes only its own. <code>fsd</code> no longer rewrites, in its own format, the
+  on-target <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> counts another run left (#110 L014), and its "<abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> on-target table not found"
+  warning, which named no reason, is replaced by that WARNING (#110 L015). The motif step does
+  the same for the on-target <code>EndMotif</code>, <code>BreakPointMotif</code> and <code>MDS</code> tables (<code>motif_ontarget</code>),
+  in run-all and the <code>motif</code> tool, which, like the other tools, now records nothing for a stage
+  it was not asked to run (without targets it recorded <code>mds_z_ontarget</code> as <code>not_requested</code>;
+  run-all records it, and <code>motif_ontarget</code>, every run), and run-all reuses its cached motif tables only when the
+  record and the folder agree: an on-target table beside a record that says the step wrote none
+  is another run's, and the step runs again. The record also holds the target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s SHA-256
+  (<code>target_regions_sha256</code>), and a rerun is checked against it as well as against the file name:
+  another <code>targets.bed</code> under the same name, the way into #143, is refused with the other
+  settings, while the same file at another path is accepted. A record from before the field
+  that names a target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> cannot show which one split the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>: run-all extracts the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> again,
+  so every panel folder written before this release is extracted again on its first run-all
+  (one more read of the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> per sample when a cohort is rerun into its folders), and the tools
+  reading the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, from the folder or from another one, compare the target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> by name with a
+  WARNING saying so. All of this holds in
+  the folder a run writes. Under Nextflow, run-all publishes into <code>--outdir</code> by copying and
+  removes nothing there, so a rerun into a used <code>--outdir</code> can still leave an earlier run's split
+  tables beside the new record; <code>validate-output</code> on that folder reports each of them but the
+  on-target <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> counts, which no stage declares, as <code>STAGE.UNEXPECTED_TABLE</code>.</p>
+</li>
 <li>
 <p><strong>The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.</strong> A
   sample whose run-all was refused or failed and then ignored, as the institutional profile does
