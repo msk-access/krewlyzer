@@ -222,9 +222,13 @@ proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` rea
 with its defaults with `--require-proper-pair`. A donor that differs from the
 build in proper pairs alone is told so, with the setting that takes it.
 
+A donor folder is one with a record, `{sample}.metadata`; one without is refused
+as a run that did not finish. The Region-MDS tables are optional, as the stage is.
+
 Every table a donor's baselines take is read whole before the build starts, from
-the file the build resolves for it: the first of `.tsv`, `.tsv.gz` and
-`.parquet` in the folder, which is the file each baseline is built from. A
+the file the build resolves for it: its `.parquet`, the table `validate-output`
+judges, when the folder holds one, and otherwise its `.tsv` or `.tsv.gz`, as the
+folders `--keep-sample-outputs` keeps. A TSV beside a Parquet is never read. A
 donor with a table that exists but cannot be read is refused by that file and
 the error's class, for example `{sample}.FSD.tsv.gz: cannot be read
 (zlib.error)`, rather than left out of that table's baseline while the rest of

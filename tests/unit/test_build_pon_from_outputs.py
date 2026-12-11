@@ -416,8 +416,7 @@ def test_a_directory_from_before_the_gc_lookup_fix_is_refused(corpus):
     output, and its metadata does not say which tables were used. Aggregating such a donor into a
     baseline that corrected samples are scored against reintroduces the mismatch."""
     victim = sorted(corpus.iterdir())[2]
-    for meta in victim.glob("*.metadata.*"):
-        meta.unlink()
+    _set_record(victim, drop=["gc_factors_offtarget", "gc_factors_ontarget"])
     reason = from_outputs.incomplete_reason(victim) or ""
     assert "GC-lookup fix" in reason
 
@@ -435,11 +434,22 @@ def test_an_uncorrected_donor_is_refused(corpus):
 
 
 def test_a_run_that_never_finished_is_refused(corpus):
-    """The marker is the *last* file written, so its absence means unfinished."""
+    """Every run writes the record, in any format; a folder without one was never finished."""
     victim = sorted(corpus.iterdir())[1]
-    for leftover in victim.glob("*.MDS.gene.*"):
+    for leftover in victim.glob("*.metadata.*"):
         leftover.unlink()
     assert "did not finish" in (from_outputs.incomplete_reason(victim) or "")
+
+
+def test_a_donor_without_region_mds_tables_is_not_refused_as_unfinished(corpus):
+    """Region-MDS is optional, and its `.MDS.gene` was the completion marker: a donor run without
+    it was refused as a run that never finished."""
+    donors = from_outputs.discover_samples(corpus)
+    for table in donors[0].glob("*.MDS.gene.*"):
+        table.unlink()
+    collected, skipped = from_outputs.collect(donors)
+    assert not skipped, skipped
+    assert len(collected.mds_gene_paths) == N_SAMPLES - 1
 
 
 def test_the_motif_record_comes_back_off_disk(corpus):
@@ -557,21 +567,19 @@ def test_gene_names_that_look_like_numbers_are_kept_as_written(tmp_path, monkeyp
         assert sorted(keys.unique()) == sorted(genes), table
 
 
-def _parquet_only(corpus: Path) -> None:
-    """Drop each ``.tsv.gz`` that has a Parquet beside it, so the build reads the Parquet."""
+def _tsv_only(corpus: Path) -> None:
+    """Drop each Parquet that has a ``.tsv.gz`` beside it, as the in-process build keeps its donors:
+    the build then reads the TSV."""
     for tsv in corpus.rglob("*.tsv.gz"):
-        if Path(str(tsv)[: -len(".tsv.gz")] + ".parquet").exists():
-            tsv.unlink()
+        Path(str(tsv)[: -len(".tsv.gz")] + ".parquet").unlink(missing_ok=True)
 
 
-def _corpus_with_a_numeric_gene(tmp_path, monkeypatch, suffix, layout):
+def _corpus_with_a_numeric_gene(tmp_path, monkeypatch, suffix):
     """Donor 0's ``{suffix}`` Parquet as an older krewlyzer left gene 01017: the integer 1017."""
     monkeypatch.setitem(globals(), "GENES", ("01017", "1018", "7157"))
     corpus = tmp_path / "runall"
     for i in range(N_SAMPLES):
         _sample_dir(corpus, i, band_limited=True)
-    if layout == "parquet-only":
-        _parquet_only(corpus)
     old = corpus / "DONOR0-T" / f"DONOR0-T{suffix}.parquet"
     frame = pd.read_parquet(old)
     frame["gene"] = frame["gene"].astype("int64")
@@ -580,17 +588,15 @@ def _corpus_with_a_numeric_gene(tmp_path, monkeypatch, suffix, layout):
 
 
 @pytest.mark.parametrize("suffix", [".MDS.gene", ".MDS.exon", ".FSC.gene"])
-@pytest.mark.parametrize("layout", ["parquet-only", "both"])
 def test_a_donor_with_names_stored_as_numbers_stops_the_build(
-    tmp_path, monkeypatch, caplog, suffix, layout
+    tmp_path, monkeypatch, caplog, suffix
 ):
     """The build refuses the folder before it reads any table, names the file, and writes nothing.
 
     Without the screen, one such table dropped the whole region-MDS baseline, and the build
-    still exited 0. `both` keeps the `.tsv.gz` beside each Parquet: aggregation reads the TSV,
-    so this proves the screen judges the Parquet regardless.
+    still exited 0.
     """
-    corpus = _corpus_with_a_numeric_gene(tmp_path, monkeypatch, suffix, layout)
+    corpus = _corpus_with_a_numeric_gene(tmp_path, monkeypatch, suffix)
     output = tmp_path / "numeric.pon.parquet"
     with caplog.at_level(logging.WARNING):
         result = _build(corpus, output)
@@ -604,7 +610,7 @@ def test_with_allow_failures_a_donor_with_names_stored_as_numbers_is_left_out(
     tmp_path, monkeypatch, caplog
 ):
     """The existing opt-out, and the positive control: the rest of the corpus builds."""
-    corpus = _corpus_with_a_numeric_gene(tmp_path, monkeypatch, ".FSC.gene", "both")
+    corpus = _corpus_with_a_numeric_gene(tmp_path, monkeypatch, ".FSC.gene")
     output = tmp_path / "numeric.pon.parquet"
     with caplog.at_level(logging.WARNING):
         result = _build(corpus, output, "--allow-failures")
@@ -621,19 +627,12 @@ def _zero_bytes(corpus: Path, suffix: str) -> None:
     (corpus / "DONOR0-T" / f"DONOR0-T{suffix}.parquet").write_bytes(b"")
 
 
-@pytest.mark.parametrize("layout", ["parquet-only", "both"])
 def test_an_unreadable_parquet_of_a_table_the_build_reads_stops_the_build_by_name(
-    corpus, tmp_path, caplog, layout
+    corpus, tmp_path, caplog
 ):
     """The screen read every Parquet's schema and caught nothing: one zero-byte file stopped the
     build with ``ArrowInvalid`` and no file named, and --allow-failures could not skip it.
-
-    In `parquet-only` the emptied Parquet is the file the build reads. In `both` the build reads
-    the `.tsv.gz` beside it, and the Parquet is judged all the same: it is the only record of how
-    that table's names were stored.
     """
-    if layout == "parquet-only":
-        _parquet_only(corpus)
     _zero_bytes(corpus, ".FSC.gene")
     output = tmp_path / "a.pon.parquet"
     with caplog.at_level(logging.WARNING):
@@ -684,14 +683,13 @@ def test_the_screen_judges_exactly_the_tables_the_build_reads(corpus, monkeypatc
     so neither can creep in.
     """
     asked = []
-    for name in ("_read", "resolve_table_path"):
-        real = getattr(from_outputs, name)
+    real = from_outputs._table_path
 
-        def record(base, *args, _real=real, **kwargs):
-            asked.append(Path(base).name)
-            return _real(base, *args, **kwargs)
+    def record(base):
+        asked.append(Path(base).name)
+        return real(base)
 
-        monkeypatch.setattr(from_outputs, name, record)
+    monkeypatch.setattr(from_outputs, "_table_path", record)
 
     donor = from_outputs.discover_samples(corpus)[0]
     stem = from_outputs.sample_stem(donor)
@@ -723,8 +721,8 @@ GZIP_DAMAGE = b"\x1f\x8b\x08\x00\xde\xad\xbe\xef\x00\xff" * 4
 
 
 def _read_by_the_build(directory: Path, suffix: str) -> Path:
-    """The file `--from-outputs` reads for ``suffix``: the first of `.tsv`, `.tsv.gz`, `.parquet`."""
-    for extension in (".tsv", ".tsv.gz", ".parquet"):
+    """The file `--from-outputs` reads for ``suffix``: its `.parquet`, else its `.tsv` or `.tsv.gz`."""
+    for extension in (".parquet", ".tsv", ".tsv.gz"):
         candidate = directory / f"{directory.name}{suffix}{extension}"
         if candidate.exists():
             return candidate
@@ -760,18 +758,18 @@ def _read_error(path: Path) -> str:
     return type(raised.value).__name__
 
 
-@pytest.mark.parametrize("layout", ["both", "parquet-only"])
+@pytest.mark.parametrize("layout", ["both", "tsv-only"])
 @pytest.mark.parametrize("suffix", from_outputs.SCREENED_SUFFIXES)
 def test_a_donor_with_an_unreadable_table_is_refused_whole(corpus, layout, suffix):
     """Refused by the file's name and the error's class, and in no input at all.
 
     Every input collected from the rest equals what the cohort without that donor gives, so the
     digest (`sample_ids`), `n_samples` (the GC records) and every baseline agree on who went in.
-    `both` damages the `.tsv.gz` the build reads beside each Parquet; `parquet-only` the Parquet,
-    past the schema the names screen reads.
+    `both` damages the Parquet the build reads, past the schema the names screen reads;
+    `tsv-only` the `.tsv.gz` it reads where there is no Parquet.
     """
-    if layout == "parquet-only":
-        _parquet_only(corpus)
+    if layout == "tsv-only":
+        _tsv_only(corpus)
     donors = from_outputs.discover_samples(corpus)
     victim = donors[1]
     damaged = _read_by_the_build(victim, suffix)
@@ -792,44 +790,47 @@ def test_a_donor_with_an_unreadable_table_is_refused_whole(corpus, layout, suffi
     assert collected.wps_paths == expected.wps_paths
 
 
-def test_a_damaged_record_beside_a_good_parquet_is_named_not_called_absent(corpus):
-    """The record the GC, blacklist and read-filter checks read resolves to its `.tsv.gz`, and a
-    damaged one read as no record at all: the donor was refused as written before the GC-lookup
-    fix, and its blacklist and read filters as never recorded."""
+def test_a_damaged_record_is_named_not_called_absent(corpus):
+    """A damaged record read as no record at all: the donor was refused as written before the
+    GC-lookup fix, and its blacklist and read filters as never recorded."""
     victim = from_outputs.discover_samples(corpus)[0]
     stem = victim.name
-    frame = pd.read_parquet(victim / f"{stem}.metadata.parquet")
-    tsv = victim / f"{stem}.metadata.tsv.gz"
-    with gzip.open(tsv, "wt") as handle:
-        frame.to_csv(handle, sep="\t", index=False)
-    _damage(tsv)
+    parquet = victim / f"{stem}.metadata.parquet"
+    _damage(parquet)
 
     reason = from_outputs.incomplete_reason(victim) or ""
-    assert reason.startswith(f"{tsv.name}: cannot be read ("), reason
+    assert reason.startswith(f"{parquet.name}: cannot be read ("), reason
     assert "GC-lookup" not in reason, reason
     record = victim / f"{stem}.metadata"
     for read in (from_outputs.recorded_blacklist, from_outputs.recorded_filters):
         with pytest.raises(
-            from_outputs.UnreadableTableError, match=re.escape(tsv.name)
+            from_outputs.UnreadableTableError, match=re.escape(parquet.name)
         ):
             read(record)
 
 
-def test_a_table_is_read_from_the_file_the_build_resolves_and_no_other(corpus):
-    """`.tsv`, then `.tsv.gz`, then `.parquet`, as `resolve_table_path` takes them: the file Rust
-    is handed for the tables it reads by path, and the one a refusal names. `read_table` swapped a
-    bare `.tsv` for the `.parquet` beside it, so which of the two a donor's table came from
-    depended on the reader."""
+@pytest.mark.parametrize("stray", [".tsv", ".tsv.gz"])
+@pytest.mark.parametrize("parquet", [True, False], ids=["beside-parquet", "tsv-only"])
+def test_a_table_is_read_from_its_parquet_and_from_a_tsv_only_without_one(
+    corpus, stray, parquet
+):
+    """The Parquet is the table `validate-output` judges and downstream reads, so a TSV beside it
+    is never read: a stray or stale one put other values into the baseline than the gate passed.
+    A folder with no Parquet is read from its TSV, as the in-process build keeps its donors.
+    """
     victim = from_outputs.discover_samples(corpus)[0]
     stem = victim.name
-    frame = pd.read_parquet(victim / f"{stem}.FSC.gene.parquet")
+    table = victim / f"{stem}.FSC.gene.parquet"
+    frame = pd.read_parquet(table)
     frame["normalized_depth"] = 9.0
-    frame.to_csv(victim / f"{stem}.FSC.gene.tsv", sep="\t", index=False)
+    frame.to_csv(victim / f"{stem}.FSC.gene{stray}", sep="\t", index=False)
+    if not parquet:
+        table.unlink()
 
     collected, skipped = from_outputs.collect([victim])
 
     assert not skipped, skipped
-    assert set(collected.fsc_gene[0].values()) == {9.0}
+    assert (set(collected.fsc_gene[0].values()) == {9.0}) is not parquet
 
 
 def test_the_reason_names_the_file_and_not_the_folder_it_is_in(corpus):
@@ -1023,7 +1024,7 @@ def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):
 
 
 def test_a_wps_background_the_build_resolves_to_a_tsv_is_read_as_one(corpus, tmp_path):
-    """`collect` reads the first of `.tsv`, `.tsv.gz` and `.parquet` and hands that file on. The
+    """`collect` reads a table's `.tsv.gz` where it has no Parquet, and hands that file on. The
     builder read it as Parquet whatever it was, so a TSV that `collect` had read stopped the build
     as unreadable. krewlyzer writes this table only as Parquet, so a TSV of it was put there by
     other means; the two readers take the same files all the same."""
@@ -1035,6 +1036,7 @@ def test_a_wps_background_the_build_resolves_to_a_tsv_is_read_as_one(corpus, tmp
             Path(str(table)[: -len(".parquet")] + ".tsv.gz"), "wt"
         ) as handle:
             pd.read_parquet(table).to_csv(handle, sep="\t", index=False)
+        table.unlink()
     with_tsv = tmp_path / "tsv.pon.parquet"
     result = _build(corpus, with_tsv)
     assert result.exit_code == 0, (result.output, result.exception)

@@ -453,6 +453,13 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`build-pon --from-outputs` reads each donor's Parquet, the table `validate-output` judges.**
+  A table was read from the first of `.tsv`, `.tsv.gz` and `.parquet` in the folder, so a stray
+  or stale TSV beside a Parquet went into the baseline in its place, values the gate never saw.
+  A table is now read from its `.parquet` when the folder holds one, and from its TSV only
+  without one, as the folders `--keep-sample-outputs` keeps. A donor folder is one with a record,
+  `{sample}.metadata`: the marker was `.MDS.gene`, so a donor run without the optional Region-MDS
+  stage was refused as a run that never finished.
 - **The on-target FSC counts belong to `fsc_ontarget`, and one lookup names each table's
   stage.** run-all wrote `{sample}.fsc_counts.ontarget` and removed it with the on-target FSC
   stage, but no stage declared it, so `validate-output` never looked at it and a reader could

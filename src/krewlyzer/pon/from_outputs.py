@@ -102,20 +102,12 @@ class UnreadableTableError(Exception):
         super().__init__(unreadable_reason(path, exc))
 
 
-#: The output whose presence means a sample finished.
-#:
-#: Measured from the write order: ``bed.gz`` -> WPS/FSC/FSD/OCF -> TFBS ->
-#: ATAC -> MDS last. Checking the *last* output rather than counting files is
-#: what stops a half-written directory being aggregated as though it were
-#: complete -- the failure that makes a cohort quietly smaller than it claims.
-#:
-#: Held without an extension, and resolved through `resolve_table_path`.
-#: Writers honour ``--output-format`` and ``--compress``, so the same logical
-#: output lands as ``.tsv``, ``.tsv.gz`` or ``.parquet``. A real ``run-all``
-#: directory carries ``.parquet`` and ``.tsv.gz`` and *no* bare ``.tsv``, so a
-#: hard-coded ``.MDS.gene.tsv`` would have found nothing in the one layout this
-#: module exists to read.
-COMPLETION_MARKER = ".MDS.gene"
+#: The record every run writes beside its tables, ``{stem}.metadata``: run-all and `extract` at
+#: extraction, and the in-process build for each donor it keeps. Held without an extension and
+#: found in any format (`_table_path`), since `--output-format` decides which. Not ``.MDS.gene``,
+#: the last table run-all writes: Region-MDS is an optional stage, so a donor run without it was
+#: refused as a run that never finished.
+COMPLETION_MARKER = ".metadata"
 
 #: Files an aggregation cannot proceed without, beyond the marker.
 #:
@@ -133,8 +125,7 @@ REQUIRED_SUFFIXES = (
 #: Every table this route reads from a donor folder: what `collect` asks for, and the metadata
 #: table the GC, blacklist and read-filter checks read. `names_reason` judges the Parquet of each
 #: of these, where one exists, and no other table, since a table no baseline reads cannot spoil
-#: one. A folder that also holds a table's `.tsv.gz` is read from the TSV, and that TSV is not
-#: judged. A test holds the list equal to what `collect` asks for.
+#: one. A test holds the list equal to what `collect` asks for.
 SCREENED_SUFFIXES = (
     # Rust reads these by path.
     ".FSD",
@@ -249,9 +240,7 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     if stem is None:
         return f"no {COMPLETION_MARKER} -- the run did not finish"
     missing = [
-        s
-        for s in REQUIRED_SUFFIXES
-        if resolve_table_path(sample_dir / f"{stem}{s}") is None
+        s for s in REQUIRED_SUFFIXES if _table_path(sample_dir / f"{stem}{s}") is None
     ]
     if missing:
         return f"missing {', '.join(missing)}"
@@ -276,8 +265,7 @@ def names_reason(sample_dir: Path, stem: str) -> Optional[str]:
     build still succeeded. So the Parquet of each table this route reads (`SCREENED_SUFFIXES`) is
     judged here, before any table is read; a table no baseline reads is not.
 
-    A folder holding the `.tsv.gz` as well is judged by its Parquet all the same. The build reads
-    the TSV, but that was written from the same frame and lost the same zeros, and it reads back
+    The build reads a table's Parquet where there is one (`_table_path`), and a TSV reads back
     as text, so the Parquet is the only record of how the names were stored. For the same reason
     a Parquet whose schema or name columns cannot be read refuses the folder, by name: its names
     cannot be checked.
@@ -473,20 +461,33 @@ def filters_reason(
     return f"extracted with other read filters than the PON's: {named}; {remedy}"
 
 
+def _table_path(base: Path) -> Optional[Path]:
+    """The file this route reads for ``base`` (a path without its extension), or None: its
+    `.parquet` when the folder holds one, and otherwise its `.tsv` or `.tsv.gz`
+    (`resolve_table_path`). Every table this module reads is found here.
+
+    The Parquet, because it is the table `validate-output` judges and downstream reads: a TSV
+    beside it is never read, so a stray or stale one cannot put into a baseline other values than
+    the ones the gate passed. A folder without one is read from its TSV: the in-process build keeps
+    its donors' tables as TSV (`--keep-sample-outputs`), and run-all and `extract` write TSV unless
+    asked for Parquet.
+    """
+    parquet = base.parent / f"{base.name}.parquet"
+    return parquet if parquet.exists() else resolve_table_path(base)
+
+
 def _read(base: Path) -> Optional[pd.DataFrame]:
     """The table written for ``base`` (a path without its extension), or None when none was.
 
-    Read from the first of `.tsv`, `.tsv.gz` and `.parquet` the folder holds (`resolve_table_path`),
-    and from exactly that file (`read_exact_table`). It is the file Rust is handed for the tables it
-    reads by path, so a donor's table comes from one file whichever reader takes it, and it is the
-    file a refusal names. In a run-all folder, which holds a `.parquet` and a `.tsv.gz` of each
-    table, that is the `.tsv.gz`. (`read_table` swapped a bare `.tsv` for the `.parquet` beside it,
-    and recovered a `.tsv.gz` that `read_exact_table`, which the baseline builders use, refuses.)
+    Read from the file `_table_path` finds, and from exactly that file (`read_exact_table`). It is
+    the file Rust is handed for the tables it reads by path, so a donor's table comes from one file
+    whichever reader takes it, and it is the file a refusal names. (`read_table` recovered a
+    `.tsv.gz` that `read_exact_table`, which the baseline builders use, refuses.)
 
     Raises `UnreadableTableError` for a table that exists and cannot be read, which refuses its
     donor. None would read it as absent, which every caller takes as a fact about the donor.
     """
-    path = resolve_table_path(base)
+    path = _table_path(base)
     if path is None:
         return None
     try:
@@ -577,7 +578,7 @@ def _entropy_record(base: Path) -> Optional[dict]:
         load_entropy_tsv,
     )
 
-    path = resolve_table_path(base)
+    path = _table_path(base)
     if path is None:
         return None
     try:
@@ -684,8 +685,8 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     )
     # Paths handed on verbatim. WPS goes to a Rust parquet reader and FSD
     # to a Rust plain-TSV one; `_compute_fsd_baseline` normalises whatever
-    # arrives, because a `run-all` directory holds `.FSD.parquet` and
-    # `.FSD.tsv.gz` and no plain `.tsv` at all.
+    # arrives (`_as_plain_tsv`), the `.FSD.parquet` of a run-all folder or
+    # the `.FSD.tsv` the in-process build keeps.
     #
     # Each is read whole here first, the FSD tables as the frames below. The
     # Rust WPS reader skips a file it cannot open with an INFO line, and
@@ -694,7 +695,7 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     # one baseline and in every other, or the build never finished.
     read_as_frames = {".FSD", ".FSD.ontarget"}
     for suffix, path_bucket in path_targets:
-        resolved = resolve_table_path(path(suffix))
+        resolved = _table_path(path(suffix))
         if resolved is None:
             continue
         if suffix not in read_as_frames:
