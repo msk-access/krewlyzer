@@ -491,12 +491,23 @@ def test_no_fragment_on_target_leaves_no_earlier_motif_table(
     assert f"not written for {SAMPLE}: {NO_TARGET}" in caplog.text
 
 
-def test_runall_twice_with_no_fragment_on_target(sample, far_targets, tmp_path):
+def test_runall_twice_with_no_fragment_on_target(sample, far_targets, tmp_path, caplog):
     """Review Focus 5: with no on-target motif table to find, the second run-all reuses the
     motif tables the first wrote, since its record says the step wrote no on-target one and none
-    is there; it still ends with none, the record says why, and it exits 0."""
+    is there; it still ends with none, the record says why, and it exits 0. The first run, into a
+    fresh folder, has nothing to remove and still says why it wrote none."""
     out = tmp_path / "out"
-    _run_all(sample, out, far_targets)
+    with caplog.at_level(logging.WARNING):
+        _run_all(sample, out, far_targets)
+    said_why = {
+        stem
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+        and f" not written for {SAMPLE}: " in r.getMessage()
+        for stem in r.getMessage().split(" not written for ")[0].split(", ")
+    }
+    assert {*PLANTED, *MOTIF_SPLITS} <= said_why, said_why
+    assert "an earlier run left" not in caplog.text, "removed from a fresh folder"
     end_motif = out / f"{SAMPLE}.EndMotif.parquet"
     written = end_motif.stat().st_mtime_ns
     _run_all(sample, out, far_targets)

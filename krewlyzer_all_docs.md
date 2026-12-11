@@ -1978,8 +1978,9 @@ target BED, and rewrites or removes every table it was split for: a panel folder
 release is extracted again on its first run-all, one more read of the BAM. A run-all stopped
 between moving the new BED in and writing its own record leaves that BED's record beside the
 earlier run's tables, until the next run-all, as a run that re-extracts for a missing GC factor
-table does. The tools reading the BED cannot extract: under such a record they compare the target
-BED by name only and say so in a WARNING, and their on-target tables are corrected with the GC
+table does. The tools reading the BED cannot extract: under such a record, the folder's or the one beside
+a BED they are given from another folder, they compare the target BED by name only and say so
+in a WARNING, and their on-target tables are corrected with the GC
 factors fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record
 or a GC factor table is a link to a file elsewhere: every check would read it as this folder's own,
 and the record is stamped in place, through the link into the other folder.

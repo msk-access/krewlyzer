@@ -803,8 +803,10 @@ def test_run_all_into_a_folder_of_tables_without_a_record_is_refused(sample, tmp
 # five `run_features` tools share one check; `region-entropy` makes its own call.
 
 
-def _fsd(sample, bed, out):
+def _fsd(sample, bed, out, targets=None):
+    """`fsd` on ``bed``, writing into ``out``: with ``targets``, or without any."""
     arms = write_arms(sample.directory / "arms.validated.bed", sample)
+    where = ("-T", targets) if targets else ("--skip-target-regions",)
     return _cli(
         "fsd",
         "-i",
@@ -815,7 +817,7 @@ def _fsd(sample, bed, out):
         SAMPLE,
         "-a",
         arms,
-        "--skip-target-regions",
+        *where,
         "--skip-pon",
         "-F",
         "parquet",
@@ -1316,21 +1318,33 @@ def _with_targets(sample, out, targets):
     return synth_run_all(sample, out, skip_target_regions=False, target_regions=targets)
 
 
-def test_another_target_bed_of_the_same_name_is_refused(sample, tmp_path, capsys):
+@pytest.mark.parametrize("route", ["rerun", "bed_from_another_folder"])
+def test_another_target_bed_of_the_same_name_is_refused(
+    sample, tmp_path, capsys, route
+):
     """#143's way in: a rerun with another targets.bed kept the first run's on-target tables,
-    since the record compared only the file name."""
+    since the record compared only the file name. A tool given a BED from another folder, split
+    by another targets.bed of the same name, would make this folder's tables from it."""
     a, b = _targets_named_alike(sample, tmp_path)
     out = tmp_path / "out"
-    assert _with_targets(sample, out, a) is None
-    before = _files(out)
-    capsys.readouterr()
+    if route == "rerun":
+        assert _with_targets(sample, out, a) is None
+        before = _files(out)
+        capsys.readouterr()
+        assert _with_targets(sample, out, b) == 1
+        said = " ".join("".join(capsys.readouterr()).split())
+    else:
+        elsewhere = tmp_path / "elsewhere"
+        assert _with_targets(sample, elsewhere, a) is None
+        assert _with_targets(sample, out, b) is None
+        before = _files(out)
+        result = _fsd(sample, elsewhere / f"{SAMPLE}.bed.gz", out, b)
+        assert result.exit_code == 1, _message(result)
+        said = _message(result)
 
-    assert _with_targets(sample, out, b) == 1
-
-    said = " ".join("".join(capsys.readouterr()).split())
     assert "target_regions_sha256=" in said, said
-    assert "Use a fresh output folder" in said, said
-    assert _files(out) == before, "a refused run-all wrote into the folder"
+    assert "fresh output folder" in said, said
+    assert _files(out) == before, "a refused run wrote into the folder"
 
 
 def test_the_same_target_bed_at_another_path_is_accepted(sample, tmp_path):
@@ -1369,7 +1383,22 @@ def _same_file(before, after) -> bool:
     return (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
 
 
-@pytest.mark.parametrize("mode", ["panel", "panel-fsd", "wgs"])
+def _as_before_the_digest(out) -> None:
+    """Rewrite ``out``'s record as a release before #143's fix wrote it."""
+    path = out / f"{SAMPLE}.metadata.parquet"
+    frame = pd.read_parquet(path)
+    legacy = [
+        c
+        for c in frame.columns
+        if c == "target_regions_sha256"
+        or c.startswith(tuple(f"{s}_" for s in _SPLIT_STAGES))
+    ]
+    frame.drop(columns=legacy).to_parquet(path, index=False)
+
+
+@pytest.mark.parametrize(
+    "mode", ["panel", "panel-fsd", "panel-fsd-bed-from-another-folder", "wgs"]
+)
 def test_a_record_without_the_digest_is_extracted_again_only_with_targets(
     sample, tmp_path, caplog, mode
 ):
@@ -1377,8 +1406,9 @@ def test_a_record_without_the_digest_is_extracted_again_only_with_targets(
     folder's BED: run-all extracts it again under this run's, where it reused it, and with it the
     earlier run's on-target tables (#143, through a folder written before this release). A tool
     reading the BED cannot extract: it runs, and says it cannot compare the target BED beyond its
-    name, as for a record that does not name its filters. Without targets there is nothing to
-    show and the BED is reused -- judged as a TSV record reads back, where an empty field is NaN.
+    name, as for a record that does not name its filters -- whether the record is the folder's or
+    the one beside a BED from another folder. Without targets there is nothing to show and the
+    BED is reused -- judged as a TSV record reads back, where an empty field is NaN.
     """
     from krewlyzer.core.output_provenance import target_regions_digest
 
@@ -1401,36 +1431,23 @@ def test_a_record_without_the_digest_is_extracted_again_only_with_targets(
         return
 
     a, b = _targets_named_alike(sample, tmp_path)
+    if mode == "panel-fsd-bed-from-another-folder":
+        elsewhere = tmp_path / "elsewhere"
+        assert _with_targets(sample, elsewhere, a) is None
+        _as_before_the_digest(elsewhere)
+        assert _with_targets(sample, out, b) is None
+        with caplog.at_level(logging.WARNING):
+            result = _fsd(sample, elsewhere / f"{SAMPLE}.bed.gz", out, b)
+        assert result.exit_code == 0, _message(result)
+        assert "by the target BED's name only" in caplog.text
+        return
+
     assert _with_targets(sample, out, a) is None
-    path = out / f"{SAMPLE}.metadata.parquet"
-    frame = pd.read_parquet(path)
-    legacy = [
-        c
-        for c in frame.columns
-        if c == "target_regions_sha256"
-        or c.startswith(tuple(f"{s}_" for s in _SPLIT_STAGES))
-    ]
-    frame.drop(columns=legacy).to_parquet(path, index=False)
+    _as_before_the_digest(out)
     before = bed.stat()
     if mode == "panel-fsd":
-        arms = write_arms(sample.directory / "arms.validated.bed", sample)
         with caplog.at_level(logging.WARNING):
-            result = _cli(
-                "fsd",
-                "-i",
-                bed,
-                "-o",
-                out,
-                "-s",
-                SAMPLE,
-                "-a",
-                arms,
-                "-T",
-                b,
-                "--skip-pon",
-                "-F",
-                "parquet",
-            )
+            result = _fsd(sample, bed, out, b)
         assert result.exit_code == 0, _message(result)
         assert "cannot be compared with it beyond its name" in caplog.text
         return

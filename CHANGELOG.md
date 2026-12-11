@@ -470,8 +470,8 @@ All notable changes to this project will be documented in this file.
   it (the Rust error now reaches the
   log with its whole context, where it kept only the outermost). run-all and the `fsc`, `fsr`,
   `fsd` and `ocf` tools then remove that table in every format, log one WARNING per call saying
-  why it was not written and naming each copy an earlier run left that was removed (the Rust
-  writers name the copies they remove in a WARNING of their own); and they
+  why it was not written and naming each copy an earlier run left that was removed (the FSC
+  and FSD writers name the copies they remove in a WARNING of their own); and they
   record the stage `ran`, `unavailable`, or (run-all with no targets) `not_requested`; an OCF
   pass that leaves nothing for the mover to read records both OCF splits `failed`, not
   `unavailable` with OCF's reason, and removes their earlier copies all the same. A
@@ -490,7 +490,8 @@ All notable changes to this project will be documented in this file.
   that names a target BED cannot show which one split the BED: run-all extracts the BED again,
   so every panel folder written before this release is extracted again on its first run-all
   (one more read of the BAM per sample when a cohort is rerun into its folders), and the tools
-  reading the BED compare the target BED by name with a WARNING saying so. All of this holds in
+  reading the BED, from the folder or from another one, compare the target BED by name with a
+  WARNING saying so. All of this holds in
   the folder a run writes. Under Nextflow, run-all publishes into `--outdir` by copying and
   removes nothing there, so a rerun into a used `--outdir` can still leave an earlier run's split
   tables beside the new record; `validate-output` on that folder reports each of them but the

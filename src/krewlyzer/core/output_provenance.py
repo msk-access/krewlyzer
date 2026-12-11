@@ -859,7 +859,9 @@ def refuse_a_bed_the_record_does_not_describe(
       GC factor table beside it
       comes with it. A record that does not hold all six filters
       (`filters_vouched`), none beside the BED, or one that cannot be read, cannot be compared,
-      and is refused too.
+      and is refused too. One beside it from before the target BED's digest (`targets_vouched`)
+      is compared by the target BED's name only, with a WARNING, as
+      `refuse_a_different_configuration` treats the folder's own.
 
     Not compared: the sample's own BED in the folder, which is the one its record describes; and
     anything into a folder without a record, where nothing claims the tables are one sample's
@@ -948,6 +950,12 @@ def refuse_a_bed_the_record_does_not_describe(
         raise ConfigurationMismatch(
             f"{bed.name} in {where} was extracted with other settings than the record in "
             f"{here} names: " + "; ".join(differing) + "." + advice
+        )
+    if not targets_vouched(theirs):
+        logger.warning(
+            f"{bed_sample}'s record in {where} does not say which target BED split {bed.name} "
+            "(written before the target BED's digest was recorded), so it is compared with the "
+            f"record in {here} by the target BED's name only"
         )
 
 
