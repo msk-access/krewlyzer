@@ -33,6 +33,7 @@ import pandas as pd
 
 from .output_utils import (
     TABLE_EXTENSIONS,
+    drop_tables,
     read_exact_table,
     strip_table_extension,
     table_extensions,
@@ -42,7 +43,13 @@ from .output_utils import (
 
 from krewlyzer import _core
 from .unified_processor import run_features, FeatureOutputs
-from .output_provenance import TABLE_FORMATS, Outcome, blacklist_digest, gc_fields
+from .output_provenance import (
+    TABLE_FORMATS,
+    Outcome,
+    blacklist_digest,
+    gc_fields,
+    target_regions_digest,
+)
 from .motif_processor import compute_mds
 from .asset_resolution import require_blacklist_file
 from .gc_assets import (
@@ -605,8 +612,10 @@ def write_motif_tables(
 
     Returns:
         ``(paths, outcomes)``: the dict mapping output type to file path
-        ({'edm': Path, 'bpm': Path, 'mds': Path, ...}), and what the MDS z-scores did, for
-        `record_stage_outcomes` (stages ``mds_z`` and ``mds_z_ontarget``). A z-score that fails
+        ({'edm': Path, 'bpm': Path, 'mds': Path, ...}), and what the MDS z-scores and the
+        on-target tables did, for `record_stage_outcomes` (stage ``mds_z``, and in a panel run
+        ``mds_z_ontarget`` and ``motif_ontarget``: without targets the caller says whether they
+        were requested, which only run-all does). A z-score that fails
         is logged and the tables are still written, so the outcome is the only place a caller
         can learn of it.
 
@@ -660,10 +669,11 @@ def write_motif_tables(
     logger.debug(f"  Off-target: {total_em:,} EM, {total_bpm:,} BPM, MDS={mds:.4f}")
 
     # Compute MDS z-score if PON provided
-    outcomes: Dict[str, Outcome] = {
-        "mds_z": Outcome("not_requested"),
-        "mds_z_ontarget": Outcome("not_requested"),
-    }
+    outcomes: Dict[str, Outcome] = {"mds_z": Outcome("not_requested")}
+    # The on-target z-score is a column of `MDS.ontarget`, which only a panel run writes: without
+    # targets this records nothing for it, as for `motif_ontarget` below.
+    if result.is_panel_mode:
+        outcomes["mds_z_ontarget"] = Outcome("not_requested")
     if pon is not None and not getattr(pon, "mds_baseline", None):
         outcomes["mds_z"] = Outcome("unavailable")  # a BED-built PON has none
     elif pon is not None and mds is None:
@@ -701,6 +711,27 @@ def write_motif_tables(
         # Asked for; `ran` below if it gets there. No on-target fragments, or no baseline,
         # means there was nothing to score.
         outcomes["mds_z_ontarget"] = Outcome("unavailable")
+    # The on-target tables are this run's or absent (#143): with no on-target fragment, an
+    # earlier run's are removed and the record says why. Without targets none was asked for, and
+    # this records nothing: run-all says which stages were not requested, a single tool never
+    # does. A caller that asks for none in panel mode (a PON build's donors) records nothing.
+    if (
+        result.is_panel_mode
+        and include_ontarget
+        and sum(result.em_counts_ontarget.values()) == 0
+    ):
+        from krewlyzer.validate.contract import STAGE_TABLES, STAGE_UNAVAILABLE
+
+        drop_tables(
+            output_dir,
+            sample,
+            [
+                strip_table_extension(suffix.lstrip("."))
+                for suffix in STAGE_TABLES["motif_ontarget"]
+            ],
+            STAGE_UNAVAILABLE["motif_ontarget"],
+        )
+        outcomes["motif_ontarget"] = Outcome("unavailable")
     if (
         include_ontarget
         and result.is_panel_mode
@@ -731,6 +762,7 @@ def write_motif_tables(
         logger.debug(
             f"  On-target: {total_em_on:,} EM, {total_bpm_on:,} BPM, MDS={mds_on_val:.4f}"
         )
+        outcomes["motif_ontarget"] = Outcome("ran")
 
         # Compute on-target MDS z-score if PON provided
         # Uses mds_baseline_ontarget if available, falls back to genome-wide mds_baseline
@@ -937,6 +969,10 @@ def write_extraction_outputs(
         "assay": str(assay or ""),
         "panel_mode": result.is_panel_mode,
         "target_regions": str(result.target_regions_path or ""),
+        # By content too: another BED of the same name is another configuration (#143).
+        "target_regions_sha256": target_regions_digest(
+            Path(result.target_regions_path) if result.target_regions_path else None
+        ),
         "extraction_time_seconds": round(result.extraction_time_seconds, 2),
         "mds_score": round(result.mds_score, 6),
         "filters_mapq": result.mapq,

@@ -174,6 +174,25 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 > `OCF.tsv` mixes on-target (capture-biased) and off-target reads — for unbiased tissue-of-origin
 > signal, use `OCF.offtarget.tsv` instead.
 
+**When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
+FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when it counted some on-target fragment:
+each counts only its own fragments (FSC and FSR in their bins, FSD within an arm and in
+`[65, 400)` bp), so fragments can reach a target and still count for none. OCF
+counts a fragment only where it overlaps an OCF region, so it writes each of its on-target and
+off-target variants only when some fragment on that side of the targets overlapped one: fragments
+can reach the targets and still leave `OCF.ontarget` empty. When none did, the run writes none,
+logs a WARNING saying why (`FSD.ontarget not written for S: no on-target fragment of this run
+was counted`; `OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragment of
+this run overlapped an OCF region`) and naming each file it removed, removes the copy an
+earlier run left in the folder, in every format, and records the stage as `unavailable`
+([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
+that cannot be removed stops the run with exit status 1, naming it. This is what run-all and the
+feature tools do; `build-pon --keep-sample-outputs` writes each donor into a new folder, so it
+has no earlier copy to remove. It holds in the folder a run writes: under Nextflow, run-all
+publishes into `--outdir` by copying and removes nothing there, so a rerun into a used `--outdir`
+can leave an earlier run's copy beside the new record, where `validate-output` reports it
+([Nextflow](../nextflow/index.md)).
+
 ### GC Correction and On-Target
 
 GC correction is trained on **off-target reads only**, then applied to both pools:
@@ -1175,6 +1194,7 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `assay` | str | Assay name (or empty for WGS) |
 | `panel_mode` | bool | Whether target regions were supplied |
 | `target_regions` | str | Path to the target BED, when in panel mode |
+| `target_regions_sha256` | str | The SHA-256 of that target BED, by its bytes: the same file at another path gives the same value, another file of the same name another. A rerun into the folder is refused when it differs, as for `target_regions`. Empty without targets. New in this release: a record without it that names a target BED is compared by name, with a WARNING, and run-all extracts its BED again ([extract](../features/core/extract.md)) |
 | `extraction_time_seconds` | float | Wall-clock extraction time |
 | `mds_score` | float | Genome-wide motif diversity score |
 | `filters_mapq` | int | The minimum MAPQ the extraction applied (`--mapq`). Before this release every record said 20, whatever the run used |
@@ -1266,14 +1286,22 @@ here, so "not requested" and "requested and failed" no longer look the same.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist); `failed` (it raised; run-all carried on) |
+| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for OCF none there overlapped an OCF region); `failed` (it raised; run-all carried on) |
 | `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
-`atac` (each writes its own tables), and `mds_z`, `mds_z_ontarget` and `region_mds_z`
-(the PON z-scores of `MDS`, `MDS.ontarget` and `MDS.gene`). run-all writes every
+`atac` (each writes its own tables); `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
+`ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment
+on that side of the targets was counted -- for OCF, one that overlapped an OCF region there --
+`unavailable` when none did, and, from run-all, `not_requested` with no targets);
+and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
+`MDS.gene`). run-all writes every
 status on every run, except that a rerun reusing cached motif tables leaves
-`mds_z*` as the run that wrote those tables recorded them. A single tool records
+`mds_z*` and `motif_ontarget` as the run that wrote those tables recorded them -- in a panel
+run: without targets, run-all records `motif_ontarget` and `mds_z_ontarget` as
+`not_requested` every time. It reuses
+them only when the record and the folder agree: where `motif_ontarget` is `unavailable`, an
+on-target motif table in the folder is another run's, and the motif step runs again. A single tool records
 only the stages whose outputs it rewrote, each as it ended -- `not_requested`
 included, as `motif --skip-pon` records `mds_z` for the `MDS` it rewrote without
 one -- and only into the copies of this table in the format(s) it wrote its own

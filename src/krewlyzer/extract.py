@@ -235,6 +235,7 @@ def extract(
         refuse_a_different_configuration,
         refuse_links_where_extraction_writes,
         refuse_to_replace_a_later_record,
+        target_regions_digest,
     )
 
     try:
@@ -247,6 +248,7 @@ def extract(
                 "genome": genome,
                 "assay": assay,
                 "target_regions": resolved_target_path,
+                "target_regions_sha256": target_regions_digest(resolved_target_path),
                 **filter_settings(
                     mapq=mapq,
                     minlen=minlen,

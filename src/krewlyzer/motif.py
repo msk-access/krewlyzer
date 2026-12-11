@@ -229,6 +229,7 @@ def motif(
         from .core.output_provenance import (
             filter_settings,
             refuse_a_different_configuration,
+            target_regions_digest,
         )
 
         # The filters and the blacklist too: motif reads the BAM, so with other ones its tables
@@ -240,6 +241,7 @@ def motif(
                 "genome": genome,
                 "assay": assay,
                 "target_regions": resolved_target_path,
+                "target_regions_sha256": target_regions_digest(resolved_target_path),
                 **filter_settings(
                     mapq=mapq,
                     minlen=minlen,

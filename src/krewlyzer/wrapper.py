@@ -467,6 +467,7 @@ def run_all(
         filter_settings,
         refuse_a_different_configuration,
         refuse_links_where_extraction_writes,
+        target_regions_digest,
     )
 
     try:
@@ -479,6 +480,7 @@ def run_all(
                 "genome": genome,
                 "assay": resolved_assay,
                 "target_regions": resolved_target_path,
+                "target_regions_sha256": target_regions_digest(resolved_target_path),
                 # The filters and the blacklist, so a BED another run extracted is reused only
                 # if it holds the fragments this run's would.
                 **filter_settings(
@@ -733,31 +735,62 @@ def run_all(
         # every format it writes. Hard-coded `.tsv` names meant a Parquet run-all after a TSV run
         # reused the TSV tables and wrote no Parquet ones -- the only ones downstream reads -- and
         # a Parquet run never reused anything.
-        from .core.output_utils import table_paths
+        from .core.output_provenance import recorded_status
+        from .core.output_utils import TABLE_EXTENSIONS, table_paths
 
-        from .validate.contract import MOTIF_TABLES
+        from .validate.contract import MOTIF_TABLES, STAGE_TABLES
 
+        # In panel mode the on-target motif tables are the motif step's or absent (#143). Where
+        # the record says it wrote none, the cache needs none of them, and one in the folder, in
+        # any format, is another run's: the step runs again, and removes it.
+        motif_on_target = STAGE_TABLES["motif_ontarget"]
+        no_motif_on_target = (
+            is_panel_mode
+            and recorded_status(
+                output,
+                sample,
+                "motif_ontarget",
+                output_format=resolved_output_format,
+                compress=resolved_compress,
+            )
+            == "unavailable"
+        )
         cached_motif_tables = [
             path
             for suffix in MOTIF_TABLES
-            if is_panel_mode or ".ontarget." not in suffix
+            if suffix not in motif_on_target
+            or (is_panel_mode and not no_motif_on_target)
             for path in table_paths(
                 output / f"{sample}{suffix.removesuffix('.parquet')}",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
             )
         ]
+        stray_motif_on_target = [
+            path.name
+            for suffix in motif_on_target
+            for ext in TABLE_EXTENSIONS
+            if no_motif_on_target
+            and (
+                path := output / f"{sample}{suffix.removesuffix('.parquet')}{ext}"
+            ).exists()
+        ]
 
         # Caching logic: determine what needs to run. A BED is reused only when the record says
-        # which filters made it: the configuration guard has then refused any other than this
-        # run's. A BED with no record, or one from before the filters were recorded truthfully,
-        # was made with filters nobody knows, and is extracted again -- unless tables were made
-        # from it (whether or not it is still here), which a new BED and a fresh record would
-        # leave looking current: then the run is refused, as `extract` is.
+        # which filters made it, and which target BED split it: the configuration guard has then
+        # refused any other than this run's. A BED with no record, or one from before the filters
+        # were recorded truthfully, was made with filters nobody knows, and is extracted again --
+        # unless tables were made from it (whether or not it is still here), which a new BED and a
+        # fresh record would leave looking current: then the run is refused, as `extract` is. A
+        # BED whose record names a target BED by name only (from before its digest) is extracted
+        # again: each stage this run runs writes its split tables or, where no fragment reached
+        # that side, removes them; a split table of a stage it does not run (TFBS under
+        # --no-tfbs) stays, and validate-output reports it as STAGE.UNEXPECTED_TABLE.
         from .core.output_provenance import (
             UnrecordedFilters,
             extracted_without_gc,
             record_vouches_for_filters,
+            record_vouches_for_targets,
             refuse_tables_of_unrecorded_filters,
         )
 
@@ -786,17 +819,36 @@ def run_all(
             output_format=resolved_output_format,
             compress=resolved_compress,
         )
-        should_run_extract = not bedgz_file.exists() or not vouched or without_gc
+        targets_vouched = record_vouches_for_targets(
+            output,
+            sample,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+        should_run_extract = (
+            not bedgz_file.exists() or not vouched or not targets_vouched or without_gc
+        )
         if bedgz_file.exists() and should_run_extract:
-            logger.info(
-                f"{bedgz_file.name} has no GC factor table to correct with; extracting it again"
-                if vouched
-                else f"{bedgz_file.name} has no record of the filters it was extracted with; "
-                "extracting it again"
-            )
+            # The first reason that holds, in the order they are checked.
+            if not vouched:
+                why = "has no record of the filters it was extracted with"
+            elif not targets_vouched:
+                why = (
+                    "has a record that predates the target BED's digest, so it cannot show "
+                    "which target BED split it"
+                )
+            else:
+                why = "has no GC factor table to correct with"
+            logger.info(f"{bedgz_file.name} {why}; extracting it again")
         should_run_engine = should_run_extract or not all(
             path.exists() for path in cached_motif_tables
         )
+        if not should_run_engine and stray_motif_on_target:
+            logger.info(
+                f"{', '.join(stray_motif_on_target)} present though the record says the motif "
+                "step wrote no on-target table; re-running the motif step"
+            )
+            should_run_engine = True
         # Cached motif tables were scored (or not) against the PON of the run that made them.
         # Reusing them under another PON -- or with one after a run without -- ships the old
         # scoring under this run's record (`pon_applied=True` beside an MDS with no `mds_z`).
@@ -1202,6 +1254,13 @@ def run_all(
     # Before the JSON step (the serializer reads the metadata) and the contract check (which
     # reads these statuses), so both see this run's outcomes.
     stage_outcomes.update(motif_outcomes)
+    # run-all, owning the record, says which stages were not requested, as `run_features` does for
+    # the other target splits; the motif tool never does. On every run, cached motif tables or
+    # not: without targets these depend on the configuration alone, which the guard has held to
+    # the record's.
+    if not is_panel_mode:
+        for stage in ("motif_ontarget", "mds_z_ontarget"):
+            stage_outcomes.setdefault(stage, Outcome("not_requested"))
     record_stage_outcomes(
         output,
         sample,

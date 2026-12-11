@@ -51,6 +51,7 @@ from .utils import resolve_path as _resolve_path
 from .utils import resolve_bool as _resolve_bool
 from .utils import resolve_str as _resolve_str
 from .output_utils import (
+    drop_tables,
     read_exact_table,
     write_table,
     written_table,
@@ -242,12 +243,14 @@ def run_features(
         from .output_provenance import (
             refuse_a_bed_the_record_does_not_describe,
             refuse_a_different_configuration,
+            target_regions_digest,
         )
 
         settings: Dict[str, Any] = {
             "genome": genome,
             "assay": resolved_assay,
             "target_regions": resolved_target_regions,
+            "target_regions_sha256": target_regions_digest(resolved_target_regions),
         }
         if gene_fsc_requested:  # E1 decides a table only gene FSC writes
             settings["fsc_e1_aggregation"] = not disable_e1_aggregation
@@ -559,6 +562,25 @@ def run_features(
                     "  ⚠️ --skip-pon: skipping PON z-score normalization for all tools"
                 )
 
+    # What each optional stage below did, recorded once at the end (`record_stage_outcomes`).
+    # Each one carries on past its own failure, so this is the only place it is visible.
+    stage_outcomes: Dict[str, Outcome] = {}
+
+    from krewlyzer.validate.contract import STAGE_UNAVAILABLE
+
+    def no_split_table(stages, stems) -> None:
+        """A panel run wrote none of ``stems`` (#143): say why, remove an earlier run's copies,
+        and record ``stages`` as unavailable. Their reasons are one string."""
+        drop_tables(output_dir, sample_name, stems, STAGE_UNAVAILABLE[stages[0]])
+        for stage in stages:
+            stage_outcomes[stage] = Outcome("unavailable")
+
+    # The on-target FSC counts. In panel mode the Rust pass wrote them only when it counted some
+    # on-target fragment, and otherwise removed an earlier run's (#143), so the TSV is this run's
+    # or absent; outside it, or when this run made no FSC counts, it is not this run's to read.
+    fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
+    fsc_counts_on_written = need_fsc_bins and is_panel_mode and fsc_counts_on.exists()
+
     # Process FSC
     if enable_fsc and out_fsc_counts and out_fsc_counts.exists():
         # Exactly the TSV the Rust pass just wrote. Parquet-first (`read_table`) took the
@@ -584,10 +606,9 @@ def run_features(
         logger.info(f"✓ FSC: {outputs.fsc.name}")
 
         # On-target FSC (panel mode)
-        out_fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
-        if is_panel_mode and out_fsc_counts_on.exists():
+        if fsc_counts_on_written:
             outputs.fsc_ontarget = output_dir / f"{sample_name}.FSC.ontarget.tsv"
-            df_counts_on = read_fsc_counts(out_fsc_counts_on)
+            df_counts_on = read_fsc_counts(fsc_counts_on)
             assert (
                 df_counts_on is not None
             ), "fsc_counts_on file missing after existence check"
@@ -606,6 +627,7 @@ def run_features(
                 ontarget=True,
             )
             logger.info(f"✓ FSC on-target: {outputs.fsc_ontarget.name}")
+            stage_outcomes["fsc_ontarget"] = Outcome("ran")
 
     # Process FSR (same fsc_counts input, different normalization → ratio output)
     if enable_fsr and out_fsc_counts and out_fsc_counts.exists():
@@ -632,9 +654,8 @@ def run_features(
         # On-target FSR (panel mode) — mirrors FSC on-target block above.
         # Reads fsc_counts.ontarget.tsv and produces FSR.ontarget.tsv.
         # feature_serializer.from_outputs() already reads this file (L343-352).
-        out_fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
-        if is_panel_mode and out_fsc_counts_on.exists() and outputs.fsr_ontarget:
-            df_counts_on = read_fsc_counts(out_fsc_counts_on)
+        if fsc_counts_on_written and outputs.fsr_ontarget:
+            df_counts_on = read_fsc_counts(fsc_counts_on)
             assert (
                 df_counts_on is not None
             ), "fsc_counts_on file missing after existence check"
@@ -648,6 +669,22 @@ def run_features(
                 compress=resolved_compress,
             )
             logger.info(f"✓ FSR on-target: {outputs.fsr_ontarget.name}")
+            stage_outcomes["fsr_ontarget"] = Outcome("ran")
+
+    if need_fsc_bins and is_panel_mode and not fsc_counts_on_written:
+        no_split_table(
+            [
+                s
+                for s, on in (
+                    ("fsc_ontarget", enable_fsc),
+                    ("fsr_ontarget", enable_fsr),
+                )
+                if on
+            ],
+            ["fsc_counts.ontarget"]
+            + (["FSC.ontarget"] if enable_fsc else [])
+            + (["FSR.ontarget"] if enable_fsr else []),
+        )
 
     # Convert fsc_counts to requested output format.
     # FSC and FSR have already consumed the raw TSV above;
@@ -666,27 +703,21 @@ def run_features(
             )
             logger.debug(f"fsc_counts format conversion: {out_fsc_counts.name}")
 
-    # Convert on-target fsc_counts if present (panel mode)
-    out_fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
-    if out_fsc_counts_on.exists():
-        df_counts_on_fmt = read_fsc_counts(out_fsc_counts_on)
+    # Convert the on-target fsc_counts this run wrote (panel mode). Only those: one an earlier
+    # run left was converted, in this run's format, by a tool that computes no FSC (#110 L014).
+    if fsc_counts_on_written:
+        df_counts_on_fmt = read_fsc_counts(fsc_counts_on)
         if df_counts_on_fmt is not None:
             write_table(
                 df_counts_on_fmt,
-                out_fsc_counts_on,
+                fsc_counts_on,
                 output_format=resolved_output_format,
                 compress=resolved_compress,
             )
             cleanup_intermediate_tsv(
-                out_fsc_counts_on, resolved_output_format, resolved_compress
+                fsc_counts_on, resolved_output_format, resolved_compress
             )
-            logger.debug(
-                f"fsc_counts.ontarget format conversion: {out_fsc_counts_on.name}"
-            )
-
-    # What each optional stage below did, recorded once at the end (`record_stage_outcomes`).
-    # Each one carries on past its own failure, so this is the only place it is visible.
-    stage_outcomes: Dict[str, Outcome] = {}
+            logger.debug(f"fsc_counts.ontarget format conversion: {fsc_counts_on.name}")
 
     # Gene-centric FSC (if assay provided)
     # Uses on-target GC correction factors for accurate copy number analysis
@@ -888,12 +919,9 @@ def run_features(
             logger.info(
                 f"✓ FSD on-target: {outputs.fsd_ontarget.name} (using fsd_baseline_ontarget)"
             )
+            stage_outcomes["fsd_ontarget"] = Outcome("ran")
         elif is_panel_mode:
-            logger.warning(
-                f"FSD on-target table not found for {sample_name} (looked for "
-                f"{out_fsd_on.name} as this run's format); it will carry no PON "
-                "log-ratios."
-            )
+            no_split_table(["fsd_ontarget"], ["FSD.ontarget"])
 
     # Process WPS
     if enable_wps and outputs.wps and outputs.wps.exists():
@@ -1013,7 +1041,8 @@ def run_features(
         # split was not produced", which is legitimate for on/off-target in
         # WGS mode and a silent catastrophe for the primary table. One check
         # up front distinguishes them.
-        if not any(ocf_tmp_dir.glob("all.ocf*")):
+        wrote_nothing = not any(ocf_tmp_dir.glob("all.ocf*"))
+        if wrote_nothing:
             logger.error(
                 f"OCF ran but wrote no readable intermediate into "
                 f"{ocf_tmp_dir.name}; every OCF table will be missing from "
@@ -1165,6 +1194,39 @@ def run_features(
                 output_format=resolved_output_format,
                 compress=resolved_compress,
             )
+
+        # Each split is this run's or absent (#143): the Rust pass removed the intermediates of
+        # a side it wrote nothing for (for OCF, no fragment on it overlapped an OCF region), so
+        # a side with no summary moved here wrote nothing. When the pass left no intermediate at
+        # all (the ERROR above), that is a failure, not a side no fragment reached: both splits
+        # are recorded `failed`, and an earlier run's copies are removed all the same.
+        if is_panel_mode:
+            for stage, moved, stems in (
+                (
+                    "ocf_ontarget",
+                    outputs.ocf_ontarget,
+                    ["OCF.ontarget", "OCF.ontarget.sync"],
+                ),
+                (
+                    "ocf_offtarget",
+                    outputs.ocf_offtarget,
+                    ["OCF.offtarget", "OCF.offtarget.sync"],
+                ),
+            ):
+                if moved is not None:
+                    stage_outcomes[stage] = Outcome("ran")
+                elif wrote_nothing:
+                    drop_tables(
+                        output_dir,
+                        sample_name,
+                        stems,
+                        "OCF wrote no intermediate for this run to read",
+                    )
+                    stage_outcomes[stage] = Outcome.failed(
+                        FileNotFoundError(f"no all.ocf* in {ocf_tmp_dir.name}")
+                    )
+                else:
+                    no_split_table([stage], stems)
 
         # Cleanup temp dir
         try:
@@ -1537,6 +1599,18 @@ def run_features(
     if owns_sample_record:
         for stage in ("gene_fsc", "panel_wps", "tfbs", "atac"):
             stage_outcomes.setdefault(stage, Outcome("not_requested"))
+        if (
+            not is_panel_mode
+        ):  # no targets, so no split was asked of any feature that ran
+            for stage, enabled in (
+                ("fsc_ontarget", enable_fsc),
+                ("fsr_ontarget", enable_fsr),
+                ("fsd_ontarget", enable_fsd),
+                ("ocf_ontarget", enable_ocf),
+                ("ocf_offtarget", enable_ocf),
+            ):
+                if enabled:
+                    stage_outcomes.setdefault(stage, Outcome("not_requested"))
     record_stage_outcomes(
         output_dir,
         sample_name,

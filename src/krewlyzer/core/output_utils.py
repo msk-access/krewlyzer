@@ -28,7 +28,7 @@ import io
 import zlib
 import logging
 from pathlib import Path
-from typing import Iterator, List, Optional, TYPE_CHECKING
+from typing import Iterator, List, Optional, Sequence, TYPE_CHECKING
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -553,6 +553,51 @@ def strip_table_extension(name: str) -> str:
         if name.endswith(ext):
             return name[: -len(ext)]
     return name
+
+
+def drop_tables(
+    output_dir: Path, sample: str, stems: Sequence[str], reason: str
+) -> List[Path]:
+    """Say that this run wrote none of ``stems``, and remove each in every format an earlier run left.
+
+    For a writer that skips a table (a panel run whose fragments reached no target writes no
+    on-target table): without this an earlier run's copy stayed in the folder and was read as this
+    run's (#143). Called once the run has decided, after the pass that would have written them,
+    never before it starts, so a run that fails earlier leaves the folder as the record describes
+    it. Logs one WARNING with ``reason``, whether or not anything was removed: a table absent for
+    a reason is not the same as a table that was not asked for. Returns the paths removed. A
+    table that cannot be removed would be read as this run's, so it raises `RuntimeError` naming
+    it, and the copies it removed before it, which no other line reports: the class a failed
+    feature pass raises, which the tools and run-all catch and log (an `OSError` escaped the
+    tools' handlers as a bare traceback).
+    """
+    removed: List[Path] = []
+    for stem in stems:
+        for ext in TABLE_EXTENSIONS:
+            path = Path(output_dir) / f"{sample}.{stem}{ext}"
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                already = (
+                    f" (removed before it: {', '.join(p.name for p in removed)})"
+                    if removed
+                    else ""
+                )
+                raise RuntimeError(
+                    f"cannot remove {path.name}, which an earlier run left and this run did not "
+                    f"write ({e.strerror or e}); it would be read as this run's{already}"
+                ) from e
+            removed.append(path)
+    message = f"{', '.join(stems)} not written for {sample}: {reason}"
+    if removed:
+        message += (
+            f"; removed {len(removed)} table(s) an earlier run left: "
+            + ", ".join(p.name for p in removed)
+        )
+    logger.warning(message)
+    return removed
 
 
 def written_table(path: Path, *, output_format: str, compress: bool) -> Path:

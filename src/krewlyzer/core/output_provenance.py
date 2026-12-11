@@ -287,26 +287,38 @@ FILTER_FIELDS = (
 #: names them. A rerun with other values writes another set of tables, and whatever the first run
 #: wrote that the second does not is left looking current: a panel folder rerun without its assay
 #: rewrites `TFBS` but not `TFBS.ontarget`, under one `tfbs=ran` (Greptile on #98). `genome`,
-#: `assay`, `target_regions` and the filters are written at extraction; `fsc_e1_aggregation` by
-#: run-all's own stamp.
+#: `assay`, `target_regions`, `target_regions_sha256` and the filters are written at extraction;
+#: `fsc_e1_aggregation` by run-all's own stamp. The target BED is compared by name and by content
+#: (`target_regions_digest`): by name alone, another `targets.bed` passed as the same one, and a
+#: rerun it gave no on-target fragment kept the first run's on-target tables (#143). A record from
+#: before the digest is compared by name, with a WARNING, and run-all extracts its BED again
+#: (`targets_vouched`).
 CONFIGURATION_FIELDS = (
     "genome",
     "assay",
     "target_regions",
+    "target_regions_sha256",
     "fsc_e1_aggregation",
     *FILTER_FIELDS,
 )
 
 
-def blacklist_digest(path: Optional[Path]) -> str:
-    """The `filters_blacklist_sha256` of a blacklist: the SHA-256 of its bytes, or "" for none
-    applied. The same file at any path gives the same value, and an edited one another.
-    """
-    if path is None:
-        return ""
+def _file_sha256(path: Path) -> str:
+    """The SHA-256 of a file's bytes: the same file at any path gives the same value, and an
+    edited one another."""
     import hashlib
 
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def blacklist_digest(path: Optional[Path]) -> str:
+    """The `filters_blacklist_sha256` of a blacklist (`_file_sha256`), or "" for none applied."""
+    return "" if path is None else _file_sha256(path)
+
+
+def target_regions_digest(path: Optional[Path]) -> str:
+    """The `target_regions_sha256` of a target BED (`_file_sha256`), or "" for none (WGS)."""
+    return "" if path is None else _file_sha256(path)
 
 
 def filter_settings(
@@ -338,6 +350,36 @@ def filters_vouched(frame: Any) -> bool:
     """Whether a record's filters are what its run applied: it holds all six `FILTER_FIELDS`,
     which only a record written since they were recorded truthfully does."""
     return frame is not None and all(f in frame.columns for f in FILTER_FIELDS)
+
+
+def targets_vouched(frame: Any) -> bool:
+    """Whether a record can show which target BED split its BED: it holds `target_regions_sha256`,
+    which only a record written since #143's fix does, or it names no target BED, which leaves
+    nothing to show. Judged by `comparable_setting`, not truthiness: an empty field reads back from
+    a TSV record as NaN, which is truthy."""
+    if frame is None:
+        return False
+    if "target_regions_sha256" in frame.columns:
+        return True
+    named = (
+        frame["target_regions"].iloc[0] if "target_regions" in frame.columns else None
+    )
+    return comparable_setting("target_regions", named) == ""
+
+
+def record_vouches_for_targets(
+    output_dir: Path, sample: str, *, output_format: str, compress: bool
+) -> bool:
+    """Whether the sample's record can show which target BED its BED was split with.
+
+    For a cache, as `record_vouches_for_filters`: a record from before the digest names the target
+    BED by file name only, which another `targets.bed` matched, and the BED it split, reused, kept
+    the earlier run's on-target tables (#143). run-all extracts such a BED again.
+    """
+    frame = _read_record(
+        record_path(output_dir, sample, output_format=output_format, compress=compress)
+    )
+    return frame is not None and not frame.empty and targets_vouched(frame)
 
 
 def record_vouches_for_filters(
@@ -433,7 +475,7 @@ def comparable_setting(field: str, value: Any) -> str:
         return Path(text).name if text else ""
     if field in ("filters_mapq", "filters_min_length", "filters_max_length"):
         return text
-    if field == "filters_blacklist_sha256":
+    if field in ("filters_blacklist_sha256", "target_regions_sha256"):
         return text.lower()
     # fsc_e1_aggregation and the two filter flags. Not `bool(text)`: "False" read back from a TSV
     # record is truthy.
@@ -477,7 +519,10 @@ def refuse_a_different_configuration(
     run-all then extracts its BED again rather than reuse it (`record_vouches_for_filters`), and it
     and the tools reading the BAM refuse to write beside tables another step made
     (`refuse_tables_of_unrecorded_filters`), which they call next; the tools reading the BED
-    compare a BED from another folder (`refuse_a_bed_the_record_does_not_describe`).
+    compare a BED from another folder (`refuse_a_bed_the_record_does_not_describe`). A record
+    that names a target BED but holds no `target_regions_sha256` (`targets_vouched`) is compared
+    by the BED's name alone, with a WARNING saying so; run-all extracts its BED again
+    (`record_vouches_for_targets`).
 
     The output format is always compared, from ``output_format``/``compress``, and is not a
     ``given`` setting (`TABLE_FORMATS`): a record without the field is judged by the extensions of
@@ -503,6 +548,16 @@ def refuse_a_different_configuration(
             f"{sample}'s record in {Path(output_dir).name}/ does not say which read filters its "
             "BED was extracted with (written before the filters were recorded), so this run's "
             "filters cannot be compared with them"
+        )
+    if comparable_setting(
+        "target_regions_sha256", given.get("target_regions_sha256")
+    ) and not targets_vouched(frame):
+        # run-all extracts the BED again in this case; a tool reading the BED cannot, and makes
+        # its on-target tables from the fragments of whichever target BED it was given.
+        logger.warning(
+            f"{sample}'s record in {Path(output_dir).name}/ does not say which target BED split "
+            "its BED (written before the target BED's digest was recorded), so this run's target "
+            "BED cannot be compared with it beyond its name"
         )
     for field, value in given.items():
         if field not in frame.columns or (field in FILTER_FIELDS and not vouched):
@@ -800,10 +855,13 @@ def refuse_a_bed_the_record_does_not_describe(
     - **Another sample's BED** (not named for this sample) is refused, whatever filters made it:
       nothing shows its fragments are this sample's.
     - **A BED from another folder** is compared with the folder's record by the record beside it,
-      over `genome`, `assay`, `target_regions` and `FILTER_FIELDS`: the GC factor table beside it
+      over `genome`, `assay`, `target_regions`, `target_regions_sha256` and `FILTER_FIELDS`: the
+      GC factor table beside it
       comes with it. A record that does not hold all six filters
       (`filters_vouched`), none beside the BED, or one that cannot be read, cannot be compared,
-      and is refused too.
+      and is refused too. One beside it from before the target BED's digest (`targets_vouched`)
+      is compared by the target BED's name only, with a WARNING, as
+      `refuse_a_different_configuration` treats the folder's own.
 
     Not compared: the sample's own BED in the folder, which is the one its record describes; and
     anything into a folder without a record, where nothing claims the tables are one sample's
@@ -873,7 +931,13 @@ def refuse_a_bed_the_record_does_not_describe(
     differing = []
     # What extraction recorded: the BED's fragments, and the GC factor table beside it, fitted on
     # the off-target fragments the targets left (`resolve_gc_factors` looks only beside the BED).
-    for field in ("genome", "assay", "target_regions", *FILTER_FIELDS):
+    for field in (
+        "genome",
+        "assay",
+        "target_regions",
+        "target_regions_sha256",
+        *FILTER_FIELDS,
+    ):
         if field not in ours.columns or field not in theirs.columns:
             continue  # in a record written before the field was recorded
         recorded = comparable_setting(field, ours[field].iloc[0])
@@ -886,6 +950,12 @@ def refuse_a_bed_the_record_does_not_describe(
         raise ConfigurationMismatch(
             f"{bed.name} in {where} was extracted with other settings than the record in "
             f"{here} names: " + "; ".join(differing) + "." + advice
+        )
+    if not targets_vouched(theirs):
+        logger.warning(
+            f"{bed_sample}'s record in {where} does not say which target BED split {bed.name} "
+            "(written before the target BED's digest was recorded), so it is compared with the "
+            f"record in {here} by the target BED's name only"
         )
 
 
@@ -1136,6 +1206,7 @@ def stamp_metadata(
 #: back as an integer, and a status column must never become a number either.
 _RECORD_TEXT = (
     "filters_blacklist_sha256",
+    "target_regions_sha256",
     "pon_model",
     "pon_cohort_digest",
     "pon_digest",

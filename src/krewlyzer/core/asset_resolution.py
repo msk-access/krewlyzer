@@ -76,8 +76,8 @@ def resolve_target_regions(
 
     Raises:
         ValueError: If both --target-regions and --skip-target-regions are
-            provided, if an explicit path does not exist, or if a named assay
-            other than ``wgs`` has no bundled targets
+            provided, if an explicit path does not exist or is a directory, or if
+            a named assay other than ``wgs`` has no bundled targets
 
     Example:
         >>> path, source = resolve_target_regions(None, "xs2", False, assets)
@@ -105,6 +105,12 @@ def resolve_target_regions(
         # -T ran the sample as WGS, exit 0.
         if not explicit_path.exists():
             raise ValueError(f"Target regions file not found: {explicit_path}")
+        # Its bytes are the record's `target_regions_sha256`, read before any tool's handler:
+        # a directory raised IsADirectoryError there, as the blacklist's did.
+        if explicit_path.is_dir():
+            raise ValueError(
+                f"Target regions {explicit_path} is a directory, not a BED file"
+            )
         _refuse_an_lfs_pointer(explicit_path, "--target-regions")
         log.debug(f"Target resolution: Using explicit path: {explicit_path}")
         return explicit_path, "explicit"

@@ -137,6 +137,10 @@ krewlyzer run-all -i sample.bam -r ref.fa -o out/ \
 
 Same schema as above, but for fragments overlapping target regions.
 
+Absent when the run counted no on-target fragment (FSD counts one only within a chromosome arm
+and in `[65, 400)` bp): the run says so and removes an earlier
+run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
+
 !!! important
     **Off-target = unbiased** (preferred for biomarkers)  
     **On-target = capture-biased** (use cautiously for local analysis only)

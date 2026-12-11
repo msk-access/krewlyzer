@@ -206,13 +206,16 @@ of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 |---------|----------|------|
 | `STAGE.FAILED` | ERROR if kreview reads one of the stage's tables, else WARN | The stage was run and failed. Replaces the "absent" finding for its tables, with the exception's class as the reason, at the severity the absence had. A failed MDS z-score is new: nothing reported it before |
 | `STAGE.STALE_TABLE` | ERROR if kreview reads that table, else WARN | One of the stage's tables is present although it failed in this run: a previous run's, or partial. `features.json` carries it as this run's either way |
-| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested (or had no input) in this run: left from another configuration, and read as this run's (by `features.json`, and by kreview if it reads that table) |
+| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested, had no input, or (for an on-target or off-target table) wrote nothing in this run, having no fragment on that side of the targets (for OCF, none there over an OCF region): left by an earlier run, and read as this run's (by `features.json`, and by kreview if it reads that table) |
 | `STAGE.UNAVAILABLE` | WARN | UXM or mFSD was asked for but its input was missing; replaces the inventory "absent" WARN |
 | `FORMAT.MIXED` | ERROR | A table or record is present in an extension outside the record's `table_formats`: a later run wrote into the folder with another `--output-format` (under Nextflow, published over an earlier `--outdir`), so the Parquet downstream reads may be the earlier run's. Only tables the contract names count, not BED, JSON or logs |
 | `FORMAT.UNJUDGED` | SKIP | A record from before `table_formats` was recorded, with tables in more than one extension: a `both` run and two runs in different formats look the same, so the folder could not be checked |
 
 A stage that was not requested gives no finding when kreview reads none of its
 tables (UXM, mFSD); a consumed table such as `MDS.gene` is still reported absent.
+An absent table whose stage the record says was `unavailable` keeps its severity
+and says why: `FSD.ontarget.parquet is absent: no on-target fragment of this run was counted
+(fsd_ontarget=unavailable)`.
 The z-score columns other stages add — `mds_z` in `MDS` and `MDS.ontarget`,
 `mds_z` / `mds_e1_z` in `MDS.gene` — are required where the record says that
 z-scoring ran, and not otherwise. A directory written before these columns
@@ -1964,8 +1967,21 @@ written.
 tool has written into: a new BED would leave the tables made from the old one looking current, and
 replacing that record would drop its provenance and stage columns. Rerunning `extract` over a
 folder it wrote alone is allowed, with the same genome, assay, targets, format and filters; other
-filters are refused like any other setting. run-all reuses a BED `extract` wrote only when the
-filters match; with others it is refused. Both refuse a folder where the BED, its index, the record
+filters are refused like any other setting. The targets are compared by file name and by content
+(`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same file at
+another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
+filters match; with others it is refused.
+
+A record written before `target_regions_sha256` names its target BED by file name only, which
+cannot show which target BED split the BED. run-all extracts such a BED again, under this run's
+target BED, and rewrites or removes every table it was split for: a panel folder from an earlier
+release is extracted again on its first run-all, one more read of the BAM. A run-all stopped
+between moving the new BED in and writing its own record leaves that BED's record beside the
+earlier run's tables, until the next run-all, as a run that re-extracts for a missing GC factor
+table does. The tools reading the BED cannot extract: under such a record, the folder's or the one beside
+a BED they are given from another folder, they compare the target BED by name only and say so
+in a WARNING, and their on-target tables are corrected with the GC
+factors fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record
 or a GC factor table is a link to a file elsewhere: every check would read it as this folder's own,
 and the record is stamped in place, through the link into the other folder.
 
@@ -2436,6 +2452,10 @@ flowchart TB
 | `{sample}.FSC.tsv` | **Off-target** fragments | Unbiased global signal (primary) |
 | `{sample}.FSC.ontarget.tsv` | **On-target** fragments | Gene-level local signal |
 
+`FSC.ontarget` is absent when the run counted no on-target fragment (FSC counts one only in a
+bin it overlaps, so targets outside every bin count for none): the run says so and
+removes an earlier run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
+
 !!! important
     **Off-target = unbiased** – preferred for fragmentomics biomarkers.  
     **On-target = capture-biased** – reflects library prep + target selection.
@@ -2780,6 +2800,10 @@ krewlyzer run-all -i sample.bam -r ref.fa -o out/ \
 ### `{sample}.FSD.ontarget.tsv` (Panel Mode Only)
 
 Same schema as above, but for fragments overlapping target regions.
+
+Absent when the run counted no on-target fragment (FSD counts one only within a chromosome arm
+and in `[65, 400)` bp): the run says so and removes an earlier
+run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! important
     **Off-target = unbiased** (preferred for biomarkers)  
@@ -3134,6 +3158,9 @@ krewlyzer fsr -i sample.bed.gz -o output/ \
 |------|----------|----------|
 | `{sample}.FSR.tsv` | **Off-target** fragment ratios (100kb windows) | Unbiased ratio (primary biomarker) |
 | `{sample}.FSR.ontarget.tsv` | **On-target** fragment ratios (100kb windows) | Capture-region analysis |
+
+`FSR.ontarget` is absent when the run counted no on-target fragment in FSC's bins: the run says
+so and removes an earlier run's copy ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! warning "Do not mix off-target and on-target in the same model"
     `FSR.tsv` and `FSR.ontarget.tsv` are not on the same scale — the on-target pool has different GC bias and fragment size distributions. Always use the same variant consistently across all samples in a cohort.
@@ -4851,6 +4878,10 @@ krewlyzer motif -i sample.bam -r hg19.fa -o output/ \
 | `{sample}.EndMotif.ontarget.tsv` | **On-target** fragments | Local capture region analysis |
 | `{sample}.MDS.tsv` | Off-target MDS | Primary biomarker |
 
+The on-target tables (`EndMotif`, `BreakPointMotif` and `MDS`) are absent when the run counted
+no on-target fragment: the run says so and removes an earlier run's copies ([when a
+variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
+
 !!! important
     **Off-target = unbiased** – preferred for fragmentomics biomarkers.  
     **On-target = capture-biased** – use cautiously; reflects library prep artifacts.
@@ -5111,6 +5142,10 @@ Before the ontarget OCF run, the genome-wide OCR atlas (~50,000 regions) is filt
 | `{sample}.OCF.ontarget.sync.tsv` | On-target only | Panel ~500 | Panel OCF detail |
 | `{sample}.OCF.offtarget.tsv` | Off-target only | All ~50K | Off-target baseline |
 | `{sample}.OCF.offtarget.sync.tsv` | Off-target only | All ~50K | Off-target detail |
+
+Each split is absent when no fragment of the run on that side of the targets overlapped an OCF
+region, which can happen although fragments reached the targets: the run says so and removes an
+earlier run's copies ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! note
     The `ontarget` naming is consistent with other features (FSD.ontarget, FSC.ontarget).
@@ -8466,7 +8501,9 @@ nextflow run msk-access/krewlyzer \
     cannot see the published folder, so use a fresh `--outdir`. One case is checked: tool-level
     mode (`--use_runall false`) refuses a sample run-all published there, before that sample's
     tasks run. Nothing else is, run-all over an earlier tool-level or run-all folder included. `krewlyzer validate-output` on the published folder reports tables in two
-    formats as `FORMAT.MIXED`; another assay or targets it cannot see.
+    formats as `FORMAT.MIXED`, and an on-target table (or OCF off-target one) beside a record
+    that says the run wrote none as `STAGE.UNEXPECTED_TABLE`; another assay it cannot see, nor
+    the on-target FSC counts, which `build-pon --from-outputs` reads.
 
 ## Requirements
 
@@ -10403,6 +10440,25 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 > `OCF.tsv` mixes on-target (capture-biased) and off-target reads — for unbiased tissue-of-origin
 > signal, use `OCF.offtarget.tsv` instead.
 
+**When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
+FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when it counted some on-target fragment:
+each counts only its own fragments (FSC and FSR in their bins, FSD within an arm and in
+`[65, 400)` bp), so fragments can reach a target and still count for none. OCF
+counts a fragment only where it overlaps an OCF region, so it writes each of its on-target and
+off-target variants only when some fragment on that side of the targets overlapped one: fragments
+can reach the targets and still leave `OCF.ontarget` empty. When none did, the run writes none,
+logs a WARNING saying why (`FSD.ontarget not written for S: no on-target fragment of this run
+was counted`; `OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragment of
+this run overlapped an OCF region`) and naming each file it removed, removes the copy an
+earlier run left in the folder, in every format, and records the stage as `unavailable`
+([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
+that cannot be removed stops the run with exit status 1, naming it. This is what run-all and the
+feature tools do; `build-pon --keep-sample-outputs` writes each donor into a new folder, so it
+has no earlier copy to remove. It holds in the folder a run writes: under Nextflow, run-all
+publishes into `--outdir` by copying and removes nothing there, so a rerun into a used `--outdir`
+can leave an earlier run's copy beside the new record, where `validate-output` reports it
+([Nextflow](../nextflow/index.md)).
+
 ### GC Correction and On-Target
 
 GC correction is trained on **off-target reads only**, then applied to both pools:
@@ -11404,6 +11460,7 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `assay` | str | Assay name (or empty for WGS) |
 | `panel_mode` | bool | Whether target regions were supplied |
 | `target_regions` | str | Path to the target BED, when in panel mode |
+| `target_regions_sha256` | str | The SHA-256 of that target BED, by its bytes: the same file at another path gives the same value, another file of the same name another. A rerun into the folder is refused when it differs, as for `target_regions`. Empty without targets. New in this release: a record without it that names a target BED is compared by name, with a WARNING, and run-all extracts its BED again ([extract](../features/core/extract.md)) |
 | `extraction_time_seconds` | float | Wall-clock extraction time |
 | `mds_score` | float | Genome-wide motif diversity score |
 | `filters_mapq` | int | The minimum MAPQ the extraction applied (`--mapq`). Before this release every record said 20, whatever the run used |
@@ -11495,14 +11552,22 @@ here, so "not requested" and "requested and failed" no longer look the same.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist); `failed` (it raised; run-all carried on) |
+| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for OCF none there overlapped an OCF region); `failed` (it raised; run-all carried on) |
 | `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
-`atac` (each writes its own tables), and `mds_z`, `mds_z_ontarget` and `region_mds_z`
-(the PON z-scores of `MDS`, `MDS.ontarget` and `MDS.gene`). run-all writes every
+`atac` (each writes its own tables); `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
+`ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment
+on that side of the targets was counted -- for OCF, one that overlapped an OCF region there --
+`unavailable` when none did, and, from run-all, `not_requested` with no targets);
+and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
+`MDS.gene`). run-all writes every
 status on every run, except that a rerun reusing cached motif tables leaves
-`mds_z*` as the run that wrote those tables recorded them. A single tool records
+`mds_z*` and `motif_ontarget` as the run that wrote those tables recorded them -- in a panel
+run: without targets, run-all records `motif_ontarget` and `mds_z_ontarget` as
+`not_requested` every time. It reuses
+them only when the record and the folder agree: where `motif_ontarget` is `unavailable`, an
+on-target motif table in the folder is another run's, and the motif step runs again. A single tool records
 only the stages whose outputs it rewrote, each as it ended -- `not_requested`
 included, as `motif --skip-pon` records `mds_z` for the `MDS` it rewrote without
 one -- and only into the copies of this table in the format(s) it wrote its own

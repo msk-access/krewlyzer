@@ -315,7 +315,7 @@ All notable changes to this project will be documented in this file.
   Three cases newly fail under `--strict-validation` (off by default in Nextflow): a consumed
   table **present** beside a stage that failed in the same run (`STAGE.STALE_TABLE`: a previous
   run's table, or a partial one, that downstream would read as this run's) or beside a stage that
-  did not run in it (`STAGE.UNEXPECTED_TABLE`: left from an earlier configuration), and a failed
+  did not run in it (`STAGE.UNEXPECTED_TABLE`: left by an earlier run in this directory), and a failed
   MDS z-score.
   One requirement is **loosened**: `MDS.gene`'s `mds_z` and `mds_e1_z` were required
   unconditionally, though they are written only with a PON that has a `region_mds` baseline, so
@@ -452,6 +452,51 @@ All notable changes to this project will be documented in this file.
   and a variable directly below one; the guard allows both, since neither names anyone.
 
 ### Fixed
+
+- **An on-target table is this run's or absent, and `validate-output` says which (#143).** A panel
+  run writes an on-target table (and OCF an off-target one) only when it counted some fragment on
+  that side of the targets (for OCF, one that overlapped an OCF region there), and nothing removed
+  an earlier run's copy, so a rerun into the same folder
+  whose fragments reached no target shipped the earlier run's tables as its own, under exit status
+  0. Each family of these tables is now a stage in `{sample}.metadata`: `fsc_ontarget`,
+  `fsr_ontarget`, `fsd_ontarget`, `ocf_ontarget`, `ocf_offtarget` and `motif_ontarget`.
+  `validate-output` reports one present beside a record that says this run wrote none as
+  `STAGE.UNEXPECTED_TABLE` (ERROR), and an absent one, still an ERROR, now says why: `no on-target
+  fragment of this run was counted` (each feature counts only its own fragments: FSC and FSR in
+  their bins, FSD within an arm and in `[65, 400)` bp), or for OCF `no on-target (off-target)
+  fragment of this run overlapped an OCF region`.
+  The FSC, FSD and OCF writers now remove, after a pass that succeeded, each on-target (and OCF
+  off-target) file they would have written and did not, and an earlier run's file that cannot be
+  removed fails the run with exit status 1, naming it in the log with any copy removed before
+  it (the Rust error now reaches the
+  log with its whole context, where it kept only the outermost). run-all and the `fsc`, `fsr`,
+  `fsd` and `ocf` tools then remove that table in every format, log one WARNING per call saying
+  why it was not written and naming each copy an earlier run left that was removed (the FSC
+  and FSD writers name the copies they remove in a WARNING of their own); and they
+  record the stage `ran`, `unavailable`, or (run-all with no targets) `not_requested`; an OCF
+  pass that leaves nothing for the mover to read records both OCF splits `failed`, not
+  `unavailable` with OCF's reason, and removes their earlier copies all the same. A
+  single tool records and removes only its own. `fsd` no longer rewrites, in its own format, the
+  on-target FSC counts another run left (#110 L014), and its "FSD on-target table not found"
+  warning, which named no reason, is replaced by that WARNING (#110 L015). The motif step does
+  the same for the on-target `EndMotif`, `BreakPointMotif` and `MDS` tables (`motif_ontarget`),
+  in run-all and the `motif` tool, which, like the other tools, now records nothing for a stage
+  it was not asked to run (without targets it recorded `mds_z_ontarget` as `not_requested`;
+  run-all records it, and `motif_ontarget`, every run), and run-all reuses its cached motif tables only when the
+  record and the folder agree: an on-target table beside a record that says the step wrote none
+  is another run's, and the step runs again. The record also holds the target BED's SHA-256
+  (`target_regions_sha256`), and a rerun is checked against it as well as against the file name:
+  another `targets.bed` under the same name, the way into #143, is refused with the other
+  settings, while the same file at another path is accepted. A record from before the field
+  that names a target BED cannot show which one split the BED: run-all extracts the BED again,
+  so every panel folder written before this release is extracted again on its first run-all
+  (one more read of the BAM per sample when a cohort is rerun into its folders), and the tools
+  reading the BED, from the folder or from another one, compare the target BED by name with a
+  WARNING saying so. All of this holds in
+  the folder a run writes. Under Nextflow, run-all publishes into `--outdir` by copying and
+  removes nothing there, so a rerun into a used `--outdir` can still leave an earlier run's split
+  tables beside the new record; `validate-output` on that folder reports each of them but the
+  on-target FSC counts, which no stage declares, as `STAGE.UNEXPECTED_TABLE`.
 
 - **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
   sample whose run-all was refused or failed and then ignored, as the institutional profile does

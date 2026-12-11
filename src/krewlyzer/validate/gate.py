@@ -36,6 +36,7 @@ from .contract import (
     Kind,
     NOT_CONSUMED,
     STAGE_TABLES,
+    STAGE_UNAVAILABLE,
     STAGES,
     TableRule,
 )
@@ -453,7 +454,7 @@ def _stage_findings(
     three cases, each deliberate: a failed stage whose tables are only columns (the MDS
     z-scores, which nothing reported), and a consumed table **present** beside a stage that
     failed (`STAGE.STALE_TABLE`: a previous run's table, or a partial one) or that did not run
-    in this run (`STAGE.UNEXPECTED_TABLE`: left from another configuration). kreview reads a
+    in this run (`STAGE.UNEXPECTED_TABLE`: left by an earlier run). kreview reads a
     consumed table as this run's either way. For a table kreview does not read (UXM, mFSD, FSC
     e1only) both are WARN, though `features.json` carries it as this run's.
     """
@@ -491,7 +492,7 @@ def _stage_findings(
                     severity=Severity.WARN,
                     category=Category.MISSING,
                     message=(
-                        f"{stage} was asked for, but an input it needs was missing; "
+                        f"{stage} was asked for, but {STAGE_UNAVAILABLE[stage]}; "
                         f"{names} was not produced"
                     ),
                     table=tables[0] if len(tables) == 1 else None,
@@ -533,8 +534,8 @@ def _stage_findings(
                         category=Category.COMPLETION,
                         message=(
                             f"{name} is present although {stage} was {status.replace('_', ' ')} "
-                            "in this run: left from an earlier configuration of this directory, "
-                            "and would be read as this run's"
+                            "in this run: left by an earlier run in this directory, and would be "
+                            "read as this run's"
                         ),
                         table=suffix,
                         samples=[sample],
@@ -642,14 +643,27 @@ def _absence_explained(suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> boo
     )
 
 
-def _absent(sample: str, suffix: str) -> Finding:
-    """An absent table: ERROR for a `consumed` one (`TableRule.consumed`), else an inventory WARN."""
+def _absent(sample: str, suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> Finding:
+    """An absent table: ERROR for a `consumed` one (`TableRule.consumed`), else an inventory WARN.
+
+    When its stage recorded ``unavailable``, the message says why (`STAGE_UNAVAILABLE`): a panel
+    run whose fragments reached no target writes no on-target table, and downstream still reads
+    one, so the severity stays and the reason comes with it.
+    """
     name = suffix.lstrip(".")
+    stage = _STAGE_OF.get(suffix)
+    why = (
+        f": {STAGE_UNAVAILABLE[stage]} ({stage}=unavailable)"
+        if stage is not None and outcomes.get(stage, ("", ""))[0] == "unavailable"
+        else ""
+    )
     if suffix in _CONSUMED:
-        severity, message = Severity.ERROR, f"{name} is absent"
+        severity, message = Severity.ERROR, f"{name} is absent{why}"
     else:
         severity = Severity.WARN
-        message = f"{name} is absent (not read by kreview; reported for inventory only)"
+        message = (
+            f"{name} is absent{why} (not read by kreview; reported for inventory only)"
+        )
     return Finding(
         id=f"{name.replace('.parquet', '')}.ABSENT",
         severity=severity,
@@ -707,7 +721,7 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
         path = sample_dir / f"{sample}{rule.suffix}"
         if not path.exists():
             if not _absence_explained(rule.suffix, outcomes):
-                findings.append(_absent(sample, rule.suffix))
+                findings.append(_absent(sample, rule.suffix, outcomes))
             continue
         try:
             df, n_rows = _read_table(path, rule)
@@ -747,7 +761,7 @@ def check_sample(sample: str, sample_dir: Path) -> Tuple[List[Finding], Fingerpr
     for suffix in NOT_CONSUMED:  # no column rules yet: inventoried only
         if not (sample_dir / f"{sample}{suffix}").exists():
             if not _absence_explained(suffix, outcomes):
-                findings.append(_absent(sample, suffix))
+                findings.append(_absent(sample, suffix, outcomes))
 
     return findings, fingerprint
 
