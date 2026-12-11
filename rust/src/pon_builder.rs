@@ -9,10 +9,49 @@
 //! - `compute_fsd_baseline`: Aggregate FSD per-arm baselines
 //! - `compute_wps_baseline`: Aggregate WPS per-region baselines
 
+use pyo3::exceptions::{PyIOError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::collections::HashMap;
 use log::{info, warn};
+
+/// A table's file name, for a refusal: never its whole path, since sample folders are named for
+/// the patient (as `from_outputs.unreadable_reason` names one on the Python side).
+fn file_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |name| name.to_string_lossy().into_owned())
+}
+
+/// A table that cannot be opened or read. Each builder skipped one at INFO and fitted the rest,
+/// a baseline from fewer donors than the model counts, and the WPS reader retried a damaged page
+/// without end (#99).
+fn unreadable(path: &str, cause: impl std::fmt::Display) -> PyErr {
+    PyIOError::new_err(format!("{}: cannot be read ({})", file_name(path), cause))
+}
+
+/// A table that reads, and lacks what its baseline is built from: skipped as one that cannot be
+/// read was, for the same reason.
+fn unusable(path: &str, why: impl std::fmt::Display) -> PyErr {
+    PyValueError::new_err(format!("{}: {}", file_name(path), why))
+}
+
+/// A GC sample's four curves, `gc`, `short`, `intermediate` and `long`, each a list of numbers,
+/// and a `gc` curve with values. A sample without them was skipped, and counted in the model it
+/// gave nothing to (#99). `number` is the sample's place among `total`, from 1.
+fn gc_curves(sample: &Bound<'_, PyDict>, number: usize, total: usize) -> PyResult<[Vec<f64>; 4]> {
+    let refuse = |why: String| PyValueError::new_err(format!("GC sample {number} of {total}: {why}"));
+    let curve = |key: &str| -> PyResult<Vec<f64>> {
+        let item = sample.get_item(key)?.ok_or_else(|| refuse(format!("no '{key}' curve")))?;
+        item.extract()
+            .map_err(|_| refuse(format!("its '{key}' curve is not a list of numbers")))
+    };
+    let curves = [curve("gc")?, curve("short")?, curve("intermediate")?, curve("long")?];
+    if curves[0].is_empty() {
+        return Err(refuse("its 'gc' curve is empty".to_string()));
+    }
+    Ok(curves)
+}
 
 /// GC bins for bias model: [0.25, 0.27, ..., 0.73]
 const GC_BIN_START: f64 = 0.25;
@@ -66,6 +105,9 @@ fn std_dev(data: &[f64]) -> f64 {
 /// # Returns
 /// * Dict with gc_bins, short_expected, short_std, intermediate_expected, intermediate_std, long_expected, long_std
 /// 
+/// # Errors
+/// `ValueError` for a sample without its four curves, or with no `gc` values (`gc_curves`).
+/// 
 /// # Performance
 /// 3-10x faster than Python numpy/pandas aggregation
 #[pyfunction]
@@ -84,25 +126,10 @@ pub fn compute_gc_bias_model(py: Python<'_>, all_gc_data: Vec<pyo3::Bound<'_, Py
     let mut long_by_gc: Vec<Vec<f64>> = vec![Vec::new(); num_bins];
     
     // Process each sample
-    for sample in all_gc_data.iter() {
-        // Extract arrays
-        let gc_arr: Vec<f64> = sample.get_item("gc")
-            .ok().and_then(|v| v.and_then(|item| item.extract().ok()))
-            .unwrap_or_default();
-        let short_arr: Vec<f64> = sample.get_item("short")
-            .ok().and_then(|v| v.and_then(|item| item.extract().ok()))
-            .unwrap_or_default();
-        let intermediate_arr: Vec<f64> = sample.get_item("intermediate")
-            .ok().and_then(|v| v.and_then(|item| item.extract().ok()))
-            .unwrap_or_default();
-        let long_arr: Vec<f64> = sample.get_item("long")
-            .ok().and_then(|v| v.and_then(|item| item.extract().ok()))
-            .unwrap_or_default();
-        
-        if gc_arr.is_empty() {
-            continue;
-        }
-        
+    let total = all_gc_data.len();
+    for (index, sample) in all_gc_data.iter().enumerate() {
+        let [gc_arr, short_arr, intermediate_arr, long_arr] = gc_curves(sample, index + 1, total)?;
+
         // Compute means for normalization
         let short_mean: f64 = short_arr.iter().filter(|x| !x.is_nan()).sum::<f64>() 
             / short_arr.iter().filter(|x| !x.is_nan()).count().max(1) as f64;
@@ -179,6 +206,11 @@ pub fn compute_gc_bias_model(py: Python<'_>, all_gc_data: Vec<pyo3::Bound<'_, Py
 /// 
 /// # Returns
 /// * Dict mapping arm -> {size_bins, expected, std}
+/// 
+/// # Errors
+/// `OSError` for a file that cannot be opened or read, and `ValueError` for one that is empty or
+/// has no size-bin columns, each naming the file: never left out of a baseline its donor is
+/// counted in.
 #[pyfunction]
 pub fn compute_fsd_baseline(py: Python<'_>, fsd_paths: Vec<String>) -> PyResult<PyObject> {
     use std::fs::File;
@@ -190,20 +222,14 @@ pub fn compute_fsd_baseline(py: Python<'_>, fsd_paths: Vec<String>) -> PyResult<
     let mut arm_data: HashMap<String, HashMap<i32, Vec<f64>>> = HashMap::new();
     
     for path in &fsd_paths {
-        let file = match File::open(path) {
-            Ok(f) => f,
-            Err(e) => {
-                info!("PON Builder: Skipping {}: {}", path, e);
-                continue;
-            }
-        };
+        let file = File::open(path).map_err(|e| unreadable(path, e))?;
         let reader = BufReader::new(file);
         let mut lines = reader.lines();
         
         // Parse header
         let header_line = match lines.next() {
-            Some(Ok(line)) => line,
-            _ => continue,
+            Some(line) => line.map_err(|e| unreadable(path, e))?,
+            None => return Err(unusable(path, "is empty")),
         };
         let headers: Vec<&str> = header_line.split('\t').collect();
         
@@ -218,13 +244,13 @@ pub fn compute_fsd_baseline(py: Python<'_>, fsd_paths: Vec<String>) -> PyResult<
                 None
             })
             .collect();
+        if bin_indices.is_empty() {
+            return Err(unusable(path, "has no size-bin columns (like 65-69)"));
+        }
         
         // Process data rows
-        for line_result in lines {
-            let line = match line_result {
-                Ok(l) => l,
-                Err(_) => continue,
-            };
+        for (index, line_result) in lines.enumerate() {
+            let line = line_result.map_err(|e| unreadable(path, format!("line {}: {e}", index + 2)))?;
             
             let fields: Vec<&str> = line.split('\t').collect();
             if fields.is_empty() {
@@ -514,6 +540,10 @@ fn element_wise_std(vectors: &[Vec<f32>], means: &[f32]) -> Vec<f32> {
 /// # Schema
 /// v2.0 vector format enables position-specific z-score computation and shape correlation analysis.
 /// 
+/// # Errors
+/// `OSError` for a file that cannot be opened or read, and `ValueError` for one without a text
+/// `region_id` (or `group_id`) column, each naming the file.
+/// 
 /// # Performance
 /// 3-10x faster than Python pandas concat + groupby
 #[pyfunction]
@@ -532,57 +562,30 @@ pub fn compute_wps_baseline(py: Python<'_>, wps_paths: Vec<String>) -> PyResult<
     let mut regions_found = 0;
     
     for path in &wps_paths {
-        let file = match File::open(path) {
-            Ok(f) => f,
-            Err(e) => {
-                info!("PON Builder: Skipping {}: {}", path, e);
-                continue;
-            }
-        };
-        
-        let reader = match ParquetRecordBatchReaderBuilder::try_new(file) {
-            Ok(builder) => match builder.build() {
-                Ok(r) => r,
-                Err(e) => {
-                    info!("PON Builder: Failed to read parquet {}: {}", path, e);
-                    continue;
-                }
-            },
-            Err(e) => {
-                info!("PON Builder: Failed to open parquet {}: {}", path, e);
-                continue;
-            }
-        };
+        let file = File::open(path).map_err(|e| unreadable(path, e))?;
+        let reader = ParquetRecordBatchReaderBuilder::try_new(file)
+            .and_then(|builder| builder.build())
+            .map_err(|e| unreadable(path, e))?;
         
         files_processed += 1;
         
         for batch_result in reader {
-            let batch = match batch_result {
-                Ok(b) => b,
-                Err(_) => continue,
-            };
+            // Stopped on, not skipped: a damaged page gives the same error on every call, and
+            // the loop that skipped it never ended.
+            let batch = batch_result.map_err(|e| unreadable(path, e))?;
             
             let schema = batch.schema();
             
             // Find required columns
             let region_idx = schema.index_of("region_id")
                 .or_else(|_| schema.index_of("group_id"))
-                .ok();
+                .map_err(|_| unusable(path, "has no region_id column"))?;
             let nuc_idx = schema.index_of("wps_nuc").ok();
             let tf_idx = schema.index_of("wps_tf").ok();
             
-            if region_idx.is_none() {
-                continue;
-            }
-            
-            let region_col = batch.column(region_idx.unwrap())
-                .as_any().downcast_ref::<StringArray>();
-            
-            if region_col.is_none() {
-                continue;
-            }
-            
-            let region_array = region_col.unwrap();
+            let region_array = batch.column(region_idx)
+                .as_any().downcast_ref::<StringArray>()
+                .ok_or_else(|| unusable(path, "has a region_id column that is not text"))?;
             
             for i in 0..region_array.len() {
                 let region_id = region_array.value(i).to_string();
@@ -720,6 +723,10 @@ pub fn compute_wps_baseline(py: Python<'_>, wps_paths: Vec<String>) -> PyResult<
 /// # Returns
 /// * Dict mapping gene -> {mds_mean, mds_std, mds_e1_mean, mds_e1_std, n_samples}
 /// 
+/// # Errors
+/// `OSError` for a file that cannot be opened or read, and `ValueError` for one that is empty or
+/// has no `gene` or `mds_mean` column, each naming the file.
+/// 
 /// # Performance
 /// Optimized for aggregating MDS across hundreds of samples
 #[pyfunction]
@@ -734,34 +741,28 @@ pub fn compute_region_mds_baseline(py: Python<'_>, mds_paths: Vec<String>) -> Py
     let mut gene_mds_e1: HashMap<String, Vec<f64>> = HashMap::new();
     
     for path in &mds_paths {
-        let file = match File::open(path) {
-            Ok(f) => f,
-            Err(e) => {
-                info!("PON Builder: Skipping {}: {}", path, e);
-                continue;
-            }
-        };
+        let file = File::open(path).map_err(|e| unreadable(path, e))?;
         let reader = BufReader::new(file);
         let mut lines = reader.lines();
         
         // Parse header to find column indices
         let header_line = match lines.next() {
-            Some(Ok(line)) => line,
-            _ => continue,
+            Some(line) => line.map_err(|e| unreadable(path, e))?,
+            None => return Err(unusable(path, "is empty")),
         };
         let headers: Vec<&str> = header_line.split('\t').collect();
         
-        // Find column indices
-        let gene_idx = headers.iter().position(|&h| h == "gene").unwrap_or(0);
-        let mds_mean_idx = headers.iter().position(|&h| h == "mds_mean");
-        let mds_e1_idx = headers.iter().position(|&h| h == "mds_e1");
+        // Find column indices. `gene` and `mds_mean` are what the baseline is built from: a table
+        // without them was read from its first column, or for nothing.
+        let column = |name: &str| headers.iter().position(|&h| h == name);
+        let gene_idx = column("gene").ok_or_else(|| unusable(path, "has no gene column"))?;
+        let mds_mean_idx =
+            column("mds_mean").ok_or_else(|| unusable(path, "has no mds_mean column"))?;
+        let mds_e1_idx = column("mds_e1");
         
         // Process data rows
-        for line_result in lines {
-            let line = match line_result {
-                Ok(l) => l,
-                Err(_) => continue,
-            };
+        for (index, line_result) in lines.enumerate() {
+            let line = line_result.map_err(|e| unreadable(path, format!("line {}: {e}", index + 2)))?;
             
             let fields: Vec<&str> = line.split('\t').collect();
             if fields.is_empty() {
@@ -774,12 +775,10 @@ pub fn compute_region_mds_baseline(py: Python<'_>, mds_paths: Vec<String>) -> Py
             }
             
             // mds_mean
-            if let Some(idx) = mds_mean_idx {
-                if let Some(val_str) = fields.get(idx) {
-                    if let Ok(val) = val_str.parse::<f64>() {
-                        if !val.is_nan() && val > 0.0 {
-                            gene_mds.entry(gene.clone()).or_default().push(val);
-                        }
+            if let Some(val_str) = fields.get(mds_mean_idx) {
+                if let Ok(val) = val_str.parse::<f64>() {
+                    if !val.is_nan() && val > 0.0 {
+                        gene_mds.entry(gene.clone()).or_default().push(val);
                     }
                 }
             }

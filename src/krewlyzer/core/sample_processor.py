@@ -1503,43 +1503,34 @@ def process_sample(
         )
 
     # === Phase 3: Extract TFBS/ATAC entropy data for PON building ===
+    # The tables this run just wrote, read back. One that cannot be read, or gives no label and
+    # entropy, fails the sample by the file's name: it was logged (on target, not even that) and
+    # left out of its baseline while the PON counted the donor (#99). One this run did not write
+    # is the build's to account for (`from_outputs.unwritten_reason`).
     if pon_mode:
         from .region_entropy_processor import load_entropy_tsv, extract_entropy_data
+        from krewlyzer.pon.from_outputs import NO_ENTROPY, UnreadableTableError
 
-        # TFBS entropy data
-        if feature_outputs.tfbs and feature_outputs.tfbs.exists():
+        for table, field in (
+            (feature_outputs.tfbs, "tfbs_data"),
+            (feature_outputs.tfbs_ontarget, "tfbs_data_ontarget"),
+            (feature_outputs.atac, "atac_data"),
+            (feature_outputs.atac_ontarget, "atac_data_ontarget"),
+        ):
+            if table is None or not table.exists():
+                continue
             try:
-                df = load_entropy_tsv(feature_outputs.tfbs)
-                outputs.tfbs_data = extract_entropy_data(df)
-                logger.debug(f"  Extracted {len(outputs.tfbs_data)} TFBS labels")
-            except Exception as e:
-                logger.warning(f"Failed to extract TFBS data: {e}")
-
-        if feature_outputs.tfbs_ontarget and feature_outputs.tfbs_ontarget.exists():
+                frame = load_entropy_tsv(table)
+            except Exception as exc:
+                raise UnreadableTableError(table, exc) from exc
             try:
-                df = load_entropy_tsv(feature_outputs.tfbs_ontarget)
-                outputs.tfbs_data_ontarget = extract_entropy_data(df)
-            except Exception:
-                pass
-
-        # ATAC entropy data
-        if feature_outputs.atac and feature_outputs.atac.exists():
-            try:
-                df = load_entropy_tsv(feature_outputs.atac)
-                outputs.atac_data = extract_entropy_data(df)
-                logger.debug(f"  Extracted {len(outputs.atac_data)} ATAC labels")
-            except Exception as e:
-                logger.warning(f"Failed to extract ATAC data: {e}")
-
-        if feature_outputs.atac_ontarget and feature_outputs.atac_ontarget.exists():
-            try:
-                df = load_entropy_tsv(feature_outputs.atac_ontarget)
-                outputs.atac_data_ontarget = extract_entropy_data(df)
-                logger.debug(
-                    f"  Extracted {len(outputs.atac_data_ontarget)} ATAC on-target labels"
-                )
-            except Exception:
-                pass
+                data = extract_entropy_data(frame)
+            except KeyError as exc:  # no label or entropy column
+                raise ValueError(f"{table.name}: {NO_ENTROPY}") from exc
+            if not data:
+                raise ValueError(f"{table.name}: {NO_ENTROPY}")
+            setattr(outputs, field, data)
+            logger.debug(f"  Extracted {len(data)} labels from {table.name}")
 
     # Final checkpoint
     total_elapsed = time.time() - phase_start

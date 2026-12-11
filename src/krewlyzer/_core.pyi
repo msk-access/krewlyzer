@@ -367,6 +367,10 @@ class pon_builder:
 
         Returns:
             Dict with GC model parameters.
+
+        Raises:
+            ValueError: A sample without its gc, short, intermediate and long curves, or with no
+                gc values.
         """
         ...
 
@@ -378,6 +382,10 @@ class pon_builder:
 
         Returns:
             Dict with per-arm mean/std baseline values.
+
+        Raises:
+            OSError: A file that cannot be opened or read, named.
+            ValueError: A file that is empty or has no size-bin columns, named.
         """
         ...
 
@@ -389,6 +397,10 @@ class pon_builder:
 
         Returns:
             Dict with per-region mean/std baseline values.
+
+        Raises:
+            OSError: A file that cannot be opened or read, named.
+            ValueError: A file without a text region_id (or group_id) column, named.
         """
         ...
 
@@ -400,6 +412,10 @@ class pon_builder:
 
         Returns:
             Dict with per-gene mean/std baseline values.
+
+        Raises:
+            OSError: A file that cannot be opened or read, named.
+            ValueError: A file that is empty or has no gene or mds_mean column, named.
         """
         ...
 

@@ -196,6 +196,18 @@ So does a model its own validation rejects. Both routes, `--from-outputs` and
 from BAMs, exit 1 and write no PON; `--allow-failures` does not change this,
 since it leaves donors out, not blocks.
 
+**A table a baseline is built from is read or refused, never left out.** In a
+build from BAMs, a table of a donor's run that the build cannot read, cannot
+find, or that lacks the columns its baseline is built from stops the build,
+naming the file: `{sample}.FSD.tsv: cannot be read (UnicodeDecodeError)`,
+`{sample}.fsc_counts.tsv: lacks the columns the gc input is built from`. A TFBS
+or ATAC table that cannot be read back, or gives no label and entropy, fails
+that donor, as any failure in its processing does. The baseline builders refuse
+such a table too, by name, in both routes: one that is missing, has no rows, or
+lacks what the baseline takes (size-bin columns for FSD, `region_id` for WPS,
+`gene` and `mds_mean` for Region-MDS). Each was left out of its baseline while
+the model counted its donor.
+
 ### Rebuilding without re-reading the BAMs (`--from-outputs`)
 
 A from-scratch build re-extracts every fragment and takes roughly 15 hours for

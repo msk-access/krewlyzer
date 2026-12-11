@@ -693,12 +693,8 @@ def _usable(base: Path, frame: Optional[pd.DataFrame]) -> pd.DataFrame:
 
 
 def _gc_record(frame: pd.DataFrame) -> Optional[dict]:
-    """The GC-bias input, in the same shape the in-process path builds.
-
-    Kept identical to `build_pon`'s inline version deliberately -- the two
-    routes must produce the same model, and a second spelling of the same
-    grouping is how they would drift.
-    """
+    """The GC-bias input, from the FSC counts: the one spelling both routes use (`SHAPES`), since
+    a second spelling of the same grouping is how the two models would drift."""
     needed = ["ultra_short", "core_short", "mono_nucl", "di_nucl", "long", "mean_gc"]
     if not all(c in frame.columns for c in needed):
         return None
@@ -763,6 +759,11 @@ def _motif_record(
     return {"kmers": kmers, "mds": score}
 
 
+#: Why an entropy table is refused that reads and gives no ``{label: entropy}``: in both routes,
+#: this one (`_entropy_record`) and the in-process build's read-back (`process_sample`).
+NO_ENTROPY = "has no label and entropy to take"
+
+
 def _entropy_record(base: Path) -> Optional[dict]:
     """``{label: entropy}``, via the same two functions ``run-all`` uses, or None when the table is
     absent: an on-target entropy table is written only for an assay with regions of its own
@@ -793,29 +794,25 @@ def _entropy_record(base: Path) -> Optional[dict]:
         record = extract_entropy_data(frame)
     except Exception as exc:
         # Read, but without the columns this baseline takes: not unreadable.
-        raise UnusableTableError(
-            base, f"has no label and entropy to take ({type(exc).__name__})"
-        ) from exc
+        raise UnusableTableError(base, f"{NO_ENTROPY} ({type(exc).__name__})") from exc
     if not record:
-        raise UnusableTableError(base, "has no label and entropy to take")
+        raise UnusableTableError(base, NO_ENTROPY)
     return record
 
 
-def _depth_map(base: Path, key: str) -> Dict[str, float]:
-    """``{key: normalized_depth}`` for the FSC gene and region tables.
+def _depth_record(frame: pd.DataFrame, key: str) -> Optional[Dict[str, float]]:
+    """``{key: normalized_depth}`` for the FSC gene and region tables, or None for a table without
+    the columns it is built from.
 
     ``key`` is ``"gene"`` for the gene table; the region table has no single
-    id column, so its key is built from coordinates exactly as the in-process
-    path builds it. A table without rows or without those columns refuses the
-    donor (`UnusableTableError`).
+    id column, so its key is built from its coordinates.
     """
-    frame = _usable(base, _read(base))
     needed = {
         "normalized_depth",
         *(("gene",) if key == "gene" else ("chrom", "start", "end")),
     }
     if not needed.issubset(frame.columns):
-        raise UnusableTableError(base, f"has no {', '.join(sorted(needed))} columns")
+        return None
     if key == "gene":
         ids = frame["gene"]
     else:
@@ -827,6 +824,26 @@ def _depth_map(base: Path, key: str) -> Dict[str, float]:
             + frame["end"].astype(str)
         )
     return dict(zip(ids, frame["normalized_depth"]))
+
+
+#: How each input read from a table is built from the table's frame, where it is not the frame
+#: itself. Both routes shape them here, this one (`collect`) and the in-process build's
+#: (`build._donor_input`), so the two cannot drift. Each gives None for a table without the
+#: columns its input is built from (`lacks_columns`).
+SHAPES: Dict[str, Callable[[pd.DataFrame], Any]] = {
+    "gc": _gc_record,
+    "gc_ontarget": _gc_record,
+    "ocf": _ocf_record,
+    "ocf_ontarget": _ocf_record,
+    "ocf_offtarget": _ocf_record,
+    "fsc_gene": lambda frame: _depth_record(frame, "gene"),
+    "fsc_region": lambda frame: _depth_record(frame, "region"),
+}
+
+
+def lacks_columns(name: str) -> str:
+    """Why a table is refused whose frame its ``name`` input cannot be built from (`SHAPES`)."""
+    return f"lacks the columns the {name} input is built from"
 
 
 def collect(sample_dirs: List[Path]) -> Tuple[CollectedInputs, List[Tuple[Path, str]]]:
@@ -933,11 +950,10 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     # arrives (`_as_plain_tsv`), the `.FSD.parquet` of a run-all folder or
     # the `.FSD.tsv` the in-process build keeps.
     #
-    # Each is read whole here first. The Rust WPS reader skips a file it
-    # cannot open with an INFO line, and retries one damaged past its footer
-    # without end; the Python builders left one out with a warning or less. A
-    # damaged table left its donor out of that one baseline and in every other,
-    # or the build never finished.
+    # Each is read whole here first, so a donor with a table that cannot be read
+    # is refused before any of its inputs reach the cohort's. The Rust readers
+    # refuse such a table too, by name (#99); they once skipped it at INFO, and
+    # the WPS one retried a damaged page without end.
     for path_input, frame_input in path_targets:
         inputs = (path_input, frame_input) if frame_input else (path_input,)
         if not wrote(*inputs):
@@ -948,23 +964,14 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
         if frame_input:
             getattr(donor, frame_input).append(frame)
 
-    # --- GC bias and OCF, shaped from their frames ----------------------
-    shaped_targets: Tuple[Tuple[str, Callable[[pd.DataFrame], Any]], ...] = (
-        ("gc", _gc_record),
-        ("gc_ontarget", _gc_record),
-        ("ocf", _ocf_record),
-        ("ocf_ontarget", _ocf_record),
-        ("ocf_offtarget", _ocf_record),
-    )
-    for name, shape in shaped_targets:
+    # --- GC bias, OCF and FSC depths, shaped from their frames -----------
+    for name, shape in SHAPES.items():
         if not wrote(name):
             continue
         base = path(name)
         record = shape(_usable(base, _read(base)))
         if record is None:
-            raise UnusableTableError(
-                base, f"lacks the columns the {name} input is built from"
-            )
+            raise UnusableTableError(base, lacks_columns(name))
         getattr(donor, name).append(record)
 
     # --- motifs -------------------------------------------------------
@@ -993,11 +1000,6 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
             reason = unwritten_reason(name)
             leave_out(reason, name)
             logger.debug(f"  {stem}: left out of {name}: {reason}")
-
-    # --- FSC depth maps -------------------------------------------------
-    for name, key in (("fsc_gene", "gene"), ("fsc_region", "region")):
-        if wrote(name):
-            getattr(donor, name).append(_depth_map(path(name), key))
 
     return donor
 

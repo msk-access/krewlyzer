@@ -8,7 +8,7 @@ import json
 import typer
 from collections import Counter
 from pathlib import Path
-from typing import Callable, Optional, List, Dict, Sequence, Tuple
+from typing import Any, Callable, Optional, List, Dict, Sequence, Tuple
 from datetime import datetime
 import logging
 import tempfile
@@ -150,10 +150,12 @@ from krewlyzer.core.output_utils import drop_tables
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
 
 from krewlyzer.pon.from_outputs import (
+    SHAPES,
     CollectedInputs,
     UnreadableTableError,
     baseline_donors,
     donors_text,
+    lacks_columns,
     stage_exclusions,
     stage_outcomes,
     unwritten_reason,
@@ -161,18 +163,29 @@ from krewlyzer.pon.from_outputs import (
 from krewlyzer.validate.pon_gate import expected_blocks
 
 
-def _read_donor_table(path: Path) -> pd.DataFrame:
-    """One donor's table, exactly this file, with its label columns as text.
+def _donor_input(path: Path, name: str) -> Any:
+    """The donor's table at ``path``, exactly this file, as its ``name`` input (a field of
+    `CollectedInputs`): shaped as `--from-outputs` shapes it (`from_outputs.SHAPES`), or the frame.
 
-    The aggregation loop checks each path exists first; a None here is a file that vanished
-    since, and raising lets the caller's handler log it like any other unreadable table.
+    The build wrote the table in this run, so one it cannot read, or that is gone, raises
+    `UnreadableTableError`, and one without the columns its input is built from raises ValueError,
+    each naming the file.
     """
     from krewlyzer.core.output_utils import read_exact_table
 
-    frame = read_exact_table(path)
+    try:
+        frame = read_exact_table(path)
+    except Exception as exc:
+        raise UnreadableTableError(path, exc) from exc
     if frame is None:
-        raise FileNotFoundError(path)
-    return frame
+        raise UnreadableTableError(path, FileNotFoundError())
+    shape = SHAPES.get(name)
+    if shape is None:
+        return frame
+    record = shape(frame)
+    if record is None:
+        raise ValueError(f"{path.name}: {lacks_columns(name)}")
+    return record
 
 
 def _stop_unless_donors_agree(
@@ -1226,166 +1239,39 @@ def build_pon(
                         f"counted no {what}" if from_bam else "input is a fragment BED"
                     )
 
-            # Collect GC data from FSC output
-            if feat and feat.fsc_counts and feat.fsc_counts.exists():
-                try:
-                    fsc_df = _read_donor_table(feat.fsc_counts)
-                    if all(
-                        col in fsc_df.columns
-                        for col in [
-                            "ultra_short",
-                            "core_short",
-                            "mono_nucl",
-                            "di_nucl",
-                            "long",
-                            "mean_gc",
-                        ]
-                    ):
-                        all_gc_data.append(
-                            {
-                                "gc": fsc_df["mean_gc"].values,
-                                "short": (
-                                    fsc_df["ultra_short"] + fsc_df["core_short"]
-                                ).values,
-                                "intermediate": fsc_df["mono_nucl"].values,
-                                "long": (fsc_df["di_nucl"] + fsc_df["long"]).values,
-                            }
-                        )
-                except Exception as e:
-                    logger.debug(f"  Could not read GC data for {sample_name}: {e}")
-
-            # Collect on-target GC data for gc_bias_ontarget (panel mode)
-            # On-target FSC counts have the same format with mean_gc column
+            # The tables of this donor's run its inputs are read from, each read whole and shaped
+            # as --from-outputs shapes it (`_donor_input`). One the build cannot read, or without
+            # the columns its input is built from, stops the build by its name: each was logged
+            # at DEBUG and left out of its input, while the PON counted the donor (#99).
             fsc_counts_on = (
                 Path(temp_output_dir)
                 / sample_name
                 / f"{sample_name}.fsc_counts.ontarget.tsv"
             )
-            if ran("gc_ontarget") and fsc_counts_on.exists():
-                try:
-                    fsc_on_df = _read_donor_table(fsc_counts_on)
-                    if all(
-                        col in fsc_on_df.columns
-                        for col in [
-                            "ultra_short",
-                            "core_short",
-                            "mono_nucl",
-                            "di_nucl",
-                            "long",
-                            "mean_gc",
-                        ]
-                    ):
-                        all_gc_data_ontarget.append(
-                            {
-                                "gc": fsc_on_df["mean_gc"].values,
-                                "short": (
-                                    fsc_on_df["ultra_short"] + fsc_on_df["core_short"]
-                                ).values,
-                                "intermediate": fsc_on_df["mono_nucl"].values,
-                                "long": (
-                                    fsc_on_df["di_nucl"] + fsc_on_df["long"]
-                                ).values,
-                            }
-                        )
-                        logger.debug(
-                            f"  Collected on-target GC data from {sample_name}"
-                        )
-                except Exception as e:
-                    logger.debug(
-                        f"  Could not read on-target GC data for {sample_name}: {e}"
-                    )
-
-            # Collect FSD data
-            if feat and feat.fsd:
-                if feat.fsd.exists():
-                    fsd_paths.append(str(feat.fsd))  # Collect path for Rust baseline
-                    try:
-                        fsd_df = _read_donor_table(feat.fsd)
-                        all_fsd_data.append(fsd_df)
-                    except Exception as e:
-                        logger.debug(f"  Could not read FSD for {sample_name}: {e}")
-                else:
-                    logger.warning(f"  FSD path set but file missing: {feat.fsd}")
-
-            # Collect on-target FSD (panel mode)
-            if (
-                ran("fsd_ontarget")
-                and feat
-                and feat.fsd_ontarget
-                and feat.fsd_ontarget.exists()
-            ):
-                fsd_ontarget_paths.append(
-                    str(feat.fsd_ontarget)
-                )  # Collect path for Rust baseline
-                try:
-                    fsd_on_df = _read_donor_table(feat.fsd_ontarget)
-                    all_fsd_data_ontarget.append(fsd_on_df)
-                except Exception as e:
-                    logger.debug(
-                        f"  Could not read on-target FSD for {sample_name}: {e}"
-                    )
+            tables: Tuple[Tuple[str, Optional[Path], Optional[List[str]]], ...] = (
+                (
+                    ("gc", feat.fsc_counts, None),
+                    ("gc_ontarget", fsc_counts_on, None),
+                    ("fsd", feat.fsd, fsd_paths),
+                    ("fsd_ontarget", feat.fsd_ontarget, fsd_ontarget_paths),
+                    ("ocf", feat.ocf, None),
+                    ("ocf_ontarget", feat.ocf_ontarget, None),
+                    ("ocf_offtarget", feat.ocf_offtarget, None),
+                    ("fsc_gene", feat.fsc_gene, None),
+                    ("fsc_region", feat.fsc_region, None),
+                )
+                if feat
+                else ()
+            )
+            for name, table, paths in tables:
+                if ran(name) and table is not None:
+                    getattr(collected, name).append(_donor_input(table, name))
+                    if paths is not None:  # the baselines Rust reads by path
+                        paths.append(str(table))
 
             # Collect WPS paths for Rust v2.0 vector baseline
             if feat and feat.wps and feat.wps.exists():
                 wps_paths.append(str(feat.wps))
-
-            # Collect OCF data
-            if feat and feat.ocf and feat.ocf.exists():
-                try:
-                    ocf_df = _read_donor_table(feat.ocf)
-                    if "tissue" in ocf_df.columns and "OCF" in ocf_df.columns:
-                        ocf_df = ocf_df.rename(
-                            columns={"tissue": "region_id", "OCF": "ocf"}
-                        )
-                    if "region_id" in ocf_df.columns and "ocf" in ocf_df.columns:
-                        all_ocf_data.append(ocf_df[["region_id", "ocf"]])
-                except Exception as e:
-                    logger.debug(f"  Could not read OCF for {sample_name}: {e}")
-
-            # Collect on-target OCF data (panel mode)
-            if (
-                ran("ocf_ontarget")
-                and feat
-                and feat.ocf_ontarget
-                and feat.ocf_ontarget.exists()
-            ):
-                try:
-                    ocf_on_df = _read_donor_table(feat.ocf_ontarget)
-                    if "tissue" in ocf_on_df.columns and "OCF" in ocf_on_df.columns:
-                        ocf_on_df = ocf_on_df.rename(
-                            columns={"tissue": "region_id", "OCF": "ocf"}
-                        )
-                    if "region_id" in ocf_on_df.columns and "ocf" in ocf_on_df.columns:
-                        all_ocf_data_ontarget.append(ocf_on_df[["region_id", "ocf"]])
-                        logger.debug(f"  Collected on-target OCF from {sample_name}")
-                except Exception as e:
-                    logger.debug(
-                        f"  Could not read on-target OCF for {sample_name}: {e}"
-                    )
-
-            # Collect off-target OCF data (panel mode)
-            if (
-                ran("ocf_offtarget")
-                and feat
-                and feat.ocf_offtarget
-                and feat.ocf_offtarget.exists()
-            ):
-                try:
-                    ocf_off_df = _read_donor_table(feat.ocf_offtarget)
-                    if "tissue" in ocf_off_df.columns and "OCF" in ocf_off_df.columns:
-                        ocf_off_df = ocf_off_df.rename(
-                            columns={"tissue": "region_id", "OCF": "ocf"}
-                        )
-                    if (
-                        "region_id" in ocf_off_df.columns
-                        and "ocf" in ocf_off_df.columns
-                    ):
-                        all_ocf_data_offtarget.append(ocf_off_df[["region_id", "ocf"]])
-                        logger.debug(f"  Collected off-target OCF from {sample_name}")
-                except Exception as e:
-                    logger.debug(
-                        f"  Could not read off-target OCF for {sample_name}: {e}"
-                    )
 
             # Collect WPS background (Alu stacking) data
             if feat and feat.wps_background and feat.wps_background.exists():
@@ -1494,57 +1380,6 @@ def build_pon(
                     collected.excluded.setdefault(name, []).append(
                         unwritten_reason(name)
                     )
-
-            # Collect FSC gene data (panel mode - normalized depth per gene)
-            if ran("fsc_gene") and feat and feat.fsc_gene and feat.fsc_gene.exists():
-                try:
-                    fsc_gene_df = _read_donor_table(feat.fsc_gene)
-                    if (
-                        "gene" in fsc_gene_df.columns
-                        and "normalized_depth" in fsc_gene_df.columns
-                    ):
-                        gene_depths = dict(
-                            zip(fsc_gene_df["gene"], fsc_gene_df["normalized_depth"])
-                        )
-                        all_fsc_gene_data.append(gene_depths)
-                        logger.debug(
-                            f"  Collected FSC gene: {len(gene_depths)} genes from {sample_name}"
-                        )
-                except Exception as e:
-                    logger.debug(f"  Could not read FSC gene for {sample_name}: {e}")
-
-            # Collect FSC region data (panel mode - normalized depth per exon/probe)
-            if (
-                ran("fsc_region")
-                and feat
-                and feat.fsc_region
-                and feat.fsc_region.exists()
-            ):
-                try:
-                    fsc_region_df = _read_donor_table(feat.fsc_region)
-                    if all(
-                        c in fsc_region_df.columns
-                        for c in ["chrom", "start", "end", "normalized_depth"]
-                    ):
-                        fsc_region_df["region_id"] = (
-                            fsc_region_df["chrom"].astype(str)
-                            + ":"
-                            + fsc_region_df["start"].astype(str)
-                            + "-"
-                            + fsc_region_df["end"].astype(str)
-                        )
-                        region_depths = dict(
-                            zip(
-                                fsc_region_df["region_id"],
-                                fsc_region_df["normalized_depth"],
-                            )
-                        )
-                        all_fsc_region_data.append(region_depths)
-                        logger.debug(
-                            f"  Collected FSC region: {len(region_depths)} regions from {sample_name}"
-                        )
-                except Exception as e:
-                    logger.debug(f"  Could not read FSC region for {sample_name}: {e}")
 
         logger.info(f"  GC samples: {len(all_gc_data)}")
         logger.info(f"  FSD samples: {len(all_fsd_data)}")
@@ -2135,7 +1970,7 @@ def _compute_gc_bias_model(all_gc_data: List[dict]) -> GcBiasModel:
     )
 
 
-def _as_plain_tsv(paths: List[str], staging: Path) -> Tuple[List[str], List[str]]:
+def _as_plain_tsv(paths: List[str], staging: Path) -> List[str]:
     """Return every input as a plain TSV, materialising the ones that are not.
 
     Parquet and gzipped tables are read with ``read_exact_table`` and written
@@ -2147,33 +1982,31 @@ def _as_plain_tsv(paths: List[str], staging: Path) -> Tuple[List[str], List[str]
     happily return a stale sibling instead of the file named here.
 
     Every input is read whole, a plain TSV too, which is then passed on as it
-    is. Returns ``(readable, empty)``: a missing or empty table is left out, by
-    name. One that cannot be read raises `UnreadableTableError`, named by its
-    file and the error's class, never the error's message, which can carry the
-    path: a baseline is not fitted from the rest of the donors the model counts.
-    Passed on unread, a plain TSV the Rust reader could not read was skipped at
-    INFO.
+    is. One that cannot be read, or is missing, raises `UnreadableTableError`,
+    named by its file and the error's class, never the error's message, which
+    can carry the path; one without rows raises ValueError, named. Each was left
+    out of its baseline, by name, while the model counted its donor (#99).
     """
     from krewlyzer.core.output_utils import read_exact_table
 
     readable: List[str] = []
-    empty: List[str] = []
     for raw in paths:
         path = Path(raw)
         try:
             frame = read_exact_table(path)
         except Exception as exc:
             raise UnreadableTableError(path, exc) from exc
-        if frame is None or frame.empty:
-            empty.append(f"{path.name}: {'missing' if frame is None else 'empty'}")
-            continue
+        if frame is None:
+            raise UnreadableTableError(path, FileNotFoundError())
+        if frame.empty:
+            raise ValueError(f"{path.name}: has no rows")
         if path.suffix == ".tsv":
             readable.append(raw)
             continue
         materialised = staging / f"{len(readable):04d}.{path.name}.tsv"
         frame.to_csv(materialised, sep="\t", index=False)
         readable.append(str(materialised))
-    return readable, empty
+    return readable
 
 
 def _compute_fsd_baseline(
@@ -2193,7 +2026,8 @@ def _compute_fsd_baseline(
         FsdBaseline or None if no data
 
     Raises:
-        RuntimeError: If computation fails
+        UnreadableTableError: A table that is missing or cannot be read, named.
+        ValueError: A table with no rows or no size-bin columns, named.
     """
     if not fsd_paths:
         logger.warning("No FSD paths provided for baseline computation")
@@ -2202,35 +2036,19 @@ def _compute_fsd_baseline(
     from krewlyzer import _core
 
     # The Rust reader takes plain TSV -- `BufReader::lines()`, no gzip and no
-    # parquet. `File::open` succeeds on both of those anyway, the header parse
-    # then yields no bin columns, and every sample is skipped: 3 samples in,
-    # 0 arms out, exit 0.
+    # parquet. Handed either, it once read no bin columns and skipped every
+    # sample: 3 samples in, 0 arms out, exit 0. It now refuses the table.
     #
     # `run-all` writes `.FSD.parquet` and `.FSD.tsv.gz` and no plain `.tsv`, so
     # this is the normal case for any output directory rather than an edge one.
     # Normalising here rather than in each caller keeps the constraint in the
     # one place that knows about it.
     with tempfile.TemporaryDirectory(prefix="krewlyzer-fsd-") as staging:
-        # A table that cannot be read raises: a baseline without its donor would sit in a model
-        # whose digest and n_samples count it. `--from-outputs` refuses such a donor before
-        # this is reached (`from_outputs.collect`).
-        readable, empty = _as_plain_tsv(fsd_paths, Path(staging))
-        if not readable:
-            raise RuntimeError(
-                f"None of the {len(fsd_paths)} FSD tables could be read: "
-                f"{empty[0] if empty else 'unknown'}"
-            )
-        result = _core.pon_builder.compute_fsd_baseline(readable)
-
-    if not result:
-        # Not "no data returned from Rust". That wording sent a reader hunting
-        # a backend bug once already (see `_compute_wps_baseline`); the backend
-        # is doing exactly what it was asked.
-        raise RuntimeError(
-            f"FSD baseline is empty after reading {len(readable)} tables. "
-            "The inputs parsed but held no size-bin columns -- FSD headers "
-            "must carry bins like '65-69'. First input: "
-            f"{Path(fsd_paths[0]).name}"
+        # A table that cannot be read, has no rows or no size-bin columns raises, by name: a
+        # baseline without its donor would sit in a model whose digest and n_samples count it.
+        # `--from-outputs` refuses such a donor before this is reached (`from_outputs.collect`).
+        result = _core.pon_builder.compute_fsd_baseline(
+            _as_plain_tsv(fsd_paths, Path(staging))
         )
 
     logger.info(f"FSD baseline computed: {len(result)} arms")
@@ -2532,13 +2350,7 @@ def _compute_region_mds_baseline(
     if not mds_gene_paths:
         return None
 
-    # Filter to existing paths
-    valid_paths = [p for p in mds_gene_paths if Path(p).exists()]
-    if not valid_paths:
-        logger.warning("No valid MDS.gene.tsv files found for region-MDS baseline")
-        return None
-
-    logger.info(f"Computing region-MDS baseline from {len(valid_paths)} samples...")
+    logger.info(f"Computing region-MDS baseline from {len(mds_gene_paths)} samples...")
 
     try:
         # Plain TSV, as with FSD -- this Rust reader is the other `BufReader`
@@ -2549,21 +2361,17 @@ def _compute_region_mds_baseline(
         # nothing downstream would have said so.
         with tempfile.TemporaryDirectory(prefix="krewlyzer-mdsgene-") as staging:
             # As for FSD: never fitted from the rest of the donors the model counts.
-            readable, empty = _as_plain_tsv(valid_paths, Path(staging))
-            if not readable:
-                raise RuntimeError(
-                    f"none of the {len(valid_paths)} MDS.gene tables could be "
-                    f"read: {empty[0] if empty else 'unknown'}"
-                )
-            result = _core.pon_builder.compute_region_mds_baseline(readable)
+            result = _core.pon_builder.compute_region_mds_baseline(
+                _as_plain_tsv(mds_gene_paths, Path(staging))
+            )
 
         if not result:
-            # Loud. This block being quietly absent is exactly the failure the
-            # warning above used to allow.
+            # Loud: every table read and none held a positive per-gene MDS, and a PON without
+            # this block was written (#99).
             raise RuntimeError(
-                f"region-MDS baseline is empty after reading {len(readable)} "
+                f"region-MDS baseline is empty after reading {len(mds_gene_paths)} "
                 "MDS.gene tables. They parsed but yielded no per-gene MDS -- "
-                f"check the columns of {Path(valid_paths[0]).name}"
+                f"check the columns of {Path(mds_gene_paths[0]).name}"
             )
 
         # Convert to RegionMdsBaseline.

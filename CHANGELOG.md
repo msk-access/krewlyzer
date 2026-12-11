@@ -465,6 +465,28 @@ All notable changes to this project will be documented in this file.
   either, it exits 1 and writes nothing, naming each missing block and the donors its input
   came from. This replaces the error the in-process build logged when no donor wrote a
   Region-MDS table, and went on.
+- **The PON builders refuse a table they cannot read, and the WPS one no longer loops on one
+  (#99).** The Rust readers behind the FSD, WPS and Region-MDS baselines skipped, with an INFO
+  line, a table they could not open or read, and fitted the rest; the WPS reader retried a page
+  damaged past its footer without end, so the build never finished. Each now refuses the table
+  by its file's name and the cause, `{file}: cannot be read (...)`, and a table that reads
+  without what its baseline is built from: no size-bin columns (FSD), no `region_id` column
+  (WPS), no `gene` or `mds_mean` column (Region-MDS, which took a table without `gene` by its
+  first column), or no lines at all. The GC model skipped a sample without its `gc` curve and
+  counted it; it refuses a sample without any of its four curves. A table handed to those
+  readers that is missing or has no rows is refused by name, where it was left out and named
+  only when no table read. In a build from BAMs, each donor's GC, FSD, OCF and FSC tables were
+  read in a `try` that logged a failure at DEBUG and left the donor out of that input, and a
+  table without the columns its input is built from was passed over without a line, while the
+  PON counted the donor. They are now read and shaped by the code `--from-outputs` uses, and one
+  the build cannot read, cannot find, or that lacks those columns stops the build by its name,
+  with or without `--allow-failures`. A TFBS or ATAC table that sample processing cannot read
+  back, or that gives no label and entropy, fails that donor: the build stops, or with
+  `--allow-failures` builds without it. One was logged as a warning, or on target not at all,
+  and left out. Tests: `tests/unit/test_build_pon_from_outputs.py` (each Rust builder given a
+  missing, empty or damaged table, in a subprocess with a timeout),
+  `tests/unit/test_rust_readers_take_plain_tsv.py` and
+  `tests/invariants/test_pon_build_temp_folder.py`.
 - **A PON records how many donors each baseline was built from, and `validate-pon` holds each
   to the floor (#99).** `n_samples` counted the donors with a GC table, and said nothing of a
   baseline that a stage had left short: a model of 21 donors could hold an on-target OCF
@@ -741,9 +763,8 @@ All notable changes to this project will be documented in this file.
   and dropped it for this one too, so the build succeeded without gene- or exon-level MDS; it now
   stops. `--from-outputs` refuses such a donor before then. The in-process build has no such
   screen: one of its own tables those builders cannot read now stops it after extraction, with or
-  without `--allow-failures`, where before that donor was left out of that baseline. Its other
-  inputs (GC records, FSD frames, OCF, motifs, FSC) still leave out, at DEBUG, a table they
-  cannot read. The WPS background builder now reads its table by extension, as `collect` does: it
+  without `--allow-failures`, where before that donor was left out of that baseline. The WPS
+  background builder now reads its table by extension, as `collect` does: it
   read every one as Parquet, so a `.tsv` or `.tsv.gz` that `collect` had read would have stopped
   the build as unreadable. krewlyzer writes that table only as Parquet.
 
@@ -756,11 +777,7 @@ All notable changes to this project will be documented in this file.
   folder every table's TSV and Parquet held the same numbers. The record's empty fields read as
   missing from the TSV, as in any TSV folder.
 
-  Not changed: an empty table, or one that reads but lacks the columns a baseline takes, is still
-  left out of that baseline. The Rust WPS reader still retries a table damaged past its footer
-  without end, and the in-process build hands it its own WPS tables, so a build there can still
-  hang on one. The screen reads a donor's on-target tables whatever
-  the build's mode, so a WGS build from panel outputs refuses a donor with an on-target table it
+  Not changed: the screen reads a donor's on-target tables whatever the build's mode, so a WGS build from panel outputs refuses a donor with an on-target table it
   cannot read, though none of its baselines takes one. Tests:
   `tests/unit/test_build_pon_from_outputs.py` (every screened table, in both layouts, each builder
   through the build's own calls, and the blacklist compared after the refusals),

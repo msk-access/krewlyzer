@@ -22,12 +22,15 @@ import logging
 import os
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from damaged_tables import damage
 from krewlyzer.pon import build, from_outputs
 from krewlyzer.validate.contract import STAGE_TABLES, STAGES
 from krewlyzer.validate.pon_gate import expected_blocks
@@ -779,11 +782,9 @@ def test_the_screen_judges_exactly_the_tables_the_build_reads(corpus, monkeypatc
 # did read. One damaged `.fsc_counts` left its donor in the digest and out of the GC model, whose
 # length is the model's `n_samples`.
 
+
 #: Binary bytes after a gzip member: a second member's header, then nothing a decoder takes. Unlike
 #: the plain-text footer an old krewlyzer appended, no reader recovers the table from these.
-GZIP_DAMAGE = b"\x1f\x8b\x08\x00\xde\xad\xbe\xef\x00\xff" * 4
-
-
 def _read_by_the_build(directory: Path, suffix: str) -> Path:
     """The file `--from-outputs` reads for ``suffix``: its `.parquet`, else its `.tsv` or `.tsv.gz`."""
     for extension in (".parquet", ".tsv", ".tsv.gz"):
@@ -791,26 +792,6 @@ def _read_by_the_build(directory: Path, suffix: str) -> Path:
         if candidate.exists():
             return candidate
     raise AssertionError(f"{directory.name} has no {suffix}")
-
-
-def _damage(path: Path) -> None:
-    """Leave ``path`` in place, and unreadable by a reader that reads it whole.
-
-    A gzip gets binary bytes after its member. A Parquet keeps its footer, so its schema reads and
-    the names screen (`names_reason`) passes it, and loses the header of its last column's first
-    data page: damage only a whole read finds.
-    """
-    if path.name.endswith(".gz"):
-        with open(path, "ab") as handle:
-            handle.write(GZIP_DAMAGE)
-        return
-    import pyarrow.parquet as pq
-
-    row_group = pq.ParquetFile(path).metadata.row_group(0)
-    offset = row_group.column(row_group.num_columns - 1).data_page_offset
-    data = bytearray(path.read_bytes())
-    data[offset : offset + 8] = b"\xff" * 8
-    path.write_bytes(bytes(data))
 
 
 def _read_error(path: Path) -> str:
@@ -838,7 +819,7 @@ def test_a_donor_with_an_unreadable_table_is_refused_whole(corpus, layout, suffi
     victim = donors[1]
     damaged = _read_by_the_build(victim, suffix)
     expected, _ = from_outputs.collect([d for d in donors if d != victim])
-    _damage(damaged)
+    damage(damaged)
 
     collected, skipped = from_outputs.collect(donors)
 
@@ -860,7 +841,7 @@ def test_a_damaged_record_is_named_not_called_absent(corpus):
     victim = from_outputs.discover_samples(corpus)[0]
     stem = victim.name
     parquet = victim / f"{stem}.metadata.parquet"
-    _damage(parquet)
+    damage(parquet)
 
     reason = from_outputs.incomplete_reason(victim) or ""
     assert reason.startswith(f"{parquet.name}: cannot be read ("), reason
@@ -925,7 +906,7 @@ def test_an_unreadable_table_stops_the_build_by_name_and_writes_no_model(
     """Held to the rule every other refusal is: the build stops unless --allow-failures."""
     victim = from_outputs.discover_samples(corpus)[0]
     damaged = _read_by_the_build(victim, ".FSD")
-    _damage(damaged)
+    damage(damaged)
     output = tmp_path / "a.pon.parquet"
     with caplog.at_level(logging.WARNING):
         result = _build(corpus, output)
@@ -948,7 +929,7 @@ def test_with_allow_failures_the_refused_donor_is_in_no_part_of_the_model(
     without = tmp_path / "without"
     shutil.copytree(corpus, without)
     shutil.rmtree(without / victim.name)
-    _damage(_read_by_the_build(victim, suffix))
+    damage(_read_by_the_build(victim, suffix))
 
     refused = tmp_path / "refused.pon.parquet"
     clean = tmp_path / "clean.pon.parquet"
@@ -1001,12 +982,81 @@ def test_a_baseline_given_a_table_it_cannot_read_stops_rather_than_leaving_it_ou
         str(_read_by_the_build(d, suffix))
         for d in from_outputs.discover_samples(corpus)
     ]
-    _damage(Path(paths[0]))
+    damage(Path(paths[0]))
     with pytest.raises(
         from_outputs.UnreadableTableError,
         match=re.escape(f"{Path(paths[0]).name}: cannot be read ("),
     ):
         _baseline_from(builder, paths)
+
+
+def _as_plain(table: Path, directory: Path) -> Path:
+    """``table`` as the plain TSV the Rust readers of TSV take, as `_as_plain_tsv` hands it on."""
+    from krewlyzer.core.output_utils import read_exact_table
+
+    directory.mkdir(exist_ok=True)
+    stem = table.name.removesuffix(".parquet").removesuffix(".tsv.gz")
+    plain = directory / f"{stem}.tsv"
+    read_exact_table(table).to_csv(plain, sep="\t", index=False)
+    return plain
+
+
+@pytest.mark.parametrize(
+    "builder, suffix",
+    [
+        ("compute_fsd_baseline", ".FSD"),
+        ("compute_wps_baseline", ".WPS"),
+        ("compute_region_mds_baseline", ".MDS.gene"),
+    ],
+)
+@pytest.mark.parametrize("harm", ["missing", "empty", "damaged"])
+def test_a_rust_builder_refuses_a_table_it_cannot_read(
+    corpus, tmp_path, builder, suffix, harm
+):
+    """The line behind the Python builders, and the only one for WPS, whose tables reach Rust
+    unread. Each Rust reader skipped a table it could not open or parse, at INFO, and fitted the
+    rest; WPS retried a damaged page without end. In a subprocess, so that loop fails the test
+    rather than hanging the suite."""
+    tables = [
+        _read_by_the_build(d, suffix) for d in from_outputs.discover_samples(corpus)[:3]
+    ]
+    if builder != "compute_wps_baseline":
+        tables = [_as_plain(t, tmp_path / "plain") for t in tables]
+    bad = tables[0]
+    if harm == "missing":
+        bad.unlink()
+    elif harm == "empty":
+        bad.write_bytes(b"")
+    else:
+        damage(bad)
+    code = (
+        "from krewlyzer import _core; "
+        f"_core.pon_builder.{builder}({[str(t) for t in tables]!r})"
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60
+    )
+    assert run.returncode != 0, run.stderr
+    assert f"{bad.name}: " in run.stderr.strip().splitlines()[-1], run.stderr
+
+
+@pytest.mark.parametrize(
+    "sample, missing",
+    [
+        ({"short": [1.0], "intermediate": [1.0], "long": [1.0]}, "gc"),
+        ({"gc": [], "short": [], "intermediate": [], "long": []}, "gc"),
+        ({"gc": ["text"], "short": [1.0], "intermediate": [1.0], "long": [1.0]}, "gc"),
+        ({"gc": [0.4], "intermediate": [1.0], "long": [1.0]}, "short"),
+    ],
+)
+def test_the_gc_model_refuses_a_sample_without_its_curves(sample, missing):
+    """Skipped, such a sample was counted in the GC model it gave nothing to."""
+    from krewlyzer import _core
+
+    good = {"gc": [0.4, 0.5], "short": [1.0, 2.0], "intermediate": [1.0, 2.0]}
+    good["long"] = [1.0, 2.0]
+    with pytest.raises(ValueError, match=f"GC sample 2 of 2: .*'{missing}'"):
+        _core.pon_builder.compute_gc_bias_model([good, sample])
 
 
 @pytest.mark.parametrize(
@@ -1026,7 +1076,7 @@ def test_a_table_that_cannot_be_read_when_its_baseline_is_built_stops_the_build(
 
     def collect_then_damage(sample_dirs):
         collected = collect(sample_dirs)
-        _damage(damaged)
+        damage(damaged)
         return collected
 
     monkeypatch.setattr(from_outputs, "collect", collect_then_damage)
@@ -1053,7 +1103,7 @@ def test_a_build_that_fails_building_the_model_leaves_no_temporary_folder(
 
     def collect_then_damage(sample_dirs):
         collected = collect(sample_dirs)
-        _damage(damaged)
+        damage(damaged)
         return collected
 
     monkeypatch.setattr(from_outputs, "collect", collect_then_damage)
@@ -1420,7 +1470,7 @@ def test_a_donor_refused_for_a_table_it_cannot_read_has_no_say_in_the_blacklist(
     victim = sorted(corpus.iterdir())[0]
     _set_blacklist(victim, "0" * 64)
     damaged = _read_by_the_build(victim, ".FSD")
-    _damage(damaged)
+    damage(damaged)
 
     with caplog.at_level(logging.WARNING, logger="build-pon"):
         stopped = _build(corpus, tmp_path / "a.pon.parquet")
