@@ -88,6 +88,29 @@ nothing until it has failed, is in `.agents/rules/validation-gates.md`.
 cdylib and does not link libpython, so the test binary cannot resolve Python
 symbols at link time on Linux.
 
+## Testing rules
+
+- One test per behavior, not per input. Use parametrize
+  (pytest) / rstest (Rust) for input variations.
+- Before adding a test, search existing tests for the same
+  behavior. Extend or parametrize those first. No new test
+  file if one already covers the module.
+- Test public behavior only. No tests of private helpers,
+  and no tests whose only assertion is that a mock was called.
+- When a test fails, fix or replace it. Do not add a second
+  test alongside it.
+- In every PR summary, report tests added, modified and
+  deleted, with one line of justification per new test.
+
+## Test audit
+
+- Trigger: when test LOC exceeds about 1.5x source LOC for a
+  module, or on request. The ratio is a guide, not a hard
+  limit.
+- Never delete a test on "coverage unchanged" alone. Confirm
+  with mutation testing (mutmut / cargo-mutants) that the
+  kill rate does not drop.
+
 ## Conventions
 
 - **Shared context** beyond these invariants lives in `.agents/rules/`

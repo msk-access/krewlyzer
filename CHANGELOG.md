@@ -90,6 +90,16 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **`AGENTS.md` has testing rules.** One test per behaviour, with input variations parametrized
+  (pytest's `parametrize`, `rstest` in Rust). An existing test of the same behaviour is extended
+  before a new one is added, and no new test file is added where one already covers the module.
+  Tests cover public behaviour only, a failing test is fixed or replaced rather than joined by a
+  second, and every PR summary lists the tests added, modified and deleted, with a line of
+  justification for each new one. A test audit is due on request, or when a module's tests pass
+  about 1.5 times its source in lines (a guide, not a limit); no test is deleted on unchanged
+  coverage alone, only once mutation testing (`mutmut`, `cargo-mutants`) shows the kill rate
+  does not drop.
+
 - **The Nextflow pipeline requires Nextflow 26.04.0 or later** (it said 22.10.1; nothing below
   25.10 was tested). Its typed params (see *Fixed*) need 26.04's parser: 25.10's default
   parser refuses a command-line param as not declared, and its strict parser reads the types
