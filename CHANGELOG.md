@@ -462,14 +462,16 @@ All notable changes to this project will be documented in this file.
   `fsd` and `ocf` tools then remove that table in every format, log one WARNING per call saying
   why it was not written and naming each copy an earlier run left that was removed (the Rust
   writers name the copies they remove in a WARNING of their own); and they
-  record the stage `ran`, `unavailable`, or (run-all with no targets) `not_requested`. A
+  record the stage `ran`, `unavailable`, or (run-all with no targets) `not_requested`; an OCF
+  pass that leaves nothing for the mover to read records both OCF splits `failed`, not
+  `unavailable` with OCF's reason, and removes their earlier copies all the same. A
   single tool records and removes only its own. `fsd` no longer rewrites, in its own format, the
   on-target FSC counts another run left (#110 L014), and its "FSD on-target table not found"
   warning, which named no reason, is replaced by that WARNING (#110 L015). The motif step does
   the same for the on-target `EndMotif`, `BreakPointMotif` and `MDS` tables (`motif_ontarget`),
   in run-all and the `motif` tool, which, like the other tools, now records nothing for a stage
-  it was not asked to run (it recorded `motif_ontarget` and `mds_z_ontarget` as `not_requested`
-  without targets; run-all records them, every run), and run-all reuses its cached motif tables only when the
+  it was not asked to run (without targets it recorded `mds_z_ontarget` as `not_requested`;
+  run-all records it, and `motif_ontarget`, every run), and run-all reuses its cached motif tables only when the
   record and the folder agree: an on-target table beside a record that says the step wrote none
   is another run's, and the step runs again. The record also holds the target BED's SHA-256
   (`target_regions_sha256`), and a rerun is checked against it as well as against the file name:
@@ -478,7 +480,11 @@ All notable changes to this project will be documented in this file.
   that names a target BED cannot show which one split the BED: run-all extracts the BED again,
   so every panel folder written before this release is extracted again on its first run-all
   (one more read of the BAM per sample when a cohort is rerun into its folders), and the tools
-  reading the BED compare the target BED by name with a WARNING saying so.
+  reading the BED compare the target BED by name with a WARNING saying so. All of this holds in
+  the folder a run writes. Under Nextflow, run-all publishes into `--outdir` by copying and
+  removes nothing there, so a rerun into a used `--outdir` can still leave an earlier run's split
+  tables beside the new record; `validate-output` on that folder reports each of them but the
+  on-target FSC counts, which no stage declares, as `STAGE.UNEXPECTED_TABLE`.
 
 - **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
   sample whose run-all was refused or failed and then ignored, as the institutional profile does

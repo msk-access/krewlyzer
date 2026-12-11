@@ -19,6 +19,7 @@ import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
+from krewlyzer import _core
 from krewlyzer.cli import app
 from krewlyzer.core.output_utils import TABLE_EXTENSIONS
 
@@ -32,6 +33,9 @@ NO_TARGET = "no fragment of this run reached a target"
 #: OCF counts a fragment only where it overlaps an OCF region, so its split needs more than a
 #: target: fragments can reach targets and still leave OCF's on-target table empty.
 NO_OCF_ON_TARGET = "no on-target fragment of this run overlapped an OCF region"
+NO_OCF_OFF_TARGET = "no off-target fragment of this run overlapped an OCF region"
+#: OCF's off-target split: the one table a panel run writes for the fragments off its targets.
+OCF_OFF_TARGET = ("OCF.offtarget", "OCF.offtarget.sync")
 
 #: The split tables `run_features` writes, by the stage that records them.
 FEATURE_SPLITS = {
@@ -179,7 +183,14 @@ def _targets_and_first_ocf_regions(sample, directory: Path) -> Path:
     return path
 
 
-@pytest.mark.parametrize("targets", ["own", "own_and_ocf"])
+def _whole_contigs(sample, directory: Path) -> Path:
+    """Targets covering every contig: no fragment falls off them."""
+    path = directory / "whole_contigs.bed"
+    path.write_text("".join(f"{c.name}\t0\t{c.length}\n" for c in sample.contigs))
+    return path
+
+
+@pytest.mark.parametrize("targets", ["own", "own_and_ocf", "whole_contigs"])
 def test_split_tables_are_written_when_fragments_reach_their_side(
     sample, tmp_path, caplog, targets
 ):
@@ -188,17 +199,19 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
     fragment over an OCF region: the sample's own targets miss every one, so OCF on-target is
     the split they leave empty, and the run says so in OCF's terms, not as "no fragment reached a
     target". With the first OCF region of each contig among the targets (five fragments reach
-    them, deterministically), it is written too. The motif tables are not planted: run-all reuses
-    whatever completes its cached set, by design.
+    them, deterministically), it is written too. With targets covering whole contigs no fragment
+    is off target, so OCF's off-target split is the one left empty, and an earlier run's copy of
+    it is removed. The motif tables are not planted: run-all reuses whatever completes its cached
+    set, by design.
     """
-    bed = (
-        sample.assets.targets
-        if targets == "own"
-        else _targets_and_first_ocf_regions(sample, tmp_path)
-    )
+    bed = {
+        "own": lambda: sample.assets.targets,
+        "own_and_ocf": lambda: _targets_and_first_ocf_regions(sample, tmp_path),
+        "whole_contigs": lambda: _whole_contigs(sample, tmp_path),
+    }[targets]()
     out = tmp_path / "out"
     _run_all(sample, out, bed)
-    for stem in PLANTED:
+    for stem in (*PLANTED, *OCF_OFF_TARGET):
         _plant(out, stem)
     with caplog.at_level(logging.WARNING):
         _run_all(sample, out, bed)
@@ -210,29 +223,30 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
         "FSD.ontarget",
         *MOTIF_SPLITS,
     ]
-    if targets == "own_and_ocf":
+    if targets != "own":
         written += ["OCF.ontarget", "OCF.ontarget.sync"]
+    if targets != "whole_contigs":
+        written += list(OCF_OFF_TARGET)
     for stem in written:
         # This run's format only: a planted copy in another one stays beside it (#110).
         table = pd.read_parquet(out / f"{SAMPLE}.{stem}.parquet")
         assert len(table) and EARLIER not in table.astype(str).to_numpy(), stem
     statuses = _statuses(out)
-    ran = (
-        "fsc_ontarget",
-        "fsr_ontarget",
-        "fsd_ontarget",
-        "ocf_offtarget",
-        "motif_ontarget",
-    )
-    for stage in ran:
+    for stage in ("fsc_ontarget", "fsr_ontarget", "fsd_ontarget", "motif_ontarget"):
         assert statuses.get(stage) == "ran", stage
-    if targets == "own":
-        assert statuses.get("ocf_ontarget") == "unavailable"
-        assert f"not written for {SAMPLE}: {NO_OCF_ON_TARGET}" in caplog.text
-        assert NO_TARGET not in caplog.text, "a reason that is false for this run"
-    else:
-        assert statuses.get("ocf_ontarget") == "ran"
+    ocf, empty_side = {
+        "own": (("unavailable", "ran"), NO_OCF_ON_TARGET),
+        "own_and_ocf": (("ran", "ran"), None),
+        "whole_contigs": (("ran", "unavailable"), NO_OCF_OFF_TARGET),
+    }[targets]
+    assert (statuses.get("ocf_ontarget"), statuses.get("ocf_offtarget")) == ocf
+    assert NO_TARGET not in caplog.text, "a reason that is false for this run"
+    if empty_side is None:
         assert "not written" not in caplog.text, caplog.text
+    else:
+        assert f"not written for {SAMPLE}: {empty_side}" in caplog.text
+    if targets == "whole_contigs":
+        assert _left(out, OCF_OFF_TARGET) == []
 
 
 #: What a run without targets asks nothing of: the target splits, and the on-target MDS z-score.
@@ -478,10 +492,52 @@ def test_no_fragment_on_target_leaves_no_earlier_motif_table(
 
 
 def test_runall_twice_with_no_fragment_on_target(sample, far_targets, tmp_path):
-    """Review Focus 5: with no on-target motif table to find, the second run-all still ends
-    with none, the record says why, and it exits 0."""
+    """Review Focus 5: with no on-target motif table to find, the second run-all reuses the
+    motif tables the first wrote, since its record says the step wrote no on-target one and none
+    is there; it still ends with none, the record says why, and it exits 0."""
     out = tmp_path / "out"
     _run_all(sample, out, far_targets)
+    end_motif = out / f"{SAMPLE}.EndMotif.parquet"
+    written = end_motif.stat().st_mtime_ns
     _run_all(sample, out, far_targets)
+    assert end_motif.stat().st_mtime_ns == written, "the motif step ran again"
     assert _left(out, MOTIF_SPLITS) == []
     assert _statuses(out).get("motif_ontarget") == "unavailable"
+
+
+def test_ocf_that_wrote_nothing_records_its_splits_failed(
+    sample, tmp_path, caplog, monkeypatch
+):
+    """OCF's pass returning with no intermediate for the mover to read is a failure, not a side no
+    fragment reached: both splits are recorded `failed`, not `unavailable` with OCF's reason,
+    and an earlier run's copies are removed. Only a change to the pass's intermediate format can
+    cause it, so the fault is injected where the pass returns."""
+    targets = _targets_and_first_ocf_regions(sample, tmp_path)
+    out = tmp_path / "out"
+    _run_all(sample, out, targets)
+    splits = ("OCF.ontarget", "OCF.ontarget.sync", *OCF_OFF_TARGET)
+    for stem in splits:
+        _plant(out, stem)
+
+    real = _core.run_unified_pipeline
+
+    def write_no_ocf(*args, **kwargs):
+        result = real(*args, **kwargs)
+        for arg in args:
+            if isinstance(arg, str) and arg.endswith("_ocf_tmp"):
+                for intermediate in Path(arg).iterdir():
+                    intermediate.unlink()
+        return result
+
+    monkeypatch.setattr(_core, "run_unified_pipeline", write_no_ocf)
+    with caplog.at_level(logging.WARNING):
+        _run_all(sample, out, targets)
+
+    record = pd.read_parquet(out / f"{SAMPLE}.metadata.parquet").iloc[0]
+    for stage in ("ocf_ontarget", "ocf_offtarget"):
+        assert (record[f"{stage}_status"], record[f"{stage}_error"]) == (
+            "failed",
+            "FileNotFoundError",
+        ), stage
+    assert _left(out, splits) == []
+    assert "overlapped an OCF region" not in caplog.text, "a reason that is false"

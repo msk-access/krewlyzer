@@ -1041,7 +1041,8 @@ def run_features(
         # split was not produced", which is legitimate for on/off-target in
         # WGS mode and a silent catastrophe for the primary table. One check
         # up front distinguishes them.
-        if not any(ocf_tmp_dir.glob("all.ocf*")):
+        wrote_nothing = not any(ocf_tmp_dir.glob("all.ocf*"))
+        if wrote_nothing:
             logger.error(
                 f"OCF ran but wrote no readable intermediate into "
                 f"{ocf_tmp_dir.name}; every OCF table will be missing from "
@@ -1196,7 +1197,9 @@ def run_features(
 
         # Each split is this run's or absent (#143): the Rust pass removed the intermediates of
         # a side it wrote nothing for (for OCF, no fragment on it overlapped an OCF region), so
-        # a side with no summary moved here wrote nothing.
+        # a side with no summary moved here wrote nothing. When the pass left no intermediate at
+        # all (the ERROR above), that is a failure, not a side no fragment reached: both splits
+        # are recorded `failed`, and an earlier run's copies are removed all the same.
         if is_panel_mode:
             for stage, moved, stems in (
                 (
@@ -1212,6 +1215,16 @@ def run_features(
             ):
                 if moved is not None:
                     stage_outcomes[stage] = Outcome("ran")
+                elif wrote_nothing:
+                    drop_tables(
+                        output_dir,
+                        sample_name,
+                        stems,
+                        "OCF wrote no intermediate for this run to read",
+                    )
+                    stage_outcomes[stage] = Outcome.failed(
+                        FileNotFoundError(f"no all.ocf* in {ocf_tmp_dir.name}")
+                    )
                 else:
                     no_split_table([stage], stems)
 

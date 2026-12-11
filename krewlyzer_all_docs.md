@@ -214,7 +214,7 @@ of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 A stage that was not requested gives no finding when kreview reads none of its
 tables (UXM, mFSD); a consumed table such as `MDS.gene` is still reported absent.
 An absent table whose stage the record says was `unavailable` keeps its severity
-and says why: `FSD.ontarget is absent: no fragment of this run reached a target
+and says why: `FSD.ontarget.parquet is absent: no fragment of this run reached a target
 (fsd_ontarget=unavailable)`.
 The z-score columns other stages add — `mds_z` in `MDS` and `MDS.ontarget`,
 `mds_z` / `mds_e1_z` in `MDS.gene` — are required where the record says that
@@ -8490,7 +8490,9 @@ nextflow run msk-access/krewlyzer \
     cannot see the published folder, so use a fresh `--outdir`. One case is checked: tool-level
     mode (`--use_runall false`) refuses a sample run-all published there, before that sample's
     tasks run. Nothing else is, run-all over an earlier tool-level or run-all folder included. `krewlyzer validate-output` on the published folder reports tables in two
-    formats as `FORMAT.MIXED`; another assay or targets it cannot see.
+    formats as `FORMAT.MIXED`, and an on-target table (or OCF off-target one) beside a record
+    that says the run wrote none as `STAGE.UNEXPECTED_TABLE`; another assay it cannot see, nor
+    the on-target FSC counts, which `build-pon --from-outputs` reads.
 
 ## Requirements
 
@@ -10437,7 +10439,12 @@ target`; `OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragme
 overlapped an OCF region`) and naming each file it removed, removes the copy an earlier run left
 in the folder, in every format, and records the stage as `unavailable`
 ([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
-that cannot be removed stops the run with exit status 1, naming it.
+that cannot be removed stops the run with exit status 1, naming it. This is what run-all and the
+feature tools do; `build-pon --keep-sample-outputs` writes each donor into a new folder, so it
+has no earlier copy to remove. It holds in the folder a run writes: under Nextflow, run-all
+publishes into `--outdir` by copying and removes nothing there, so a rerun into a used `--outdir`
+can leave an earlier run's copy beside the new record, where `validate-output` reports it
+([Nextflow](../nextflow/index.md)).
 
 ### GC Correction and On-Target
 

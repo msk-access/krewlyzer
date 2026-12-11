@@ -783,7 +783,9 @@ def run_all(
         # unless tables were made from it (whether or not it is still here), which a new BED and a
         # fresh record would leave looking current: then the run is refused, as `extract` is. A
         # BED whose record names a target BED by name only (from before its digest) is extracted
-        # again: this run rewrites every table it was split for, and drops those it cannot write.
+        # again: each stage this run runs writes its split tables or, where no fragment reached
+        # that side, removes them; a split table of a stage it does not run (TFBS under
+        # --no-tfbs) stays, and validate-output reports it as STAGE.UNEXPECTED_TABLE.
         from .core.output_provenance import (
             UnrecordedFilters,
             extracted_without_gc,

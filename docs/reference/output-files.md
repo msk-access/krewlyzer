@@ -184,7 +184,12 @@ target`; `OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragme
 overlapped an OCF region`) and naming each file it removed, removes the copy an earlier run left
 in the folder, in every format, and records the stage as `unavailable`
 ([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
-that cannot be removed stops the run with exit status 1, naming it.
+that cannot be removed stops the run with exit status 1, naming it. This is what run-all and the
+feature tools do; `build-pon --keep-sample-outputs` writes each donor into a new folder, so it
+has no earlier copy to remove. It holds in the folder a run writes: under Nextflow, run-all
+publishes into `--outdir` by copying and removes nothing there, so a rerun into a used `--outdir`
+can leave an earlier run's copy beside the new record, where `validate-output` reports it
+([Nextflow](../nextflow/index.md)).
 
 ### GC Correction and On-Target
 

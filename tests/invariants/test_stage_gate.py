@@ -17,7 +17,6 @@ import pytest
 from krewlyzer.validate.contract import (
     CONTRACT,
     STAGE_TABLES,
-    STAGE_UNAVAILABLE,
     STAGES,
 )
 from krewlyzer.validate.findings import Severity
@@ -258,31 +257,51 @@ _SPLIT_STAGES = (
 )
 
 
-def test_an_absent_split_table_says_why(tmp_path):
-    """No fragment reached a target, so the run wrote no `FSD.ontarget`: still an ERROR, since
-    downstream reads it either way, but no longer one without a reason."""
-    directory = _sample(tmp_path, fsd_ontarget="unavailable")
-    _drop(directory, ".FSD.ontarget.parquet")
-    found = [f for f in _findings(directory) if f.id == "FSD.ontarget.ABSENT"]
-    assert [f.severity for f in found] == [Severity.ERROR]
-    assert "no fragment of this run reached a target" in found[0].message
-    assert "fsd_ontarget=unavailable" in found[0].message
+#: Why a split stage wrote nothing, as the gate tells a user: OCF counts a fragment only where it
+#: overlaps an OCF region, so its reason is its own.
+_NO_FRAGMENT = "no fragment of this run reached a target"
+_ABSENT_BECAUSE = {
+    "fsc_ontarget": _NO_FRAGMENT,
+    "fsr_ontarget": _NO_FRAGMENT,
+    "fsd_ontarget": _NO_FRAGMENT,
+    "ocf_ontarget": "no on-target fragment of this run overlapped an OCF region",
+    "ocf_offtarget": "no off-target fragment of this run overlapped an OCF region",
+    "motif_ontarget": _NO_FRAGMENT,
+}
 
 
 @pytest.mark.parametrize("stage", _SPLIT_STAGES)
-def test_a_split_table_beside_unavailable_is_flagged(tmp_path, stage):
-    """The table an earlier run left, beside a run that wrote none: #143, caught by the gate."""
+def test_an_absent_split_table_says_why(tmp_path, stage):
+    """No fragment reached that side, so the run wrote none of the stage's tables: each is still
+    reported absent, at ERROR where downstream reads it, but no longer without a reason.
+    """
     consumed = {rule.suffix for rule in CONTRACT if rule.consumed}
-    directory = _sample(tmp_path, **{stage: "unavailable"})  # tables left in place
+    directory = _sample(tmp_path, **{stage: "unavailable"})
+    _drop(directory, *STAGE_TABLES[stage])
+    found = {
+        f.table: f for f in _findings(directory) if f.id.endswith(".ABSENT") and f.table
+    }
+    for table in STAGE_TABLES[stage]:
+        assert table in found, table
+        expected = Severity.ERROR if table in consumed else Severity.WARN
+        assert found[table].severity is expected, table
+        assert f"{_ABSENT_BECAUSE[stage]} ({stage}=unavailable)" in found[table].message
+
+
+@pytest.mark.parametrize("status", ["unavailable", "ran"])
+@pytest.mark.parametrize("stage", _SPLIT_STAGES)
+def test_a_split_table_beside_unavailable_is_flagged(tmp_path, stage, status):
+    """The table an earlier run left, beside a run that wrote none: #143, caught by the gate. The
+    same table beside a run that wrote it is that run's, and is not flagged."""
+    consumed = {rule.suffix for rule in CONTRACT if rule.consumed}
+    directory = _sample(tmp_path, **{stage: status})  # tables left in place
     found = [f for f in _findings(directory) if f.id == "STAGE.UNEXPECTED_TABLE"]
+    if status == "ran":
+        assert found == []
+        return
     assert {f.table for f in found} == set(STAGE_TABLES[stage])
     for f in found:
         expected = Severity.ERROR if f.table in consumed else Severity.WARN
         assert f.severity is expected, f.table
         # Left by an earlier run, of this configuration or another: not only a configuration.
         assert "left by an earlier run in this directory" in f.message, f.message
-
-
-def test_every_stage_has_a_meaning_for_unavailable():
-    assert set(STAGE_UNAVAILABLE) == set(STAGES)
-    assert set(_SPLIT_STAGES) <= set(STAGE_TABLES)

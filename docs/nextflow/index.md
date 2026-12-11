@@ -20,7 +20,9 @@ nextflow run msk-access/krewlyzer \
     cannot see the published folder, so use a fresh `--outdir`. One case is checked: tool-level
     mode (`--use_runall false`) refuses a sample run-all published there, before that sample's
     tasks run. Nothing else is, run-all over an earlier tool-level or run-all folder included. `krewlyzer validate-output` on the published folder reports tables in two
-    formats as `FORMAT.MIXED`; another assay or targets it cannot see.
+    formats as `FORMAT.MIXED`, and an on-target table (or OCF off-target one) beside a record
+    that says the run wrote none as `STAGE.UNEXPECTED_TABLE`; another assay it cannot see, nor
+    the on-target FSC counts, which `build-pon --from-outputs` reads.
 
 ## Requirements
 
