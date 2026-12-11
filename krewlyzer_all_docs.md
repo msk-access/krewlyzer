@@ -187,11 +187,12 @@ the OCF `.sync` tables are the exception: kreview does not read them, but every
 run with OCF writes the genome-wide table and its `.sync`, and the on- and
 off-target `.sync` come with the on- and off-target summaries kreview reads, so
 an absent one is an ERROR. A run without targets writes no on- or off-target
-table, and is reported missing them all the same. Four tables have no
-column rules yet and are only listed: `mFSD`, `FSC.regions.e1only`, `fsc_counts`
-and `correction_factors`. Five more that run-all writes are declared nowhere, so
-`validate-output` does not look at them: the TFBS and ATAC `.sync` tables, their
-on-target copies, and `fsc_counts.ontarget`.
+table, and is reported missing them all the same. Five tables have no
+column rules yet and are only listed: `mFSD`, `FSC.regions.e1only`, `fsc_counts`,
+`fsc_counts.ontarget` and `correction_factors`; the on-target counts belong to
+`fsc_ontarget`, so a panel run that counted no on-target fragment is not asked for
+them. Four more that run-all writes are declared nowhere, so `validate-output` does
+not look at them: the TFBS and ATAC `.sync` tables and their on-target copies.
 
 Every name column a table has (`chrom`, `gene`, `tissue` and the rest of
 `LABEL_COLUMNS` in `krewlyzer/core/output_utils.py`), whether the contract declares
