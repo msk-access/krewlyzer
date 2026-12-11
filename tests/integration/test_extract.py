@@ -4,9 +4,13 @@ Test extract blacklist/exclude regions filtering.
 
 import pysam
 from typer.testing import CliRunner
+
+from conftest import requires_data
 from krewlyzer.cli import app
 
 
+# GC correction is on by default, and a run without the bundled GC reference fails.
+@requires_data
 def test_extract_exclude_regions(tmp_path):
     # Create dummy BAM
     bam_file = tmp_path / "test.bam"

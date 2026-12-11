@@ -109,7 +109,8 @@ impl ReferenceData {
         let iter = reader.get_row_iter(None)
             .map_err(|e| anyhow!("Failed to get row iterator: {}", e))?;
             
-        for row in iter {
+        for (i, row) in iter.enumerate() {
+            let row_n = i + 1;
             let row = row.map_err(|e| anyhow!("Failed to read row: {}", e))?;
             
             // Schema: length_bin_min (0), length_bin_max (1), gc_percent (2), expected_count (3)
@@ -120,21 +121,31 @@ impl ReferenceData {
             let len_min: u32 = row.get_uint(0).map_err(|e| anyhow!("Missing/Invalid length_bin_min: {}", e))?;
             // Skip len_max (idx 1)
             // gc_percent may be stored as different types - try ubyte first (most common)
-            let gc: u8 = row.get_ubyte(2)
-                .or_else(|_| row.get_int(2).map(|v| v as u8))
-                .or_else(|_| row.get_uint(2).map(|v| v as u8))
-                .map_err(|e| anyhow!("Missing/Invalid gc_percent: {}", e))?; 
+            let raw_gc: i64 = row.get_ubyte(2).map(i64::from)
+                .or_else(|_| row.get_int(2).map(i64::from))
+                .or_else(|_| row.get_uint(2).map(i64::from))
+                .map_err(|e| anyhow!("Missing/Invalid gc_percent: {}", e))?;
+            // The fit looks up 0-100 only: any other value is not a GC percent, and narrowed to a
+            // byte it was read as one (356 as 100).
+            let gc = u8::try_from(raw_gc).ok().filter(|gc| *gc <= 100).ok_or_else(|| {
+                anyhow!("{:?}, row {}: gc_percent {} is outside 0-100", path, row_n, raw_gc)
+            })?;
             let count: u64 = row.get_ulong(3).map_err(|e| anyhow!("Missing/Invalid expected_count: {}", e))?;
-            
-            // Map len_min back to LengthBin
-            if len_min >= 60 {
-                let bin_idx = ((len_min - 60) / 5) as u8;
-                if bin_idx < LengthBin::NUM_BINS {
-                    counts.insert((LengthBin(bin_idx), gc), count);
-                }
+
+            // Rows outside the fit's length bins are dropped. The index was narrowed to a byte
+            // before it was checked, so 1340 bp was read as 60 bp.
+            if let Some(bin) = LengthBin::from_len(u64::from(len_min)) {
+                counts.insert((bin, gc), count);
             }
         }
         
+        // With none, the fit expects nothing and blames the sample ("no factor could be fitted").
+        if counts.is_empty() {
+            return Err(anyhow!(
+                "{:?} has no entries in the length bins the fit uses, so nothing can be corrected against it",
+                path
+            ));
+        }
         info!("Loaded GC reference data: {} entries", counts.len());
         Ok(Self { counts })
     }
@@ -184,18 +195,38 @@ impl CorrectionFactors {
     /// the file is real gzip (not plain text with a `.gz` extension).
     pub fn write_tsv<P: AsRef<Path>>(&self, path: P, compress: bool) -> Result<()> {
         use std::io::BufWriter;
-        use flate2::{write::GzEncoder, Compression as GzCompression};
         let path = path.as_ref();
         debug!("gc_correction: writing TSV (compress={}) → {:?}", compress, path);
         let file = File::create(path)
             .with_context(|| format!("Failed to create correction factors TSV: {:?}", path))?;
+        let rows = self.write_tsv_to(&mut BufWriter::new(file), compress)?;
+        info!("gc_correction: wrote {} factor rows → {:?}", rows, path);
+        Ok(())
+    }
 
-        let mut w: Box<dyn Write> = if compress {
-            Box::new(GzEncoder::new(BufWriter::new(file), GzCompression::default()))
+    /// `write_tsv`'s table, written to `w`. Returns the number of rows.
+    ///
+    /// Gzip ends with a trailer, written by `finish`: flushing does not write it, and an encoder
+    /// dropped unfinished writes it then and ignores the error, so a full disk there left a
+    /// `.tsv.gz` cut short that was reported as written.
+    fn write_tsv_to<W: Write>(&self, w: &mut W, compress: bool) -> Result<usize> {
+        use flate2::{write::GzEncoder, Compression as GzCompression};
+        if compress {
+            let mut gz = GzEncoder::new(w, GzCompression::default());
+            let rows = self.write_tsv_rows(&mut gz)?;
+            gz.finish()
+                .context("Finishing the gzip stream of the correction factors TSV")?
+                .flush()
+                .context("Flushing correction factors TSV writer")?;
+            Ok(rows)
         } else {
-            Box::new(BufWriter::new(file))
-        };
+            let rows = self.write_tsv_rows(w)?;
+            w.flush().context("Flushing correction factors TSV writer")?;
+            Ok(rows)
+        }
+    }
 
+    fn write_tsv_rows<W: Write>(&self, w: &mut W) -> Result<usize> {
         writeln!(w, "length_bin_min\tlength_bin_max\tgc_percent\tobserved\texpected\tcorrection_factor")?;
         let mut keys: Vec<_> = self.data.keys().collect();
         keys.sort();
@@ -206,10 +237,7 @@ impl CorrectionFactors {
             writeln!(w, "{}\t{}\t{}\t{}\t{}\t{}",
                 min, max, gc, stats.observed, stats.expected, stats.factor)?;
         }
-        // Flush to finalize gzip stream before dropping
-        w.flush().context("Flushing correction factors TSV writer")?;
-        info!("gc_correction: wrote {} factor rows → {:?}", keys.len(), path);
-        Ok(())
+        Ok(keys.len())
     }
 
     /// Write correction factors to a Parquet file using the shared utility.
@@ -595,8 +623,9 @@ use pyo3::exceptions::PyRuntimeError;
 /// * `observations` - `HashMap<(u8, u8), u64>` from `extract_motif`
 ///   where the key is `(length_bin_index, gc_percent_0_100)` and the value is the
 ///   fragment count.
-/// * `gc_ref_path` - Path to the pre-computed GC reference Parquet file.
-/// * `_valid_regions_path` - Reserved; not currently used (passed for API symmetry).
+/// * `gc_ref_path` - Path to the pre-computed GC reference Parquet file. The valid regions it
+///   was built from are not an argument: the fit never read them, and once a GC reference was
+///   required, a reserved path to them made a data folder without them fail.
 /// * `output_path` - Base output path **without** extension.  Extensions are appended
 ///   automatically based on `output_format`/`compress`.
 /// * `output_format` - `"tsv"`, `"parquet"`, or `"both"`.  Defaults to `"tsv"`.
@@ -605,12 +634,10 @@ use pyo3::exceptions::PyRuntimeError;
 /// # Returns
 /// Number of correction factor bins written.
 #[pyfunction]
-#[pyo3(signature = (observations, gc_ref_path, valid_regions_path, output_path, output_format="tsv", compress=false))]
-#[allow(unused_variables)] // valid_regions_path reserved for API symmetry; not used in Rust body
+#[pyo3(signature = (observations, gc_ref_path, output_path, output_format="tsv", compress=false))]
 pub fn compute_and_write_gc_factors(
     observations: HashMap<(u8, u8), u64>,
     gc_ref_path: &str,
-    valid_regions_path: &str,
     output_path: &str,
     output_format: &str,
     compress: bool,
@@ -629,8 +656,7 @@ pub fn compute_and_write_gc_factors(
     }
 
     // Load reference data
-    let ref_data = ReferenceData::load(Path::new(gc_ref_path))
-        .map_err(|e| PyRuntimeError::new_err(format!("Failed to load GC reference: {}", e)))?;
+    let ref_data = load_gc_reference(Path::new(gc_ref_path)).map_err(PyRuntimeError::new_err)?;
     debug!("gc_correction: GC reference loaded ({} entries)", ref_data.counts.len());
 
     // Compute factors
@@ -661,12 +687,22 @@ pub fn compute_and_write_gc_factors(
     Ok(n_factors)
 }
 
+/// The GC reference `compute_and_write_gc_factors` fits against, or why it cannot be used: the
+/// whole chain (`{:#}`), since the OS's reason under the reader's own context (a missing file, a
+/// permission) is all the extraction's error says. A reference with a GC percent outside 0-100,
+/// or with no entries in the fit's length bins, is refused too.
+pub(crate) fn load_gc_reference(path: &Path) -> std::result::Result<ReferenceData, String> {
+    ReferenceData::load(path).map_err(|e| format!("Failed to load GC reference: {:#}", e))
+}
+
 /// Write a factor table at `stem` in every format `fmt` asks for, or in none.
 ///
 /// The one Rust writer of a sample's factor table, called by extraction's
 /// `compute_and_write_gc_factors` (no other step fits one). With "both", a TSV written before
 /// the Parquet write failed was left behind, and every tool reading the folder used it while the
 /// caller recorded no table: on any failure the tables this call had started are removed first.
+/// The error carries the whole chain (`{:#}`): the writers add their own context ("Finalizing
+/// Parquet file"), and the OS's reason under it (a full disk) is what the extraction's error says.
 pub(crate) fn write_factor_tables(
     factors: &CorrectionFactors,
     stem: &str,
@@ -680,13 +716,13 @@ pub(crate) fn write_factor_tables(
         if should_write_tsv(fmt) {
             let tsv_out = PathBuf::from(format!("{}{}", stem, if compress { ".tsv.gz" } else { ".tsv" }));
             started.push(tsv_out.clone());
-            factors.write_tsv(&tsv_out, compress).map_err(|e| format!("Failed to write TSV: {}", e))?;
+            factors.write_tsv(&tsv_out, compress).map_err(|e| format!("Failed to write TSV: {:#}", e))?;
             info!("gc_correction: wrote {:?}", tsv_out);
         }
         if should_write_parquet(fmt) {
             let parquet_out = PathBuf::from(format!("{}.parquet", stem));
             started.push(parquet_out.clone());
-            factors.write_parquet(&parquet_out).map_err(|e| format!("Failed to write Parquet: {}", e))?;
+            factors.write_parquet(&parquet_out).map_err(|e| format!("Failed to write Parquet: {:#}", e))?;
             info!("gc_correction: wrote {:?}", parquet_out);
         }
         Ok(())
@@ -721,6 +757,19 @@ pub fn validate_factor_table(path: &str) -> PyResult<usize> {
     CorrectionFactors::load(path)
         .map(|f| f.data.len())
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{:#}", e)))
+}
+
+/// Validate a GC reference by loading it exactly as the fit does ([`load_gc_reference`]), and
+/// return its number of entries. Extraction calls this (`require_gc_reference`) before its pass
+/// over the BAM, so a reference the fit could not use (a download cut short, a GC percent outside
+/// 0-100, no entries) fails the run then,
+/// not after the pass; the same loader, so the check and the fit cannot disagree. It raises the
+/// fit's error, a RuntimeError.
+#[pyfunction]
+pub fn validate_gc_reference(gc_ref_path: &str) -> PyResult<usize> {
+    load_gc_reference(Path::new(gc_ref_path))
+        .map(|r| r.counts.len())
+        .map_err(PyRuntimeError::new_err)
 }
 
 #[cfg(test)]
@@ -761,6 +810,141 @@ mod tests {
         let written = write_factor_tables(&one_bin(), stem, "both", false).unwrap();
         assert_eq!(written.len(), 2);
         assert!(written.iter().all(|p| p.is_file()));
+    }
+
+    #[test]
+    fn a_factor_table_that_cannot_be_written_says_why() {
+        // A failed write stops the extraction, and this message is all its error says: the OS's
+        // reason (a full disk, a permission) must be in it, not only the writer's own context.
+        let dir = tempfile::tempdir().unwrap();
+        let stem = dir.path().join("s.correction_factors");
+        let stem = stem.to_str().unwrap();
+        for (fmt, ext) in [("tsv", "tsv"), ("parquet", "parquet")] {
+            std::fs::create_dir(format!("{}.{}", stem, ext)).unwrap();
+            let msg = write_factor_tables(&one_bin(), stem, fmt, false).unwrap_err();
+            assert!(msg.contains("os error"), "{fmt}: no OS reason in {msg:?}");
+        }
+    }
+
+    #[test]
+    fn a_gc_reference_that_cannot_be_read_says_why() {
+        // As for a table that cannot be written: the error is all the extraction says.
+        let dir = tempfile::tempdir().unwrap();
+        let msg = match load_gc_reference(&dir.path().join("ref_genome_GC_hg19.parquet")) {
+            Err(msg) => msg,
+            Ok(_) => panic!("a GC reference that is not there was read"),
+        };
+        assert!(msg.contains("os error"), "no OS reason in {msg:?}");
+    }
+
+    /// A GC reference in the bundled one's schema, one entry per `length_bin_min`, its GC percent
+    /// from `gc` (the bundled one's is a byte; the loader reads an integer too).
+    fn gc_reference_with(dir: &Path, bin_mins: Vec<u32>, gc: arrow::array::ArrayRef) -> std::path::PathBuf {
+        use arrow::array::{ArrayRef, UInt32Array, UInt64Array};
+        use arrow::datatypes::{DataType, Field, Schema};
+        use std::sync::Arc;
+        let n = bin_mins.len();
+        let bin_maxs: Vec<u32> = bin_mins.iter().map(|min| min + 4).collect();
+        let schema = Schema::new(vec![
+            Field::new("length_bin_min", DataType::UInt32, false),
+            Field::new("length_bin_max", DataType::UInt32, false),
+            Field::new("gc_percent", gc.data_type().clone(), false),
+            Field::new("expected_count", DataType::UInt64, false),
+        ]);
+        let arrays: Vec<ArrayRef> = vec![
+            Arc::new(UInt32Array::from(bin_mins)),
+            Arc::new(UInt32Array::from(bin_maxs)),
+            gc,
+            Arc::new(UInt64Array::from(vec![100u64; n])),
+        ];
+        let path = dir.join("ref_genome_GC_hg19.parquet");
+        crate::output_utils::write_parquet_batch(&path, Arc::new(schema), arrays).unwrap();
+        path
+    }
+
+    /// `n` entries at GC 40%, a byte, as the bundled reference stores it.
+    fn at_gc_40(n: usize) -> arrow::array::ArrayRef {
+        std::sync::Arc::new(arrow::array::UInt8Array::from(vec![40u8; n]))
+    }
+
+    #[test]
+    fn a_gc_reference_with_no_entry_the_fit_can_use_is_refused() {
+        // Read as valid, it left the fit nothing to expect, and the fit blamed the sample (no
+        // factor could be fitted): the run exited 0 uncorrected. No rows, and rows only outside
+        // the length bins the fit uses, are the same reference; 1340 bp was read as 60 bp, its
+        // bin index (256) wrapping to 0 in a byte.
+        let dir = tempfile::tempdir().unwrap();
+        let usable = load_gc_reference(&gc_reference_with(dir.path(), vec![60], at_gc_40(1)));
+        assert_eq!(usable.map(|r| r.counts.len()), Ok(1));
+        for bin_mins in [vec![], vec![20], vec![1340]] {
+            let path = gc_reference_with(dir.path(), bin_mins.clone(), at_gc_40(bin_mins.len()));
+            let msg = match load_gc_reference(&path) {
+                Err(msg) => msg,
+                Ok(_) => panic!("a GC reference with entries {bin_mins:?} was accepted"),
+            };
+            assert!(msg.contains("no entries"), "{bin_mins:?}: {msg:?}");
+        }
+    }
+
+    #[test]
+    fn a_gc_reference_with_a_gc_percent_outside_0_to_100_is_refused() {
+        // The fit looks up 0-100 only, so such an entry is one it can never use: the file is not
+        // a GC reference. An integer was narrowed to a byte, so 356 was read as 100 and -1 as 255.
+        use arrow::array::{ArrayRef, Int32Array, UInt8Array};
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().unwrap();
+        let integer_100: ArrayRef = Arc::new(Int32Array::from(vec![100]));
+        let usable = load_gc_reference(&gc_reference_with(dir.path(), vec![60], integer_100));
+        assert_eq!(usable.map(|r| r.counts.len()), Ok(1));
+        let cases: [(ArrayRef, &str); 3] = [
+            (Arc::new(UInt8Array::from(vec![101u8])), "gc_percent 101"),
+            (Arc::new(Int32Array::from(vec![356])), "gc_percent 356"),
+            (Arc::new(Int32Array::from(vec![-1])), "gc_percent -1"),
+        ];
+        for (gc, said) in cases {
+            let msg = match load_gc_reference(&gc_reference_with(dir.path(), vec![60], gc)) {
+                Err(msg) => msg,
+                Ok(_) => panic!("a GC reference with {said} was accepted"),
+            };
+            assert!(msg.contains(said) && msg.contains("0-100"), "{said}: {msg:?}");
+        }
+    }
+
+    /// A sink with room for `room` bytes, which then fails as a full disk does.
+    struct Full {
+        room: usize,
+        taken: Vec<u8>,
+    }
+
+    impl Write for Full {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.taken.len() + buf.len() > self.room {
+                return Err(std::io::Error::from_raw_os_error(28)); // ENOSPC
+            }
+            self.taken.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_table_cut_short_by_a_full_disk_is_an_error() {
+        // The gzip trailer was written as the encoder was dropped, where an error is ignored: a
+        // `.tsv.gz` cut short there was reported as written, and moved in with the extraction.
+        for compress in [false, true] {
+            let mut whole = Full { room: usize::MAX, taken: Vec::new() };
+            one_bin().write_tsv_to(&mut whole, compress).unwrap();
+            let size = whole.taken.len();
+            for room in 0..size {
+                let mut full = Full { room, taken: Vec::new() };
+                assert!(
+                    one_bin().write_tsv_to(&mut full, compress).is_err(),
+                    "compress={compress}: {room} of {size} bytes reported as a table"
+                );
+            }
+        }
     }
 
     #[test]

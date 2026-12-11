@@ -90,6 +90,16 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **`AGENTS.md` has testing rules.** One test per behaviour, with input variations parametrized
+  (pytest's `parametrize`, `rstest` in Rust). An existing test of the same behaviour is extended
+  before a new one is added, and no new test file is added where one already covers the module.
+  Tests cover public behaviour only, a failing test is fixed or replaced rather than joined by a
+  second, and every PR summary lists the tests added, modified and deleted, with a line of
+  justification for each new one. A test audit is due on request, or when a module's tests pass
+  about 1.5 times its source in lines (a guide, not a limit); no test is deleted on unchanged
+  coverage alone, only once mutation testing (`mutmut`, `cargo-mutants`) shows the kill rate
+  does not drop.
+
 - **The Nextflow pipeline requires Nextflow 26.04.0 or later** (it said 22.10.1; nothing below
   25.10 was tested). Its typed params (see *Fixed*) need 26.04's parser: 25.10's default
   parser refuses a command-line param as not declared, and its strict parser reads the types
@@ -504,6 +514,62 @@ All notable changes to this project will be documented in this file.
   use the last release's image, which lacks the new options, so until the next release the cohort
   task fails there and the run says it wrote no report.
 
+- **A GC factor table, index or GC reference that cannot be written or read fails the
+  extraction.** `extract`, run-all's extraction and the PON build's per-donor extraction caught
+  every error from the factor-table writer (`write_gc_factor_table`) and from tabix indexing, and
+  logged it as a warning. A full disk while a table or the index was written left a rerun that
+  exited 0 without them, having removed the earlier run's, under a record saying no table was
+  written, so every feature then ran uncorrected. A data folder without the genome's GC reference,
+  or with only its unfetched LFS pointer, did the same on every run, and so did one with no entries
+  in the fit's length bins: the fit read it, expected nothing and warned that no factor could be
+  fitted for the sample, naming the sample and not the reference. A reference with a GC percent
+  outside the 0-100 the fit looks up is now refused too, and a length of 1340 bp or more is no
+  longer read as a shorter one: both were narrowed to a byte first (356% read as 100%, 1340 bp as
+  60 bp). The bundled references hold neither (60-995 bp, 0-100%), so their factors do not
+  change. Each now fails the extraction
+  (`extract` and run-all exit 1), and the earlier run's files stay byte-identical, as for any
+  failure before the move (see the next entry). With `--gc-correct` (the default) the GC reference
+  is required, as the blacklist already is, and checked as it is, before the pass over the BAM
+  (`require_gc_reference`, which loads it with the fit's own loader,
+  `_core.gc.validate_gc_reference`): found only where the factors are fitted, a reference that
+  could not be used failed each sample after the whole pass, a parallel `build-pon` every
+  donor's, and an LFS pointer as a corrupt Parquet file rather than with `git lfs pull`. Each
+  error names the ways out: `KREWLYZER_DATA_DIR`, or `--no-gc-correct` for `extract` and run-all
+  (a PON build needs GC correction); a reference that cannot be opened now names them too, where
+  it failed in the LFS pointer check with the OS's error alone. A population with no fragments,
+  or none that can be fitted,
+  still writes no table and warns. The Rust writer's
+  error, and the GC reference's, now carry the OS's reason (`No space left on device`) instead of
+  only their own context (`Finalizing Parquet file`): it is all the extraction's error says. A
+  compressed TSV table (`--compress`) whose gzip trailer could not be written was reported as
+  written, cut short, since the trailer was written as the encoder was dropped and its error
+  ignored; with `-F both` only the Parquet table is read back, so it was moved in and the run
+  exited 0. The trailer is now written, and its error raised, before the table counts. Extraction
+  no longer resolves the genome's valid regions, which the fit never read (Rust took the path as a
+  reserved argument, now dropped from `_core.gc.compute_and_write_gc_factors`): requiring the GC
+  reference would otherwise have required them too. A PON donor whose table cannot be written
+  now fails at its extraction, with the cause, before its features are computed; `build-pon`
+  stops, or drops it with `--allow-failures`, as it did when such a donor reached the GC gate
+  later as having "no off-target GC factor table", which named no cause. A donor whose index
+  cannot be written is now stopped or dropped the same way: it was kept, since the PON build
+  reads no index. An index pysam cannot build says so, with the BED's name, but not why: pysam
+  gives no reason. Held
+  by `tests/invariants/test_atomic_extract_outputs.py` (a full disk raised in place of the Rust
+  writer for each population, a table the Rust writer itself cannot create, an index pysam itself
+  cannot build, a missing GC reference, an LFS pointer, a file the fit cannot read, one with no
+  entries and one without read permission in its place, each checked by exit code and every file of the earlier run by SHA-256 through `extract`;
+  the real writer and index failures through run-all and the PON build too, the PON build's
+  error being the one injected and not a later one, and the GC reference refused before any
+  extraction pass on all three), by `tests/invariants/test_extract_record.py` (a data folder without the GC
+  reference raises and writes no record) and by
+  `gc_correction::tests::a_factor_table_that_cannot_be_written_says_why`,
+  `a_gc_reference_that_cannot_be_read_says_why`, `a_gc_reference_with_no_entry_the_fit_can_use_is_refused`,
+  `a_gc_reference_with_a_gc_percent_outside_0_to_100_is_refused`
+  and `a_table_cut_short_by_a_full_disk_is_an_error`.
+  Nine tests, and the modules `test_rerun_reads_this_run.py` and
+  `test_pon_cache_is_reaggregatable.py`, extract with GC correction on and are now marked
+  `requires_data`: without the bundled data, or with only its LFS pointers, they ran uncorrected,
+  and they would now fail at the GC reference.
 - **A failed `extract` rerun replaces nothing.** Rerun into a folder an earlier run wrote,
   extraction removed that run's GC factor tables before the engine read anything, so a rerun that
   then failed (a BAM damaged mid-file, a full disk, any error after the up-front BAM check) exited 1
@@ -514,17 +580,15 @@ All notable changes to this project will be documented in this file.
   while fitting, a full disk while writing the record) left the new BED under the earlier record.
   The BED, its index, the factor tables and the record are now written into a hidden folder inside
   the output folder (`.{sample}.extracting.*`) and moved in only once all are written, so a rerun
-  that fails before then leaves the earlier set byte-identical. A factor table or index that cannot
-  be written (a full disk among the causes) is still a warning, not a failure: the rerun goes on
-  without it and removes the earlier one, as any rerun that writes none does. The earlier record is
+  that fails before then leaves the earlier set byte-identical; a factor table or index that cannot
+  be written is such a failure (see the entry above). The earlier record is
   removed before anything moves and the new one moved in last, so a record is in the folder only
   once every other file of its run is. If a move itself fails, or is interrupted, the folder holds
   no record and the error says to run again into a fresh output folder; with `--output-format both`,
   a move failing between the record's two copies leaves the new set whole, and the error names the
   copy that is in; if a copy of the earlier record cannot be removed, nothing has moved, and the
   error names the copies left. A successful rerun still replaces every file, and removes the earlier
-  tables and index whether or not it wrote its own: an index that could not be made (a warning, not
-  an error) used to leave the earlier BED's `.tbi` beside the new BED. The earlier BED stays until
+  tables whether or not it fitted its own. The earlier BED stays until
   the new one moves in, so the folder needs room for both. The hidden folder is removed however the
   run fails, unless the process is ended by a signal (a scheduler's time limit or cancellation,
   `kill`): then it is left behind, a BED among what it holds, and nothing reads it; the next

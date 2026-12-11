@@ -26,7 +26,11 @@ from __future__ import annotations
 
 import pytest
 
+from conftest import requires_data
 from krewlyzer.pon import from_outputs
+
+# A PON build fits GC, and fails without the bundled GC reference.
+pytestmark = requires_data
 
 
 @pytest.fixture

@@ -139,7 +139,9 @@ tools on the unified pipeline (`fsc`, `fsr`, `fsd`, `wps`, `ocf`) and `region-en
 features that correct with it uncorrected, and warn, saying whether re-extracting can give one; a
 single tool whose sample record names a table stops instead (below). A panel with no on-target
 table corrects panel WPS, TFBS and ATAC with the off-target one, runs gene FSC uncorrected, and
-warns. Extraction records it (`gc_correction_applied_offtarget=False`). A table
+warns. Extraction records it (`gc_correction_applied_offtarget=False`). Extraction never goes on
+without a table it could not write, or without the genome's GC reference: either fails it, and a
+rerun's earlier files stay as they were ([extract](../features/core/extract.md)). A table
 that cannot be read stops the run before any feature that corrects with it is computed. A table
 elsewhere, such as in the folder a tool writes to, is never used: it may be another extraction's.
 Nor is one beside the BED when extraction's record says it wrote none
@@ -282,11 +284,12 @@ pub fn correct_gc_bias(
 ```python
 from krewlyzer import _core
 
-# Compute and save correction factors
+# Fit and write a sample's correction factors: extraction does this, and no other step fits one.
+# Returns the number of bins written (0, and no file, when none could be fitted).
 _core.gc.compute_and_write_gc_factors(
-    bed_path="sample.bed.gz",
-    gc_reference_path="gc_reference.parquet",
-    output_path="correction_factors.tsv",
+    observations,                  # {(length_bin, gc_percent): count}, from extraction
+    "ref_genome_GC_hg19.parquet",  # the genome's GC reference
+    "sample.correction_factors",   # base path; the format sets the extension
     output_format="both",   # "tsv", "parquet", or "both"
     compress=True,           # gzip-compress TSV output
 )
