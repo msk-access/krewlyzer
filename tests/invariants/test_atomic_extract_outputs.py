@@ -380,11 +380,13 @@ def test_a_table_rust_cannot_write_fails_the_rerun_with_the_os_reason(
 #: (a clone that skipped the LFS fetch), it is not there; a file the fit cannot read (a download
 #: cut short) is there and cannot be used, and so is one with no entries, which the fit read and
 #: then blamed the sample for ("no off-target GC factor could be fitted"), exiting 0 uncorrected.
+#: One without read permission failed in the LFS pointer check, with the OS's error alone.
 GC_REFERENCE_ERRORS = {
     "missing": FileNotFoundError,
     "an LFS pointer": FileNotFoundError,
     "a file the fit cannot read": RuntimeError,
     "a file with no entries": RuntimeError,
+    "a file without read permission": RuntimeError,
 }
 GC_REFERENCES = pytest.mark.parametrize("reference", GC_REFERENCE_ERRORS)
 
@@ -414,6 +416,10 @@ def _no_usable_gc_reference(tmp_path, monkeypatch, reference: str) -> None:
     else:
         # Parquet's leading magic, then no footer a reader can find.
         gc_reference.write_bytes(b"PAR1" + bytes(1000))
+    if reference == "a file without read permission":
+        gc_reference.chmod(0)
+        if os.access(gc_reference, os.R_OK):
+            pytest.skip("this user reads a file without read permission (root)")
 
 
 def _extraction_passes(monkeypatch) -> list:
@@ -444,7 +450,8 @@ def test_a_rerun_without_a_usable_gc_reference_fails_and_keeps_the_earlier_set(
     samples, tmp_path, monkeypatch, caplog, reference
 ):
     """With `--gc-correct` (the default), a data folder without a GC reference the fit can read
-    (none, its LFS pointer, a file cut short, one with no entries) is a configuration error, as a missing blacklist
+    (none, its LFS pointer, a file cut short, one with no entries, one it may not open) is a
+    configuration error, as a missing blacklist
     is, and is found as the blacklist is: before the extraction pass over the BAM. It was a
     warning, and the rerun exited 0, wrote no table and removed the earlier ones; then an error
     found where the factors are fitted, after the whole pass. `--no-gc-correct` extracts

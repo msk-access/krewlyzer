@@ -109,7 +109,8 @@ impl ReferenceData {
         let iter = reader.get_row_iter(None)
             .map_err(|e| anyhow!("Failed to get row iterator: {}", e))?;
             
-        for row in iter {
+        for (i, row) in iter.enumerate() {
+            let row_n = i + 1;
             let row = row.map_err(|e| anyhow!("Failed to read row: {}", e))?;
             
             // Schema: length_bin_min (0), length_bin_max (1), gc_percent (2), expected_count (3)
@@ -120,18 +121,21 @@ impl ReferenceData {
             let len_min: u32 = row.get_uint(0).map_err(|e| anyhow!("Missing/Invalid length_bin_min: {}", e))?;
             // Skip len_max (idx 1)
             // gc_percent may be stored as different types - try ubyte first (most common)
-            let gc: u8 = row.get_ubyte(2)
-                .or_else(|_| row.get_int(2).map(|v| v as u8))
-                .or_else(|_| row.get_uint(2).map(|v| v as u8))
-                .map_err(|e| anyhow!("Missing/Invalid gc_percent: {}", e))?; 
+            let raw_gc: i64 = row.get_ubyte(2).map(i64::from)
+                .or_else(|_| row.get_int(2).map(i64::from))
+                .or_else(|_| row.get_uint(2).map(i64::from))
+                .map_err(|e| anyhow!("Missing/Invalid gc_percent: {}", e))?;
+            // The fit looks up 0-100 only: any other value is not a GC percent, and narrowed to a
+            // byte it was read as one (356 as 100).
+            let gc = u8::try_from(raw_gc).ok().filter(|gc| *gc <= 100).ok_or_else(|| {
+                anyhow!("{:?}, row {}: gc_percent {} is outside 0-100", path, row_n, raw_gc)
+            })?;
             let count: u64 = row.get_ulong(3).map_err(|e| anyhow!("Missing/Invalid expected_count: {}", e))?;
-            
-            // Map len_min back to LengthBin
-            if len_min >= 60 {
-                let bin_idx = ((len_min - 60) / 5) as u8;
-                if bin_idx < LengthBin::NUM_BINS {
-                    counts.insert((LengthBin(bin_idx), gc), count);
-                }
+
+            // Rows outside the fit's length bins are dropped. The index was narrowed to a byte
+            // before it was checked, so 1340 bp was read as 60 bp.
+            if let Some(bin) = LengthBin::from_len(u64::from(len_min)) {
+                counts.insert((bin, gc), count);
             }
         }
         
@@ -685,8 +689,8 @@ pub fn compute_and_write_gc_factors(
 
 /// The GC reference `compute_and_write_gc_factors` fits against, or why it cannot be used: the
 /// whole chain (`{:#}`), since the OS's reason under the reader's own context (a missing file, a
-/// permission) is all the extraction's error says. A reference with no entries in the fit's
-/// length bins is refused too.
+/// permission) is all the extraction's error says. A reference with a GC percent outside 0-100,
+/// or with no entries in the fit's length bins, is refused too.
 pub(crate) fn load_gc_reference(path: &Path) -> std::result::Result<ReferenceData, String> {
     ReferenceData::load(path).map_err(|e| format!("Failed to load GC reference: {:#}", e))
 }
@@ -757,7 +761,8 @@ pub fn validate_factor_table(path: &str) -> PyResult<usize> {
 
 /// Validate a GC reference by loading it exactly as the fit does ([`load_gc_reference`]), and
 /// return its number of entries. Extraction calls this (`require_gc_reference`) before its pass
-/// over the BAM, so a reference the fit could not use (a download cut short, no entries) fails the run then,
+/// over the BAM, so a reference the fit could not use (a download cut short, a GC percent outside
+/// 0-100, no entries) fails the run then,
 /// not after the pass; the same loader, so the check and the fit cannot disagree. It raises the
 /// fit's error, a RuntimeError.
 #[pyfunction]
@@ -832,9 +837,10 @@ mod tests {
         assert!(msg.contains("os error"), "no OS reason in {msg:?}");
     }
 
-    /// A GC reference in the bundled one's schema, one entry per `length_bin_min`.
-    fn gc_reference_with(dir: &Path, bin_mins: Vec<u32>) -> std::path::PathBuf {
-        use arrow::array::{ArrayRef, UInt32Array, UInt64Array, UInt8Array};
+    /// A GC reference in the bundled one's schema, one entry per `length_bin_min`, its GC percent
+    /// from `gc` (the bundled one's is a byte; the loader reads an integer too).
+    fn gc_reference_with(dir: &Path, bin_mins: Vec<u32>, gc: arrow::array::ArrayRef) -> std::path::PathBuf {
+        use arrow::array::{ArrayRef, UInt32Array, UInt64Array};
         use arrow::datatypes::{DataType, Field, Schema};
         use std::sync::Arc;
         let n = bin_mins.len();
@@ -842,13 +848,13 @@ mod tests {
         let schema = Schema::new(vec![
             Field::new("length_bin_min", DataType::UInt32, false),
             Field::new("length_bin_max", DataType::UInt32, false),
-            Field::new("gc_percent", DataType::UInt8, false),
+            Field::new("gc_percent", gc.data_type().clone(), false),
             Field::new("expected_count", DataType::UInt64, false),
         ]);
         let arrays: Vec<ArrayRef> = vec![
             Arc::new(UInt32Array::from(bin_mins)),
             Arc::new(UInt32Array::from(bin_maxs)),
-            Arc::new(UInt8Array::from(vec![40u8; n])),
+            gc,
             Arc::new(UInt64Array::from(vec![100u64; n])),
         ];
         let path = dir.join("ref_genome_GC_hg19.parquet");
@@ -856,21 +862,51 @@ mod tests {
         path
     }
 
+    /// `n` entries at GC 40%, a byte, as the bundled reference stores it.
+    fn at_gc_40(n: usize) -> arrow::array::ArrayRef {
+        std::sync::Arc::new(arrow::array::UInt8Array::from(vec![40u8; n]))
+    }
+
     #[test]
     fn a_gc_reference_with_no_entry_the_fit_can_use_is_refused() {
         // Read as valid, it left the fit nothing to expect, and the fit blamed the sample (no
         // factor could be fitted): the run exited 0 uncorrected. No rows, and rows only outside
-        // the length bins the fit uses, are the same reference.
+        // the length bins the fit uses, are the same reference; 1340 bp was read as 60 bp, its
+        // bin index (256) wrapping to 0 in a byte.
         let dir = tempfile::tempdir().unwrap();
-        let usable = load_gc_reference(&gc_reference_with(dir.path(), vec![60]));
+        let usable = load_gc_reference(&gc_reference_with(dir.path(), vec![60], at_gc_40(1)));
         assert_eq!(usable.map(|r| r.counts.len()), Ok(1));
-        for bin_mins in [vec![], vec![20]] {
-            let path = gc_reference_with(dir.path(), bin_mins.clone());
+        for bin_mins in [vec![], vec![20], vec![1340]] {
+            let path = gc_reference_with(dir.path(), bin_mins.clone(), at_gc_40(bin_mins.len()));
             let msg = match load_gc_reference(&path) {
                 Err(msg) => msg,
                 Ok(_) => panic!("a GC reference with entries {bin_mins:?} was accepted"),
             };
             assert!(msg.contains("no entries"), "{bin_mins:?}: {msg:?}");
+        }
+    }
+
+    #[test]
+    fn a_gc_reference_with_a_gc_percent_outside_0_to_100_is_refused() {
+        // The fit looks up 0-100 only, so such an entry is one it can never use: the file is not
+        // a GC reference. An integer was narrowed to a byte, so 356 was read as 100 and -1 as 255.
+        use arrow::array::{ArrayRef, Int32Array, UInt8Array};
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().unwrap();
+        let integer_100: ArrayRef = Arc::new(Int32Array::from(vec![100]));
+        let usable = load_gc_reference(&gc_reference_with(dir.path(), vec![60], integer_100));
+        assert_eq!(usable.map(|r| r.counts.len()), Ok(1));
+        let cases: [(ArrayRef, &str); 3] = [
+            (Arc::new(UInt8Array::from(vec![101u8])), "gc_percent 101"),
+            (Arc::new(Int32Array::from(vec![356])), "gc_percent 356"),
+            (Arc::new(Int32Array::from(vec![-1])), "gc_percent -1"),
+        ];
+        for (gc, said) in cases {
+            let msg = match load_gc_reference(&gc_reference_with(dir.path(), vec![60], gc)) {
+                Err(msg) => msg,
+                Ok(_) => panic!("a GC reference with {said} was accepted"),
+            };
+            assert!(msg.contains(said) && msg.contains("0-100"), "{said}: {msg:?}");
         }
     }
 

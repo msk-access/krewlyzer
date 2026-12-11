@@ -469,7 +469,11 @@ All notable changes to this project will be documented in this file.
   written, so every feature then ran uncorrected. A data folder without the genome's GC reference,
   or with only its unfetched LFS pointer, did the same on every run, and so did one with no entries
   in the fit's length bins: the fit read it, expected nothing and warned that no factor could be
-  fitted for the sample, naming the sample and not the reference. Each now fails the extraction
+  fitted for the sample, naming the sample and not the reference. A reference with a GC percent
+  outside the 0-100 the fit looks up is now refused too, and a length of 1340 bp or more is no
+  longer read as a shorter one: both were narrowed to a byte first (356% read as 100%, 1340 bp as
+  60 bp). The bundled references hold neither (60-995 bp, 0-100%), so their factors do not
+  change. Each now fails the extraction
   (`extract` and run-all exit 1), and the earlier run's files stay byte-identical, as for any
   failure before the move (see the next entry). With `--gc-correct` (the default) the GC reference
   is required, as the blacklist already is, and checked as it is, before the pass over the BAM
@@ -478,7 +482,9 @@ All notable changes to this project will be documented in this file.
   could not be used failed each sample after the whole pass, a parallel `build-pon` every
   donor's, and an LFS pointer as a corrupt Parquet file rather than with `git lfs pull`. Each
   error names the ways out: `KREWLYZER_DATA_DIR`, or `--no-gc-correct` for `extract` and run-all
-  (a PON build needs GC correction). A population with no fragments, or none that can be fitted,
+  (a PON build needs GC correction); a reference that cannot be opened now names them too, where
+  it failed in the LFS pointer check with the OS's error alone. A population with no fragments,
+  or none that can be fitted,
   still writes no table and warns. The Rust writer's
   error, and the GC reference's, now carry the OS's reason (`No space left on device`) instead of
   only their own context (`Finalizing Parquet file`): it is all the extraction's error says. A
@@ -497,14 +503,15 @@ All notable changes to this project will be documented in this file.
   gives no reason. Held
   by `tests/invariants/test_atomic_extract_outputs.py` (a full disk raised in place of the Rust
   writer for each population, a table the Rust writer itself cannot create, an index pysam itself
-  cannot build, a missing GC reference, an LFS pointer, a file the fit cannot read and one with no
-  entries in its place, each checked by exit code and every file of the earlier run by SHA-256 through `extract`;
+  cannot build, a missing GC reference, an LFS pointer, a file the fit cannot read, one with no
+  entries and one without read permission in its place, each checked by exit code and every file of the earlier run by SHA-256 through `extract`;
   the real writer and index failures through run-all and the PON build too, the PON build's
   error being the one injected and not a later one, and the GC reference refused before any
   extraction pass on all three), by `tests/invariants/test_extract_record.py` (a data folder without the GC
   reference raises and writes no record) and by
   `gc_correction::tests::a_factor_table_that_cannot_be_written_says_why`,
-  `a_gc_reference_that_cannot_be_read_says_why`, `a_gc_reference_with_no_entry_the_fit_can_use_is_refused`
+  `a_gc_reference_that_cannot_be_read_says_why`, `a_gc_reference_with_no_entry_the_fit_can_use_is_refused`,
+  `a_gc_reference_with_a_gc_percent_outside_0_to_100_is_refused`
   and `a_table_cut_short_by_a_full_disk_is_an_error`.
   Nine tests, and the modules `test_rerun_reads_this_run.py` and
   `test_pon_cache_is_reaggregatable.py`, extract with GC correction on and are now marked

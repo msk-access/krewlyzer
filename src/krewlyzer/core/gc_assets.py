@@ -68,8 +68,8 @@ def require_gc_reference(assets) -> Path:
     Raises:
         ValueError: the genome is not one krewlyzer has assets for.
         FileNotFoundError: the GC reference is missing, or is a Git LFS pointer.
-        RuntimeError: the fit could not use it (a download cut short, or no entries in the fit's
-            length bins).
+        RuntimeError: it cannot be read, or the fit could not use it (a download cut short, a GC
+            percent outside 0-100, or no entries in the fit's length bins).
     """
     from krewlyzer import _core
     from krewlyzer.assets import AssetManager, is_lfs_pointer
@@ -83,7 +83,14 @@ def require_gc_reference(assets) -> Path:
         raise FileNotFoundError(
             f"{e}" + (f" ({reason})" if reason else "") + f". {GC_REFERENCE_WAYS_OUT}"
         ) from None
-    if is_lfs_pointer(path):
+    try:
+        pointer = is_lfs_pointer(path)
+    except OSError as e:
+        # The first to open it: fail as the fit's loader would, with the ways out.
+        raise RuntimeError(
+            f"GC reference {path} cannot be read ({e.strerror}). {GC_REFERENCE_WAYS_OUT}"
+        ) from None
+    if pointer:
         raise FileNotFoundError(
             f"GC reference {path} is a Git LFS pointer, not the file: run `git lfs pull` in the "
             f"data clone. {GC_REFERENCE_WAYS_OUT}"

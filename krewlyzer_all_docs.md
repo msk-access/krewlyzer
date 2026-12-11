@@ -12380,11 +12380,12 @@ If you see this warning, rerun the same command with `--no-require-proper-pair`.
 
 ## GC Correction Issues {#gc-correction}
 
-### "Asset 'gc_reference' not found", "GC reference ... is a Git LFS pointer" or "Failed to load GC reference"
+### "Asset 'gc_reference' not found", "GC reference ... is a Git LFS pointer", "GC reference ... cannot be read" or "Failed to load GC reference"
 **Cause**: Extraction (`extract`, run-all, `build-pon`) fits GC correction factors with the
 genome's GC reference, and the data folder has none for that genome, has only its unfetched Git
-LFS pointer, or has a file the fit cannot use ("Failed to load GC reference", then the reason:
-a download cut short, say, or "has no entries in the length bins the fit uses"). The extraction
+LFS pointer, has one this user may not read, or has a file the fit cannot use ("Failed to load
+GC reference", then the reason: a download cut short, say, "gc_percent ... is outside 0-100", or
+"has no entries in the length bins the fit uses"). The extraction
 fails before its pass over the BAM, rather than writing no factor table.
 
 **Solutions**:
