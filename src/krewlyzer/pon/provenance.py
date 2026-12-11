@@ -191,7 +191,7 @@ def parse_baseline_donors(raw: object) -> Dict[str, Dict[str, Any]]:
     recorded: no such column, or nothing in it.
 
     A value of another shape raises `ValueError`: the build writes it with `json.dumps`, so it is
-    a damaged file, not an old one. The loader (`PonModel.load`) lets that stop the run; the gate
+    a damaged file, not an old one. Loading the model lets that stop the run; the gate
     (`validate-pon`) reports it.
     """
     import json
