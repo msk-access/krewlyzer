@@ -1,9 +1,10 @@
 """Drive the real `build-pon` CLI over a synthetic sample, extracting from its BAM.
 
-The synthetic genome has no GC reference, so a build stops at the first donor's missing GC
-factor table -- after extraction has written the donor's BED into `--keep-sample-outputs`. Tests
-here are about what extraction applied, so they read that BED and not the exit code, unless the
-build is refused before extraction.
+No GC factor can be fitted for the synthetic genome, so a build stops at the first donor's missing
+GC factor table -- after extraction has written the donor's BED into `--keep-sample-outputs`.
+Extraction starts only once the bundled GC reference is found, so a test that reads that BED is
+`requires_data`. Tests here are about what extraction applied, so they read that BED and not the
+exit code, unless the build is refused before extraction.
 """
 
 from __future__ import annotations

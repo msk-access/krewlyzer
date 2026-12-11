@@ -14,9 +14,11 @@ included, by SHA-256. The rerun reads another BAM, so a file it replaced cannot 
 from __future__ import annotations
 
 import dataclasses
+import errno
 import gzip
 import hashlib
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -26,8 +28,9 @@ from conftest import requires_data
 from krewlyzer import _core
 from krewlyzer.cli import app
 from krewlyzer.core import sample_processor
+from krewlyzer.core.gc_assets import factor_table_path
 
-from .runall import record, synth_run_all
+from .runall import lfs_pointer, record, synth_run_all
 from .synth import BASELINE, GC_FIT, make_sample
 
 pytestmark = [pytest.mark.invariant, requires_data]
@@ -112,6 +115,11 @@ def _earlier_run(samples, out, fmt="parquet") -> dict:
 
 FIT = sample_processor.write_gc_factor_table
 WRITE_TABLE = sample_processor.write_table
+GC_WRITER = _core.gc.compute_and_write_gc_factors
+
+
+def _full_disk() -> OSError:
+    return OSError(errno.ENOSPC, f"{os.strerror(errno.ENOSPC)} (simulated)")
 
 
 def _engine_refuses_before_writing(monkeypatch) -> list:
@@ -130,16 +138,79 @@ def _engine_fails_while_writing(monkeypatch) -> list:
 
     def cut_short(*args, **kwargs):
         Path(args[7]).write_bytes(gzip.compress(b"chr1\t100\t267\n" * 50)[:20])
-        fired.append(True)
-        raise OSError("simulated: the engine failed while writing the BED")
+        error = OSError("simulated: the engine failed while writing the BED")
+        fired.append(error)
+        raise error
 
     monkeypatch.setattr(_core.extract_motif, "process_bam_parallel", cut_short)
     return fired
 
 
+def _table_write_fails(population: str):
+    """A full disk while the Rust writer writes ``population``'s factor table."""
+
+    def inject(monkeypatch) -> list:
+        fired: list = []
+        table = factor_table_path(Path("."), SAMPLE, population).name
+
+        def write(observations, gc_ref, output_path, **kwargs):
+            if Path(output_path).name != table:
+                return GC_WRITER(observations, gc_ref, output_path, **kwargs)
+            fired.append(True)
+            raise _full_disk()
+
+        monkeypatch.setattr(_core.gc, "compute_and_write_gc_factors", write)
+        return fired
+
+    return inject
+
+
+def _rust_cannot_create_a_table(monkeypatch) -> list:
+    """The real Rust writer fails: a folder stands where the off-target Parquet table goes (the
+    rerun's sample fits one; it fits no on-target bin, so Rust writes nothing there and a folder
+    left in its place would fail a later step instead). It raises RuntimeError, not OSError: a
+    handler letting only an OSError through would pass the full-disk points and still swallow
+    this. Fired only once Rust has raised."""
+    fired: list = []
+    table = factor_table_path(Path("."), SAMPLE, "off_target").name
+
+    def obstructed(observations, gc_ref, output_path, **kwargs):
+        if Path(output_path).name != table:
+            return GC_WRITER(observations, gc_ref, output_path, **kwargs)
+        Path(f"{str(output_path).removesuffix('.tsv')}.parquet").mkdir()
+        try:
+            return GC_WRITER(observations, gc_ref, output_path, **kwargs)
+        except RuntimeError as error:
+            fired.append(error)
+            raise
+
+    monkeypatch.setattr(_core.gc, "compute_and_write_gc_factors", obstructed)
+    return fired
+
+
+def _index_write_fails(monkeypatch) -> list:
+    """The real tabix indexer fails: a folder stands where the BED's index goes. pysam's error
+    says only that building the index failed, with no errno, whatever the cause (a full disk
+    too). Fired only once pysam has raised."""
+    import pysam
+
+    fired: list = []
+    real_index = pysam.tabix_index
+
+    def obstructed(path, *args, **kwargs):
+        Path(f"{path}.tbi").mkdir()
+        try:
+            return real_index(path, *args, **kwargs)
+        except OSError as error:
+            fired.append(error)
+            raise
+
+    monkeypatch.setattr(pysam, "tabix_index", obstructed)
+    return fired
+
+
 def _interrupt_before_any_table(monkeypatch) -> list:
-    """The fit catches every `Exception` and writes no table: what stops a run here is an
-    interrupt (Ctrl-C), not an error."""
+    """An interrupt (Ctrl-C) as the fit starts, before any table is written."""
     fired: list = []
 
     def interrupt(*args, **kwargs):
@@ -180,6 +251,9 @@ def _record_write_fails(monkeypatch) -> list:
 FAILURES = {
     "before the BED is written": _engine_refuses_before_writing,
     "while the BED is written": _engine_fails_while_writing,
+    "while the off-target table is written": _table_write_fails("off_target"),
+    "while the on-target table is written": _table_write_fails("on_target"),
+    "when Rust cannot create a table": _rust_cannot_create_a_table,
     "an interrupt after the BED, before any table": _interrupt_before_any_table,
     "an interrupt after a table, before the record": _interrupt_after_a_table,
     "while the record is written": _record_write_fails,
@@ -264,26 +338,164 @@ def test_a_rerun_that_fits_no_table_leaves_none_of_the_earlier_ones(
     assert after[f"{SAMPLE}.bed.gz"] != before[f"{SAMPLE}.bed.gz"]
 
 
-def test_a_rerun_whose_bed_could_not_be_indexed_keeps_no_earlier_index(
-    samples, tmp_path, monkeypatch
+def test_a_rerun_whose_bed_cannot_be_indexed_fails_and_keeps_the_earlier_set(
+    samples, tmp_path, monkeypatch, caplog
 ):
-    """Indexing is warned about, not fatal: the earlier index must not stay beside the new BED."""
-    import pysam
-
+    """An index that cannot be written (a full disk) was a warning: the rerun exited 0 with a BED
+    and no index. It fails the rerun now, which replaces nothing, with pysam's error: that the
+    index could not be built, though not why, which pysam does not say."""
     first, second = samples
     out = tmp_path / "out"
     before = _earlier_run(samples, out)
 
-    def fail(*args, **kwargs):
-        raise OSError("simulated: tabix could not index the BED")
-
-    monkeypatch.setattr(pysam, "tabix_index", fail)
+    fired = _index_write_fails(monkeypatch)
     result = _extract(second, out, first.assets)
 
-    assert result.exit_code == 0, result.output
-    after = _state(out)
-    assert after[f"{SAMPLE}.bed.gz"] != before[f"{SAMPLE}.bed.gz"]
-    assert f"{SAMPLE}.bed.gz.tbi" not in after, "the earlier BED's index outlived it"
+    assert fired, f"the rerun stopped before indexing: {result.output}"
+    assert result.exit_code == 1, result.output
+    assert _state(out) == before
+    failure = _errors(caplog)
+    assert any("index" in m and f"{SAMPLE}.bed.gz" in m for m in failure), failure
+
+
+def test_a_table_rust_cannot_write_fails_the_rerun_with_the_os_reason(
+    samples, tmp_path, monkeypatch, caplog
+):
+    """The message Rust raises is all the error says: it must carry the OS's reason, not only
+    the writer's own context ("Creating Parquet file: ...")."""
+    first, second = samples
+    out = tmp_path / "out"
+    _earlier_run(samples, out)
+
+    fired = _rust_cannot_create_a_table(monkeypatch)
+    result = _extract(second, out, first.assets)
+
+    assert fired, f"the rerun stopped before the fit: {result.output}"
+    assert result.exit_code == 1, result.output
+    failure = _errors(caplog)
+    assert any("correction_factors" in m and "os error" in m for m in failure), failure
+
+
+#: What a data folder's GC reference is, and what each raises: missing, or only its LFS pointer
+#: (a clone that skipped the LFS fetch), it is not there; a file the fit cannot read (a download
+#: cut short) is there and cannot be used, and so is one with no entries, which the fit read and
+#: then blamed the sample for ("no off-target GC factor could be fitted"), exiting 0 uncorrected.
+#: One without read permission failed in the LFS pointer check, with the OS's error alone.
+GC_REFERENCE_ERRORS = {
+    "missing": FileNotFoundError,
+    "an LFS pointer": FileNotFoundError,
+    "a file the fit cannot read": RuntimeError,
+    "a file with no entries": RuntimeError,
+    "a file without read permission": RuntimeError,
+}
+GC_REFERENCES = pytest.mark.parametrize("reference", GC_REFERENCE_ERRORS)
+
+
+def _no_usable_gc_reference(tmp_path, monkeypatch, reference: str) -> None:
+    from krewlyzer.assets import AssetManager
+
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv("KREWLYZER_DATA_DIR", str(data))
+    if reference == "missing":
+        return
+    gc_reference = AssetManager("hg19").gc_reference  # every route's default genome
+    gc_reference.parent.mkdir(parents=True)
+    if reference == "an LFS pointer":
+        lfs_pointer(gc_reference)
+    elif reference == "a file with no entries":
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        columns = ("length_bin_min", "length_bin_max", "gc_percent", "expected_count")
+        types = (pa.uint32(), pa.uint32(), pa.uint8(), pa.uint64())
+        schema = pa.schema(
+            [pa.field(c, t, nullable=False) for c, t in zip(columns, types)]
+        )
+        pq.write_table(schema.empty_table(), gc_reference)
+    else:
+        # Parquet's leading magic, then no footer a reader can find.
+        gc_reference.write_bytes(b"PAR1" + bytes(1000))
+    if reference == "a file without read permission":
+        gc_reference.chmod(0)
+        if os.access(gc_reference, os.R_OK):
+            pytest.skip("this user reads a file without read permission (root)")
+
+
+def _extraction_passes(monkeypatch) -> list:
+    """Every extraction pass the engine makes over a BAM, which it still makes."""
+    reads: list = []
+    real_pass = _core.extract_motif.process_bam_parallel
+
+    def read(*args, **kwargs):
+        reads.append(True)
+        return real_pass(*args, **kwargs)
+
+    monkeypatch.setattr(_core.extract_motif, "process_bam_parallel", read)
+    return reads
+
+
+def _says_why_the_gc_reference_is_unusable(messages: list, reference: str) -> bool:
+    """Names the GC reference and the ways past it; for an LFS pointer, the fetch too."""
+    said = " ".join(messages)
+    named = re.search("gc.reference", said, re.I) is not None
+    ways_out = "KREWLYZER_DATA_DIR" in said and "--no-gc-correct" in said
+    if reference == "an LFS pointer":
+        return named and ways_out and "git lfs pull" in said
+    return named and ways_out
+
+
+@GC_REFERENCES
+def test_a_rerun_without_a_usable_gc_reference_fails_and_keeps_the_earlier_set(
+    samples, tmp_path, monkeypatch, caplog, reference
+):
+    """With `--gc-correct` (the default), a data folder without a GC reference the fit can read
+    (none, its LFS pointer, a file cut short, one with no entries, one it may not open) is a
+    configuration error, as a missing blacklist
+    is, and is found as the blacklist is: before the extraction pass over the BAM. It was a
+    warning, and the rerun exited 0, wrote no table and removed the earlier ones; then an error
+    found where the factors are fitted, after the whole pass. `--no-gc-correct` extracts
+    without one."""
+    first, second = samples
+    out = tmp_path / "out"
+    before = _earlier_run(samples, out)
+    _no_usable_gc_reference(tmp_path, monkeypatch, reference)
+    passes = _extraction_passes(monkeypatch)
+
+    result = _extract(second, out, first.assets)
+
+    assert result.exit_code == 1, result.output
+    assert passes == [], "the extraction pass ran before the GC reference was refused"
+    failure = _errors(caplog)
+    assert _says_why_the_gc_reference_is_unusable(failure, reference), failure
+    assert _state(out) == before
+
+
+@GC_REFERENCES
+def test_run_all_and_the_pon_build_refuse_an_unusable_gc_reference_before_the_pass(
+    samples, tmp_path, monkeypatch, caplog, reference
+):
+    """The other two routes that extract, through the same writer: a parallel `build-pon` made
+    every donor's extraction pass, and run-all each sample's, before failing on the GC
+    reference."""
+    first, second = samples
+    run_all_out, pon_out = tmp_path / "run_all", tmp_path / "pon"
+    run_all_before = _extracted_without_gc(first, run_all_out)
+    pon_before = _earlier_run(samples, pon_out)
+    _no_usable_gc_reference(tmp_path, monkeypatch, reference)
+    passes = _extraction_passes(monkeypatch)
+
+    assert synth_run_all(first, run_all_out) == 1
+    run_all_failure = _errors(caplog)
+    with pytest.raises(GC_REFERENCE_ERRORS[reference]) as raised:
+        _pon_build_extracts(second, pon_out, first.assets)
+
+    assert passes == [], "an extraction pass ran before the GC reference was refused"
+    said = _says_why_the_gc_reference_is_unusable
+    assert said(run_all_failure, reference), run_all_failure
+    assert said([str(raised.value)], reference), raised.value
+    assert _state(run_all_out) == run_all_before
+    assert _state(pon_out) == pon_before
 
 
 def _refuse_moving(monkeypatch, refused: str, stop: type = OSError) -> None:
@@ -424,18 +636,43 @@ def _pon_build_extracts(sample, out, assets, *, panel=True):
     )
 
 
+def _caused_by(error: BaseException, cause: BaseException) -> bool:
+    """``error`` is ``cause``, or raised from it (the engine's error is wrapped)."""
+    while error is not None:
+        if error is cause:
+            return True
+        error = error.__cause__
+    return False
+
+
+#: Where a re-extraction by run-all or the PON build is made to fail. The table and the index fail
+#: in the real writers, so each caller sees the error type it would (RuntimeError from Rust,
+#: OSError from pysam). Each point returns the errors it raised.
+CALLER_FAILURES = {
+    "while the BED is written": _engine_fails_while_writing,
+    "while a table is written": _rust_cannot_create_a_table,
+    "while the BED is indexed": _index_write_fails,
+}
+
+
+@pytest.mark.parametrize("point", CALLER_FAILURES)
 def test_a_failed_extraction_by_the_pon_build_leaves_the_earlier_set(
-    samples, tmp_path, monkeypatch
+    samples, tmp_path, monkeypatch, point
 ):
-    """The PON build extracts each donor into its folder by the same writer (`process_sample`)."""
+    """The PON build extracts each donor into its folder by the same writer (`process_sample`).
+    A donor whose table or index cannot be written fails there with the cause, before its
+    features; `build-pon` then stops, or drops the donor with `--allow-failures`. A table that
+    could not be written stopped the donor only at the GC gate, which names no cause."""
     first, second = samples
     out = tmp_path / "out"
     before = _earlier_run(samples, out)
 
-    _engine_fails_while_writing(monkeypatch)
-    with pytest.raises(RuntimeError, match="simulated"):
+    fired = CALLER_FAILURES[point](monkeypatch)
+    with pytest.raises((RuntimeError, OSError)) as raised:
         _pon_build_extracts(second, out, first.assets)
 
+    assert fired, "the donor's extraction stopped before the failure it was given"
+    assert _caused_by(raised.value, fired[-1]), f"the donor failed on {raised.value!r}"
     assert _state(out) == before
 
 
@@ -487,15 +724,16 @@ def _extracted_without_gc(sample, out) -> dict:
     return state
 
 
+@pytest.mark.parametrize("point", CALLER_FAILURES)
 def test_a_failed_re_extraction_by_run_all_leaves_the_earlier_set(
-    samples, tmp_path, monkeypatch
+    samples, tmp_path, monkeypatch, point
 ):
     """run-all extracts again over a BED extracted without GC correction: the same writer."""
     first, _ = samples
     out = tmp_path / "out"
     before = _extracted_without_gc(first, out)
 
-    fired = _engine_fails_while_writing(monkeypatch)
+    fired = CALLER_FAILURES[point](monkeypatch)
     code = synth_run_all(first, out)
 
     assert fired, "run-all stopped before it extracted"
@@ -552,8 +790,7 @@ def test_a_staged_record_keeps_the_settings_extraction_does_not_decide(
 def test_an_interrupt_while_fitting_leaves_the_earlier_set(
     samples, tmp_path, monkeypatch
 ):
-    """An interrupt is not an `Exception`: the fit's own handler lets it through, and so must the
-    staging, which removes its folder whatever stops it."""
+    """An interrupt is not an `Exception`: the staging removes its folder whatever stops it."""
     first, second = samples
     out = tmp_path / "out"
     before = _earlier_run(samples, out)

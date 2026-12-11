@@ -151,7 +151,10 @@ krewlyzer fsr -i motif_out/sample.bed.gz -b targets.bed -w 1 -c 1 --output out_d
 
 ## GC Correction (`--no-gc-correct`)
 
-On by default. `--no-gc-correct` fits no factor table and corrects no stage -- FSC, FSR, FSD,
+On by default, and an extraction then needs the genome's GC reference: a missing one, an
+unfetched LFS pointer, or a file the fit cannot read, fails it before the pass over the BAM, and a
+factor table or index that cannot be written fails it too (see
+[extract](../features/core/extract.md)). `--no-gc-correct` fits no factor table and corrects no stage -- FSC, FSR, FSD,
 WPS, OCF, TFBS, ATAC, gene FSC and mFSD alike -- and the sample's record names each table as
 `none:gc correction disabled`. With a PON it is refused unless `--skip-pon` is given: the PON's
 baselines are GC-corrected. A rerun with correction on extracts the BED again only if it was extracted without it.

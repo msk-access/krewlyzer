@@ -513,7 +513,10 @@ krewlyzer fsr -i motif_out/sample.bed.gz -b targets.bed -w 1 -c 1 --output out_d
 
 ## GC Correction (`--no-gc-correct`)
 
-On by default. `--no-gc-correct` fits no factor table and corrects no stage -- FSC, FSR, FSD,
+On by default, and an extraction then needs the genome's GC reference: a missing one, an
+unfetched LFS pointer, or a file the fit cannot read, fails it before the pass over the BAM, and a
+factor table or index that cannot be written fails it too (see
+[extract](../features/core/extract.md)). `--no-gc-correct` fits no factor table and corrects no stage -- FSC, FSR, FSD,
 WPS, OCF, TFBS, ATAC, gene FSC and mFSD alike -- and the sample's record names each table as
 `none:gc correction disabled`. With a PON it is refused unless `--skip-pon` is given: the PON's
 baselines are GC-corrected. A rerun with correction on extracts the BED again only if it was extracted without it.
@@ -1928,7 +1931,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for auto-loading bundled targets. A named assay whose bundled targets are missing is an error, not WGS; `wgs` has none by design |
 | `--target-regions` | `-T` | PATH | | Target BED (panel mode: GC from off-target) |
 | `--skip-target-regions` | | FLAG | | Disable panel mode even when --assay is specified |
-| `--gc-correct` | | FLAG | True | Compute GC correction factors. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
+| `--gc-correct` | | FLAG | True | Compute GC correction factors. The genome's GC reference must then be in the data folder (`KREWLYZER_DATA_DIR`, or the copy in the package): a missing one, an unfetched LFS pointer, or a file the fit cannot read, fails the run before the pass over the BAM. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
 | `--exclude-regions` | `-x` | PATH | bundled blacklist | BED file of regions to exclude (default: the genome's bundled blacklist, with or without `--gc-correct`; if it is missing, that is an error). To exclude nothing, pass an empty file or `/dev/null`. A directory is refused, and so is anything else not a regular file (a pipe, as process substitution gives, or a device): its bytes are read for the record's digest and again by the filter |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
@@ -1968,19 +1971,21 @@ and the record is stamped in place, through the link into the other folder.
 
 A rerun writes its BED, index, GC factor tables and record into a hidden folder inside the output
 folder (`.{sample}.extracting.*`) and moves them in only once every one is written, so a rerun
-that fails before then (a BAM damaged mid-file, a full disk while the BED or record is written,
-Ctrl-C) exits non-zero and leaves the earlier files byte-identical, still matching each other. A
-GC factor table or index that cannot be written, a full disk among the causes, is a warning and
-not a failure, as before: the rerun goes on without it and, like any rerun that writes none,
-removes the earlier one. The earlier record is removed before anything moves and the new one
-moves in last, so a record is in the folder only once every other file of its run is. If a move
+that fails before then (a BAM damaged mid-file, a full disk while the BED, its index, a GC factor
+table or the record is written, a GC reference that cannot be read, Ctrl-C) exits non-zero and
+leaves the earlier files byte-identical, still matching each other. Only a population with no
+fragments, or none that can be fitted, writes no table and goes on with a warning; like any rerun
+that writes none, it removes the earlier one. The earlier record is removed before anything moves
+and the new one moves in last, so a record is in the folder only once every other file of its run
+is. If a move
 itself fails, or is interrupted, the folder holds no record, so
 nothing vouches for what is left, and the error says to run again into a fresh output folder (a
 folder holding feature tables refuses `extract` and run-all without a record). With
 `--output-format both`, a move failing between the record's two copies leaves the new set whole,
 and the error names the copy that is in; if a copy of the earlier record cannot be removed, nothing
-has moved, and the error names the copies left. A successful rerun removes the earlier tables and
-index whether or not it wrote its own, since a table belongs to the BED it was fitted on. The
+has moved, and the error names the copies left. A successful rerun replaces the index, and removes
+the earlier tables whether or not it fitted its own, since a table belongs to the BED it was fitted
+on. The
 earlier BED stays until the new one is moved in, so the folder needs room for both. The hidden
 folder is removed however the run fails, unless the process is ended by a signal (a scheduler's
 time limit or cancellation, `kill`): then it is left behind, with what it held, a BED among it.
@@ -7526,7 +7531,9 @@ tools on the unified pipeline (`fsc`, `fsr`, `fsd`, `wps`, `ocf`) and `region-en
 features that correct with it uncorrected, and warn, saying whether re-extracting can give one; a
 single tool whose sample record names a table stops instead (below). A panel with no on-target
 table corrects panel WPS, TFBS and ATAC with the off-target one, runs gene FSC uncorrected, and
-warns. Extraction records it (`gc_correction_applied_offtarget=False`). A table
+warns. Extraction records it (`gc_correction_applied_offtarget=False`). Extraction never goes on
+without a table it could not write, or without the genome's GC reference: either fails it, and a
+rerun's earlier files stay as they were ([extract](../features/core/extract.md)). A table
 that cannot be read stops the run before any feature that corrects with it is computed. A table
 elsewhere, such as in the folder a tool writes to, is never used: it may be another extraction's.
 Nor is one beside the BED when extraction's record says it wrote none
@@ -7669,11 +7676,12 @@ pub fn correct_gc_bias(
 ```python
 from krewlyzer import _core
 
-# Compute and save correction factors
+# Fit and write a sample's correction factors: extraction does this, and no other step fits one.
+# Returns the number of bins written (0, and no file, when none could be fitted).
 _core.gc.compute_and_write_gc_factors(
-    bed_path="sample.bed.gz",
-    gc_reference_path="gc_reference.parquet",
-    output_path="correction_factors.tsv",
+    observations,                  # {(length_bin, gc_percent): count}, from extraction
+    "ref_genome_GC_hg19.parquet",  # the genome's GC reference
+    "sample.correction_factors",   # base path; the format sets the extension
     output_format="both",   # "tsv", "parquet", or "both"
     compress=True,           # gzip-compress TSV output
 )
@@ -9395,7 +9403,7 @@ print(assets.file_prefix)      # "hg19"
 | `wps_background` | `WpsBackground/{genome}/{prefix}.alu_consensus.bed.gz` | WPS |
 | `ocf_regions` | `OpenChromatinRegion/{genome}/7specificTissue.all.OC.bed.gz` | OCF |
 | `gc_ref` | `gc/{genome}/ref_genome_GC_{prefix}.parquet` | GC correction |
-| `valid_regions` | `gc/{genome}/valid_regions_{prefix}.bed.gz` | GC correction |
+| `valid_regions` | `gc/{genome}/valid_regions_{prefix}.bed.gz` | Building the GC reference (`gc_ref` is built from it); correction does not read it |
 | `exclude_regions` | `exclude-regions/{genome}/{prefix}-blacklist.v2.bed.gz` | Extract |
 
 ### Assay-Specific Assets
@@ -12372,17 +12380,24 @@ If you see this warning, rerun the same command with `--no-require-proper-pair`.
 
 ## GC Correction Issues {#gc-correction}
 
-### "GC correction assets not found"
-**Cause**: Missing GC reference files for the specified genome.
+### "Asset 'gc_reference' not found", "GC reference ... is a Git LFS pointer", "GC reference ... cannot be read" or "Failed to load GC reference"
+**Cause**: Extraction (`extract`, run-all, `build-pon`) fits GC correction factors with the
+genome's GC reference, and the data folder has none for that genome, has only its unfetched Git
+LFS pointer, has one this user may not read, or has a file the fit cannot use ("Failed to load
+GC reference", then the reason: a download cut short, say, "gc_percent ... is outside 0-100", or
+"has no entries in the length bins the fit uses"). The extraction
+fails before its pass over the BAM, rather than writing no factor table.
 
 **Solutions**:
-1. Verify genome build matches bundled assets:
+1. Point `KREWLYZER_DATA_DIR` at a data clone with the LFS files fetched (a pip install carries
+   no data folder), and check the genome build:
    ```bash
    krewlyzer extract -i sample.bam -r hg19.fa -o output/ -G hg19
    ```
-2. Use `--no-gc-correct` to skip GC correction:
+2. Use `--no-gc-correct` to extract without GC correction (`extract` and `run-all` only: a PON
+   is built from GC-corrected features, so `build-pon` needs the reference):
    ```bash
-   krewlyzer fsc -i sample.bed.gz -o output/ --no-gc-correct
+   krewlyzer extract -i sample.bam -r hg19.fa -o output/ --no-gc-correct
    ```
 
 ### Correction factors look wrong

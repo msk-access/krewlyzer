@@ -237,7 +237,7 @@ print(assets.file_prefix)      # "hg19"
 | `wps_background` | `WpsBackground/{genome}/{prefix}.alu_consensus.bed.gz` | WPS |
 | `ocf_regions` | `OpenChromatinRegion/{genome}/7specificTissue.all.OC.bed.gz` | OCF |
 | `gc_ref` | `gc/{genome}/ref_genome_GC_{prefix}.parquet` | GC correction |
-| `valid_regions` | `gc/{genome}/valid_regions_{prefix}.bed.gz` | GC correction |
+| `valid_regions` | `gc/{genome}/valid_regions_{prefix}.bed.gz` | Building the GC reference (`gc_ref` is built from it); correction does not read it |
 | `exclude_regions` | `exclude-regions/{genome}/{prefix}-blacklist.v2.bed.gz` | Extract |
 
 ### Assay-Specific Assets

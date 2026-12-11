@@ -47,6 +47,61 @@ def check_reference_contigs(n_missing: int, n_fetch_failed: int, n_total: int) -
     return share
 
 
+#: The ways past a GC reference that is missing or cannot be used. Only extract and run-all can go
+#: without one: a PON is built from GC-corrected features.
+GC_REFERENCE_WAYS_OUT = (
+    "Point KREWLYZER_DATA_DIR at a data clone that has it, with its LFS files fetched, or run "
+    "extract or run-all with --no-gc-correct (a PON build needs GC correction)."
+)
+
+
+def require_gc_reference(assets) -> Path:
+    """The genome's GC reference, which extraction fits its factor tables against: present, not
+    a Git LFS pointer, and one the fit can read (`_core.gc.validate_gc_reference`, the fit's own
+    loader, so the two cannot disagree). ``assets`` is an `AssetManager` or a genome name.
+
+    Checked by `extract_to_folder` before its pass over the BAM, as the blacklist is
+    (`require_blacklist_file`), and by `write_gc_factor_table` where it is used. Found only there,
+    a reference that could not be used failed each sample after the whole pass, and a parallel
+    `build-pon` every donor's; an LFS pointer failed as a corrupt Parquet file.
+
+    Raises:
+        ValueError: the genome is not one krewlyzer has assets for.
+        FileNotFoundError: the GC reference is missing, or is a Git LFS pointer.
+        RuntimeError: it cannot be read, or the fit could not use it (a download cut short, a GC
+            percent outside 0-100, or no entries in the fit's length bins).
+    """
+    from krewlyzer import _core
+    from krewlyzer.assets import AssetManager, is_lfs_pointer
+
+    if isinstance(assets, str):
+        assets = AssetManager(assets)
+    try:
+        path = assets.resolve("gc_reference")
+    except FileNotFoundError as e:
+        reason = assets.missing_data_reason()
+        raise FileNotFoundError(
+            f"{e}" + (f" ({reason})" if reason else "") + f". {GC_REFERENCE_WAYS_OUT}"
+        ) from None
+    try:
+        pointer = is_lfs_pointer(path)
+    except OSError as e:
+        # The first to open it: fail as the fit's loader would, with the ways out.
+        raise RuntimeError(
+            f"GC reference {path} cannot be read ({e.strerror}). {GC_REFERENCE_WAYS_OUT}"
+        ) from None
+    if pointer:
+        raise FileNotFoundError(
+            f"GC reference {path} is a Git LFS pointer, not the file: run `git lfs pull` in the "
+            f"data clone. {GC_REFERENCE_WAYS_OUT}"
+        )
+    try:
+        _core.gc.validate_gc_reference(str(path))
+    except RuntimeError as e:
+        raise RuntimeError(f"{e}. {GC_REFERENCE_WAYS_OUT}") from None
+    return path
+
+
 #: The populations a GC factor table is fitted on. Panel runs fit both.
 POPULATIONS = ("off_target", "on_target")
 #: Search order for an existing table: full-precision Parquet first, then compressed TSV, then TSV.

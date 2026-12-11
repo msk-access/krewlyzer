@@ -45,13 +45,13 @@ from .unified_processor import run_features, FeatureOutputs
 from .output_provenance import TABLE_FORMATS, Outcome, blacklist_digest, gc_fields
 from .motif_processor import compute_mds
 from .asset_resolution import require_blacklist_file
-from ..assets import AssetManager
 from .gc_assets import (
     check_reference_contigs,
     factor_table_base,
     factor_table_path,
     remove_factor_tables,
     require_gc_for_pon,
+    require_gc_reference,
     resolve_feature_gc_tables,
 )
 
@@ -75,8 +75,13 @@ def write_gc_factor_table(
     reading the folder take the table they find beside the BED, and a line naming one that was not
     ("Wrote 0 on-target GC factors") sends a reader after a table that does not exist. A population
     with no observations, or none Rust can fit (it returns 0 and writes nothing), is warned about
-    with that reason. ``assets`` is an `AssetManager` or a genome name; a failure to resolve it is
-    a failed computation like any other, warned about, never raised: the record says no table.
+    with that reason: the only two ways to write no table.
+
+    Anything else raises, failing the extraction: ``assets`` (an `AssetManager` or a genome name)
+    without a GC reference the fit can read (`require_gc_reference`, which `extract_to_folder`
+    checks before its pass over the BAM), a table Rust cannot write (a full disk). Each was warned about and the run went on: a rerun exited 0
+    without its tables, having removed the earlier run's, and every feature ran uncorrected. A
+    failed extraction leaves the earlier run's files as they were (`extract_to_folder`).
 
     No other writer exists: the feature step only reads the table beside the BED, so with none
     written here every feature that corrects with it runs uncorrected, which run_features warns
@@ -89,22 +94,13 @@ def write_gc_factor_table(
             f"No {label} fragments to fit GC factors for {sample}; {none_written}"
         )
         return False
-    try:
-        if isinstance(assets, str):
-            assets = AssetManager(assets)
-        n_factors = _core.gc.compute_and_write_gc_factors(
-            observations,
-            str(assets.resolve("gc_reference")),
-            str(assets.resolve("valid_regions")),
-            str(factor_table_path(output_dir, sample, population)),
-            output_format=output_format,
-            compress=compress,
-        )
-    except Exception as e:
-        logger.warning(
-            f"{label} GC factor computation failed for {sample}: {e}; {none_written}"
-        )
-        return False
+    n_factors = _core.gc.compute_and_write_gc_factors(
+        observations,
+        str(require_gc_reference(assets)),
+        str(factor_table_path(output_dir, sample, population)),
+        output_format=output_format,
+        compress=compress,
+    )
     if n_factors > 0:
         logger.info(
             f"Wrote {n_factors} {label} GC factors: "
@@ -888,7 +884,12 @@ def write_extraction_outputs(
         {'tbi': Path, 'metadata': Path, 'gc_factors': Path, 'gc_factors_ontarget': Path}
 
     Raises:
-        ValueError: If result.bed_path is None
+        ValueError: If result.bed_path is None, or the genome is not one krewlyzer has assets
+            for
+        FileNotFoundError: If the GC reference is missing, or a Git LFS pointer
+            (`require_gc_reference`)
+        OSError, RuntimeError: If the index or a GC factor table cannot be written, or Rust
+            cannot read the GC reference (`write_gc_factor_table`)
     """
     if result.bed_path is None:
         raise ValueError("ExtractionResult has no bed_path - was write_bed=False?")
@@ -916,17 +917,15 @@ def write_extraction_outputs(
 
     logger.info(f"Writing extraction outputs for {sample}")
 
-    # Index BED.gz with tabix
+    # Index BED.gz with tabix. An index that cannot be written (a full disk) fails the extraction,
+    # as a factor table does: warned about, it left a rerun that exited 0 with no index.
     if result.bed_path.exists():
-        try:
-            import pysam
+        import pysam
 
-            pysam.tabix_index(str(result.bed_path), preset="bed", force=True)
-            tbi_path = result.bed_path.with_suffix(".gz.tbi")
-            outputs["tbi"] = tbi_path
-            logger.debug(f"  Created tabix index: {tbi_path.name}")
-        except Exception as e:
-            logger.warning(f"  Tabix indexing failed: {e}")
+        pysam.tabix_index(str(result.bed_path), preset="bed", force=True)
+        tbi_path = result.bed_path.with_suffix(".gz.tbi")
+        outputs["tbi"] = tbi_path
+        logger.debug(f"  Created tabix index: {tbi_path.name}")
 
     # Write metadata as flat TSV/Parquet row (replaces legacy .metadata.json)
     # Using a flat dict so write_table can produce TSV or Parquet at source
@@ -1086,6 +1085,10 @@ def extract_to_folder(
     ``bed_path`` in ``output_dir``, and what `write_extraction_outputs` wrote, by its names in
     ``output_dir`` (a GC factor table by `factor_table_path`'s, whose extension the writer sets).
     """
+    # A GC reference that cannot be used fails the extraction. Checked here, before the pass over
+    # the BAM, and not only where the factors are fitted, after the whole pass.
+    if compute_gc_factors:
+        require_gc_reference(genome)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     stale = sorted(

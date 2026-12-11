@@ -124,7 +124,6 @@ class gc:
     def compute_and_write_gc_factors(
         observations: dict[tuple[int, int], int],
         gc_ref_path: str,
-        valid_regions_path: str,
         output_path: str,
         output_format: str = "tsv",
         compress: bool = False,
@@ -136,6 +135,14 @@ class gc:
 
         Returns:
             Number of correction factor bins written (0, and no file, when nothing could be fitted).
+        """
+        ...
+
+    @staticmethod
+    def validate_gc_reference(gc_ref_path: str) -> int:
+        """Load a GC reference exactly as the fit does and return its number of entries.
+
+        Raises RuntimeError ("Failed to load GC reference: ...") when the fit could not read it.
         """
         ...
 

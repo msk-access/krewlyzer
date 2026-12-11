@@ -71,7 +71,8 @@ def _extraction(directory, gc_observations):
 
 def test_a_format_that_fails_leaves_no_table_in_the_other(tmp_path):
     """`-F both`: the Parquet write fails (its path is a directory, so it cannot be created) after
-    the TSV one succeeded. The record says no table was computed, and no table may be found.
+    the TSV one succeeded. The write fails the extraction, before any record, and no table may be
+    found: Rust removes the TSV it wrote.
     """
     from krewlyzer.core.gc_assets import factor_table_base, resolve_gc_factors
     from krewlyzer.core.sample_processor import write_extraction_outputs
@@ -79,12 +80,12 @@ def test_a_format_that_fails_leaves_no_table_in_the_other(tmp_path):
     base = factor_table_base(tmp_path, SAMPLE, "off_target")
     (tmp_path / f"{base.name}.parquet").mkdir()
 
-    write_extraction_outputs(
-        _extraction(tmp_path, DENSE), tmp_path, genome="hg19", output_format="both"
-    )
+    with pytest.raises(RuntimeError, match="Parquet"):
+        write_extraction_outputs(
+            _extraction(tmp_path, DENSE), tmp_path, genome="hg19", output_format="both"
+        )
 
-    row = pd.read_csv(tmp_path / f"{SAMPLE}.metadata.tsv", sep="\t").iloc[0]
-    assert bool(row["gc_correction_computed"]) is False
+    assert list(tmp_path.glob(f"{SAMPLE}.metadata.*")) == []
     assert not (tmp_path / f"{base.name}.tsv").exists(), "half a table was left"
     (tmp_path / f"{base.name}.parquet").rmdir()  # the test's own obstacle, not a table
     bed = tmp_path / f"{SAMPLE}.bed.gz"

@@ -17,12 +17,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from conftest import requires_data
 from krewlyzer.assets import AssetManager
 
 from .runall import SAMPLE, synth_run_all
 from .synth import BASELINE, make_sample
 
-pytestmark = pytest.mark.invariant
+# run-all corrects GC by default, and a run without the bundled GC reference fails.
+pytestmark = [pytest.mark.invariant, requires_data]
 
 #: Tables Python converts from a Rust TSV in run-all, and what the second run ships from them.
 PLANTED = (
