@@ -453,6 +453,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A PON donor must have been made with the build's genome, assay and target BED (#99).**
+  `build-pon` held a donor it does not extract, a BED or a `--from-outputs` folder, to the
+  build's blacklist and read filters only: a donor run on another genome, for another assay or
+  with another panel's target BED entered the baseline, exit 0. Its record must now name the
+  build's genome and target BED (by content, `target_regions_sha256`, never by path or name),
+  and a `--from-outputs` donor the build's assay; a donor made with another, or whose record
+  does not name one, is refused by name with both values. A record from before the target BED's
+  digest is refused, and must be rerun. run-all's E1 setting (`fsc_e1_aggregation`), which made
+  the gene FSC tables, must be named and agreed on by every `--from-outputs` donor, or the build
+  stops, even with `--allow-failures`, as for two blacklists without `-x`. The PON records the
+  target BED's digest (`target_regions_sha256`) beside its name.
 - **A donor enters a PON baseline only through a stage its record says ran (#99).** `build-pon
   --from-outputs` read every table it found, and ignored `{stage}_status`: a stage that failed
   left an earlier run's table in the folder, and that table went into the baseline as this

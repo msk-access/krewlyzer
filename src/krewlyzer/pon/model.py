@@ -917,6 +917,9 @@ class PonModel:
     reference: str = ""  # e.g., "hg19"
     panel_mode: bool = False  # True if built with --target-regions
     target_regions_file: str = ""  # Original target regions BED file name
+    # The target BED by content (`output_provenance.target_regions_digest`), "" without one: the
+    # BED every donor was run with, and a sample scored against the model should be.
+    target_regions_sha256: str = ""
 
     # Provenance. See pon/provenance.py for why the cohort is a salted digest
     # rather than a list: a PON ships in this repo, in the Docker image and on
@@ -1453,6 +1456,7 @@ class PonModel:
             reference=str(meta.get("reference", "")),
             panel_mode=bool(meta.get("panel_mode", False)),
             target_regions_file=str(meta.get("target_regions_file", "")),
+            target_regions_sha256=str(meta.get("target_regions_sha256", "") or ""),
             krewlyzer_version=str(meta.get("krewlyzer_version", "")),
             cohort_digest=str(meta.get("cohort_digest", "")),
             pon_digest=baseline_digest(df_all),

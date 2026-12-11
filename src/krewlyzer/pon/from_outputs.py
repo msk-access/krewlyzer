@@ -42,17 +42,16 @@ import logging
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from collections import Counter
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import pandas as pd
 
 from krewlyzer.core.gc_assets import FACTOR_KINDS, gc_populations_needed
 from krewlyzer.core.output_provenance import (
-    FILTER_FIELDS,
+    CONFIGURATION_FIELDS,
     bed_as_extracted,
     comparable_setting,
     extraction_wrote_no_factor_table,
-    filters_vouched,
     recorded_outcomes,
 )
 from krewlyzer.core.output_utils import (
@@ -438,47 +437,57 @@ def blacklist_reason(
     return None
 
 
-def recorded_filters(record: Path) -> Optional[Dict[str, Any]]:
-    """The read filters an extraction applied (`FILTER_FIELDS`), as the record at ``record`` (a
-    path without its extension) names them; None when there is none, or it does not name every
-    one (`filters_vouched`): a record written before they were recorded truthfully said 20/65/1000
-    whatever its run used. Raises `UnreadableTableError` when the record exists and cannot be read.
+def recorded_configuration(record: Path) -> Dict[str, Any]:
+    """The settings the donor's run was made with, by `CONFIGURATION_FIELDS` name, as the record at
+    ``record`` (a path without its extension) holds them; one it does not hold is absent, and so
+    is every one without a record. Raises `UnreadableTableError` when the record exists and cannot
+    be read.
     """
     meta = _read(record)
-    if meta is None or meta.empty or not filters_vouched(meta):
-        return None
-    return {f: meta[f].iloc[0] for f in FILTER_FIELDS}
+    if meta is None or meta.empty:
+        return {}
+    return {f: meta[f].iloc[0] for f in CONFIGURATION_FIELDS if f in meta.columns}
 
 
-def filters_reason(
-    recorded: Optional[Mapping[str, Any]], wanted: Mapping[str, Any]
+def configuration_reason(
+    recorded: Mapping[str, Any],
+    expected: Mapping[str, Any],
+    agreed: Sequence[str] = (),
 ) -> Optional[str]:
-    """Why a donor whose extraction recorded the read filters ``recorded`` cannot enter the
-    baseline, or None.
+    """Why a donor whose run was made with the settings ``recorded`` (`recorded_configuration`)
+    cannot enter the baseline, or None.
 
-    ``wanted`` are the PON's, by `FILTER_FIELDS` name (`filter_settings`): the filters the build
-    extracts its BAM donors with. Like the blacklist (`blacklist_reason`), they decide which
-    fragments a donor holds, so a donor read with others is a donor of another population, and one
-    whose record does not name them cannot be shown to be of this one. Asked of every donor the
-    build does not extract, a BED (by the record beside it) and a `--from-outputs` folder, so the
-    donors also agree with each other.
+    ``expected`` are the PON's, by `CONFIGURATION_FIELDS` name: the genome, the target BED, the
+    read filters the build extracts its BAM donors with (`filter_settings`) and, for a donor whose
+    tables the build reads, the assay. Like the blacklist (`blacklist_reason`), they decide which
+    fragments a donor holds or which tables it has, so a donor made with others is a donor of
+    another population. The target BED is compared by content (`target_regions_sha256`), never by
+    its path: Nextflow stages it anew in every task, and another panel's BED can share its name.
+    Asked of every donor the build does not extract, a BED (by the record beside it) and a
+    `--from-outputs` folder, so the donors also agree with each other.
+
+    ``agreed`` are settings the build does not decide, which the record must hold so the build can
+    compare them across its donors (run-all's `fsc_e1_aggregation`). A record that does not hold
+    one of these settings was written before it was recorded and cannot show the donor is of this
+    population: one from before the duplicate and proper-pair filters said 20/65/1000 whatever its
+    run used (`filters_vouched`).
 
     Proper pairs are the one read filter build-pon takes as an option, and `run-all` and `extract`
     require them by default while build-pon does not: a donor that differs in nothing else is told
     which setting of the build takes it as it was read, the remedy of minutes rather than hours.
     """
-    if recorded is None:
+    missing = [field for field in (*expected, *agreed) if field not in recorded]
+    if missing:
+        were = "it was" if len(missing) == 1 else "they were"
         return (
-            "no record of the read filters it was extracted with (no metadata record of it "
-            "names every filters_* field): written before they were recorded, or not by an "
-            "extraction; re-extract it"
+            f"records no {', '.join(missing)}: written before {were} recorded; rerun it"
         )
     differing = {
         field: (
             comparable_setting(field, recorded[field]),
             comparable_setting(field, value),
         )
-        for field, value in wanted.items()
+        for field, value in expected.items()
         if comparable_setting(field, recorded[field])
         != comparable_setting(field, value)
     }
@@ -488,7 +497,7 @@ def filters_reason(
         f"{field} {theirs or '(none)'} (the PON's {ours or '(none)'})"
         for field, (theirs, ours) in differing.items()
     )
-    remedy = "re-extract it with the PON's"
+    remedy = "rerun it with the PON's"
     if list(differing) == ["filters_require_proper_pair"]:
         side = (
             "with"
@@ -499,7 +508,7 @@ def filters_reason(
             f"build the PON {side} --require-proper-pair to take it as it was read, or "
             + remedy
         )
-    return f"extracted with other read filters than the PON's: {named}; {remedy}"
+    return f"made with other settings than the PON's: {named}; {remedy}"
 
 
 def _table_path(base: Path) -> Optional[Path]:

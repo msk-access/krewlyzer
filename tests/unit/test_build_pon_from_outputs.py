@@ -38,6 +38,9 @@ KMERS = ["".join(p) for p in __import__("itertools").product("ACTG", repeat=4)]
 # The blacklist every donor of the corpus was extracted with, as its record names it.
 BLACKLIST = b"17\t7000100\t7000200\n"
 BLACKLIST_SHA = hashlib.sha256(BLACKLIST).hexdigest()
+# The target BED `_build` passes, and every donor of the corpus was run with.
+TARGETS = b"17\t7000000\t7010000\tTP53\n"
+TARGETS_SHA = hashlib.sha256(TARGETS).hexdigest()
 # The read filters every donor of the corpus was extracted with, as its record names them: the ones
 # build-pon extracts its own donors with, without `--require-proper-pair`.
 READ_FILTERS = {
@@ -340,13 +343,19 @@ def _sample_dir(root: Path, index: int, *, band_limited: bool = False) -> Path:
         Path(f"{base}.FSC.regions"),
     )
     # What a run after the GC-lookup fix records: both populations corrected, by kind; the
-    # blacklist and read filters extraction applied, the blacklist by its content; and every
-    # stage as run, as run-all records each on every run.
+    # blacklist and read filters extraction applied, the blacklist by its content; the genome,
+    # assay and target BED `_build` gives the build, and run-all's E1 setting; and every stage
+    # as run, as run-all records each on every run.
     pd.DataFrame(
         [
             {
                 "sample_id": stem,
                 "panel_mode": True,
+                "genome": "hg19",
+                "assay": "xs1",
+                "target_regions": "targets.bed",
+                "target_regions_sha256": TARGETS_SHA,
+                "fsc_e1_aggregation": False,
                 **{f"{stage}_status": "ran" for stage in STAGES},
                 **{f"{stage}_error": "" for stage in STAGES},
                 "gc_factors_offtarget": "parquet",
@@ -511,7 +520,7 @@ def _build(corpus: Path, output: Path, *extra: str):
 
     targets = corpus.parent / "targets.bed"
     if not targets.exists():
-        targets.write_text("17\t7000000\t7010000\tTP53\n")
+        targets.write_bytes(TARGETS)
 
     return CliRunner().invoke(
         app,
@@ -542,10 +551,13 @@ def test_a_model_is_built_and_passes_its_own_gate(corpus, tmp_path):
     """
     from krewlyzer.validate.pon_gate import check_pon, exit_code
 
+    from krewlyzer.pon.model import PonModel
+
     output = tmp_path / "synthetic.pon.parquet"
     result = _build(corpus, output)
     assert result.exit_code == 0, result.output
-    assert output.exists()
+    # The target BED it is for, by content: what a sample scored against it must have been run with.
+    assert PonModel.load(output).target_regions_sha256 == TARGETS_SHA
 
     findings = check_pon(output)
     assert exit_code(findings) == 0, [f"{f.id} {f.table}.{f.column}" for f in findings]
@@ -810,7 +822,7 @@ def test_a_damaged_record_is_named_not_called_absent(corpus):
     assert reason.startswith(f"{parquet.name}: cannot be read ("), reason
     assert "GC-lookup" not in reason, reason
     record = victim / f"{stem}.metadata"
-    for read in (from_outputs.recorded_blacklist, from_outputs.recorded_filters):
+    for read in (from_outputs.recorded_blacklist, from_outputs.recorded_configuration):
         with pytest.raises(
             from_outputs.UnreadableTableError, match=re.escape(parquet.name)
         ):
@@ -1098,18 +1110,19 @@ def test_aggregation_needs_no_extraction_assets(corpus, tmp_path):
     branch that would never have read it. An aggregation route that depends on
     a data package it does not touch is not much of an aggregation route.
 
-    The targets are given explicitly. The corpus is a panel cohort (it has
-    on-target tables), and its targets are an input of the PON, not an
-    extraction asset. Left to `--assay xs1`, a runner without the data package
-    got no targets and built a WGS-mode PON from a panel cohort, exit 0; that
-    is now an error, which is the point.
+    The targets are given explicitly: the ones the donors were run with, under
+    another name. The corpus is a panel cohort (it has on-target tables), and
+    its targets are an input of the PON, not an extraction asset. Left to
+    `--assay xs1`, a runner without the data package got no targets and built a
+    WGS-mode PON from a panel cohort, exit 0; that is now an error, which is the
+    point.
     """
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
 
     targets = tmp_path / "xs1.targets.bed"
-    targets.write_text("17\t7000000\t7010000\n")
+    targets.write_bytes(TARGETS)
     output = tmp_path / "no-assets.pon.parquet"
     result = CliRunner().invoke(
         app,
@@ -1232,16 +1245,26 @@ def test_a_donor_with_no_blacklist_recorded_is_refused(corpus, recorded, says):
     assert from_outputs.incomplete_reason(sorted(corpus.iterdir())[1]) is None
 
 
-def test_donors_extracted_with_different_blacklists_stop_the_build(corpus, tmp_path):
-    """Which of two blacklists the PON is for is not the build's to guess, so --allow-failures
-    does not choose one: `-x` names it."""
+@pytest.mark.parametrize(
+    "field, value, says",
+    [
+        ("filters_blacklist_sha256", "0" * 64, "different blacklists"),
+        ("fsc_e1_aggregation", True, "different fsc_e1_aggregation settings"),
+    ],
+)
+def test_donors_that_disagree_on_a_setting_the_build_does_not_decide_stop_the_build(
+    corpus, tmp_path, field, value, says
+):
+    """Which of two values the PON is for is not the build's to guess, so --allow-failures does
+    not choose one. Without `-x` the build takes the blacklist from its donors; it never decides
+    run-all's E1 setting, which the gene FSC tables it reads were made with."""
     victim = sorted(corpus.iterdir())[0]
-    _set_blacklist(victim, "0" * 64)
+    _set_record(victim, **{field: value})
 
     result = _build(corpus, tmp_path / "a.pon.parquet", "--allow-failures")
 
     assert result.exit_code == 1, result.output
-    assert "different blacklists" in result.output, result.output
+    assert says in result.output, result.output
     assert not (tmp_path / "a.pon.parquet").exists()
 
 
@@ -1339,9 +1362,22 @@ def _refused(caplog) -> list:
     ]
 
 
-def test_a_donor_read_at_another_mapq_is_refused_by_name(corpus, tmp_path, caplog):
+@pytest.mark.parametrize(
+    "field, value, named",
+    [
+        ("filters_mapq", 30, "filters_mapq 30 (the PON's 20)"),
+        ("genome", "hg38", "genome GRCh38 (the PON's GRCh37)"),
+        ("assay", "xs2", "assay xs2 (the PON's xs1)"),
+    ],
+)
+def test_a_donor_made_with_another_setting_than_the_builds_is_refused_by_name(
+    corpus, tmp_path, caplog, field, value, named
+):
+    """Each decides which fragments a donor holds, or which tables it has: a donor run at another
+    mapq, on another genome, or for another assay is a donor of another population. The refusal
+    names the setting and both values."""
     victim = sorted(corpus.iterdir())[1]
-    _set_record(victim, filters_mapq=30)
+    _set_record(victim, **{field: value})
     output = tmp_path / "a.pon.parquet"
 
     with caplog.at_level(logging.WARNING, logger="build-pon"):
@@ -1349,25 +1385,59 @@ def test_a_donor_read_at_another_mapq_is_refused_by_name(corpus, tmp_path, caplo
 
     assert result.exit_code == 1, result.output
     assert _refused(caplog) == [victim.name], caplog.text
-    assert "filters_mapq" in caplog.text, caplog.text
+    assert named in caplog.text, caplog.text
     assert not output.exists()
 
 
-def test_a_donor_whose_record_names_no_read_filters_is_refused(
-    corpus, tmp_path, caplog
+@pytest.mark.parametrize(
+    "path, digest, admitted",
+    [
+        ("/work/1a/2b3c/panel_v2.bed", TARGETS_SHA, True),
+        ("targets.bed", "0" * 64, False),
+    ],
+    ids=["same-content-elsewhere", "other-content-same-name"],
+)
+def test_a_donors_target_bed_is_compared_by_content_not_by_path(
+    corpus, tmp_path, caplog, path, digest, admitted
 ):
-    """A record written before the duplicate and proper-pair filters were recorded said 20/65/1000
-    whatever its run used (`output_provenance.filters_vouched`): it cannot say how the donor was
-    read."""
+    """Nextflow stages the BED at a new path in every task, so a donor's path says nothing; another
+    panel's BED can share the build's file name. Its on-target tables are the targets' by content
+    (`target_regions_sha256`)."""
+    victim = sorted(corpus.iterdir())[1]
+    _set_record(victim, target_regions=path, target_regions_sha256=digest)
+
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        result = _build(corpus, tmp_path / "a.pon.parquet")
+
+    assert (result.exit_code == 0) is admitted, result.output
+    assert _refused(caplog) == ([] if admitted else [victim.name]), caplog.text
+
+
+@pytest.mark.parametrize(
+    "dropped",
+    [
+        ("filters_skip_duplicates", "filters_require_proper_pair"),
+        ("target_regions_sha256",),
+        ("fsc_e1_aggregation",),
+    ],
+    ids=["read-filters", "target-digest", "e1"],
+)
+def test_a_donor_whose_record_does_not_name_a_setting_is_refused(
+    corpus, tmp_path, caplog, dropped
+):
+    """A record written before the setting was recorded cannot show the donor is of this
+    population: one from before the duplicate and proper-pair filters were recorded said
+    20/65/1000 whatever its run used (`output_provenance.filters_vouched`), and one from before
+    the target BED's digest names the BED by its path alone."""
     victim = sorted(corpus.iterdir())[2]
-    _set_record(victim, drop=("filters_skip_duplicates", "filters_require_proper_pair"))
+    _set_record(victim, drop=dropped)
 
     with caplog.at_level(logging.WARNING, logger="build-pon"):
         result = _build(corpus, tmp_path / "a.pon.parquet")
 
     assert result.exit_code == 1, result.output
     assert _refused(caplog) == [victim.name], caplog.text
-    assert "no record of the read filters" in caplog.text, caplog.text
+    assert f"records no {', '.join(dropped)}" in caplog.text, caplog.text
 
 
 def test_with_allow_failures_the_refused_donor_is_left_out_and_not_counted(
@@ -1426,19 +1496,19 @@ def test_a_donor_differing_only_in_proper_pairs_is_told_the_build_setting_that_t
     ), reasons
 
 
-def test_a_donor_differing_in_more_than_proper_pairs_is_told_to_re_extract_and_none_reads_none():
+def test_a_donor_differing_in_more_than_proper_pairs_is_told_to_rerun_and_none_reads_none():
     """No setting of the build takes a donor read at another mapq, so none is offered; a filter its
     record holds empty is named as none, as the configuration checks name it."""
-    from krewlyzer.pon.from_outputs import filters_reason
+    from krewlyzer.pon.from_outputs import configuration_reason
 
     wanted = {"filters_mapq": 20, "filters_require_proper_pair": False}
-    reason = filters_reason(
+    reason = configuration_reason(
         {"filters_mapq": float("nan"), "filters_require_proper_pair": True}, wanted
     )
 
     assert reason is not None
     assert "filters_mapq (none) (the PON's 20)" in reason, reason
-    assert "--require-proper-pair" not in reason and "re-extract it" in reason, reason
+    assert "--require-proper-pair" not in reason and "rerun it" in reason, reason
 
 
 def test_with_allow_failures_a_cohort_refused_whole_is_said_to_leave_no_donor(

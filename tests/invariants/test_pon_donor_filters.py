@@ -71,7 +71,9 @@ def test_a_bed_donor_whose_record_names_no_read_filters_is_refused(
 
     assert result.exit_code == 1, result.output
     assert "skipping BEDDONOR.bed.gz" in logged, logged
-    assert "no record of the read filters" in logged, logged
+    assert (
+        "records no filters_skip_duplicates, filters_require_proper_pair" in logged
+    ), logged
 
 
 def test_a_bed_donor_is_held_to_the_proper_pair_setting_of_the_build(

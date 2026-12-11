@@ -113,6 +113,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | `cohort_label` | Optional free-text name |
 | `input_kind` | `bam`, `bed`, `mixed` or `outputs` — what the cohort was made of, so the gate can tell a block that was never asked for from one that failed |
 | `n_samples`, `build_date`, `assay`, `panel_mode` | As named |
+| `target_regions_file`, `target_regions_sha256` | The target BED the PON was built for, by name and by content (`""` without one). Its donors were run with that content; a sample scored against the PON should be too |
 
 ### Version compatibility
 
@@ -215,12 +216,19 @@ read with other filters, or holding a table that cannot be read) has no say.
 
 The record must name the read filters too (the `filters_*` fields), and they
 must be the build's own: the mapq, length range and duplicate filter it extracts
-BAM donors with, and `--require-proper-pair`. A donor read with others, or whose
-record does not name every one (one written before they were recorded), is
-refused by name, so the donors also agree with each other. `run-all` requires
-proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` read
-with its defaults with `--require-proper-pair`. A donor that differs from the
-build in proper pairs alone is told so, with the setting that takes it.
+BAM donors with, and `--require-proper-pair`. So must its `genome`, `assay` and
+target BED (`--genome`, `--assay` and the target BED the build resolves), the
+target BED by content (`target_regions_sha256`), never by path or name: Nextflow
+stages it at a new path in every task, and another panel's BED can share its
+name. A donor made with another, or whose record does not name one (one written
+before it was recorded), is refused by name, so the donors also agree with each
+other. `run-all` requires proper pairs by default and `build-pon` does not:
+rebuild a cohort `run-all` read with its defaults with `--require-proper-pair`. A
+donor that differs from the build in proper pairs alone is told so, with the
+setting that takes it. run-all's E1 setting (`fsc_e1_aggregation`), which made
+the gene FSC tables, is not the build's to decide: the donors must name it and
+agree on it, or the build stops, even with `--allow-failures`, as it does for two
+blacklists without `-x`.
 
 A donor folder is one with a record, `{sample}.metadata`; one without is refused
 as a run that did not finish. The record also says what each optional stage did

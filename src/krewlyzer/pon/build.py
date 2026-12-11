@@ -7,7 +7,7 @@ This module provides the CLI and logic for building unified PON models.
 import typer
 from collections import Counter
 from pathlib import Path
-from typing import Optional, List, Dict, Tuple
+from typing import Callable, Optional, List, Dict, Tuple
 from datetime import datetime
 import logging
 import tempfile
@@ -112,8 +112,10 @@ from krewlyzer.core.asset_resolution import (
 from krewlyzer.core.output_provenance import (
     Outcome,
     blacklist_digest,
+    comparable_setting,
     filter_settings,
     record_stage_outcomes,
+    target_regions_digest,
 )
 from krewlyzer.core.output_utils import drop_tables
 
@@ -135,6 +137,23 @@ def _read_donor_table(path: Path) -> pd.DataFrame:
     if frame is None:
         raise FileNotFoundError(path)
     return frame
+
+
+def _stop_unless_donors_agree(
+    values: Dict[Path, str], what: str, show: Callable[[str], str], remedy: str
+) -> None:
+    """Stop the build when its donors hold more than one value of a setting it does not decide
+    (``values``, by donor). Which one the PON is for is not the build's to guess, so
+    --allow-failures does not choose one."""
+    seen = Counter(values.values())
+    if len(seen) > 1:
+        console.print(
+            f"[bold red]❌ ERROR:[/bold red] the donors were made with {len(seen)} different "
+            f"{what} ("
+            + ", ".join(f"{show(value)}: {n}" for value, n in seen.most_common())
+            + f"). {remedy}"
+        )
+        raise typer.Exit(1)
 
 
 def _region_mds_for_donor(
@@ -534,109 +553,6 @@ def build_pon(
         logger.debug(f"Validating user-provided target regions: {target_regions}")
         validate_file(target_regions, FileSchema.BED3)
 
-    # The read filters this PON's donors are read with. BAM donors are extracted with them below
-    # (`SampleParams`); a donor read elsewhere, a BED or a --from-outputs folder, is held to them
-    # by the record its extraction wrote (`from_outputs.filters_reason`), as to the blacklist. A
-    # donor read at another mapq or length range holds fragments the others do not.
-    mapq, minlen, maxlen, skip_duplicates = 20, 65, 1000, True
-    pon_filters = filter_settings(
-        mapq=mapq,
-        minlen=minlen,
-        maxlen=maxlen,
-        skip_duplicates=skip_duplicates,
-        require_proper_pair=require_proper_pair,
-    )
-
-    # Read the cohort, from whichever source was given.
-    #
-    # `from_output_dirs` is resolved here rather than later so an incomplete
-    # directory fails in seconds, before any setup work.
-    from_output_dirs: List[Path] = []
-    collected: Optional[CollectedInputs] = None
-    if from_outputs is not None:
-        from krewlyzer.pon import from_outputs as _from_outputs
-
-        candidates = _from_outputs.discover_samples(from_outputs)
-        reasons = {d: _from_outputs.incomplete_reason(d) for d in candidates}
-        # The blacklist the donors were extracted with, as run-all scores samples with one: `-x`
-        # names it, and a donor extracted with another is refused. Without `-x` they must agree:
-        # which of two blacklists the PON is for is not the build's to guess, so --allow-failures
-        # does not choose one.
-        blacklists: Dict[Path, str] = {}
-        for d, reason in reasons.items():
-            if reason is not None:
-                continue
-            record = d / f"{_from_outputs.sample_stem(d)}.metadata"
-            # Read with the build's filters, as a BED donor is held to them below; so with each
-            # other's too.
-            reasons[d] = _from_outputs.filters_reason(
-                _from_outputs.recorded_filters(record), pon_filters
-            )
-            digest = _from_outputs.recorded_blacklist(record)
-            if reasons[d] is None and digest:
-                blacklists[d] = digest
-        if exclude_regions is not None:
-            try:
-                require_blacklist_file(exclude_regions)
-            except ValueError as e:
-                console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
-                raise typer.Exit(1)
-            wanted = blacklist_digest(exclude_regions)
-            for d, digest in blacklists.items():
-                reasons[d] = _from_outputs.blacklist_reason(
-                    digest, wanted, exclude_regions.name
-                )
-        # Every table the baselines take from each donor, read whole now and kept for the
-        # aggregation below. A donor with one that exists and cannot be read is refused here, as
-        # an incomplete one is, rather than left out of that table's baseline alone.
-        collected, unreadable = _from_outputs.collect(
-            [d for d, reason in reasons.items() if reason is None]
-        )
-        reasons.update(unreadable)
-        # Compared across the donors left, so after `collect`: a donor refused for a table it
-        # cannot read has no say in which blacklist the PON is for, as an incomplete one has none.
-        kept = {d: digest for d, digest in blacklists.items() if reasons[d] is None}
-        if exclude_regions is None and len(set(kept.values())) > 1:
-            seen = Counter(kept.values())
-            console.print(
-                "[bold red]❌ ERROR:[/bold red] the donors were extracted with "
-                f"{len(seen)} different blacklists ("
-                + ", ".join(f"sha256 {k[:12]}...: {n}" for k, n in seen.most_common())
-                + "). Pass the one the PON is for with -x; donors extracted with another "
-                "are then refused."
-            )
-            raise typer.Exit(1)
-        from_output_dirs = [d for d, reason in reasons.items() if reason is None]
-        refused = [(d, reason) for d, reason in reasons.items() if reason is not None]
-        for directory, reason in refused:
-            logger.warning(f"  skipping {directory.name}: {reason}")
-        if refused and not allow_failures:
-            logger.error(
-                f"{len(refused)} of {len(candidates)} sample directories cannot be "
-                "built from (listed above): incomplete, holding a table that cannot be "
-                "read, or not read as this PON's donors are. Use --allow-failures to "
-                "build without them."
-            )
-            raise typer.Exit(1)
-        if refused and not from_output_dirs:
-            logger.error("No donors left to build from")
-            raise typer.Exit(1)
-        samples = [Path(d) for d in from_output_dirs]
-    else:
-        assert sample_list is not None  # guarded above
-        with open(sample_list) as f:
-            samples = [
-                Path(line.strip())
-                for line in f
-                if line.strip() and not line.startswith("#")
-            ]
-
-    n_samples = len(samples)
-    if n_samples < 1:
-        source = "output directory" if from_outputs is not None else "sample list"
-        logger.error(f"No samples found in {source}")
-        raise typer.Exit(1)
-
     # Initialize AssetManager for bundled asset access
     from krewlyzer.assets import AssetManager
 
@@ -660,6 +576,129 @@ def build_pon(
         )
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        raise typer.Exit(1)
+
+    # What this PON's donors are made with. BAM donors are extracted with it below
+    # (`SampleParams`, the genome and the target BED); a donor made elsewhere, a BED or a
+    # --from-outputs folder, is held to it by its record (`from_outputs.configuration_reason`), as
+    # to the blacklist. A donor read at another mapq or length range, on another genome, or split
+    # by another target BED holds fragments, or GC factors, the others do not. The assay too for a
+    # --from-outputs donor, whose tables the build reads: it decides which ones there are. A BED
+    # donor's features are made here, with the build's.
+    mapq, minlen, maxlen, skip_duplicates = 20, 65, 1000, True
+    # The target BED by content, as the PON records it: "" for none (WGS).
+    target_digest = target_regions_digest(resolved_target_path)
+    donor_settings = {
+        "genome": genome,
+        "target_regions_sha256": target_digest,
+        **filter_settings(
+            mapq=mapq,
+            minlen=minlen,
+            maxlen=maxlen,
+            skip_duplicates=skip_duplicates,
+            require_proper_pair=require_proper_pair,
+        ),
+    }
+
+    # Read the cohort, from whichever source was given.
+    #
+    # `from_output_dirs` is resolved here rather than later so an incomplete
+    # directory fails in seconds, before any setup work.
+    from_output_dirs: List[Path] = []
+    collected: Optional[CollectedInputs] = None
+    if from_outputs is not None:
+        from krewlyzer.pon import from_outputs as _from_outputs
+
+        candidates = _from_outputs.discover_samples(from_outputs)
+        reasons = {d: _from_outputs.incomplete_reason(d) for d in candidates}
+        # The blacklist the donors were extracted with, as run-all scores samples with one: `-x`
+        # names it, and a donor extracted with another is refused. Without `-x` they must agree,
+        # as on run-all's E1 setting, which the build never decides (`_stop_unless_donors_agree`).
+        blacklists: Dict[Path, str] = {}
+        e1_settings: Dict[Path, str] = {}
+        for d, reason in reasons.items():
+            if reason is not None:
+                continue
+            record = d / f"{_from_outputs.sample_stem(d)}.metadata"
+            # Made with the build's settings, as a BED donor is held to them below; so with each
+            # other's too.
+            configuration = _from_outputs.recorded_configuration(record)
+            reasons[d] = _from_outputs.configuration_reason(
+                configuration,
+                {**donor_settings, "assay": assay},
+                agreed=("fsc_e1_aggregation",),
+            )
+            if reasons[d] is not None:
+                continue
+            e1_settings[d] = comparable_setting(
+                "fsc_e1_aggregation", configuration["fsc_e1_aggregation"]
+            )
+            digest = _from_outputs.recorded_blacklist(record)
+            if digest:
+                blacklists[d] = digest
+        if exclude_regions is not None:
+            try:
+                require_blacklist_file(exclude_regions)
+            except ValueError as e:
+                console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+                raise typer.Exit(1)
+            wanted = blacklist_digest(exclude_regions)
+            for d, digest in blacklists.items():
+                reasons[d] = _from_outputs.blacklist_reason(
+                    digest, wanted, exclude_regions.name
+                )
+        # Every table the baselines take from each donor, read whole now and kept for the
+        # aggregation below. A donor with one that exists and cannot be read is refused here, as
+        # an incomplete one is, rather than left out of that table's baseline alone.
+        collected, unreadable = _from_outputs.collect(
+            [d for d, reason in reasons.items() if reason is None]
+        )
+        reasons.update(unreadable)
+        # Compared across the donors left, so after `collect`: a donor refused for a table it
+        # cannot read has no say in which blacklist the PON is for, as an incomplete one has none.
+        if exclude_regions is None:
+            _stop_unless_donors_agree(
+                {d: v for d, v in blacklists.items() if reasons[d] is None},
+                "blacklists",
+                lambda digest: f"sha256 {digest[:12]}...",
+                "Pass the one the PON is for with -x; donors extracted with another are then "
+                "refused.",
+            )
+        _stop_unless_donors_agree(
+            {d: v for d, v in e1_settings.items() if reasons[d] is None},
+            "fsc_e1_aggregation settings",
+            str,
+            "Their gene FSC tables were made two ways: rerun the donors whose setting the PON is not for.",
+        )
+        from_output_dirs = [d for d, reason in reasons.items() if reason is None]
+        refused = [(d, reason) for d, reason in reasons.items() if reason is not None]
+        for directory, reason in refused:
+            logger.warning(f"  skipping {directory.name}: {reason}")
+        if refused and not allow_failures:
+            logger.error(
+                f"{len(refused)} of {len(candidates)} sample directories cannot be "
+                "built from (listed above): incomplete, holding a table that cannot be "
+                "read, or not made as this PON's donors are. Use --allow-failures to "
+                "build without them."
+            )
+            raise typer.Exit(1)
+        if refused and not from_output_dirs:
+            logger.error("No donors left to build from")
+            raise typer.Exit(1)
+        samples = [Path(d) for d in from_output_dirs]
+    else:
+        assert sample_list is not None  # guarded above
+        with open(sample_list) as f:
+            samples = [
+                Path(line.strip())
+                for line in f
+                if line.strip() and not line.startswith("#")
+            ]
+
+    n_samples = len(samples)
+    if n_samples < 1:
+        source = "output directory" if from_outputs is not None else "sample list"
+        logger.error(f"No samples found in {source}")
         raise typer.Exit(1)
 
     # The blacklist, by run-all's rule: a PON fitted on donors with blacklisted fragments kept is a
@@ -704,8 +743,8 @@ def build_pon(
                         wanted,
                         resolved_exclude_path.name,
                     )
-                    or _from_outputs.filters_reason(
-                        _from_outputs.recorded_filters(record), pon_filters
+                    or _from_outputs.configuration_reason(
+                        _from_outputs.recorded_configuration(record), donor_settings
                     )
                     or _from_outputs.gc_reason(record.parent, record.stem)
                 )
@@ -718,9 +757,9 @@ def build_pon(
         if refused_beds and not allow_failures:
             logger.error(
                 f"{len(refused_beds)} of {n_samples} donors are BEDs whose records do not "
-                f"show them extracted with this PON's blacklist ({resolved_exclude_path.name}) "
-                "and read filters, and GC-corrected by extraction's tables (listed above). "
-                "Use --allow-failures to build without them."
+                f"show them extracted with this PON's blacklist ({resolved_exclude_path.name}), "
+                "read filters, genome and target BED, and GC-corrected by extraction's tables "
+                "(listed above). Use --allow-failures to build without them."
             )
             raise typer.Exit(1)
         samples = [s for s in samples if s not in refused_beds]
@@ -1703,6 +1742,7 @@ def build_pon(
                 if is_panel_mode
                 else ""
             ),
+            target_regions_sha256=target_digest if is_panel_mode else "",
             # Provenance, from the sample list actually read at the top of this
             # function. The four models already in the repo record only n_samples,
             # so none of them can be reproduced or checked against a rebuild.
@@ -2897,6 +2937,7 @@ def _save_pon_model(model: PonModel, output: Path) -> None:
                 "reference": model.reference,
                 "panel_mode": model.panel_mode,
                 "target_regions_file": model.target_regions_file,
+                "target_regions_sha256": model.target_regions_sha256,
                 # Provenance. Inert for older readers -- PonModel.load goes
                 # through meta.get(key, default), so unknown keys are ignored
                 # and the four models already in the repo still load.
