@@ -407,7 +407,7 @@ impl OcfConsumer {
     ///
     /// Dispatches by `output_format` for all three OCF stat sets (all, on-target, off-target).
     pub fn write_output_format(&self, output_dir: &Path, output_format: &str, compress: bool) -> Result<()> {
-        use crate::output_utils::{should_write_tsv, should_write_parquet, validated_output_format};
+        use crate::output_utils::{remove_if_present, should_write_tsv, should_write_parquet, validated_output_format};
         let fmt = validated_output_format(output_format);
 
         // ── primary (ALL fragments) ───────────────────────────────────────────
@@ -419,28 +419,37 @@ impl OcfConsumer {
         }
         log::info!("OCF: Wrote primary output files (all fragments)");
 
-        // ── on-target ─────────────────────────────────────────────────────────
-        let has_on_target = self.stats_on.iter().any(|s| s.total_starts > 0.0 || s.total_ends > 0.0);
-        if has_on_target {
-            if should_write_tsv(fmt) {
-                self.write_stats(&self.stats_on, output_dir, "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv")?;
+        // ── on-target and off-target (panel mode) ─────────────────────────────
+        // Each side is written when some fragment fell on it; otherwise every file this pass
+        // would have written for it is removed, so each is this pass's or absent (#143).
+        if self.target_tree.is_some() {
+            for (stats, side, none_there, summary_name, sync_name) in [
+                (&self.stats_on, "on-target", "no fragment reached a target",
+                 "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv"),
+                (&self.stats_off, "off-target", "no fragment fell outside the targets",
+                 "all.ocf.offtarget.tsv", "all.sync.offtarget.tsv"),
+            ] {
+                if stats.iter().any(|s| s.total_starts > 0.0 || s.total_ends > 0.0) {
+                    if should_write_tsv(fmt) {
+                        self.write_stats(stats, output_dir, summary_name, sync_name)?;
+                    }
+                    if should_write_parquet(fmt) {
+                        self.write_parquet_stats(stats, output_dir, summary_name, sync_name)?;
+                    }
+                    log::info!("OCF: Wrote {side} output files");
+                    continue;
+                }
+                for name in [summary_name, sync_name] {
+                    for (wanted, file) in [
+                        (should_write_tsv(fmt), name.to_string()),
+                        (should_write_parquet(fmt), name.replace(".tsv", ".parquet")),
+                    ] {
+                        if wanted && remove_if_present(&output_dir.join(&file))? {
+                            log::info!("OCF {side}: {none_there}; removed {file}, an earlier run's");
+                        }
+                    }
+                }
             }
-            if should_write_parquet(fmt) {
-                self.write_parquet_stats(&self.stats_on, output_dir, "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv")?;
-            }
-            log::info!("OCF: Wrote on-target output files");
-        }
-
-        // ── off-target ────────────────────────────────────────────────────────
-        let has_off_target = self.stats_off.iter().any(|s| s.total_starts > 0.0 || s.total_ends > 0.0);
-        if has_off_target {
-            if should_write_tsv(fmt) {
-                self.write_stats(&self.stats_off, output_dir, "all.ocf.offtarget.tsv", "all.sync.offtarget.tsv")?;
-            }
-            if should_write_parquet(fmt) {
-                self.write_parquet_stats(&self.stats_off, output_dir, "all.ocf.offtarget.tsv", "all.sync.offtarget.tsv")?;
-            }
-            log::info!("OCF: Wrote off-target output files");
         }
 
         // `compress` is accepted in the signature to keep the API consistent with fsd.rs
@@ -451,8 +460,7 @@ impl OcfConsumer {
         // TODO(future): implement GzEncoder fan-out for OCF TSV if needed.
         let _ = compress;
 
-        log::debug!("OCF: write_output_format complete (fmt={}, has_on={}, has_off={})",
-            fmt, has_on_target, has_off_target);
+        log::debug!("OCF: write_output_format complete (fmt={})", fmt);
 
         Ok(())
     }
@@ -740,4 +748,94 @@ pub fn apply_pon_zscore(
     );
     
     Ok(n_matched)
+}
+
+#[cfg(test)]
+mod split_table_tests {
+    use super::*;
+
+    const SPLIT_NAMES: [&str; 8] = [
+        "all.ocf.ontarget.tsv",
+        "all.sync.ontarget.tsv",
+        "all.ocf.ontarget.parquet",
+        "all.sync.ontarget.parquet",
+        "all.ocf.offtarget.tsv",
+        "all.sync.offtarget.tsv",
+        "all.ocf.offtarget.parquet",
+        "all.sync.offtarget.parquet",
+    ];
+
+    /// One OCR region at chr1:100-200, and the consumer, with `targets` as its target BED.
+    fn consumer(dir: &Path, targets: Option<&str>) -> (OcfConsumer, ChromosomeMap) {
+        let ocr = dir.join("ocr.bed");
+        std::fs::write(&ocr, "chr1\t100\t200\tL1\n").unwrap();
+        let mut chrom_map = ChromosomeMap::new();
+        let tree = targets.map(|line| {
+            let bed = dir.join("targets.bed");
+            std::fs::write(&bed, line).unwrap();
+            Arc::new(crate::fsd::load_target_regions(&bed, &mut chrom_map).unwrap())
+        });
+        let c = OcfConsumer::new(&ocr, &mut chrom_map, None, tree).unwrap();
+        (c, chrom_map)
+    }
+
+    fn plant(dir: &Path) {
+        for name in SPLIT_NAMES {
+            std::fs::write(dir.join(name), "earlier run\n").unwrap();
+        }
+    }
+
+    fn present(dir: &Path) -> Vec<&'static str> {
+        SPLIT_NAMES.into_iter().filter(|n| dir.join(n).exists()).collect()
+    }
+
+    /// #143: a panel pass with no fragment on either side writes neither split, and removes
+    /// the files of each it would have written in this format.
+    #[test]
+    fn skipped_ontarget_table_is_removed_in_panel_mode() {
+        for (fmt, left) in [
+            ("tsv", vec![
+                "all.ocf.ontarget.parquet", "all.sync.ontarget.parquet",
+                "all.ocf.offtarget.parquet", "all.sync.offtarget.parquet",
+            ]),
+            ("both", vec![]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            plant(dir.path());
+            let (c, _) = consumer(dir.path(), Some("chr1\t1\t2\n"));
+            c.write_output_format(dir.path(), fmt, false).unwrap();
+            assert_eq!(present(dir.path()), left, "{fmt}");
+        }
+    }
+
+    /// Every fragment on target: the on-target pair is this pass's, the off-target pair gone.
+    #[test]
+    fn ocf_offtarget_skip_removes_the_offtarget_pair() {
+        let dir = tempfile::tempdir().unwrap();
+        plant(dir.path());
+        let (mut c, mut chrom_map) = consumer(dir.path(), Some("chr1\t100\t200\n"));
+        let chrom_id = chrom_map.get_id("1");
+        c.consume(&Fragment { chrom_id, start: 120, end: 170, length: 50, gc: 0.5, weight: 1.0 });
+        c.write_output_format(dir.path(), "tsv", false).unwrap();
+        assert_eq!(
+            present(dir.path()),
+            vec![
+                "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv",
+                "all.ocf.ontarget.parquet", "all.sync.ontarget.parquet",
+                "all.ocf.offtarget.parquet", "all.sync.offtarget.parquet",
+            ],
+        );
+        let on = std::fs::read_to_string(dir.path().join("all.ocf.ontarget.tsv")).unwrap();
+        assert_ne!(on, "earlier run\n", "the on-target summary is not this pass's");
+    }
+
+    /// Without targets the writer has no split name to own.
+    #[test]
+    fn wgs_writer_leaves_split_names_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        plant(dir.path());
+        let (c, _) = consumer(dir.path(), None);
+        c.write_output_format(dir.path(), "both", false).unwrap();
+        assert_eq!(present(dir.path()), SPLIT_NAMES.to_vec());
+    }
 }

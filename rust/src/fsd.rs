@@ -260,7 +260,7 @@ impl FsdConsumer {
     ///
     /// Dispatches between TSV (`write_histogram`) and Parquet (`write_parquet_output`).
     pub fn write_output_format(&self, output_path: &Path, output_format: &str, compress: bool) -> Result<()> {
-        use crate::output_utils::{should_write_tsv, should_write_parquet, tsv_path, validated_output_format};
+        use crate::output_utils::{remove_if_present, should_write_tsv, should_write_parquet, tsv_path, validated_output_format};
         let fmt = validated_output_format(output_format);
 
         debug!("FSD: write_output_format(fmt={}, compress={}) → {:?}", fmt, compress, output_path);
@@ -295,21 +295,31 @@ impl FsdConsumer {
             self.write_parquet_output(&self.histograms_off, &self.totals_off, &parquet_path)?;
         }
 
-        // On-target (panel mode)
-        if self.target_tree.is_some() && total_on > 0.0 {
+        // On-target, in panel mode: written when some fragment reached a target, and otherwise
+        // each file this pass would have written is removed, so whichever one is read is this
+        // pass's or absent (#143). Other formats' copies are left to the caller.
+        if self.target_tree.is_some() {
             // Build on-target paths by inserting '.ontarget' before the final extension
             let stem = output_path
                 .file_stem().and_then(|s| s.to_str()).unwrap_or("output");
             let parent = output_path.parent().unwrap_or_else(|| std::path::Path::new("."));
-            let on_tsv = parent.join(format!("{}.ontarget.tsv", stem));
+            let on_tsv = tsv_path(&parent.join(format!("{}.ontarget.tsv", stem)), compress);
             let on_parquet = parent.join(format!("{}.ontarget.parquet", stem));
-            if should_write_tsv(fmt) {
-                self.write_histogram(&self.histograms_on, &self.totals_on, &tsv_path(&on_tsv, compress), compress)?;
+            if total_on > 0.0 {
+                if should_write_tsv(fmt) {
+                    self.write_histogram(&self.histograms_on, &self.totals_on, &on_tsv, compress)?;
+                }
+                if should_write_parquet(fmt) {
+                    self.write_parquet_output(&self.histograms_on, &self.totals_on, &on_parquet)?;
+                }
+                info!("FSD on-target: {:?}", on_tsv);
+            } else {
+                for (wanted, path) in [(should_write_tsv(fmt), &on_tsv), (should_write_parquet(fmt), &on_parquet)] {
+                    if wanted && remove_if_present(path)? {
+                        info!("FSD on-target: no fragment reached a target; removed {:?}, an earlier run's", path);
+                    }
+                }
             }
-            if should_write_parquet(fmt) {
-                self.write_parquet_output(&self.histograms_on, &self.totals_on, &on_parquet)?;
-            }
-            info!("FSD on-target: {:?}", on_tsv);
         }
 
         Ok(())
@@ -1137,5 +1147,61 @@ mod logratio_tests {
         // the cause; a fixed run never produces them, so they are deliberately
         // not matched here.
         assert!(!is_derived("65-69_logR.1"));
+    }
+}
+
+#[cfg(test)]
+mod split_table_tests {
+    use super::*;
+
+    const SPLIT_EXTENSIONS: [&str; 3] = ["tsv", "tsv.gz", "parquet"];
+
+    fn plant(dir: &Path) {
+        for ext in SPLIT_EXTENSIONS {
+            std::fs::write(dir.join(format!("S.FSD.ontarget.{ext}")), "earlier run\n").unwrap();
+        }
+    }
+
+    fn present(dir: &Path) -> Vec<&'static str> {
+        SPLIT_EXTENSIONS
+            .into_iter()
+            .filter(|ext| dir.join(format!("S.FSD.ontarget.{ext}")).exists())
+            .collect()
+    }
+
+    /// #143: a panel pass with no on-target fragment removes every on-target file it would
+    /// have written in this format, so whichever of them Python reads is this pass's or absent.
+    /// The other formats' copies are not this pass's to judge; the Python side removes them.
+    #[test]
+    fn skipped_ontarget_table_is_removed_in_panel_mode() {
+        let cases = [
+            ("tsv", false, vec!["tsv.gz", "parquet"]),
+            ("tsv", true, vec!["tsv", "parquet"]),
+            ("parquet", false, vec!["tsv", "tsv.gz"]),
+            ("both", true, vec!["tsv"]),
+        ];
+        for (fmt, compress, left) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            plant(dir.path());
+            let bed = dir.path().join("far_targets.bed");
+            std::fs::write(&bed, "chr1\t1\t2\n").unwrap();
+            let mut chrom_map = ChromosomeMap::new();
+            let targets = Some(Arc::new(load_target_regions(&bed, &mut chrom_map).unwrap()));
+            FsdConsumer::new(vec![], &mut chrom_map, None, targets)
+                .write_output_format(&dir.path().join("S.FSD.tsv"), fmt, compress)
+                .unwrap();
+            assert_eq!(present(dir.path()), left, "{fmt}, compress={compress}");
+        }
+    }
+
+    /// Without targets the writer has no on-target name to own.
+    #[test]
+    fn wgs_writer_leaves_split_names_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        plant(dir.path());
+        FsdConsumer::new(vec![], &mut ChromosomeMap::new(), None, None)
+            .write_output_format(&dir.path().join("S.FSD.tsv"), "both", false)
+            .unwrap();
+        assert_eq!(present(dir.path()), SPLIT_EXTENSIONS.to_vec());
     }
 }

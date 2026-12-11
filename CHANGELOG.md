@@ -452,6 +452,9 @@ All notable changes to this project will be documented in this file.
   `validate-output` reports one present beside a record that says this run wrote none as
   `STAGE.UNEXPECTED_TABLE` (ERROR), and an absent one, still an ERROR, now says why: `no fragment
   of this run reached a target`.
+  The FSC, FSD and OCF writers now remove, after a pass that succeeded, each on-target (and OCF
+  off-target) file they would have written and did not, and an earlier run's file that cannot be
+  removed fails the run, naming it.
 
 - **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
   sample whose run-all was refused or failed and then ignored, as the institutional profile does
