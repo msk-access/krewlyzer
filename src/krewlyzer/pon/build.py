@@ -141,6 +141,7 @@ from krewlyzer.core.output_provenance import (
     blacklist_digest,
     comparable_setting,
     filter_settings,
+    record_beside_bed,
     record_stage_outcomes,
     target_regions_digest,
 )
@@ -158,6 +159,7 @@ from krewlyzer.pon.from_outputs import (
     lacks_columns,
     stage_exclusions,
     stage_outcomes,
+    unrecorded_stages,
     unwritten_reason,
 )
 from krewlyzer.validate.pon_gate import expected_blocks
@@ -217,12 +219,12 @@ def _region_mds_for_donor(
     """Region-MDS for one donor, into its folder, and what it did into the donor's record
     (`region_mds`), as run-all records it.
 
-    Its tables are the only source of the region_mds and region_mds_exon baselines, read from the
-    folder: by the aggregation here, which takes them where they are, and by `--from-outputs`,
-    which takes them only from a donor whose record says the stage ran. So when it cannot run, or
-    fails, an earlier run's tables are removed and the log says why (`drop_tables`). Not raised, so
-    one bad donor does not lose a four-hour build; the count is reconciled at aggregation, where a
-    baseline with no inputs is an error.
+    Its tables are the only source of the region_mds and region_mds_exon baselines, and both
+    routes take them only from a donor whose record says the stage ran: the aggregation here and
+    `--from-outputs`. So when it cannot run, or fails, an earlier run's tables are removed and the
+    log says why (`drop_tables`). Not raised, so one bad donor does not lose a four-hour build: the
+    donor is left out of those two baselines with the reason, and counted there
+    (`baseline_donors`).
     """
     if not str(sample_path).endswith((".bam", ".cram")):
         outcome = Outcome("unavailable")
@@ -260,7 +262,9 @@ def _region_mds_for_donor(
             outcome, why = Outcome("ran"), ""
         except Exception as exc:
             outcome = Outcome.failed(exc)
-            why = f"region-mds failed: {type(exc).__name__}: {exc}"
+            # The class alone, as the record has it: the message can carry the BAM's path, and
+            # sample folders are named for the patient.
+            why = f"region-mds failed ({outcome.error_class})"
     if outcome.status != "ran":
         drop_tables(
             output_dir,
@@ -268,7 +272,6 @@ def _region_mds_for_donor(
             ("MDS.gene", "MDS.exon"),
             f"{why}; this donor enters neither the region_mds nor the region_mds_exon baseline",
         )
-    # A donor given as a BED has no record, and this writes none (`record_stage_outcomes`).
     record_stage_outcomes(
         output_dir,
         sample_name,
@@ -784,7 +787,7 @@ def build_pon(
         for sample_path in samples:
             if str(sample_path).endswith((".bam", ".cram")):
                 continue
-            record = _from_outputs.record_beside_bed(sample_path)
+            record = record_beside_bed(sample_path)
             try:
                 reason = (
                     _from_outputs.blacklist_reason(
@@ -1219,17 +1222,26 @@ def build_pon(
             # A stage the donor's record says did not run gives no input, whatever is in its
             # folder, and leaves the donor out of the inputs built from it, with the reason: as
             # --from-outputs takes the same donor from the same folder (`stage_exclusions`), so a
-            # PON rebuilt from a kept cache holds the donors this one does.
-            left_out = stage_exclusions(
-                stage_outcomes(Path(temp_output_dir) / sample_name, sample_name)
-            )
+            # PON rebuilt from a kept cache holds the donors this one does. Every donor's folder
+            # holds a record of this run, a BED donor's too (`adopt_extraction_record`); one
+            # without a stage's status would have that stage taken as run.
+            outcomes = stage_outcomes(Path(temp_output_dir) / sample_name, sample_name)
+            unrecorded = unrecorded_stages(outcomes)
+            if unrecorded:
+                raise RuntimeError(
+                    f"{sample_name}'s record holds no status for "
+                    f"{', '.join(unrecorded)}: the build cannot tell which of its tables this "
+                    "run wrote"
+                )
+            left_out = stage_exclusions(outcomes)
             for name, reason in left_out.items():
                 collected.excluded.setdefault(name, []).append(reason)
             from_bam = str(input_paths[sample_name]).lower().endswith((".bam", ".cram"))
 
             def ran(name: str) -> bool:
-                """Whether the donor's record says the stage that writes ``name``'s table ran,
-                or there is none: the core pass's tables are always this run's."""
+                """Whether the stage that writes ``name``'s table ran, as the donor's record says:
+                a table of the core pass, which no stage writes, is always this run's.
+                """
                 return name not in left_out
 
             def counted_none(name: str, what: str) -> None:
@@ -1243,15 +1255,10 @@ def build_pon(
             # as --from-outputs shapes it (`_donor_input`). One the build cannot read, or without
             # the columns its input is built from, stops the build by its name: each was logged
             # at DEBUG and left out of its input, while the PON counted the donor (#99).
-            fsc_counts_on = (
-                Path(temp_output_dir)
-                / sample_name
-                / f"{sample_name}.fsc_counts.ontarget.tsv"
-            )
             tables: Tuple[Tuple[str, Optional[Path], Optional[List[str]]], ...] = (
                 (
                     ("gc", feat.fsc_counts, None),
-                    ("gc_ontarget", fsc_counts_on, None),
+                    ("gc_ontarget", feat.fsc_counts_ontarget, None),
                     ("fsd", feat.fsd, fsd_paths),
                     ("fsd_ontarget", feat.fsd_ontarget, fsd_ontarget_paths),
                     ("ocf", feat.ocf, None),
@@ -2459,8 +2466,8 @@ def _compute_wps_background_baseline(
         `n_at_band_limit` and `n_nrl_fitted` recording why an NRL is absent
 
     Raises:
-        ValueError: the tables lack a column the block is built from.
-        UnreadableTableError: a table cannot be read.
+        ValueError: a table lacks a column the block is built from.
+        UnreadableTableError: a table cannot be read, or is gone.
         Any other failure propagates too. It once returned None, and the build wrote a PON
         without the block and reported success.
     """
@@ -2490,14 +2497,13 @@ def _compute_wps_background_baseline(
             # Stops the build (below), as a table it cannot read must: it was left out at
             # DEBUG while the model's digest and n_samples counted its donor.
             raise UnreadableTableError(Path(path), e) from e
-        # Expected columns: group_id, nrl, periodicity (or similar). None only for a file gone
-        # since the check above: missing, as one never written is.
-        if df is not None and "group_id" in df.columns:
-            all_groups.append(df)
-
-    if not all_groups:
-        logger.warning("No valid WPS background data found")
-        return None
+        # None only for a file gone since the check above. Either refusal names the table: one
+        # left out here was still counted as a donor of this block (`baseline_donors`).
+        if df is None:
+            raise UnreadableTableError(Path(path), FileNotFoundError())
+        if "group_id" not in df.columns:
+            raise ValueError(f"{Path(path).name}: has no group_id column")
+        all_groups.append(df)
 
     # Concatenate all samples
     combined = pd.concat(all_groups, ignore_index=True)

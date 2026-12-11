@@ -46,6 +46,7 @@ from .unified_processor import run_features, FeatureOutputs
 from .output_provenance import (
     TABLE_FORMATS,
     Outcome,
+    adopt_extraction_record,
     blacklist_digest,
     gc_fields,
     record_stage_outcomes,
@@ -1439,6 +1440,20 @@ def process_sample(
         )
     else:
         outputs.bed_path = input_path
+        # The record of the extraction that wrote this BED, as this donor's: `run_features` stamps
+        # it and records the stages it ran, as for a BAM extracted above, and so does the PON
+        # build's region-mds step. Without it, nothing in the folder said what this run did.
+        adopt_extraction_record(
+            input_path,
+            output_dir,
+            sample_name,
+            output_format=output_format,
+            compress=compress,
+        )
+        # No extraction result, so no on-target motif table can be written from a BED.
+        if write_motif_files:
+            unwritten = Outcome("unavailable" if target_regions else "not_requested")
+            motif_outcomes = {stage: unwritten for stage in ONTARGET_MOTIF_STAGES}
         logger.info("Using pre-extracted BED.gz")
 
     # === Phase 2: Run feature extraction ===

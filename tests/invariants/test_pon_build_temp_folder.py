@@ -69,6 +69,15 @@ def _without_gc(sample_dir: Path, stem: str) -> None:
     )
 
 
+def _without_region_mds_status(sample_dir: Path, stem: str) -> None:
+    """Drop what the donor's record says its region-mds step did, as a record that could not be
+    read when the step recorded it is left (`record_stage_outcomes`)."""
+    record = sample_dir / f"{stem}.metadata.tsv"
+    pd.read_csv(record, sep="\t").drop(
+        columns=["region_mds_status", "region_mds_error"]
+    ).to_csv(record, sep="\t", index=False)
+
+
 def _header_only(path: Path) -> None:
     """Keep the table's header and none of its rows."""
     path.write_text(path.read_text().splitlines()[0] + "\n")
@@ -112,6 +121,12 @@ FAILURES = {
         ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
         ValueError,
         "{stem}.fsc_counts.tsv: lacks the columns the gc input is built from",
+    ),
+    "a record without the status of a stage it reads": (
+        lambda mp: _harm_when_collected(mp, _without_region_mds_status),
+        ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
+        RuntimeError,
+        "{stem}'s record holds no status for region_mds",
     ),
     "an entropy table it cannot read back": (
         lambda mp: _harm_when_read_back(mp, ".TFBS.tsv"),

@@ -32,6 +32,7 @@ from krewlyzer.pon.build import (
     _as_plain_tsv,
     _compute_fsd_baseline,
     _compute_region_mds_baseline,
+    _compute_wps_background_baseline,
 )
 from krewlyzer.pon.from_outputs import UnreadableTableError
 
@@ -106,6 +107,11 @@ def test_the_fsd_baseline_is_the_same_whatever_the_format(fmt, fsd_formats):
     [
         ("junk.FSD.tsv", "not\ta\tfsd\ttable\n1\t2\t3\t4\n", "fsd"),
         ("junk.MDS.gene.tsv", "gene\tsomething_else\nTP53\t1\n", "region_mds"),
+        (
+            "junk.WPS_background.tsv",
+            "group\tnrl_bp\tperiodicity_score\nG\t190\t0.4\n",
+            "wps_background",
+        ),
     ],
 )
 def test_a_table_without_the_columns_its_baseline_takes_is_named(
@@ -116,13 +122,17 @@ def test_a_table_without_the_columns_its_baseline_takes_is_named(
     "no data returned from Rust" sent a reader hunting a backend bug once
     already, in `_compute_wps_baseline`. The message has to describe the
     inputs. Rust now refuses such a table itself, by name, rather than reading
-    nothing from it: among readable ones, it was left out of the baseline.
+    nothing from it: among readable ones, it was left out of the baseline. So
+    does the WPS-background builder, which left such a table out while the
+    PON counted its donor as used.
     """
     junk = tmp_path / name
     junk.write_text(text)
     with pytest.raises((ValueError, RuntimeError)) as excinfo:
         if builder == "fsd":
             _compute_fsd_baseline([], [str(junk)])
+        elif builder == "wps_background":
+            _compute_wps_background_baseline([str(junk)])
         else:
             _compute_region_mds_baseline([str(junk)])
     message = str(excinfo.value)

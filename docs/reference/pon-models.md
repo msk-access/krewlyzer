@@ -205,8 +205,8 @@ or ATAC table that cannot be read back, or gives no label and entropy, fails
 that donor, as any failure in its processing does. The baseline builders refuse
 such a table too, by name, in both routes: one that is missing, has no rows, or
 lacks what the baseline takes (size-bin columns for FSD, `region_id` for WPS,
-`gene` and `mds_mean` for Region-MDS). Each was left out of its baseline while
-the model counted its donor.
+`group_id` for WPS background, `gene` and `mds_mean` for Region-MDS). Each was
+left out of its baseline while the model counted its donor.
 
 ### Rebuilding without re-reading the BAMs (`--from-outputs`)
 
@@ -263,10 +263,14 @@ it was, and that table is not read: the donor is left out of that stage's
 baselines alone, and the build log and the PON (`baseline_donors`) count it with
 the reason, for example `gene_fsc failed (KeyError)`. The in-process build takes
 its donors' tables the same way, so a PON rebuilt from its kept cache holds the
-same donors. A donor neither in a baseline nor left out of it with a reason stops
-the build. A record with no status for a stage the build reads
-was written before stage outcomes were recorded; its donor is refused, and must be
-rerun.
+same donors. A donor given as a BED brings the record its extraction wrote into
+the build's folder, without any stage an earlier run recorded there, and the
+build records its stages as it does a BAM donor's: Region-MDS and the on-target
+motifs, which read alignments, as `unavailable`. A donor neither in a baseline nor
+left out of it with a reason stops the build. A record with no status for a stage
+the build reads was written before stage outcomes were recorded; its donor is
+refused, and must be rerun. In a build from BAMs, such a record stops the build,
+naming the donor.
 
 Every table a donor's run wrote is required: each core table, and each table of a
 stage it ran. One that is absent, has no rows, or lacks the columns its baseline is

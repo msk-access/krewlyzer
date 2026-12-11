@@ -49,7 +49,6 @@ import pandas as pd
 from krewlyzer.core.gc_assets import FACTOR_KINDS, gc_populations_needed
 from krewlyzer.core.output_provenance import (
     CONFIGURATION_FIELDS,
-    bed_as_extracted,
     comparable_setting,
     extraction_wrote_no_factor_table,
     recorded_outcomes,
@@ -286,6 +285,13 @@ BLOCK_INPUTS: Dict[str, str] = {
 }
 
 
+def unrecorded_stages(outcomes: Mapping[str, Tuple[str, str]]) -> List[str]:
+    """The stages that write a table a PON is built from (`_STAGES_READ`) that the donor's record
+    (``outcomes``, `stage_outcomes`) holds no status for: without one, nothing tells whether a
+    table of that stage is this run's, or absent because the stage did not run."""
+    return [stage for stage in _STAGES_READ if stage not in outcomes]
+
+
 def stage_exclusions(outcomes: Mapping[str, Tuple[str, str]]) -> Dict[str, str]:
     """``{input: reason}`` for each input of `CollectedInputs` whose table's stage the donor's
     record (``outcomes``, `stage_outcomes`) says did not run: ``"gene_fsc failed (KeyError)"``.
@@ -397,7 +403,7 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
         if reason:
             return reason
         outcomes = stage_outcomes(sample_dir, stem)
-        unrecorded = [stage for stage in _STAGES_READ if stage not in outcomes]
+        unrecorded = unrecorded_stages(outcomes)
         if unrecorded:
             named = ", ".join(f"{stage}_status" for stage in unrecorded)
             return f"records no {named}: written before stage outcomes were recorded; rerun it"
@@ -504,19 +510,6 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
 
 
 BLACKLIST_COLUMN = "filters_blacklist_sha256"
-
-
-def record_beside_bed(bed: Path) -> Path:
-    """The record `extract` and run-all write beside a fragment BED: `{name}.metadata`, without
-    its extension, for `{name}.bed.gz`.
-
-    Beside the BED where extraction wrote it, placed as the build places it to read its fragments
-    and find its GC factor tables (`output_provenance.bed_as_extracted`): a link to another
-    extraction's BED is that extraction's, whatever record is beside the link.
-    """
-    bed = bed_as_extracted(bed)
-    name = bed.name.removesuffix(".gz").removesuffix(".bed")
-    return bed.parent / f"{name}.metadata"
 
 
 def recorded_blacklist(record: Path) -> Optional[str]:

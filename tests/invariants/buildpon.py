@@ -12,7 +12,7 @@ from __future__ import annotations
 import gzip
 import logging
 from pathlib import Path
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from typer.testing import CliRunner
 
@@ -26,14 +26,17 @@ def synth_build_pon(
     workdir: Path,
     *extra,
     donors: Sequence[Path] = (),
+    bam: bool = True,
+    targets: Optional[Path] = None,
     keep: bool = True,
 ):
-    """`build-pon` on the sample's BAM, and any further ``donors``, as WGS, with the synthetic
-    bins and anchors, keeping the sample outputs in ``workdir / "kept"`` unless ``keep`` is
-    False."""
+    """`build-pon` on the sample's BAM unless ``bam`` is False, and any further ``donors``, on
+    ``targets`` (None for WGS), with the synthetic bins and anchors, keeping the sample outputs in
+    ``workdir / "kept"`` unless ``keep`` is False."""
     workdir.mkdir(parents=True, exist_ok=True)
     sample_list = workdir / "samples.txt"
-    sample_list.write_text("".join(f"{d}\n" for d in (sample.bam, *donors)))
+    inputs = ((sample.bam,) if bam else ()) + tuple(donors)
+    sample_list.write_text("".join(f"{d}\n" for d in inputs))
     args = [
         "build-pon",
         sample_list,
@@ -43,7 +46,11 @@ def synth_build_pon(
         sample.reference,
         "--output",
         workdir / "pon.parquet",
-        "--skip-target-regions",
+        *(
+            ["--target-regions", targets]
+            if targets is not None
+            else ["--skip-target-regions"]
+        ),
         "--bin-file",
         sample.assets.bins,
         "--wps-anchors",

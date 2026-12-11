@@ -477,7 +477,8 @@ All notable changes to this project will be documented in this file.
   by its file's name and the cause, `{file}: cannot be read (...)`, and a table that reads
   without what its baseline is built from: no size-bin columns (FSD), no `region_id` column
   (WPS), no `gene` or `mds_mean` column (Region-MDS, which took a table without `gene` by its
-  first column), or no lines at all. The GC model skipped a sample without its `gc` curve and
+  first column), or no lines at all. The WPS-background builder, which left a table without
+  `group_id` out, refuses it too. The GC model skipped a sample without its `gc` curve and
   counted it; it refuses a sample without any of its four curves. A table handed to those
   readers that is missing or has no rows is refused by name, where it was left out and named
   only when no table read. In a build from BAMs, each donor's GC, FSD, OCF and FSC tables were
@@ -530,7 +531,12 @@ All notable changes to this project will be documented in this file.
   without the columns left the donor out of that one baseline, and only a summary line said so.
   A `--keep-sample-outputs` cache now records what its Region-MDS and on-target motif stages
   did, as `run-all` does, so the rebuild the build prints can read it. A donor whose Region-MDS
-  cannot run or fails has an earlier run's Region-MDS tables removed.
+  cannot run or fails has an earlier run's Region-MDS tables removed, and the log names the
+  failure by its class alone, never its message, which can carry the BAM's path. A donor given
+  as a BED brings its extraction's record into the build's folder, without the stages an
+  earlier run recorded there, so the in-process build reads its stages as it reads a BAM
+  donor's; in a build from BAMs, a donor whose record holds no status for a stage the build
+  reads stops the build by name.
 - **`build-pon --from-outputs` reads each donor's Parquet, the table `validate-output` judges.**
   A table was read from the first of `.tsv`, `.tsv.gz` and `.parquet` in the folder, so a stray
   or stale TSV beside a Parquet went into the baseline in its place, values the gate never saw.

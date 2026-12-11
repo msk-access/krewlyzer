@@ -31,7 +31,8 @@ from .buildpon import (
     past_the_model,
     synth_build_pon,
 )
-from .pon_donor import dense_panel
+from .pon_donor import dense_panel, extract
+from .runall import SAMPLE
 from .synth import BASELINE, make_sample
 
 pytestmark = pytest.mark.invariant
@@ -184,6 +185,53 @@ def test_a_donor_that_failed_is_counted_neither_in_the_pon_nor_in_any_baseline(
     assert pon.baseline_donors == {
         block: {"used": 1, "excluded": {}} for block in expected_blocks(False, "bam")
     }
+
+
+@requires_data
+@pytest.mark.parametrize("with_bam", [False, True], ids=["beds", "bam-and-bed"])
+def test_an_in_process_build_counts_a_bed_donor_in_every_baseline(
+    tmp_path, monkeypatch, with_bam
+):
+    """A donor given as a fragment BED had no record in the build's folder, so the build took
+    every stage of it as run: a WGS build stopped reading an on-target table no WGS run writes,
+    and one with a BAM donor beside it stopped at the Region-MDS baseline, which neither used the
+    BED donor nor left it out. Every baseline counts it, used or left out with the reason, and
+    those only a BAM gives leave it out. (WGS: the dense donor, extracted by `extract`, is one the
+    bundled GC reference fits a table for, so the build reaches its model and goes past it,
+    `past_the_model`. On targets, a synthetic donor's on-target entropy tables have no labels and
+    the build refuses it first; what a panel BED donor's record says is in
+    test_pon_cache_record.py.)"""
+    from krewlyzer.validate.pon_gate import BAM_ONLY_BLOCKS
+
+    dense, _ = dense_panel(tmp_path)
+    extracted = extract(dense, tmp_path / "bed", None, output_format="tsv")
+    assert extracted.exit_code == 0, extracted.output
+    models = past_the_model(monkeypatch)
+
+    built = synth_build_pon(
+        dense,
+        tmp_path / "build",
+        "--exclude-regions",
+        dense.assets.blacklist,
+        "--require-proper-pair",  # as `extract` read the BED
+        donors=[tmp_path / "bed" / f"{SAMPLE}.bed.gz"],
+        bam=with_bam,
+    )
+
+    assert built.exit_code == 0, built.output
+    (pon,) = models
+    n_donors = 1 + with_bam
+    assert pon.n_samples == n_donors
+    unaccounted = {
+        block: tally
+        for block, tally in pon.baseline_donors.items()
+        if tally["used"] + sum(tally["excluded"].values()) != n_donors
+    }
+    assert not unaccounted, unaccounted
+    if with_bam:
+        assert {b: pon.baseline_donors[b]["used"] for b in BAM_ONLY_BLOCKS} == {
+            b: 1 for b in BAM_ONLY_BLOCKS
+        }
 
 
 @requires_data
