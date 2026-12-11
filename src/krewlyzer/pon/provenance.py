@@ -176,8 +176,10 @@ def build_provenance(
 #: release a model ships with -- not the code that happened to build it.
 #:
 #: A tuple, not a string, and deliberately so. This is a compatibility floor,
-#: not the package version: it stays (0, 9, 0) at krewlyzer 1.5.0, because
-#: what changed is what the features mean, and that happened once. Writing it
+#: not the package version: it moves only when a release changes what the
+#: features mean, not with every release. 0.9.0 was one; the release that ships
+#: the new WPS coordinate convention is the next, and its version bump fails
+#: `test_pon_version_guard.py` until this moves with it. Writing it
 #: as "0.9.0" would also trip `test_no_module_restates_the_version`, which
 #: exists precisely because a version literal outside `__init__.py` falls a
 #: release behind -- a rule this constant should not be exempt from so much as

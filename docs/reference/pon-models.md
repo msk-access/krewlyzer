@@ -122,8 +122,9 @@ over a different fragment range — so an older model is not merely stale, it is
 measuring something else, and every z-score against it is wrong in a way no
 schema check can see.
 
-The floor is a compatibility floor, not the package version: it stays at 0.9.0
-in later releases, because what changed happened once.
+The floor is a compatibility floor, not the package version: it moves only when a
+release changes what a feature means, not with every release. The release that ships
+the new WPS coordinate convention raises it, and every bundled PON is rebuilt with it.
 
 ```bash
 # Deliberately score against an older model anyway

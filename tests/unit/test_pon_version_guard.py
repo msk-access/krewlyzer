@@ -61,12 +61,43 @@ def test_version_parsing(text, expected):
 def test_the_floor_is_a_tuple_not_a_version_string():
     """It is a compatibility floor, not the package version.
 
-    It stays at 0.9.0 when krewlyzer is 1.5.0, because what changed is what the
-    features mean and that happened once. A string would also trip
+    It moves only when a release changes what the features mean, not with every
+    release. A string would also trip
     `test_no_module_restates_the_version`, correctly.
     """
     assert isinstance(MIN_PON_VERSION, tuple)
     assert format_version(MIN_PON_VERSION) == "0.9.0"
+
+
+#: The last release whose PONs hold WPS baselines in the old coordinate
+#: convention: each fragment one base to the right, minus-strand windows
+#: reflected about the window midpoint, an empty bin read as 0.0. The next
+#: release changes every WPS value a baseline holds.
+_LAST_RELEASE_WITH_OLD_WPS = (0, 9, 2)
+
+
+def test_a_release_after_the_wps_convention_change_raises_the_floor():
+    """A version bump past the last release with the old WPS fails until the floor
+    moves past it too.
+
+    Without this the release could ship with the floor still at 0.9.0: every 0.9.x
+    PON would load, and score the new WPS against baselines built the old way, with
+    no warning. Phase 2.8 of the release guide asks whether the floor moves; this
+    makes the answer for this release a check rather than a memory.
+    """
+    from krewlyzer import __version__
+
+    if parse_version(__version__) <= _LAST_RELEASE_WITH_OLD_WPS:
+        pytest.skip(
+            f"krewlyzer {__version__} is not past "
+            f"{format_version(_LAST_RELEASE_WITH_OLD_WPS)}: no release to check yet"
+        )
+    assert MIN_PON_VERSION > _LAST_RELEASE_WITH_OLD_WPS, (
+        f"krewlyzer {__version__} ships the new WPS coordinate convention, but "
+        f"MIN_PON_VERSION is still {format_version(MIN_PON_VERSION)}, so a PON built "
+        f"with the old one still loads. Raise the floor past "
+        f"{format_version(_LAST_RELEASE_WITH_OLD_WPS)} and rebuild every bundled PON."
+    )
 
 
 # ---------------------------------------------------------------------------

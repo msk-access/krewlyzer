@@ -1732,8 +1732,12 @@ All notable changes to this project will be documented in this file.
   the array kept their initial `0.0`, a reading where nothing was read; they
   are now NaN, with an unreliable capture mask.
 
-  **Changes WPS feature values**, so `MIN_PON_VERSION` moves and the PONs are
-  rebuilt in this release.
+  **Changes WPS feature values**, so the release that ships this must raise
+  `MIN_PON_VERSION` and rebuild every bundled PON; until then a 0.9.x PON loads
+  and scores the new WPS against baselines built the old way.
+  `test_a_release_after_the_wps_convention_change_raises_the_floor` fails the
+  version bump until the floor moves past the last release with the old
+  convention.
 
 - **The Linux build, which stopped compiling when `ubuntu-latest` became
   ubuntu-26.04.** That image ships clang/libclang 21, and `rust-htslib`
