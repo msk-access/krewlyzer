@@ -460,7 +460,11 @@ All notable changes to this project will be documented in this file.
   and record the stage `ran`, `unavailable`, or (run-all with no targets) `not_requested`. A
   single tool records and removes only its own. `fsd` no longer rewrites, in its own format, the
   on-target FSC counts another run left (#110 L014), and its "FSD on-target table not found"
-  warning, which named no reason, is replaced by that WARNING (#110 L015).
+  warning, which named no reason, is replaced by that WARNING (#110 L015). The motif step does
+  the same for the on-target `EndMotif`, `BreakPointMotif` and `MDS` tables (`motif_ontarget`),
+  in run-all and the `motif` tool, and run-all reuses its cached motif tables only when the
+  record and the folder agree: an on-target table beside a record that says the step wrote none
+  is another run's, and the step runs again.
 
 - **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
   sample whose run-all was refused or failed and then ignored, as the institutional profile does

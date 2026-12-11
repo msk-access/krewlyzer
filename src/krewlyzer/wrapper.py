@@ -733,19 +733,45 @@ def run_all(
         # every format it writes. Hard-coded `.tsv` names meant a Parquet run-all after a TSV run
         # reused the TSV tables and wrote no Parquet ones -- the only ones downstream reads -- and
         # a Parquet run never reused anything.
-        from .core.output_utils import table_paths
+        from .core.output_provenance import recorded_status
+        from .core.output_utils import TABLE_EXTENSIONS, table_paths
 
-        from .validate.contract import MOTIF_TABLES
+        from .validate.contract import MOTIF_TABLES, STAGE_TABLES
 
+        # In panel mode the on-target motif tables are the motif step's or absent (#143). Where
+        # the record says it wrote none, the cache needs none of them, and one in the folder, in
+        # any format, is another run's: the step runs again, and removes it.
+        motif_on_target = STAGE_TABLES["motif_ontarget"]
+        no_motif_on_target = (
+            is_panel_mode
+            and recorded_status(
+                output,
+                sample,
+                "motif_ontarget",
+                output_format=resolved_output_format,
+                compress=resolved_compress,
+            )
+            == "unavailable"
+        )
         cached_motif_tables = [
             path
             for suffix in MOTIF_TABLES
-            if is_panel_mode or ".ontarget." not in suffix
+            if suffix not in motif_on_target
+            or (is_panel_mode and not no_motif_on_target)
             for path in table_paths(
                 output / f"{sample}{suffix.removesuffix('.parquet')}",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
             )
+        ]
+        stray_motif_on_target = [
+            path.name
+            for suffix in motif_on_target
+            for ext in TABLE_EXTENSIONS
+            if no_motif_on_target
+            and (
+                path := output / f"{sample}{suffix.removesuffix('.parquet')}{ext}"
+            ).exists()
         ]
 
         # Caching logic: determine what needs to run. A BED is reused only when the record says
@@ -797,6 +823,12 @@ def run_all(
         should_run_engine = should_run_extract or not all(
             path.exists() for path in cached_motif_tables
         )
+        if not should_run_engine and stray_motif_on_target:
+            logger.info(
+                f"{', '.join(stray_motif_on_target)} present though the record says the motif "
+                "step wrote no on-target table; re-running the motif step"
+            )
+            should_run_engine = True
         # Cached motif tables were scored (or not) against the PON of the run that made them.
         # Reusing them under another PON -- or with one after a run without -- ships the old
         # scoring under this run's record (`pon_applied=True` beside an MDS with no `mds_z`).

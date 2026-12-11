@@ -197,6 +197,10 @@ krewlyzer motif -i sample.bam -r hg19.fa -o output/ \
 | `{sample}.EndMotif.ontarget.tsv` | **On-target** fragments | Local capture region analysis |
 | `{sample}.MDS.tsv` | Off-target MDS | Primary biomarker |
 
+The on-target tables (`EndMotif`, `BreakPointMotif` and `MDS`) are absent when no fragment of
+the run reached a target: the run says so and removes an earlier run's copies ([when a
+variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
+
 !!! important
     **Off-target = unbiased** – preferred for fragmentomics biomarkers.  
     **On-target = capture-biased** – use cautiously; reflects library prep artifacts.

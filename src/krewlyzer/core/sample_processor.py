@@ -33,6 +33,7 @@ import pandas as pd
 
 from .output_utils import (
     TABLE_EXTENSIONS,
+    drop_tables,
     read_exact_table,
     strip_table_extension,
     table_extensions,
@@ -609,8 +610,9 @@ def write_motif_tables(
 
     Returns:
         ``(paths, outcomes)``: the dict mapping output type to file path
-        ({'edm': Path, 'bpm': Path, 'mds': Path, ...}), and what the MDS z-scores did, for
-        `record_stage_outcomes` (stages ``mds_z`` and ``mds_z_ontarget``). A z-score that fails
+        ({'edm': Path, 'bpm': Path, 'mds': Path, ...}), and what the MDS z-scores and the
+        on-target tables did, for `record_stage_outcomes` (stages ``mds_z``, ``mds_z_ontarget``
+        and ``motif_ontarget``). A z-score that fails
         is logged and the tables are still written, so the outcome is the only place a caller
         can learn of it.
 
@@ -705,6 +707,24 @@ def write_motif_tables(
         # Asked for; `ran` below if it gets there. No on-target fragments, or no baseline,
         # means there was nothing to score.
         outcomes["mds_z_ontarget"] = Outcome("unavailable")
+    # The on-target tables are this run's or absent (#143): with no on-target fragment, an
+    # earlier run's are removed and the record says why. Without targets there are none to ask
+    # for; a caller that asks for none in panel mode (a PON build's donors) records nothing.
+    if not result.is_panel_mode:
+        outcomes["motif_ontarget"] = Outcome("not_requested")
+    elif include_ontarget and sum(result.em_counts_ontarget.values()) == 0:
+        from krewlyzer.validate.contract import STAGE_TABLES, STAGE_UNAVAILABLE
+
+        drop_tables(
+            output_dir,
+            sample,
+            [
+                strip_table_extension(suffix.lstrip("."))
+                for suffix in STAGE_TABLES["motif_ontarget"]
+            ],
+            STAGE_UNAVAILABLE["motif_ontarget"],
+        )
+        outcomes["motif_ontarget"] = Outcome("unavailable")
     if (
         include_ontarget
         and result.is_panel_mode
@@ -735,6 +755,7 @@ def write_motif_tables(
         logger.debug(
             f"  On-target: {total_em_on:,} EM, {total_bpm_on:,} BPM, MDS={mds_on_val:.4f}"
         )
+        outcomes["motif_ontarget"] = Outcome("ran")
 
         # Compute on-target MDS z-score if PON provided
         # Uses mds_baseline_ontarget if available, falls back to genome-wide mds_baseline

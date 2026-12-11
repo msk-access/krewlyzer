@@ -286,3 +286,77 @@ def test_validate_output_explains_the_absent_split_tables(
     assert not [f for f in findings if f["id"] == "STAGE.UNEXPECTED_TABLE"]
     absent = [f for f in findings if f["id"] == "FSC.ontarget.ABSENT"]
     assert absent and NO_TARGET in absent[0]["message"]
+
+
+# ── The motif writer (Task 4) ───────────────────────────────────────────────────────────────
+
+MOTIF_SPLITS = ("EndMotif.ontarget", "BreakPointMotif.ontarget", "MDS.ontarget")
+
+
+def _motif(sample, out, targets):
+    return _cli(
+        "motif",
+        "-i",
+        sample.bam,
+        "-r",
+        sample.reference,
+        "-o",
+        out,
+        "-s",
+        SAMPLE,
+        "-x",
+        sample.assets.blacklist,
+        "-T",
+        targets,
+        "--skip-pon",
+        "-F",
+        "parquet",
+    )
+
+
+@pytest.mark.parametrize("route", ["runall", "motif"])
+def test_no_fragment_on_target_leaves_no_earlier_motif_table(
+    sample, far_targets, tmp_path, caplog, route
+):
+    """run-all's motif cache included: the planted tables complete the set it reuses, and a
+    record that says the motif step wrote none must not let it reuse them."""
+    out = tmp_path / "out"
+    _run_all(sample, out, far_targets)
+    for stem in MOTIF_SPLITS:
+        _plant(out, stem)
+
+    with caplog.at_level(logging.WARNING):
+        if route == "runall":
+            _run_all(sample, out, far_targets)
+        else:
+            result = _motif(sample, out, far_targets)
+            assert result.exit_code == 0, result.output
+
+    assert _left(out, MOTIF_SPLITS) == []
+    assert _statuses(out).get("motif_ontarget") == "unavailable"
+    assert f"not written for {SAMPLE}: {NO_TARGET}" in caplog.text
+
+
+def test_motif_tables_are_written_when_fragments_reach_a_target(sample, tmp_path):
+    out = tmp_path / "out"
+    _run_all(sample, out, sample.assets.targets)
+    for stem in MOTIF_SPLITS:
+        table = pd.read_parquet(out / f"{SAMPLE}.{stem}.parquet")
+        assert len(table) and EARLIER not in table.astype(str).to_numpy(), stem
+    assert _statuses(out).get("motif_ontarget") == "ran"
+
+
+def test_runall_twice_with_no_fragment_on_target(sample, far_targets, tmp_path):
+    """Review Focus 5: with no on-target motif table to find, the second run-all still ends
+    with none, the record says why, and it exits 0."""
+    out = tmp_path / "out"
+    _run_all(sample, out, far_targets)
+    _run_all(sample, out, far_targets)
+    assert _left(out, MOTIF_SPLITS) == []
+    assert _statuses(out).get("motif_ontarget") == "unavailable"
+
+
+def test_wgs_records_motif_ontarget_as_not_requested(sample, tmp_path):
+    out = tmp_path / "out"
+    assert synth_run_all(sample, out) is None
+    assert _statuses(out).get("motif_ontarget") == "not_requested"

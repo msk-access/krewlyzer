@@ -175,7 +175,7 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 > signal, use `OCF.offtarget.tsv` instead.
 
 **When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
-FSR, FSD and OCF only when some fragment reached a target, and OCF's off-target variant only when
+FSR, FSD, OCF, `EndMotif`, `BreakPointMotif` and `MDS` only when some fragment reached a target, and OCF's off-target variant only when
 some fragment fell outside them. When none did, the run writes none, logs a WARNING saying why
 (`FSD.ontarget not written for S: no fragment of this run reached a target`), removes the copy an
 earlier run left in the folder, in every format, and records the stage as `unavailable`
@@ -1279,12 +1279,14 @@ here, so "not requested" and "requested and failed" no longer look the same.
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
 `atac` (each writes its own tables); `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
-`ocf_ontarget` and `ocf_offtarget` (a panel run's target-split tables: `ran` when some fragment
+`ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment
 fell on that side of the targets, `unavailable` when none did, `not_requested` with no targets);
 and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
 `MDS.gene`). run-all writes every
 status on every run, except that a rerun reusing cached motif tables leaves
-`mds_z*` as the run that wrote those tables recorded them. A single tool records
+`mds_z*` and `motif_ontarget` as the run that wrote those tables recorded them. It reuses
+them only when the record and the folder agree: where `motif_ontarget` is `unavailable`, an
+on-target motif table in the folder is another run's, and the motif step runs again. A single tool records
 only the stages whose outputs it rewrote, each as it ended -- `not_requested`
 included, as `motif --skip-pon` records `mds_z` for the `MDS` it rewrote without
 one -- and only into the copies of this table in the format(s) it wrote its own
