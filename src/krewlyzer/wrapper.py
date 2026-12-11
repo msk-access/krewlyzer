@@ -777,15 +777,18 @@ def run_all(
         ]
 
         # Caching logic: determine what needs to run. A BED is reused only when the record says
-        # which filters made it: the configuration guard has then refused any other than this
-        # run's. A BED with no record, or one from before the filters were recorded truthfully,
-        # was made with filters nobody knows, and is extracted again -- unless tables were made
-        # from it (whether or not it is still here), which a new BED and a fresh record would
-        # leave looking current: then the run is refused, as `extract` is.
+        # which filters made it, and which target BED split it: the configuration guard has then
+        # refused any other than this run's. A BED with no record, or one from before the filters
+        # were recorded truthfully, was made with filters nobody knows, and is extracted again --
+        # unless tables were made from it (whether or not it is still here), which a new BED and a
+        # fresh record would leave looking current: then the run is refused, as `extract` is. A
+        # BED whose record names a target BED by name only (from before its digest) is extracted
+        # again: this run rewrites every table it was split for, and drops those it cannot write.
         from .core.output_provenance import (
             UnrecordedFilters,
             extracted_without_gc,
             record_vouches_for_filters,
+            record_vouches_for_targets,
             refuse_tables_of_unrecorded_filters,
         )
 
@@ -814,14 +817,27 @@ def run_all(
             output_format=resolved_output_format,
             compress=resolved_compress,
         )
-        should_run_extract = not bedgz_file.exists() or not vouched or without_gc
+        targets_vouched = record_vouches_for_targets(
+            output,
+            sample,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+        should_run_extract = (
+            not bedgz_file.exists() or not vouched or not targets_vouched or without_gc
+        )
         if bedgz_file.exists() and should_run_extract:
-            logger.info(
-                f"{bedgz_file.name} has no GC factor table to correct with; extracting it again"
-                if vouched
-                else f"{bedgz_file.name} has no record of the filters it was extracted with; "
-                "extracting it again"
-            )
+            # The first reason that holds, in the order they are checked.
+            if not vouched:
+                why = "has no record of the filters it was extracted with"
+            elif not targets_vouched:
+                why = (
+                    "has a record that predates the target BED's digest, so it cannot show "
+                    "which target BED split it"
+                )
+            else:
+                why = "has no GC factor table to correct with"
+            logger.info(f"{bedgz_file.name} {why}; extracting it again")
         should_run_engine = should_run_extract or not all(
             path.exists() for path in cached_motif_tables
         )

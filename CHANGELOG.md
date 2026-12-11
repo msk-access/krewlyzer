@@ -474,8 +474,11 @@ All notable changes to this project will be documented in this file.
   is another run's, and the step runs again. The record also holds the target BED's SHA-256
   (`target_regions_sha256`), and a rerun is checked against it as well as against the file name:
   another `targets.bed` under the same name, the way into #143, is refused with the other
-  settings, while the same file at another path is accepted. A record from before the field is
-  compared on what it holds.
+  settings, while the same file at another path is accepted. A record from before the field
+  that names a target BED cannot show which one split the BED: run-all extracts the BED again,
+  so every panel folder written before this release is extracted again on its first run-all
+  (one more read of the BAM per sample when a cohort is rerun into its folders), and the tools
+  reading the BED compare the target BED by name with a WARNING saying so.
 
 - **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
   sample whose run-all was refused or failed and then ignored, as the institutional profile does

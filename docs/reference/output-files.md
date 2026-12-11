@@ -1187,7 +1187,7 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `assay` | str | Assay name (or empty for WGS) |
 | `panel_mode` | bool | Whether target regions were supplied |
 | `target_regions` | str | Path to the target BED, when in panel mode |
-| `target_regions_sha256` | str | The SHA-256 of that target BED, by its bytes: the same file at another path gives the same value, another file of the same name another. A rerun into the folder is refused when it differs, as for `target_regions`. Empty without targets. New in this release |
+| `target_regions_sha256` | str | The SHA-256 of that target BED, by its bytes: the same file at another path gives the same value, another file of the same name another. A rerun into the folder is refused when it differs, as for `target_regions`. Empty without targets. New in this release: a record without it that names a target BED is compared by name, with a WARNING, and run-all extracts its BED again ([extract](../features/core/extract.md)) |
 | `extraction_time_seconds` | float | Wall-clock extraction time |
 | `mds_score` | float | Genome-wide motif diversity score |
 | `filters_mapq` | int | The minimum MAPQ the extraction applied (`--mapq`). Before this release every record said 20, whatever the run used |

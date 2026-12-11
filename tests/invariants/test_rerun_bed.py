@@ -18,6 +18,7 @@ it is read as one sample. Two reruns broke that while every stage still said `ra
 from __future__ import annotations
 
 import gzip
+import logging
 import shutil
 
 import pandas as pd
@@ -1358,15 +1359,91 @@ def test_two_target_beds_give_two_digests(sample, tmp_path):
     assert record(out_b)["target_regions_sha256"] == target_regions_digest(b)
 
 
-def test_a_record_without_the_digest_compares_the_name_only(sample, tmp_path):
-    """A record written before the digest existed is compared on what it holds."""
-    a, b = _targets_named_alike(sample, tmp_path)
+#: The target-split stages, which a record from before #143's fix does not hold.
+_SPLIT_STAGES = tuple(
+    s for s in STAGE_TABLES if s.endswith("_ontarget") or s == "ocf_offtarget"
+)
+
+
+def _same_file(before, after) -> bool:
+    return (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
+
+
+@pytest.mark.parametrize("mode", ["panel", "panel-fsd", "wgs"])
+def test_a_record_without_the_digest_is_extracted_again_only_with_targets(
+    sample, tmp_path, caplog, mode
+):
+    """A record from before `target_regions_sha256` cannot show which target BED split the
+    folder's BED: run-all extracts it again under this run's, where it reused it, and with it the
+    earlier run's on-target tables (#143, through a folder written before this release). A tool
+    reading the BED cannot extract: it runs, and says it cannot compare the target BED beyond its
+    name, as for a record that does not name its filters. Without targets there is nothing to
+    show and the BED is reused -- judged as a TSV record reads back, where an empty field is NaN.
+    """
+    from krewlyzer.core.output_provenance import target_regions_digest
+
     out = tmp_path / "out"
+    bed = out / f"{SAMPLE}.bed.gz"
+    if mode == "wgs":
+        assert synth_run_all(sample, out, output_format="tsv") is None
+        path = out / f"{SAMPLE}.metadata.tsv"
+        frame = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
+        frame.drop(columns=["target_regions_sha256"]).to_csv(
+            path, sep="\t", index=False
+        )
+        before = bed.stat()
+
+        assert synth_run_all(sample, out, output_format="tsv") is None
+
+        assert _same_file(
+            before, bed.stat()
+        ), "extracted again with no target BED to show"
+        return
+
+    a, b = _targets_named_alike(sample, tmp_path)
     assert _with_targets(sample, out, a) is None
     path = out / f"{SAMPLE}.metadata.parquet"
     frame = pd.read_parquet(path)
-    frame.drop(columns=["target_regions_sha256"], errors="ignore").to_parquet(
-        path, index=False
-    )
+    legacy = [
+        c
+        for c in frame.columns
+        if c == "target_regions_sha256"
+        or c.startswith(tuple(f"{s}_" for s in _SPLIT_STAGES))
+    ]
+    frame.drop(columns=legacy).to_parquet(path, index=False)
+    before = bed.stat()
+    if mode == "panel-fsd":
+        arms = write_arms(sample.directory / "arms.validated.bed", sample)
+        with caplog.at_level(logging.WARNING):
+            result = _cli(
+                "fsd",
+                "-i",
+                bed,
+                "-o",
+                out,
+                "-s",
+                SAMPLE,
+                "-a",
+                arms,
+                "-T",
+                b,
+                "--skip-pon",
+                "-F",
+                "parquet",
+            )
+        assert result.exit_code == 0, _message(result)
+        assert "cannot be compared with it beyond its name" in caplog.text
+        return
 
-    assert _with_targets(sample, out, b) is None
+    with caplog.at_level(logging.INFO):
+        assert _with_targets(sample, out, b) is None
+
+    assert not _same_file(before, bed.stat()), "the BED split by A was reused under B"
+    assert "predates the target BED's digest" in caplog.text
+    row = record(out)
+    assert row["target_regions_sha256"] == target_regions_digest(b)
+    assert row["motif_ontarget_status"] == "unavailable"
+    left = [
+        s for s in STAGE_TABLES["motif_ontarget"] if (out / f"{SAMPLE}{s}").exists()
+    ]
+    assert left == [], "the on-target motif tables split by A survived"

@@ -92,7 +92,17 @@ folder it wrote alone is allowed, with the same genome, assay, targets, format a
 filters are refused like any other setting. The targets are compared by file name and by content
 (`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same file at
 another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
-filters match; with others it is refused. Both refuse a folder where the BED, its index, the record
+filters match; with others it is refused.
+
+A record written before `target_regions_sha256` names its target BED by file name only, which
+cannot show which target BED split the BED. run-all extracts such a BED again, under this run's
+target BED, and rewrites or removes every table it was split for: a panel folder from an earlier
+release is extracted again on its first run-all, one more read of the BAM. A run-all stopped
+between moving the new BED in and writing its own record leaves that BED's record beside the
+earlier run's tables, until the next run-all, as a run that re-extracts for a missing GC factor
+table does. The tools reading the BED cannot extract: under such a record they compare the target
+BED by name only and say so in a WARNING, and their on-target tables are corrected with the GC
+factors fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record
 or a GC factor table is a link to a file elsewhere: every check would read it as this folder's own,
 and the record is stamped in place, through the link into the other folder.
 

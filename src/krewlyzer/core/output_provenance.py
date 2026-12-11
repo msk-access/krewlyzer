@@ -290,7 +290,9 @@ FILTER_FIELDS = (
 #: `assay`, `target_regions`, `target_regions_sha256` and the filters are written at extraction;
 #: `fsc_e1_aggregation` by run-all's own stamp. The target BED is compared by name and by content
 #: (`target_regions_digest`): by name alone, another `targets.bed` passed as the same one, and a
-#: rerun it gave no on-target fragment kept the first run's on-target tables (#143).
+#: rerun it gave no on-target fragment kept the first run's on-target tables (#143). A record from
+#: before the digest is compared by name, with a WARNING, and run-all extracts its BED again
+#: (`targets_vouched`).
 CONFIGURATION_FIELDS = (
     "genome",
     "assay",
@@ -348,6 +350,36 @@ def filters_vouched(frame: Any) -> bool:
     """Whether a record's filters are what its run applied: it holds all six `FILTER_FIELDS`,
     which only a record written since they were recorded truthfully does."""
     return frame is not None and all(f in frame.columns for f in FILTER_FIELDS)
+
+
+def targets_vouched(frame: Any) -> bool:
+    """Whether a record can show which target BED split its BED: it holds `target_regions_sha256`,
+    which only a record written since #143's fix does, or it names no target BED, which leaves
+    nothing to show. Judged by `comparable_setting`, not truthiness: an empty field reads back from
+    a TSV record as NaN, which is truthy."""
+    if frame is None:
+        return False
+    if "target_regions_sha256" in frame.columns:
+        return True
+    named = (
+        frame["target_regions"].iloc[0] if "target_regions" in frame.columns else None
+    )
+    return comparable_setting("target_regions", named) == ""
+
+
+def record_vouches_for_targets(
+    output_dir: Path, sample: str, *, output_format: str, compress: bool
+) -> bool:
+    """Whether the sample's record can show which target BED its BED was split with.
+
+    For a cache, as `record_vouches_for_filters`: a record from before the digest names the target
+    BED by file name only, which another `targets.bed` matched, and the BED it split, reused, kept
+    the earlier run's on-target tables (#143). run-all extracts such a BED again.
+    """
+    frame = _read_record(
+        record_path(output_dir, sample, output_format=output_format, compress=compress)
+    )
+    return frame is not None and not frame.empty and targets_vouched(frame)
 
 
 def record_vouches_for_filters(
@@ -487,7 +519,10 @@ def refuse_a_different_configuration(
     run-all then extracts its BED again rather than reuse it (`record_vouches_for_filters`), and it
     and the tools reading the BAM refuse to write beside tables another step made
     (`refuse_tables_of_unrecorded_filters`), which they call next; the tools reading the BED
-    compare a BED from another folder (`refuse_a_bed_the_record_does_not_describe`).
+    compare a BED from another folder (`refuse_a_bed_the_record_does_not_describe`). A record
+    that names a target BED but holds no `target_regions_sha256` (`targets_vouched`) is compared
+    by the BED's name alone, with a WARNING saying so; run-all extracts its BED again
+    (`record_vouches_for_targets`).
 
     The output format is always compared, from ``output_format``/``compress``, and is not a
     ``given`` setting (`TABLE_FORMATS`): a record without the field is judged by the extensions of
@@ -513,6 +548,16 @@ def refuse_a_different_configuration(
             f"{sample}'s record in {Path(output_dir).name}/ does not say which read filters its "
             "BED was extracted with (written before the filters were recorded), so this run's "
             "filters cannot be compared with them"
+        )
+    if comparable_setting(
+        "target_regions_sha256", given.get("target_regions_sha256")
+    ) and not targets_vouched(frame):
+        # run-all extracts the BED again in this case; a tool reading the BED cannot, and makes
+        # its on-target tables from the fragments of whichever target BED it was given.
+        logger.warning(
+            f"{sample}'s record in {Path(output_dir).name}/ does not say which target BED split "
+            "its BED (written before the target BED's digest was recorded), so this run's target "
+            "BED cannot be compared with it beyond its name"
         )
     for field, value in given.items():
         if field not in frame.columns or (field in FILTER_FIELDS and not vouched):
