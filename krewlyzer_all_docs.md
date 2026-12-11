@@ -206,13 +206,16 @@ of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 |---------|----------|------|
 | `STAGE.FAILED` | ERROR if kreview reads one of the stage's tables, else WARN | The stage was run and failed. Replaces the "absent" finding for its tables, with the exception's class as the reason, at the severity the absence had. A failed MDS z-score is new: nothing reported it before |
 | `STAGE.STALE_TABLE` | ERROR if kreview reads that table, else WARN | One of the stage's tables is present although it failed in this run: a previous run's, or partial. `features.json` carries it as this run's either way |
-| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested (or had no input) in this run: left from another configuration, and read as this run's (by `features.json`, and by kreview if it reads that table) |
+| `STAGE.UNEXPECTED_TABLE` | ERROR if kreview reads that table, else WARN | A table is present although its stage was not requested, had no input, or (for an on-target or off-target table) had no fragment on that side of the targets in this run: left from another run or configuration, and read as this run's (by `features.json`, and by kreview if it reads that table) |
 | `STAGE.UNAVAILABLE` | WARN | UXM or mFSD was asked for but its input was missing; replaces the inventory "absent" WARN |
 | `FORMAT.MIXED` | ERROR | A table or record is present in an extension outside the record's `table_formats`: a later run wrote into the folder with another `--output-format` (under Nextflow, published over an earlier `--outdir`), so the Parquet downstream reads may be the earlier run's. Only tables the contract names count, not BED, JSON or logs |
 | `FORMAT.UNJUDGED` | SKIP | A record from before `table_formats` was recorded, with tables in more than one extension: a `both` run and two runs in different formats look the same, so the folder could not be checked |
 
 A stage that was not requested gives no finding when kreview reads none of its
 tables (UXM, mFSD); a consumed table such as `MDS.gene` is still reported absent.
+An absent table whose stage the record says was `unavailable` keeps its severity
+and says why: `FSD.ontarget is absent: no fragment of this run reached a target
+(fsd_ontarget=unavailable)`.
 The z-score columns other stages add — `mds_z` in `MDS` and `MDS.ontarget`,
 `mds_z` / `mds_e1_z` in `MDS.gene` — are required where the record says that
 z-scoring ran, and not otherwise. A directory written before these columns

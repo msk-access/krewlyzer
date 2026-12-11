@@ -14,7 +14,12 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from krewlyzer.validate.contract import CONTRACT, STAGE_TABLES, STAGES
+from krewlyzer.validate.contract import (
+    CONTRACT,
+    STAGE_TABLES,
+    STAGE_UNAVAILABLE,
+    STAGES,
+)
 from krewlyzer.validate.findings import Severity
 from krewlyzer.validate.gate import check_sample
 
@@ -239,3 +244,43 @@ def test_a_table_rewritten_unscored_in_a_scored_sample_is_an_error(
     assert missing in found[True] and found[True][missing].severity is Severity.ERROR
     assert "not_requested" in found[True][missing].message
     assert missing not in found[False]
+
+
+#: The stages a writer records when it skips a target-split table (#143): every table it would
+#: have written is this run's or absent, and the record says which.
+_SPLIT_STAGES = (
+    "fsc_ontarget",
+    "fsr_ontarget",
+    "fsd_ontarget",
+    "ocf_ontarget",
+    "ocf_offtarget",
+    "motif_ontarget",
+)
+
+
+def test_an_absent_split_table_says_why(tmp_path):
+    """No fragment reached a target, so the run wrote no `FSD.ontarget`: still an ERROR, since
+    downstream reads it either way, but no longer one without a reason."""
+    directory = _sample(tmp_path, fsd_ontarget="unavailable")
+    _drop(directory, ".FSD.ontarget.parquet")
+    found = [f for f in _findings(directory) if f.id == "FSD.ontarget.ABSENT"]
+    assert [f.severity for f in found] == [Severity.ERROR]
+    assert "no fragment of this run reached a target" in found[0].message
+    assert "fsd_ontarget=unavailable" in found[0].message
+
+
+@pytest.mark.parametrize("stage", _SPLIT_STAGES)
+def test_a_split_table_beside_unavailable_is_flagged(tmp_path, stage):
+    """The table an earlier run left, beside a run that wrote none: #143, caught by the gate."""
+    consumed = {rule.suffix for rule in CONTRACT if rule.consumed}
+    directory = _sample(tmp_path, **{stage: "unavailable"})  # tables left in place
+    found = [f for f in _findings(directory) if f.id == "STAGE.UNEXPECTED_TABLE"]
+    assert {f.table for f in found} == set(STAGE_TABLES[stage])
+    for f in found:
+        expected = Severity.ERROR if f.table in consumed else Severity.WARN
+        assert f.severity is expected, f.table
+
+
+def test_every_stage_has_a_meaning_for_unavailable():
+    assert set(STAGE_UNAVAILABLE) == set(STAGES)
+    assert set(_SPLIT_STAGES) <= set(STAGE_TABLES)

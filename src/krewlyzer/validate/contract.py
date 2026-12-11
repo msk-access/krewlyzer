@@ -287,14 +287,20 @@ MOTIF_TABLES: Tuple[str, ...] = (
 )
 
 
-#: The optional stages run-all carries on past, and the tables each one writes.
+#: The stages whose tables a run may not write, and the tables each one writes. Two kinds:
 #:
-#: run-all keeps going when one of these fails, by design, so that one stage cannot cost a
-#: sample its other features. What happened is recorded per sample as `{stage}_status` and
-#: `{stage}_error` in `{sample}.metadata` (`output_provenance.record_stage_outcomes`), and the
-#: gate reads it: a failed stage is reported with its reason instead of as absent tables, at
-#: ERROR when any of these tables is consumed, else WARN. Every suffix here is in `CONTRACT` or
-#: `NOT_CONSUMED` (asserted), so a failure can never look harmless for want of a declaration.
+#: - The optional stages run-all carries on past. run-all keeps going when one of these fails,
+#:   by design, so that one stage cannot cost a sample its other features.
+#: - The target-split tables (`*_ontarget`, `ocf_offtarget`). A panel run writes one only when
+#:   some fragment fell on that side of the targets, and removes an earlier run's copy when none
+#:   did (#143), so each is this run's or absent; the record says which.
+#:
+#: What happened is recorded per sample as `{stage}_status` and `{stage}_error` in
+#: `{sample}.metadata` (`output_provenance.record_stage_outcomes`), and the gate reads it: a
+#: failed stage is reported with its reason instead of as absent tables, at ERROR when any of
+#: these tables is consumed, else WARN, and a table present beside a stage that wrote none is
+#: reported as left from another run. Every suffix here is in `CONTRACT` or `NOT_CONSUMED`
+#: (asserted), so a failure can never look harmless for want of a declaration.
 STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
     "uxm": (".UXM.parquet",),
     "mfsd": (".mFSD.parquet",),
@@ -307,6 +313,16 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
     "panel_wps": (".WPS.panel.parquet",),
     "tfbs": (".TFBS.parquet", ".TFBS.ontarget.parquet"),
     "atac": (".ATAC.parquet", ".ATAC.ontarget.parquet"),
+    "fsc_ontarget": (".FSC.ontarget.parquet",),
+    "fsr_ontarget": (".FSR.ontarget.parquet",),
+    "fsd_ontarget": (".FSD.ontarget.parquet",),
+    "ocf_ontarget": (".OCF.ontarget.parquet", ".OCF.ontarget.sync.parquet"),
+    "ocf_offtarget": (".OCF.offtarget.parquet", ".OCF.offtarget.sync.parquet"),
+    "motif_ontarget": (
+        ".EndMotif.ontarget.parquet",
+        ".BreakPointMotif.ontarget.parquet",
+        ".MDS.ontarget.parquet",
+    ),
 }
 
 #: Stages that add columns to a table another stage writes, rather than a table of their own:
@@ -315,6 +331,21 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
 COLUMN_STAGES: Tuple[str, ...] = ("mds_z", "mds_z_ontarget", "region_mds_z")
 
 STAGES: Tuple[str, ...] = (*STAGE_TABLES, *COLUMN_STAGES)
+
+_NO_FRAGMENT_ON_TARGET = "no fragment of this run reached a target"
+
+#: What ``unavailable`` means for each stage: the reason the run logs when it writes none of the
+#: stage's tables, and the gate gives for each one that is absent. One string per stage, so the
+#: log, the record and `validate-output` say the same thing.
+STAGE_UNAVAILABLE: Dict[str, str] = {
+    **{stage: "an input it needs was missing" for stage in STAGES},
+    "fsc_ontarget": _NO_FRAGMENT_ON_TARGET,
+    "fsr_ontarget": _NO_FRAGMENT_ON_TARGET,
+    "fsd_ontarget": _NO_FRAGMENT_ON_TARGET,
+    "ocf_ontarget": _NO_FRAGMENT_ON_TARGET,
+    "motif_ontarget": _NO_FRAGMENT_ON_TARGET,
+    "ocf_offtarget": "no fragment of this run fell outside the targets",
+}
 
 #: ``ran``; ``not_requested`` (no input for it, e.g. no `--variants`); ``no_variants`` (a
 #: variants file with none in it); ``unavailable`` (asked for, but an input or asset it needs is

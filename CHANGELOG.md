@@ -443,6 +443,16 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **An on-target table is this run's or absent, and `validate-output` says which (#143).** A panel
+  run writes an on-target table (and OCF an off-target one) only when some fragment fell on that
+  side of the targets, and nothing removed an earlier run's copy, so a rerun into the same folder
+  whose fragments reached no target shipped the earlier run's tables as its own, under exit status
+  0. Each family of these tables is now a stage in `{sample}.metadata`: `fsc_ontarget`,
+  `fsr_ontarget`, `fsd_ontarget`, `ocf_ontarget`, `ocf_offtarget` and `motif_ontarget`.
+  `validate-output` reports one present beside a record that says this run wrote none as
+  `STAGE.UNEXPECTED_TABLE` (ERROR), and an absent one, still an ERROR, now says why: `no fragment
+  of this run reached a target`.
+
 - **The Nextflow pipeline says when a sample produced nothing, and publishes its cohort report.** A
   sample whose run-all was refused or failed and then ignored, as the institutional profile does
   after its retries, emits no fingerprint, and the cohort check, given only the fingerprints, passed
