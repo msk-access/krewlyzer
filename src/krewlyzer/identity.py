@@ -32,7 +32,7 @@ class CodeIdentity:
     """Which code is running.
 
     ``commit`` is ``""`` when it cannot be named. ``dirty`` is True when a checkout's tracked files
-    differ from that commit, or when a build was given ``KREWLYZER_BUILD_DIRTY``. ``source`` is
+    differ from that commit, or when a build was told so in ``KREWLYZER_BUILD_DIRTY``. ``source`` is
     ``"checkout"`` (read from git) or ``"build"`` (recorded by ``rust/build.rs``).
     """
 
@@ -102,8 +102,7 @@ def code_identity() -> CodeIdentity:
         found = CodeIdentity(commit, dirty, "checkout")
     else:
         info = _extension_build_info()
-        # Documented values are "true" and "" (rust/build.rs); any other value set at build time
-        # is read as dirty rather than as a clean build nobody vouched for.
+        # rust/build.rs requires "true" or "false" with a commit, and leaves it empty without one.
         found = CodeIdentity(
             info["commit"], info["dirty"] not in ("", "false"), "build"
         )

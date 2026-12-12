@@ -14,7 +14,9 @@
 //! `KREWLYZER_BUILD_COMMIT` and `KREWLYZER_BUILD_DIRTY` are passed through as set at build time,
 //! or empty: a build from a checkout leaves them to be read from git when the extension runs. The
 //! commit must be the full SHA (`git rev-parse HEAD`): a PON admits donors whose commit equals its
-//! own, and a short one would never equal the one a checkout reads.
+//! own, and a short one would never equal the one a checkout reads. A build given a commit must
+//! also say whether its tree had uncommitted changes, `true` or `false`: by default every such
+//! build reported a clean tree, which nobody had looked at.
 
 use sha2::{Digest, Sha256};
 use std::env;
@@ -90,6 +92,14 @@ fn main() {
     if !commit.is_empty() && !full_sha {
         panic!(
             "KREWLYZER_BUILD_COMMIT is {commit:?}, not a full commit SHA: set it to `git rev-parse HEAD`"
+        );
+    }
+    let dirty = env::var("KREWLYZER_BUILD_DIRTY").unwrap_or_default();
+    if !commit.is_empty() && dirty != "true" && dirty != "false" {
+        panic!(
+            "KREWLYZER_BUILD_COMMIT is set, so KREWLYZER_BUILD_DIRTY must say whether the tree it is \
+             built from has uncommitted changes, `true` or `false`, not {dirty:?}. From a checkout, \
+             `pip install -e .` reads both from git when it runs."
         );
     }
     for path in ["src", "Cargo.toml", "Cargo.lock"] {

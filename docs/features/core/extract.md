@@ -95,7 +95,8 @@ another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract`
 filters match; with others it is refused. It also reuses one only when the record names this run's
 commit and neither run had uncommitted changes (`krewlyzer_commit`, `krewlyzer_dirty`); otherwise
 it extracts the BED again, with its GC factor and motif tables, so the record never names code
-that did not make them. From a tree with uncommitted changes, every run-all extracts again.
+that did not make them. From a tree with uncommitted changes, or an install that names no commit
+(a plain `pip install .`), every run-all extracts again.
 
 A record written before `target_regions_sha256` names its target BED by file name only, which
 cannot show which target BED split the BED. run-all extracts such a BED again, under this run's

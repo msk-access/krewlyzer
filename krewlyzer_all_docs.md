@@ -1992,7 +1992,8 @@ another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract`
 filters match; with others it is refused. It also reuses one only when the record names this run's
 commit and neither run had uncommitted changes (`krewlyzer_commit`, `krewlyzer_dirty`); otherwise
 it extracts the BED again, with its GC factor and motif tables, so the record never names code
-that did not make them. From a tree with uncommitted changes, every run-all extracts again.
+that did not make them. From a tree with uncommitted changes, or an install that names no commit
+(a plain `pip install .`), every run-all extracts again.
 
 A record written before `target_regions_sha256` names its target BED by file name only, which
 cannot show which target BED split the BED. run-all extracts such a BED again, under this run's
@@ -6730,9 +6731,12 @@ krewlyzer --version
 !!! note "Which commit an install names"
     Every sample's record names the commit of the code that made it (`krewlyzer_commit`), and
     `build-pon` runs only from code that names one, with no uncommitted changes. An editable
-    install names the checkout's commit as it is when you run. A plain `pip install .` names none
-    unless you set it when installing: `KREWLYZER_BUILD_COMMIT=$(git rev-parse HEAD) pip install .`.
-    The release wheels and the Docker image name theirs.
+    install reads the checkout's commit, and whether it has uncommitted changes, from git each
+    time it runs. A plain `pip install .` names none, and run-all then extracts every sample again
+    rather than reuse a BED no commit vouches for. The release wheels and the Docker image name
+    theirs. A build of your own names one only when given both `KREWLYZER_BUILD_COMMIT` (the full
+    SHA) and `KREWLYZER_BUILD_DIRTY` (`true` or `false`), and stops on the first without the
+    second.
 
 ---
 
@@ -7026,11 +7030,10 @@ This model is used for bias correction and z-score normalization during sample p
 !!! warning "Build from a commit"
     build-pon stops before any work unless the code running it names a commit and has no
     uncommitted changes: every donor must have been made by that code, and the PON records the
-    commit (`krewlyzer_commit`). In a checkout, commit your changes first. An installed package
-    names its commit only if it was built with one, as the release wheels and the Docker image
-    are; from a source checkout, install with `pip install -e .`, or with
-    `KREWLYZER_BUILD_COMMIT=$(git rev-parse HEAD) pip install .`. Its donors must be made by the
-    same commit: run-all records it in each one's `{sample}.metadata`.
+    commit (`krewlyzer_commit`). In a checkout, commit your changes first. From a source checkout,
+    install with `pip install -e .`, which reads the commit from git each time it runs; the
+    release wheels and the Docker image name theirs. Its donors must be made by the same commit:
+    run-all records it in each one's `{sample}.metadata`.
 
 ## Arguments
 
@@ -11525,7 +11528,7 @@ mean.
 |--------|------|-------------|
 | `krewlyzer_version` | str | The build that wrote this sample |
 | `krewlyzer_commit` | str | The commit of the code that wrote this sample: from git when run from a checkout, or as an image or wheel's build was given it (`KREWLYZER_BUILD_COMMIT`). Empty when it cannot be named. Extraction records it too, so a folder extracted from a BED has it. Absent from directories written before this release |
-| `krewlyzer_dirty` | bool | `True` when that code had uncommitted changes to tracked files, so the commit alone does not say what ran. Absent from directories written before this release |
+| `krewlyzer_dirty` | bool | `True` when that code had uncommitted changes to tracked files, so the commit alone does not say what ran: from git when run from a checkout, or as an image or wheel's build was told (`KREWLYZER_BUILD_DIRTY`, which a build given a commit must set). Absent from directories written before this release |
 | `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, storing names as numbers, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
 | `pon_model` | str | The PON, by **basename** — never the full path |
 | `pon_cohort_digest` | str | The salted digest of the healthy cohort that PON was fitted to; answers "the same cohort?" without naming anyone |
@@ -11943,17 +11946,15 @@ blacklists without `-x`.
 
 Every donor must have been made by the build's own code, as its record says
 (`krewlyzer_commit`, `krewlyzer_dirty`): a donor folder or a BED made by another
-commit, by code with uncommitted changes, or by a package that names no commit
-(installed without `KREWLYZER_BUILD_COMMIT`), or whose record does not say (one
+commit, by code with uncommitted changes, or by code that names no commit (a
+package built without one, or a source tree git could not name), or whose record does not say (one
 written before the commit was recorded), is refused by name. The version alone
 names a release, which a build between two releases, or one with uncommitted
 edits, shares with code that computes something else. Build the PON with the
 code that made its donors, from a commit: build-pon stops before any work, by
 either route, unless its own code names a commit and has no uncommitted changes.
-An installed package names one only if it was built with `KREWLYZER_BUILD_COMMIT`,
-as the release wheels and the Docker image are; from a source checkout, install
-with `pip install -e .`, or set `KREWLYZER_BUILD_COMMIT=$(git rev-parse HEAD)`
-when installing.
+From a source checkout, install with `pip install -e .`, which reads the commit
+from git each time it runs; the release wheels and the Docker image name theirs.
 
 A donor folder is one with a record, `{sample}.metadata`; one without is refused
 as a run that did not finish. The record also says what each optional stage did

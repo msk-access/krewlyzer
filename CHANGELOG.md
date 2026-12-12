@@ -7,16 +7,17 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - **build-pon admits only donors made by its own code, and the PON records the commit (#99).**
-  A donor folder or a BED whose record names another commit, names none (a package installed
-  without `KREWLYZER_BUILD_COMMIT`), says its code had uncommitted changes, or does not say (a
+  A donor folder or a BED whose record names another commit, names none (a package built
+  without one, or a source tree git could not name), says its code had uncommitted changes, or
+  does not say (a
   record written before the commit was recorded) is refused by name. build-pon itself stops
   before any work, by either route, unless its own code names a commit and has no uncommitted
   changes, and says how to install it so. The PON's metadata gains `krewlyzer_commit`, the
   build's own; `validate-pon` prints it, `stamp-pon` leaves it alone, and the release guide's
   Phase 2.8 diffs a release against it.
   The Docker image and the release wheels are built with `KREWLYZER_BUILD_COMMIT` set to the
-  release commit, and the release workflow checks that each reports it; so are the packages CI
-  tests. run-all reuses a donor's earlier BED, and the GC factor and motif tables made with it,
+  release commit and `KREWLYZER_BUILD_DIRTY` to `false`, as are the packages CI tests; the
+  release workflow checks that the cp310 wheel and the pushed image report both. run-all reuses a donor's earlier BED, and the GC factor and motif tables made with it,
   only when its record names this run's commit and neither run had uncommitted changes:
   otherwise a rerun after a code change kept the earlier commit's tables under a record naming
   the new one, which build-pon admitted. A record whose commit is empty, as a TSV reads it back,
@@ -47,7 +48,8 @@ All notable changes to this project will be documented in this file.
   computed by `rust/build.rs`, and `krewlyzer.identity.rust_sources_sha256` computes the same
   value from a checkout, so the two can be compared. It also returns `commit` and `dirty`, as a
   build is given them in `KREWLYZER_BUILD_COMMIT` and `KREWLYZER_BUILD_DIRTY`, and empty
-  otherwise. The build script runs no `git`, so a commit that changes no Rust needs no rebuild.
+  otherwise; a build given a commit stops unless the second is `true` or `false`, since by
+  default every such build reported a clean tree nobody had looked at. The build script runs no `git`, so a commit that changes no Rust needs no rebuild.
   A file or folder under `rust/src` whose name starts with `.` (a Mac's `.DS_Store`, an editor's
   swap file) is not a source and is not hashed, and a build given a `KREWLYZER_BUILD_COMMIT` that
   is not a full SHA stops, naming it: a short one would never equal the commit a checkout reads.

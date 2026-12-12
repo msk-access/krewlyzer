@@ -14,9 +14,11 @@ jobs:
       packages: write
     # The commit `rust/build.rs` records in every build this job makes (#99): the package is
     # installed, not run from a checkout, so this is the only commit it can name, and build-pon
-    # refuses to run from code that names none, and donors made by it.
+    # refuses to run from code that names none, and donors made by it. A build given a commit must
+    # say whether its tree had uncommitted changes; this job builds a fresh checkout of it.
     env:
       KREWLYZER_BUILD_COMMIT: ${{ github.sha }}
+      KREWLYZER_BUILD_DIRTY: "false"
 
     steps:
     - name: Checkout code
@@ -54,7 +56,7 @@ jobs:
         args: --release --out dist --sdist --manifest-path rust/Cargo.toml -i python3.10 python3.11 python3.12
         manylinux: manylinux_2_28
         # The build runs in a manylinux container, which the job's env does not reach.
-        docker-options: -e KREWLYZER_BUILD_COMMIT
+        docker-options: -e KREWLYZER_BUILD_COMMIT -e KREWLYZER_BUILD_DIRTY
         before-script-linux: |
           # Use system OpenSSL instead of building from source
           export OPENSSL_NO_VENDOR=1
@@ -85,7 +87,7 @@ jobs:
         python -c "import krewlyzer; print('Imported:', krewlyzer); print('File:', krewlyzer.__file__)"
         krewlyzer --help
         # The commit the wheel says it was built from, which a PON built with it records (#99).
-        python -c "from krewlyzer._core import build_info; c = build_info()['commit']; assert c == '${{ github.sha }}', c"
+        python -c "from krewlyzer._core import build_info; i = build_info(); assert (i['commit'], i['dirty']) == ('${{ github.sha }}', 'false'), i"
 
     - name: Publish to PyPI
       if: startsWith(github.ref, 'refs/tags/')
@@ -114,6 +116,7 @@ jobs:
         platforms: linux/amd64
         build-args: |
           KREWLYZER_BUILD_COMMIT=${{ github.sha }}
+          KREWLYZER_BUILD_DIRTY=false
         annotations: |
           org.opencontainers.image.title=krewlyzer
           org.opencontainers.image.description=A comprehensive toolkit for ctDNA fragmentomics analysis from GRCh37 aligned BAM files
@@ -122,7 +125,7 @@ jobs:
       run: |
         # The image's entrypoint is `krewlyzer`, which would take `python` for a command.
         docker run --rm --entrypoint python ghcr.io/msk-access/krewlyzer:${{ github.ref_name }} \
-          -c "from krewlyzer._core import build_info; c = build_info()['commit']; assert c == '${{ github.sha }}', c"
+          -c "from krewlyzer._core import build_info; i = build_info(); assert (i['commit'], i['dirty']) == ('${{ github.sha }}', 'false'), i"
 
     # -----------------------------------------------------------------------
     # Create the GitHub Release.

@@ -436,7 +436,10 @@ def other_code_reason(
         return f"records no {', '.join(missing)}: written before {were} recorded"
     commit, dirty = code
     if not commit:
-        return "code not identified: made by a package built without KREWLYZER_BUILD_COMMIT"
+        return (
+            "code not identified: made by code that named no commit (a package built without "
+            "one, or a source tree git could not name)"
+        )
     if commit != own.commit:
         return (
             f"made by another commit, {commit[:12]} "

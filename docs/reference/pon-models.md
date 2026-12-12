@@ -261,17 +261,15 @@ blacklists without `-x`.
 
 Every donor must have been made by the build's own code, as its record says
 (`krewlyzer_commit`, `krewlyzer_dirty`): a donor folder or a BED made by another
-commit, by code with uncommitted changes, or by a package that names no commit
-(installed without `KREWLYZER_BUILD_COMMIT`), or whose record does not say (one
+commit, by code with uncommitted changes, or by code that names no commit (a
+package built without one, or a source tree git could not name), or whose record does not say (one
 written before the commit was recorded), is refused by name. The version alone
 names a release, which a build between two releases, or one with uncommitted
 edits, shares with code that computes something else. Build the PON with the
 code that made its donors, from a commit: build-pon stops before any work, by
 either route, unless its own code names a commit and has no uncommitted changes.
-An installed package names one only if it was built with `KREWLYZER_BUILD_COMMIT`,
-as the release wheels and the Docker image are; from a source checkout, install
-with `pip install -e .`, or set `KREWLYZER_BUILD_COMMIT=$(git rev-parse HEAD)`
-when installing.
+From a source checkout, install with `pip install -e .`, which reads the commit
+from git each time it runs; the release wheels and the Docker image name theirs.
 
 A donor folder is one with a record, `{sample}.metadata`; one without is refused
 as a run that did not finish. The record also says what each optional stage did

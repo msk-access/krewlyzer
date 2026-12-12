@@ -135,7 +135,7 @@ requires_full_assets = pytest.mark.skipif(
 # =============================================================================
 #
 # build-pon admits only donors made by its own commit, from a commit. The process's own code names
-# no commit in an install without KREWLYZER_BUILD_COMMIT, and is dirty in a tree with uncommitted
+# no commit in an install built without one, and is dirty in a tree with uncommitted
 # edits, so a test of what a build does with a donor runs as `OWN_COMMIT`, clean, and makes its
 # donors as it. krewlyzer is imported inside the fixtures: the quick-checks job loads this file
 # without the package installed.
@@ -188,7 +188,8 @@ def own_code(monkeypatch, _process_code):
     me = _process_code()
     if not me.commit:
         pytest.skip(
-            "this package names no commit; install it with KREWLYZER_BUILD_COMMIT set"
+            "this package names no commit; install it editable, or build it with "
+            "KREWLYZER_BUILD_COMMIT and KREWLYZER_BUILD_DIRTY set"
         )
     if me.dirty:
         pytest.skip(

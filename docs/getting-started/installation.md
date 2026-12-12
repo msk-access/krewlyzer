@@ -89,9 +89,12 @@ krewlyzer --version
 !!! note "Which commit an install names"
     Every sample's record names the commit of the code that made it (`krewlyzer_commit`), and
     `build-pon` runs only from code that names one, with no uncommitted changes. An editable
-    install names the checkout's commit as it is when you run. A plain `pip install .` names none
-    unless you set it when installing: `KREWLYZER_BUILD_COMMIT=$(git rev-parse HEAD) pip install .`.
-    The release wheels and the Docker image name theirs.
+    install reads the checkout's commit, and whether it has uncommitted changes, from git each
+    time it runs. A plain `pip install .` names none, and run-all then extracts every sample again
+    rather than reuse a BED no commit vouches for. The release wheels and the Docker image name
+    theirs. A build of your own names one only when given both `KREWLYZER_BUILD_COMMIT` (the full
+    SHA) and `KREWLYZER_BUILD_DIRTY` (`true` or `false`), and stops on the first without the
+    second.
 
 ---
 

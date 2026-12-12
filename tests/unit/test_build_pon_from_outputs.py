@@ -2017,25 +2017,27 @@ def test_the_pon_records_the_commit_that_built_it(
 
 @pytest.mark.parametrize("route", ["from-outputs", "sample-list"])
 @pytest.mark.parametrize(
-    "commit, dirty, says",
+    "commit, dirty, source, says",
     [
-        ("", False, "KREWLYZER_BUILD_COMMIT=$(git rev-parse HEAD)"),
-        (OWN_COMMIT, True, "uncommitted changes (commit eeeeeeeeeeee)"),
+        ("", False, "build", "use a release wheel or the Docker image"),
+        ("", False, "checkout", "git cannot name this source tree's commit"),
+        (OWN_COMMIT, True, "checkout", "uncommitted changes (commit eeeeeeeeeeee)"),
     ],
-    ids=["no-commit", "uncommitted"],
+    ids=["installed-no-commit", "checkout-no-commit", "uncommitted"],
 )
 def test_build_pon_from_code_no_commit_vouches_for_stops_before_any_work(
-    corpus, tmp_path, monkeypatch, caplog, route, commit, dirty, says
+    corpus, tmp_path, monkeypatch, caplog, route, commit, dirty, source, says
 ):
     """Its donors must be its own code's, and the PON names that code's commit. Code a commit
     does not vouch for makes neither, the donors it would extract from BAMs itself included: it
-    is refused before any work, by either route, with what to do instead.
+    is refused before any work, by either route, with what to do instead -- which depends on
+    whether an installed package named no commit or git could not name a source tree's.
     """
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
 
-    me = CodeIdentity(commit, dirty, "checkout")
+    me = CodeIdentity(commit, dirty, source)
     monkeypatch.setattr(identity, "code_identity", lambda: me)
     output, kept = tmp_path / "a.pon.parquet", tmp_path / "kept"
     samples = tmp_path / "samples.txt"

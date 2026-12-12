@@ -579,11 +579,18 @@ def build_pon(
     # commit. Code no commit vouches for makes neither -- the donors it would extract from BAMs
     # itself included, which no later build could admit -- so it is refused before any work.
     me = identity.code_identity()
+    if not me.commit and me.source == "checkout":
+        logger.error(
+            "build-pon runs only from code a commit names, and git cannot name this source "
+            "tree's commit (the warning above says why). Run it from krewlyzer's own git "
+            "checkout, where `git status` works."
+        )
+        raise typer.Exit(1)
     if not me.commit:
         logger.error(
-            "build-pon runs only from code a commit names, and this krewlyzer names none "
-            f"(from the {me.source}). Install it from a checkout with `pip install -e .`, or build it with "
-            "KREWLYZER_BUILD_COMMIT=$(git rev-parse HEAD) set."
+            "build-pon runs only from code a commit names, and this installed krewlyzer names "
+            "none. From a git checkout, install it with `pip install -e .`, which reads the "
+            "commit from git when it runs; or use a release wheel or the Docker image."
         )
         raise typer.Exit(1)
     if me.dirty:
