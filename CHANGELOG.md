@@ -6,6 +6,18 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **build-pon admits only donors made by its own code, and the PON records the commit (#99).**
+  A donor folder or a BED whose record names another commit, names none (a package installed
+  without `KREWLYZER_BUILD_COMMIT`), says its code had uncommitted changes, or does not say (a
+  record written before the commit was recorded) is refused by name. The PON's metadata gains
+  `krewlyzer_commit` and `krewlyzer_dirty`, the build's own; `validate-pon` prints the commit,
+  `stamp-pon` leaves both alone, and the release guide's Phase 2.8 diffs a release against it.
+  The Docker image and the release wheels are built with `KREWLYZER_BUILD_COMMIT` set to the
+  release commit, and the release workflow checks that each reports it; so are the packages CI
+  tests. The wheel check now runs in a venv of its own: the old step's `pip install` put the
+  wheel outside the uv venv, which has no pip, and then checked the earlier build. A BED donor's
+  record is now read with the record's text columns as text, as every other record reader reads
+  it: a TSV record's digit-only commit or blacklist digest read back as a number.
 - **Every run records the commit it ran, and refuses an extension built from other sources
   (#99).** `{sample}.metadata` gains `krewlyzer_commit` and `krewlyzer_dirty`, written by run-all,
   the single tools and extraction (so a folder extracted from a BED has them): in a checkout,

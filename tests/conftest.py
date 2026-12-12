@@ -16,6 +16,9 @@ from pathlib import Path
 import pysam
 import gzip
 
+from krewlyzer import identity
+from krewlyzer.identity import CodeIdentity
+
 # =============================================================================
 # Data Availability Detection
 # =============================================================================
@@ -127,6 +130,46 @@ requires_full_assets = pytest.mark.skipif(
         "set KREWLYZER_FULL_ASSETS=1 (CI does this once the assets are verified)"
     ),
 )
+
+
+# =============================================================================
+# The code that made a donor (#99)
+# =============================================================================
+#
+# build-pon admits only donors made by its own commit, from a commit. The process's own code names
+# no commit in an install without KREWLYZER_BUILD_COMMIT, and is dirty in a tree with uncommitted
+# edits, so a test of what a build does with a donor runs as `OWN`, and makes its donors as it.
+
+#: The code every donor of a pinned test is made by, and every build of one runs as.
+OWN = CodeIdentity("e" * 40, False, "checkout")
+
+_PROCESS_CODE = identity.code_identity
+
+
+@pytest.fixture
+def one_commit(monkeypatch):
+    """Run the test as `OWN`, whatever this process's code is."""
+    monkeypatch.setattr(identity, "code_identity", lambda: OWN)
+    return OWN
+
+
+@pytest.fixture
+def own_code(monkeypatch):
+    """Run the test as this process's own code, as a build's worker processes do: they record it
+    in the donors they make, and no pin reaches them. Skipped unless that code names a commit and
+    has no uncommitted changes, since the build refuses donors made by any other."""
+    monkeypatch.setattr(identity, "code_identity", _PROCESS_CODE)
+    me = _PROCESS_CODE()
+    if not me.commit:
+        pytest.skip(
+            "this package names no commit; install it with KREWLYZER_BUILD_COMMIT set"
+        )
+    if me.dirty:
+        pytest.skip(
+            "the tree has uncommitted changes, which the donors this test's build makes in "
+            "worker processes record, and build-pon refuses; run it from a commit"
+        )
+    return me
 
 
 # =============================================================================

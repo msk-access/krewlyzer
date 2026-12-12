@@ -51,9 +51,12 @@ from krewlyzer.core.output_provenance import (
     CONFIGURATION_FIELDS,
     comparable_setting,
     extraction_wrote_no_factor_table,
+    record_dtypes,
     record_file,
     recorded_outcomes,
 )
+from krewlyzer import identity
+from krewlyzer.identity import IDENTITY_COLUMNS, CodeIdentity
 from krewlyzer.core.output_utils import (
     LABEL_COLUMNS,
     REGENERATE_SAMPLE,
@@ -407,10 +410,11 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     its own metadata claims -- the same class as the downstream reader that
     swallows exceptions and yields an empty feature dict.
 
-    The record says which tables the donor must hold: every table of the core pass, and each table
-    of a stage it records as run (`_written`), unless optional (`OPTIONAL_SUFFIXES`). A record
-    without a status for a stage this route reads was written before stage outcomes were recorded,
-    and cannot say whether a table beside it is this run's or an earlier one's.
+    The record says which code made the donor, which must be this build's (`identity_reason`), and
+    which tables it must hold: every table of the core pass, and each table of a stage it records
+    as run (`_written`), unless optional (`OPTIONAL_SUFFIXES`). A record without a status for a
+    stage this route reads was written before stage outcomes were recorded, and cannot say whether
+    a table beside it is this run's or an earlier one's.
     """
     stem = sample_stem(sample_dir)
     if stem is None:
@@ -423,7 +427,9 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     # Names first: every check after it reads the metadata table, and a reader refuses a table
     # that stores names as numbers by raising.
     try:
-        reason = names_reason(sample_dir, stem)
+        reason = names_reason(sample_dir, stem) or identity_reason(
+            sample_dir / f"{stem}{COMPLETION_MARKER}", identity.code_identity()
+        )
         if reason:
             return reason
         outcomes = stage_outcomes(sample_dir, stem)
@@ -574,6 +580,48 @@ def blacklist_reason(
     return None
 
 
+#: What a donor's record must say of the code that made it (`identity_reason`).
+IDENTITY_FIELDS: Tuple[str, ...] = IDENTITY_COLUMNS
+
+
+def identity_reason(record: Path, own: CodeIdentity) -> Optional[str]:
+    """Why a donor whose record is at ``record`` (a path without its extension) was made by other
+    code than ``own``, the build's, or None.
+
+    One cohort, one code (#99): a donor made by another commit computed its tables with other
+    code, whatever release they share, and one made with uncommitted changes by code no commit
+    names. A record without `IDENTITY_FIELDS` was written before they were recorded, and one that
+    names no commit by a package installed without one. Raises `UnreadableTableError` when the
+    record exists and cannot be read.
+    """
+    meta = _read_record(record)
+    held: Dict[Any, Any] = {} if meta is None or meta.empty else meta.iloc[0].to_dict()
+    missing = [f for f in IDENTITY_FIELDS if f not in held or pd.isna(held[f])]
+    if missing:
+        were = "it was" if len(missing) == 1 else "they were"
+        return (
+            f"records no {', '.join(missing)}: written before {were} recorded; rerun it"
+        )
+    commit = str(held["krewlyzer_commit"]).strip()
+    if not commit:
+        return (
+            "code not identified: run from a checkout, or a build given "
+            "KREWLYZER_BUILD_COMMIT; rerun it"
+        )
+    if commit != own.commit:
+        return (
+            f"made by another commit, {commit[:12]} (this build's: "
+            f"{own.commit[:12] or 'not identified'}); rerun it with this build's code"
+        )
+    # As a setting is compared (`comparable_setting`): "False" read back from a TSV is truthy.
+    if comparable_setting("krewlyzer_dirty", held["krewlyzer_dirty"]) == "true":
+        return (
+            f"made by code with uncommitted changes (commit {commit[:12]}); rerun it from a "
+            "commit"
+        )
+    return None
+
+
 def recorded_configuration(record: Path) -> Dict[str, Any]:
     """The settings the donor's run was made with, by `CONFIGURATION_FIELDS` name, as the record at
     ``record`` (a path without its extension) holds them; one it does not hold is absent, and so
@@ -676,16 +724,18 @@ def _read(base: Path) -> Optional[pd.DataFrame]:
 
 def _read_record(base: Path) -> Optional[pd.DataFrame]:
     """The record ``base`` (``{stem}.metadata``), from the file `record_file` finds, as `_read`
-    reads a table."""
-    return _read_exactly(record_file(base))
+    reads a table, with its text columns read as text (`record_dtypes`): a BED donor's record may
+    be a TSV, where a digit-only commit or digest reads back as a number."""
+    return _read_exactly(record_file(base), dtype=record_dtypes())
 
 
-def _read_exactly(path: Optional[Path]) -> Optional[pd.DataFrame]:
-    """Exactly the file at ``path``, or None for none; `UnreadableTableError` if it cannot be read."""
+def _read_exactly(path: Optional[Path], **csv_kwargs: Any) -> Optional[pd.DataFrame]:
+    """Exactly the file at ``path``, or None for none; `UnreadableTableError` if it cannot be read.
+    ``csv_kwargs`` reach a TSV's reader only."""
     if path is None:
         return None
     try:
-        return read_exact_table(path)
+        return read_exact_table(path, **csv_kwargs)
     except Exception as exc:
         raise UnreadableTableError(path, exc) from exc
 

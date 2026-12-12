@@ -1461,6 +1461,20 @@ If you do raise it, every bundled PON must be rebuilt — not merely re-stamped.
 Stamping a model that predates the change would launder exactly the
 incompatibility the floor exists to catch.
 
+To answer the question, diff this release against the commit each bundled PON
+was built from, rather than relying on memory. A PON records it
+(`krewlyzer_commit`, and `krewlyzer_dirty` if the build had uncommitted
+changes), `stamp-pon` leaves it alone, and `validate-pon` prints it on each
+model's first line ("built by krewlyzer X.Y.Z at commit <sha>"):
+
+```bash
+krewlyzer validate-pon src/krewlyzer/data/pon/GRCh37/*/*.parquet
+git diff <sha> -- rust/src src/krewlyzer
+```
+
+A model built before the commit was recorded says "commit unrecorded"; for it,
+memory is all there is.
+
 ## Phase 3: Update CHANGELOG
 
 Add new entry at the top of `CHANGELOG.md`:
@@ -11752,6 +11766,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | Field | Meaning |
 |---|---|
 | `krewlyzer_version` | The release the model **ships with**, set by `stamp-pon` — not the version of the code that happened to build it |
+| `krewlyzer_commit`, `krewlyzer_dirty` | The commit of the code that built it, and whether that code had uncommitted changes: from git when built from a checkout, or as the image or wheel was given it (`KREWLYZER_BUILD_COMMIT`). Every donor was made by this commit. `stamp-pon` leaves both alone, and the release guide's Phase 2.8 diffs a release against the commit. Empty and `False` for a model built before they were recorded |
 | `cohort_digest` | A salted, non-reversible fingerprint of the donor set. Two builds from the same cohort match; it reveals nothing about who is in it |
 | `cohort_label` | Optional free-text name |
 | `input_kind` | `bam`, `bed`, `mixed` or `outputs` — what the cohort was made of, so the gate can tell a block that was never asked for from one that failed |
@@ -11900,6 +11915,15 @@ setting that takes it. run-all's E1 setting (`fsc_e1_aggregation`), which made
 the gene FSC tables, is not the build's to decide: the donors must name it and
 agree on it, or the build stops, even with `--allow-failures`, as it does for two
 blacklists without `-x`.
+
+Every donor must have been made by the build's own code, as its record says
+(`krewlyzer_commit`, `krewlyzer_dirty`): a donor folder or a BED made by another
+commit, by code with uncommitted changes, or by a package that names no commit
+(installed without `KREWLYZER_BUILD_COMMIT`), or whose record does not say (one
+written before the commit was recorded), is refused by name. The version alone
+names a release, which a build between two releases, or one with uncommitted
+edits, shares with code that computes something else. Build the PON with the
+code that made its donors, from a commit.
 
 A donor folder is one with a record, `{sample}.metadata`; one without is refused
 as a run that did not finish. The record also says what each optional stage did

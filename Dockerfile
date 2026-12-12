@@ -23,6 +23,14 @@ COPY pyproject.toml README.md LICENSE ./
 COPY rust/ rust/
 COPY src/ src/
 
+# The commit the image is built from, and whether it had uncommitted changes, for
+# `_core.build_info()` (rust/build.rs): an installed package has no git to read, and a PON
+# built with it records this commit (#99). A release passes
+# `--build-arg KREWLYZER_BUILD_COMMIT=<sha>`; a build passing neither reports none, and
+# build-pon refuses donors that name none. Docker passes both to the RUN below.
+ARG KREWLYZER_BUILD_COMMIT=""
+ARG KREWLYZER_BUILD_DIRTY=""
+
 # Build the wheel
 RUN maturin build --release --out /wheels --manifest-path rust/Cargo.toml
 

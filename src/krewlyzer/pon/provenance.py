@@ -153,9 +153,19 @@ def build_provenance(
     ``region_mds`` need a BAM, so their absence is legitimate for a fragment-BED
     cohort and a defect for a BAM one. It stayed a warning for both until this
     field existed. Empty for models built before it did.
+
+    The commit of the code that runs the build, and whether it had uncommitted changes
+    (`identity.code_identity`), name the code more exactly than the version does: every donor was
+    made by it (`from_outputs.identity_reason`), and Phase 2.8 of the release guide asks whether a
+    release changes what a PON means by the diff from it.
     """
+    from krewlyzer.identity import code_identity
+
+    me = code_identity()
     return {
         "krewlyzer_version": krewlyzer_version,
+        "krewlyzer_commit": me.commit,
+        "krewlyzer_dirty": me.dirty,
         "cohort_digest": cohort_digest(sample_paths),
         "cohort_label": cohort_label or "",
         "input_kind": input_kind,

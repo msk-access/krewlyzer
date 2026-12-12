@@ -1312,20 +1312,27 @@ _RECORD_TEXT = (
 )
 
 
-def _read_record(path: Optional[Path]):
-    """A sample record, its text columns read as text, every stage column included.
+def record_dtypes() -> Dict[str, type]:
+    """The columns of a sample record read as text from a TSV: `_RECORD_TEXT`, and every stage's
+    status and error.
 
-    As text: a digit-only digest such as '0123…' reads back from TSV as an integer, and an empty
-    one as NaN. One dtype map for every reader, so a column added to the record is read the same
-    way everywhere.
+    As text: a digit-only digest or commit such as '0123…' reads back from TSV as an integer, and
+    an empty one as NaN. One dtype map for every reader of a record (this module's and
+    `from_outputs`'), so a column added to the record is read the same way everywhere.
     """
-    if path is None:
-        return None
     from krewlyzer.validate.contract import STAGES
 
-    text = {name: str for name in _RECORD_TEXT}
+    text: Dict[str, type] = {name: str for name in _RECORD_TEXT}
     text.update({f"{s}_{f}": str for s in STAGES for f in ("status", "error")})
-    return read_exact_table(path, dtype=text)
+    return text
+
+
+def _read_record(path: Optional[Path]):
+    """A sample record, its text columns read as text (`record_dtypes`), every stage column
+    included."""
+    if path is None:
+        return None
+    return read_exact_table(path, dtype=record_dtypes())
 
 
 @dataclass(frozen=True)

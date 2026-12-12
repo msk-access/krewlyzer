@@ -930,6 +930,12 @@ class PonModel:
     # something else. Empty for anything built before this release, which is
     # exactly the signal the version guard refuses on.
     krewlyzer_version: str = ""
+    #: The commit of the code that built it, and whether that code had uncommitted changes
+    #: (`identity.code_identity`). Every donor was made by the same code (`identity_reason`), and
+    #: the release guide's Phase 2.8 diffs a release against this commit. Empty and False for a
+    #: PON built before they were recorded.
+    krewlyzer_commit: str = ""
+    krewlyzer_dirty: bool = False
     cohort_digest: str = ""
     #: sha256 of the baseline rows (`provenance.baseline_digest`), computed on load rather than
     #: stored, so every PON has one -- the shipped ones included.
@@ -1453,6 +1459,9 @@ class PonModel:
             wps_background_baseline = WpsBackgroundBaseline(groups=groups_df)
             logger.debug(f"Loaded WPS Background baseline: {len(groups_df)} groups")
 
+        # Null for a PON built before it was recorded, and `bool(NaN)` is True.
+        dirty = meta.get("krewlyzer_dirty")
+
         # Build model
         model = cls(
             schema_version=str(meta.get("schema_version", "1.0")),
@@ -1464,6 +1473,8 @@ class PonModel:
             target_regions_file=str(meta.get("target_regions_file", "")),
             target_regions_sha256=str(meta.get("target_regions_sha256", "") or ""),
             krewlyzer_version=str(meta.get("krewlyzer_version", "")),
+            krewlyzer_commit=str(meta.get("krewlyzer_commit", "") or ""),
+            krewlyzer_dirty=bool(pd.notna(dirty) and dirty),
             cohort_digest=str(meta.get("cohort_digest", "")),
             pon_digest=baseline_digest(df_all),
             cohort_label=str(meta.get("cohort_label", "")),

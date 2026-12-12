@@ -235,6 +235,20 @@ If you do raise it, every bundled PON must be rebuilt — not merely re-stamped.
 Stamping a model that predates the change would launder exactly the
 incompatibility the floor exists to catch.
 
+To answer the question, diff this release against the commit each bundled PON
+was built from, rather than relying on memory. A PON records it
+(`krewlyzer_commit`, and `krewlyzer_dirty` if the build had uncommitted
+changes), `stamp-pon` leaves it alone, and `validate-pon` prints it on each
+model's first line ("built by krewlyzer X.Y.Z at commit <sha>"):
+
+```bash
+krewlyzer validate-pon src/krewlyzer/data/pon/GRCh37/*/*.parquet
+git diff <sha> -- rust/src src/krewlyzer
+```
+
+A model built before the commit was recorded says "commit unrecorded"; for it,
+memory is all there is.
+
 ## Phase 3: Update CHANGELOG
 
 Add new entry at the top of `CHANGELOG.md`:

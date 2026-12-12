@@ -38,7 +38,7 @@ difference. Rebuild before believing either result.
 
 | Gate | Blind to |
 |---|---|
-| `pytest tests/ -q` | Anything in Rust you did not rebuild. Also every test that passes vacuously — see below |
+| `pytest tests/ -q` | Anything in Rust you did not rebuild. Also every test that passes vacuously — see below. In a tree with uncommitted edits, or an install that names no commit, the tests that take `own_code` (a kept cache rebuilt from the donors a build's worker processes made) skip: build-pon refuses donors made by such code (#99). Run them from a commit, as CI does |
 | `cargo test` | Any path only reachable through the Python API, and anything about the *bundled assets*, which it never loads |
 | `black` / `ruff` / `mypy` | Only `src/krewlyzer/` and `tests/` are checked in CI. `scripts/` is **not** linted |
 | `check_output_format.py` | Whether a CLI *exposes* an option — it only verifies internal call sites forward it |
