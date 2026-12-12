@@ -1201,10 +1201,10 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
     A rerun stopped in between (a time limit, a preempted node) left them under the new record,
     which names this run's code: downstream read them as this code's, a single tool at this commit
     was admitted beside them, and a later run-all reused their motif tables once a tool had stamped
-    the record (#99). UXM's table reads the BAM, not the BED, so it goes only when the record this
-    replaces names other code (`uxm_tables_of_other_code`): at this code it is still this code's.
-    It goes first, before that record: a rerun stopped after the record went left nothing to say
-    the table was another code's, and its retry kept it under its own.
+    the record (#99). UXM's table reads the BAM, not the BED, so it stays only when the record this
+    replaces names this run's code (`uxm_tables_of_other_code`): with no record, nothing says whose
+    it is. It goes first, before that record: a rerun stopped after the record went left nothing
+    to say the table was another code's, and its retry kept it under its own.
     """
     uxm, other_code = uxm_tables_of_other_code(output_dir, sample)
     staged = sorted(stage.iterdir())
@@ -1215,13 +1215,13 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
     try:
         other_codes = remove_earlier_tables(
             [output_dir / name for name in uxm],
-            f"which the record this extraction replaces says other code made ({other_code})",
+            f"which no record shows this run's code made ({other_code})",
         )
         if other_codes:
             logger.warning(
                 f"{sample}: removed the earlier run's "
                 + ", ".join(p.name for p in other_codes)
-                + f", made by other code than this run's ({other_code})"
+                + f", which no record shows this run's code made ({other_code})"
             )
         for name in copies:
             (output_dir / name).unlink(missing_ok=True)

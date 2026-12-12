@@ -262,41 +262,57 @@ def test_a_rerun_stopped_after_extraction_leaves_no_table_of_the_earlier_code(
     assert (uxm.name in warned) is not uxm_kept, "a removal no warning names"
 
 
-@pytest.mark.parametrize("stop_at", [1, 2], ids=["first-removal", "second-removal"])
+@pytest.mark.parametrize(
+    "step, nth, retry_writes",
+    [
+        ("remove_earlier_tables", 1, True),
+        # The BED's tables are left with no record, which the retry refuses.
+        ("remove_earlier_tables", 2, False),
+        ("remove_factor_tables", 1, True),
+    ],
+    ids=["first-removal", "second-removal", "factor-tables"],
+)
+@pytest.mark.parametrize(
+    "stopped",
+    [_code("b" * 40, False), _code(OWN_COMMIT, False)],
+    ids=["new-code", "same-code"],
+)
 def test_a_rerun_stopped_while_clearing_then_retried_keeps_no_uxm_table_of_the_earlier_code(
-    sample, tmp_path, monkeypatch, stop_at
+    sample, tmp_path, monkeypatch, stopped, step, nth, retry_writes
 ):
-    """run-all at another commit, stopped as it clears the earlier extraction, at its first or
-    second removal of the earlier tables, then run again at that commit. Once the earlier record
-    was gone, nothing said the UXM table was another code's, and the retry kept it under its own
-    record. A retry may also refuse a folder whose tables no record vouches for; it must not
-    vouch for the earlier UXM table."""
+    """run-all extracting again, stopped as it clears the earlier extraction (at its first or
+    second removal of the earlier tables, or at the GC factor tables, after both), then run again
+    by another commit. The stopped run was
+    the other commit's, or the first one's, which keeps the UXM table (extracting again because
+    the first run fitted no GC factor table). Once the earlier record was gone, nothing said
+    whose the UXM table was, and the retry kept it under its own record. A retry may also refuse
+    a folder whose tables no record vouches for; it must not vouch for the earlier UXM table.
+    """
     out = tmp_path / "out"
     monkeypatch.setattr(identity, "code_identity", lambda: _code(OWN_COMMIT, False))
-    assert synth_run_all(sample, out) is None
+    assert synth_run_all(sample, out, gc_correct=False) is None
     uxm = out / f"{SAMPLE}{STAGE_TABLES['uxm'][0]}"
     pd.DataFrame({"region": ["EARLIER_RUN"], "U": [1]}).to_parquet(uxm)
-    monkeypatch.setattr(identity, "code_identity", lambda: _code("b" * 40, False))
-    real = sample_processor.remove_earlier_tables
+    monkeypatch.setattr(identity, "code_identity", lambda: stopped)
+    real = getattr(sample_processor, step)
     calls = []
 
-    def stopped(*args, **kwargs):
+    def interrupted(*args, **kwargs):
         calls.append(None)
-        if len(calls) == stop_at:
+        if len(calls) == nth:
             raise KeyboardInterrupt
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(sample_processor, "remove_earlier_tables", stopped)
+    monkeypatch.setattr(sample_processor, step, interrupted)
     with pytest.raises(KeyboardInterrupt):
         synth_run_all(sample, out)
-    monkeypatch.setattr(sample_processor, "remove_earlier_tables", real)
+    monkeypatch.setattr(sample_processor, step, real)
+    monkeypatch.setattr(identity, "code_identity", lambda: _code("b" * 40, False))
 
-    assert synth_run_all(sample, out) in (None, 1)
-    retried = (out / f"{SAMPLE}.metadata.parquet").exists()
-    assert not retried or record(out)["krewlyzer_commit"] == "b" * 40
-    assert not (
-        retried and uxm.exists()
-    ), "the earlier code's UXM table under the retry's record"
+    assert synth_run_all(sample, out) == (None if retry_writes else 1)
+    if retry_writes:
+        assert record(out)["krewlyzer_commit"] == "b" * 40
+        assert not uxm.exists(), "the earlier code's UXM table under the retry's record"
 
 
 @pytest.mark.parametrize(

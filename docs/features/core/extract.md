@@ -103,7 +103,7 @@ cannot show which target BED split the BED. run-all extracts such a BED again, u
 target BED, and rewrites or removes every table it was split for: a panel folder from an earlier
 release is extracted again on its first run-all, one more read of the BAM. Whenever run-all
 extracts again, it first removes, with the earlier record, the earlier run's tables made from the
-BED it replaces, and UXM's, which reads the BAM, when that record names other code. A run-all
+BED it replaces, and UXM's, which reads the BAM, unless that record names this run's code. A run-all
 stopped after moving the new BED in (a time limit, a preempted node) leaves that BED and its
 record with none of them beside it until the next run-all, not the earlier run's tables under a
 record naming this run's code. The tools reading the BED

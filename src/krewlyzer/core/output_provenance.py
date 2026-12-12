@@ -794,23 +794,28 @@ def feature_tables(
 
 
 def uxm_tables_of_other_code(output_dir: Path, sample: str) -> Tuple[list, str]:
-    """The names of the sample's UXM tables, in any format, when its record names other code than
-    this run's, and why (`other_code_reason`); ``([], "")`` otherwise.
+    """The names of the sample's UXM tables, in any format, unless its record names this run's
+    code, and why (`other_code_reason`, or no record); ``([], "")`` when it does.
 
     UXM reads the BAM, never the BED, so a new BED leaves its table no staler (`feature_tables`
-    leaves it out), but other code made it: the record about to be replaced is all that says
-    which. A folder without one says nothing, and keeps it: the `uxm` tool writes into a record
-    only when there is one. The record is read only when a UXM table is there to judge; one that
-    cannot be read raises, as it does for every reader of it here (`refuse_to_replace_a_later_record`).
+    leaves it out), but other code may have made it: the record about to be replaced is all that
+    says which. Without one nothing does, and unknown is not this code's: a rerun stopped after
+    removing the record, then run again by other code, would install that code's record beside
+    it. A table the `uxm` tool wrote into a folder without a record (it writes into one only when
+    there is one) goes too; the pipeline runs it in a folder of its own. The record is read only
+    when a UXM table is there to judge; one that cannot be read raises, as it does for every
+    reader of it here (`refuse_to_replace_a_later_record`).
     """
     from krewlyzer import identity
     from krewlyzer.validate.contract import STAGE_TABLES
 
     folder = Path(output_dir)
     tables = _tables_present(folder, sample, STAGE_TABLES["uxm"])
-    frame = _read_record(record_file(folder / f"{sample}.metadata")) if tables else None
-    if frame is None:
+    if not tables:
         return [], ""
+    frame = _read_record(record_file(folder / f"{sample}.metadata"))
+    if frame is None:
+        return tables, "no record says which code made it"
     held = {} if frame.empty else frame.iloc[0].to_dict()
     reason = other_code_reason(held, identity.code_identity())
     return (tables, reason) if reason else ([], "")
