@@ -1247,9 +1247,9 @@ cannot extract again, so over such a record they refuse when the folder holds th
 another step made, and otherwise warn that the filters could not be compared, and run. run-all also
 refuses tables with no record beside them, since the record it writes would vouch for them; a
 single tool writes no record into such a folder, and runs. A tool reading the BED from another
-folder (`fsd -i a/S.bed.gz -o b`) compares the genome, assay, targets, read filters and blacklist
-recorded beside that BED with the output folder's record (the GC factor table beside the BED comes
-with it), and refuses other ones, a record on either side that cannot name the filters, or one
+folder (`fsd -i a/S.bed.gz -o b`) compares the genome, assay, targets, read filters, blacklist and
+the code that made it (`krewlyzer_commit`, `krewlyzer_dirty`) recorded beside that BED with the
+output folder's record (the GC factor table beside the BED comes with it), and refuses other ones, a record on either side that cannot name the filters, or one
 beside the BED that cannot be read. It refuses a BED not named for the sample
 (`fsd -i b/T.bed.gz -s S`) whatever made it. A link to a BED is followed to its end, as the reader
 follows it, and judged, with the GC factor table beside it, at the last file along it that an

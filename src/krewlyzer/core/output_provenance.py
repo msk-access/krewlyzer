@@ -1037,9 +1037,9 @@ def refuse_a_bed_the_record_does_not_describe(
     - **Another sample's BED** (not named for this sample) is refused, whatever filters made it:
       nothing shows its fragments are this sample's.
     - **A BED from another folder** is compared with the folder's record by the record beside it,
-      over `genome`, `assay`, `target_regions`, `target_regions_sha256` and `FILTER_FIELDS`: the
-      GC factor table beside it
-      comes with it. A record that does not hold all six filters
+      over `genome`, `assay`, `target_regions`, `target_regions_sha256`, `FILTER_FIELDS` and the
+      code that made it (`IDENTITY_COLUMNS`; a record naming none differs from one that does):
+      the GC factor table beside it comes with it. A record that does not hold all six filters
       (`filters_vouched`), none beside the BED, or one that cannot be read, cannot be compared,
       and is refused too. One beside it from before the target BED's digest (`targets_vouched`)
       is compared by the target BED's name only, with a WARNING, as
@@ -1128,6 +1128,16 @@ def refuse_a_bed_the_record_does_not_describe(
             differing.append(
                 f"{field}={recorded or '(none)'} in {here}, {given or '(none)'} in {where}"
             )
+    # And the code that made it (#99): the folder's record names this run's (as
+    # `refuse_a_different_configuration` has required), so tables from another code's BED would
+    # stand under it, and build-pon would admit them as this code's.
+    code_here, code_there = _recorded_code(ours.iloc[0].to_dict()), _recorded_code(
+        theirs.iloc[0].to_dict()
+    )
+    if code_here != code_there:
+        differing.append(
+            f"code={_code_text(code_here)} in {here}, {_code_text(code_there)} in {where}"
+        )
     if differing:
         raise ConfigurationMismatch(
             f"{bed.name} in {where} was extracted with other settings than the record in "

@@ -840,8 +840,8 @@ def test_run_all_into_a_folder_of_tables_without_a_record_is_refused(sample, tmp
 # ── 1c. A BED read from another folder ───────────────────────────────────────────────────────
 #
 # The tools that read the BED are given it by path. `fsd -i A/S.bed.gz -o B` wrote B's FSD from
-# A's fragments under B's record, whatever filters each record names (third review). The
-# five `run_features` tools share one check; `region-entropy` makes its own call.
+# A's fragments under B's record, whatever filters, or code, each record names (third review; #99).
+# The five `run_features` tools share one check; `region-entropy` makes its own call.
 
 
 def _fsd(sample, bed, out, targets=None):
@@ -881,21 +881,45 @@ def _region_entropy(sample, bed, out):
     )
 
 
+@pytest.mark.parametrize(
+    "other, shown",
+    [
+        ("filters", "filters_min_length=65 in b/, 150 in a/"),
+        ("commit", "code=eeeeeeeeeeee in b/, bbbbbbbbbbbb in a/"),
+        ("unrecorded-code", "code=eeeeeeeeeeee in b/, unrecorded in a/"),
+    ],
+)
 @pytest.mark.parametrize("tool", [_fsd, _region_entropy], ids=["fsd", "region-entropy"])
-def test_a_bed_tool_refuses_a_bed_extracted_with_other_filters(sample, tmp_path, tool):
+def test_a_bed_tool_refuses_a_bed_extracted_by_other_settings(
+    sample, tmp_path, monkeypatch, one_commit, tool, other, shown
+):
     """The review's case: `extract --minlen 150 -o a`, run-all into b, then a BED tool given a's
-    BED into b, which would hold tables from two fragment sets under one record."""
+    BED into b, which would hold tables from two fragment sets under one record. So with a's BED
+    made by another commit, or by code its record does not name: b's record would name this
+    commit over another's tables, and build-pon would admit them as its own (#99)."""
     a, b = tmp_path / "a", tmp_path / "b"
-    assert _extract(sample, a, "--minlen", "150").exit_code == 0
+    if other == "commit":
+        made_by = identity.CodeIdentity("b" * 40, False, "checkout")
+        monkeypatch.setattr(identity, "code_identity", lambda: made_by)
+    assert (
+        _extract(
+            sample, a, *(("--minlen", "150") if other == "filters" else ())
+        ).exit_code
+        == 0
+    )
+    monkeypatch.setattr(identity, "code_identity", lambda: one_commit)
+    if other == "unrecorded-code":
+        a_record = a / f"{SAMPLE}.metadata.parquet"
+        pd.read_parquet(a_record).drop(
+            columns=list(identity.IDENTITY_COLUMNS)
+        ).to_parquet(a_record, index=False)
     assert synth_run_all(sample, b) is None
     before = _files(b)
 
     result = tool(sample, a / f"{SAMPLE}.bed.gz", b)
 
     assert result.exit_code != 0, _message(result)
-    assert "filters_min_length=65 in b/, 150 in a/" in _message(result), _message(
-        result
-    )
+    assert shown in _message(result), _message(result)
     assert _files(b) == before
 
 
