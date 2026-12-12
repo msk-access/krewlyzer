@@ -16,9 +16,6 @@ from pathlib import Path
 import pysam
 import gzip
 
-from krewlyzer import identity
-from krewlyzer.identity import CodeIdentity
-
 # =============================================================================
 # Data Availability Detection
 # =============================================================================
@@ -138,28 +135,42 @@ requires_full_assets = pytest.mark.skipif(
 #
 # build-pon admits only donors made by its own commit, from a commit. The process's own code names
 # no commit in an install without KREWLYZER_BUILD_COMMIT, and is dirty in a tree with uncommitted
-# edits, so a test of what a build does with a donor runs as `OWN`, and makes its donors as it.
+# edits, so a test of what a build does with a donor runs as `OWN_COMMIT`, clean, and makes its
+# donors as it. krewlyzer is imported inside the fixtures: the quick-checks job loads this file
+# without the package installed.
 
-#: The code every donor of a pinned test is made by, and every build of one runs as.
-OWN = CodeIdentity("e" * 40, False, "checkout")
-
-_PROCESS_CODE = identity.code_identity
+#: The commit every donor of a pinned test is made by, and every build of one runs as.
+OWN_COMMIT = "e" * 40
 
 
 @pytest.fixture
 def one_commit(monkeypatch):
-    """Run the test as `OWN`, whatever this process's code is."""
-    monkeypatch.setattr(identity, "code_identity", lambda: OWN)
-    return OWN
+    """Run the test as `OWN_COMMIT`, with no uncommitted changes, whatever this process's code is."""
+    from krewlyzer import identity
+
+    own = identity.CodeIdentity(OWN_COMMIT, False, "checkout")
+    monkeypatch.setattr(identity, "code_identity", lambda: own)
+    return own
+
+
+@pytest.fixture(scope="session")
+def _process_code():
+    """This process's `code_identity`, taken before any pin: pytest sets a session fixture up
+    before the function fixtures of the test that first asks for it (`one_commit`)."""
+    from krewlyzer import identity
+
+    return identity.code_identity
 
 
 @pytest.fixture
-def own_code(monkeypatch):
+def own_code(monkeypatch, _process_code):
     """Run the test as this process's own code, as a build's worker processes do: they record it
     in the donors they make, and no pin reaches them. Skipped unless that code names a commit and
     has no uncommitted changes, since the build refuses donors made by any other."""
-    monkeypatch.setattr(identity, "code_identity", _PROCESS_CODE)
-    me = _PROCESS_CODE()
+    from krewlyzer import identity
+
+    monkeypatch.setattr(identity, "code_identity", _process_code)
+    me = _process_code()
     if not me.commit:
         pytest.skip(
             "this package names no commit; install it with KREWLYZER_BUILD_COMMIT set"

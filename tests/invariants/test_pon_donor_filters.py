@@ -35,7 +35,7 @@ from .pon_donor import dense_panel, extract
 from .runall import SAMPLE
 from .synth import BASELINE, make_sample
 
-#: Every donor here is made by `OWN`, and every build here runs as it, but for one that takes
+#: Every donor here is made by `OWN_COMMIT`, and every build here runs as it, but for one that takes
 #: `own_code`.
 pytestmark = [pytest.mark.invariant, pytest.mark.usefixtures("one_commit")]
 

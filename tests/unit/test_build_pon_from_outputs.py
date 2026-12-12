@@ -30,7 +30,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from conftest import OWN
+from conftest import OWN_COMMIT
 from damaged_tables import damage
 from krewlyzer import identity
 from krewlyzer.identity import CodeIdentity
@@ -41,7 +41,7 @@ from krewlyzer.validate.pon_gate import expected_blocks
 # Enough samples to clear MIN_SAMPLES_PER_KEY with one to spare.
 N_SAMPLES = 4
 
-#: Every donor here is made by `OWN`, and every build here runs as it.
+#: Every donor here is made by `OWN_COMMIT`, clean, and every build here runs as it.
 pytestmark = pytest.mark.usefixtures("one_commit")
 
 
@@ -406,9 +406,9 @@ def _sample_dir(
                 "gc_correction_applied_ontarget": True,
                 **READ_FILTERS,
                 "filters_blacklist_sha256": BLACKLIST_SHA,
-                # The code that made it: the build's own (`OWN`), as `identity_reason` requires.
-                "krewlyzer_commit": OWN.commit,
-                "krewlyzer_dirty": OWN.dirty,
+                # The code that made it: the build's own (`OWN_COMMIT`, clean), as `identity_reason` requires.
+                "krewlyzer_commit": OWN_COMMIT,
+                "krewlyzer_dirty": False,
             }
         ]
     ).to_parquet(directory / f"{stem}.metadata.parquet")
@@ -1975,7 +1975,7 @@ def test_a_table_the_donor_should_have_that_is_unusable_refuses_it(
         ("0" * 40, False, "another commit"),
         ("", False, "not identified"),
         (None, False, "records no krewlyzer_commit"),
-        (OWN.commit, True, "uncommitted changes"),
+        (OWN_COMMIT, True, "uncommitted changes"),
     ],
     ids=["another-commit", "no-commit", "unrecorded", "uncommitted"],
 )
@@ -2002,7 +2002,7 @@ def test_the_pon_records_the_code_that_built_it(corpus, tmp_path, monkeypatch, d
     """Phase 2.8 of the release guide asks whether a release changes what a PON means: the diff
     from the commit that built it answers that. A build with uncommitted edits says so.
     """
-    me = CodeIdentity(OWN.commit, dirty, "checkout")
+    me = CodeIdentity(OWN_COMMIT, dirty, "checkout")
     monkeypatch.setattr(identity, "code_identity", lambda: me)
 
     pon = _built(corpus, tmp_path)
