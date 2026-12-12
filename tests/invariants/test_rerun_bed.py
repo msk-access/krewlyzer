@@ -262,6 +262,43 @@ def test_a_rerun_stopped_after_extraction_leaves_no_table_of_the_earlier_code(
     assert (uxm.name in warned) is not uxm_kept, "a removal no warning names"
 
 
+@pytest.mark.parametrize("stop_at", [1, 2], ids=["first-removal", "second-removal"])
+def test_a_rerun_stopped_while_clearing_then_retried_keeps_no_uxm_table_of_the_earlier_code(
+    sample, tmp_path, monkeypatch, stop_at
+):
+    """run-all at another commit, stopped as it clears the earlier extraction, at its first or
+    second removal of the earlier tables, then run again at that commit. Once the earlier record
+    was gone, nothing said the UXM table was another code's, and the retry kept it under its own
+    record. A retry may also refuse a folder whose tables no record vouches for; it must not
+    vouch for the earlier UXM table."""
+    out = tmp_path / "out"
+    monkeypatch.setattr(identity, "code_identity", lambda: _code(OWN_COMMIT, False))
+    assert synth_run_all(sample, out) is None
+    uxm = out / f"{SAMPLE}{STAGE_TABLES['uxm'][0]}"
+    pd.DataFrame({"region": ["EARLIER_RUN"], "U": [1]}).to_parquet(uxm)
+    monkeypatch.setattr(identity, "code_identity", lambda: _code("b" * 40, False))
+    real = sample_processor.remove_earlier_tables
+    calls = []
+
+    def stopped(*args, **kwargs):
+        calls.append(None)
+        if len(calls) == stop_at:
+            raise KeyboardInterrupt
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sample_processor, "remove_earlier_tables", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        synth_run_all(sample, out)
+    monkeypatch.setattr(sample_processor, "remove_earlier_tables", real)
+
+    assert synth_run_all(sample, out) in (None, 1)
+    retried = (out / f"{SAMPLE}.metadata.parquet").exists()
+    assert not retried or record(out)["krewlyzer_commit"] == "b" * 40
+    assert not (
+        retried and uxm.exists()
+    ), "the earlier code's UXM table under the retry's record"
+
+
 @pytest.mark.parametrize(
     "fmt", [("tsv",), ("tsv", "--compress"), ("both",)], ids=["tsv", "tsv.gz", "both"]
 )
