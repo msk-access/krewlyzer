@@ -120,6 +120,8 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **The Rust floor is 1.88 (was 1.87).** `sha2` 0.11, which `rust/build.rs` uses to hash the
+  sources the extension is built from (#99), requires it; `rust/Cargo.toml` declared 1.87.
 - **`AGENTS.md` has testing rules.** One test per behaviour, with input variations parametrized
   (pytest's `parametrize`, `rstest` in Rust). An existing test of the same behaviour is extended
   before a new one is added, and no new test file is added where one already covers the module.
