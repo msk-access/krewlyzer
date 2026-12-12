@@ -24,8 +24,8 @@ All notable changes to this project will be documented in this file.
   the new one, which build-pon admitted. Extracting again, run-all first removes, with the
   earlier record, the earlier run's tables made from the BED it replaces: a rerun stopped after
   extracting (a time limit, a preempted node) left every one of them, unchanged, under the new
-  record naming the new commit. UXM's table, which reads the BAM and which kreview does not read,
-  is not among them. A record whose commit is empty, as a TSV reads it back,
+  record naming the new commit. UXM's table reads the BAM, not the BED, so it goes only when
+  that record names other code. A record whose commit is empty, as a TSV reads it back,
   is told its code was not identified rather than that it predates the field. A single tool into a
   folder another commit made, or with uncommitted changes on one side only, is refused before any
   work: its tables would have stood under a record naming the other code, or, raising

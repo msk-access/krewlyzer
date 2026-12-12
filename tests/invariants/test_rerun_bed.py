@@ -221,28 +221,45 @@ def test_run_all_reuses_a_bed_only_when_this_runs_code_made_it(
     assert record(out)["krewlyzer_commit"] == then.commit
 
 
+@pytest.mark.parametrize(
+    "then, uxm_kept",
+    [(_code("b" * 40, False), False), (_code(OWN_COMMIT, False), True)],
+    ids=["another-commit", "same-commit"],
+)
 def test_a_rerun_stopped_after_extraction_leaves_no_table_of_the_earlier_code(
-    sample, tmp_path, monkeypatch
+    sample, tmp_path, monkeypatch, caplog, then, uxm_kept
 ):
     """run-all at one commit, then at another, killed once it has extracted (a time limit, a
     preempted node). The new record named the new commit beside every table of the old one,
     unchanged: downstream read them as the new code's, a single tool at the new commit was
     admitted beside them, and a later run-all reused the old motif tables once a tool had stamped
-    the record."""
+    the record. UXM's table reads the BAM, not the BED, so it goes only with the code: at the same
+    commit, extracting again because the first run fitted no GC factor table, it is still this
+    code's. The synthetic run computes no UXM, so its table is planted."""
     out = tmp_path / "out"
-    assert synth_run_all(sample, out) is None
+    monkeypatch.setattr(identity, "code_identity", lambda: _code(OWN_COMMIT, False))
+    assert synth_run_all(sample, out, gc_correct=False) is None
     assert feature_tables(out, SAMPLE), "the first run wrote no table: void"
-    monkeypatch.setattr(identity, "code_identity", lambda: _code("b" * 40, False))
+    uxm = out / f"{SAMPLE}{STAGE_TABLES['uxm'][0]}"
+    pd.DataFrame({"region": ["EARLIER_RUN"], "U": [1]}).to_parquet(uxm)
+    bed = (out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns
+    monkeypatch.setattr(identity, "code_identity", lambda: then)
 
     def killed(*args, **kwargs):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(sample_processor, "write_motif_tables", killed)
-    with pytest.raises(KeyboardInterrupt):
+    with caplog.at_level(logging.WARNING), pytest.raises(KeyboardInterrupt):
         synth_run_all(sample, out)
 
-    assert record(out)["krewlyzer_commit"] == "b" * 40
+    assert (out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns != bed, "not extracted again"
+    assert record(out)["krewlyzer_commit"] == then.commit
     assert feature_tables(out, SAMPLE) == []
+    assert uxm.exists() is uxm_kept
+    warned = " ".join(
+        r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING
+    )
+    assert (uxm.name in warned) is not uxm_kept, "a removal no warning names"
 
 
 @pytest.mark.parametrize(

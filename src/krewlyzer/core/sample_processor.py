@@ -55,6 +55,7 @@ from .output_provenance import (
     gc_fields,
     record_stage_outcomes,
     target_regions_digest,
+    uxm_tables_of_other_code,
 )
 from .motif_processor import compute_mds
 from .asset_resolution import require_blacklist_file
@@ -1200,8 +1201,11 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
     A rerun stopped in between (a time limit, a preempted node) left them under the new record,
     which names this run's code: downstream read them as this code's, a single tool at this commit
     was admitted beside them, and a later run-all reused their motif tables once a tool had stamped
-    the record (#99).
+    the record (#99). UXM's table reads the BAM, not the BED, so it goes only when the record this
+    replaces names other code (`uxm_tables_of_other_code`, read before that record goes): at this
+    code it is still this code's.
     """
+    uxm, other_code = uxm_tables_of_other_code(output_dir, sample)
     staged = sorted(stage.iterdir())
     records = [p for p in staged if p.name.startswith(f"{sample}.metadata.")]
     copies = [f"{sample}.metadata{ext}" for ext in TABLE_EXTENSIONS]
@@ -1219,6 +1223,16 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
             logger.warning(
                 f"{sample}: removed the earlier run's {len(earlier)} table(s), made from the BED "
                 "this extraction replaces: " + ", ".join(p.name for p in earlier)
+            )
+        other_codes = remove_earlier_tables(
+            [output_dir / name for name in uxm],
+            f"which the record this extraction replaces says other code made ({other_code})",
+        )
+        if other_codes:
+            logger.warning(
+                f"{sample}: removed the earlier run's "
+                + ", ".join(p.name for p in other_codes)
+                + f", made by other code than this run's ({other_code})"
             )
         remove_factor_tables(output_dir, sample)
         (output_dir / f"{sample}.bed.gz.tbi").unlink(missing_ok=True)

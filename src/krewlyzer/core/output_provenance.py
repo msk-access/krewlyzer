@@ -786,11 +786,42 @@ def feature_tables(
     them beside a BED means the BED cannot be replaced without leaving it stale."""
     from krewlyzer.validate.contract import feature_table_suffixes
 
+    return _tables_present(
+        Path(output_dir),
+        sample,
+        [suffix for suffix in feature_table_suffixes() if suffix not in excluding],
+    )
+
+
+def uxm_tables_of_other_code(output_dir: Path, sample: str) -> Tuple[list, str]:
+    """The names of the sample's UXM tables, in any format, when its record names other code than
+    this run's, and why (`other_code_reason`); ``([], "")`` otherwise.
+
+    UXM reads the BAM, never the BED, so a new BED leaves its table no staler (`feature_tables`
+    leaves it out), but other code made it: the record about to be replaced is all that says
+    which. A folder without one says nothing, and keeps it: the `uxm` tool writes into a record
+    only when there is one. The record is read only when a UXM table is there to judge; one that
+    cannot be read raises, as it does for every reader of it here (`refuse_to_replace_a_later_record`).
+    """
+    from krewlyzer import identity
+    from krewlyzer.validate.contract import STAGE_TABLES
+
     folder = Path(output_dir)
+    tables = _tables_present(folder, sample, STAGE_TABLES["uxm"])
+    frame = _read_record(record_file(folder / f"{sample}.metadata")) if tables else None
+    if frame is None:
+        return [], ""
+    held = {} if frame.empty else frame.iloc[0].to_dict()
+    reason = other_code_reason(held, identity.code_identity())
+    return (tables, reason) if reason else ([], "")
+
+
+def _tables_present(folder: Path, sample: str, suffixes: Sequence[str]) -> list:
+    """The names of the sample's tables with ``suffixes`` (as the contract names them, `.parquet`)
+    that ``folder`` holds, in any format."""
     return [
         name
-        for suffix in feature_table_suffixes()
-        if suffix not in excluding
+        for suffix in suffixes
         for ext in TABLE_EXTENSIONS
         if (
             folder / (name := f"{sample}{suffix.removesuffix('.parquet')}{ext}")
