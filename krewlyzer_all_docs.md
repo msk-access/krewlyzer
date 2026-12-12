@@ -11490,6 +11490,8 @@ mean.
 | Column | Type | Description |
 |--------|------|-------------|
 | `krewlyzer_version` | str | The build that wrote this sample |
+| `krewlyzer_commit` | str | The commit of the code that wrote this sample: from git when run from a checkout, or as an image or wheel's build was given it (`KREWLYZER_BUILD_COMMIT`). Empty when it cannot be named. Extraction records it too, so a folder extracted from a BED has it. Absent from directories written before this release |
+| `krewlyzer_dirty` | bool | `True` when that code had uncommitted changes to tracked files, so the commit alone does not say what ran. Absent from directories written before this release |
 | `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, storing names as numbers, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
 | `pon_model` | str | The PON, by **basename** — never the full path |
 | `pon_cohort_digest` | str | The salted digest of the healthy cohort that PON was fitted to; answers "the same cohort?" without naming anyone |

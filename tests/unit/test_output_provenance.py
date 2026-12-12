@@ -19,11 +19,13 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from krewlyzer import identity
 from krewlyzer.core.output_provenance import (
     PROVENANCE_COLUMNS,
     provenance_fields,
     stamp_metadata,
 )
+from krewlyzer.identity import IDENTITY_COLUMNS, CodeIdentity
 
 pytestmark = pytest.mark.unit
 
@@ -106,6 +108,19 @@ def test_an_unscored_run_says_so_rather_than_saying_nothing(tmp_path):
     assert row["krewlyzer_version"], "still records which build wrote it"
 
 
+@pytest.mark.parametrize("commit, dirty", [("a" * 40, False), ("b" * 40, True)])
+def test_every_run_records_the_code_that_made_it(tmp_path, monkeypatch, commit, dirty):
+    """The version names a release; a build between two releases, or one with uncommitted edits,
+    shares it with code that computes something else. Two identities, two records."""
+    monkeypatch.setattr(
+        identity, "code_identity", lambda: CodeIdentity(commit, dirty, "checkout")
+    )
+    _marker(tmp_path)
+    stamp_metadata(tmp_path, "S1", output_format="parquet", compress=False)
+    row = pd.read_parquet(tmp_path / "S1.metadata.parquet").iloc[0]
+    assert (row["krewlyzer_commit"], bool(row["krewlyzer_dirty"])) == (commit, dirty)
+
+
 def test_a_refused_pon_is_not_an_applied_one():
     """The version guard's case: a path, but nothing loaded from it.
 
@@ -141,7 +156,7 @@ def test_stamping_twice_does_not_accumulate(tmp_path):
         )
     columns = list(pd.read_parquet(tmp_path / "S1.metadata.parquet").columns)
     assert len(columns) == len(set(columns)), columns
-    for name in PROVENANCE_COLUMNS:
+    for name in PROVENANCE_COLUMNS + IDENTITY_COLUMNS:
         assert columns.count(name) == 1
 
 

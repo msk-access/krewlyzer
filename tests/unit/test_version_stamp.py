@@ -19,14 +19,19 @@ from __future__ import annotations
 import ast
 import re
 import shutil
+import subprocess
 from pathlib import Path
 from typing import List, Tuple
 
 import pytest
 
+from typer.testing import CliRunner
+
 import krewlyzer
+from krewlyzer import identity
+from krewlyzer.cli import app
 from krewlyzer.core.feature_serializer import FeatureSerializer
-from krewlyzer.identity import rust_sources_sha256
+from krewlyzer.identity import CodeIdentity, rust_sources_sha256
 
 #: Anchored on this file, not on ``krewlyzer.__file__``.
 #:
@@ -183,3 +188,65 @@ def test_the_source_hash_changes_with_any_rust_source(tmp_path, change):
         lock = crate / "Cargo.lock"
         lock.write_bytes(lock.read_bytes() + b"\n")
     assert rust_sources_sha256(crate) != before
+
+
+# ---------------------------------------------------------------------------
+# A run names its code, and refuses an extension built from other sources (#99)
+# ---------------------------------------------------------------------------
+#
+# `identity._CRATE` is where the checkout's Rust sources would be: this checkout's for one case,
+# an empty folder for an installed package. CI installs the package, so without it the checkout
+# case could only run locally.
+
+
+def _where(monkeypatch, tmp_path, where):
+    crate = _REPO / "rust" if where == "checkout" else tmp_path / "rust"
+    monkeypatch.setattr(identity, "_CRATE", crate)
+
+
+@pytest.fixture
+def fresh_identity():
+    """`code_identity` is read once per process; each case reads it again."""
+    identity.code_identity.cache_clear()
+    yield
+    identity.code_identity.cache_clear()
+
+
+@pytest.mark.parametrize("where, refused", [("checkout", True), ("installed", False)])
+def test_a_stale_extension_refuses_to_start(monkeypatch, tmp_path, where, refused):
+    """An extension built from other Rust sources than the checkout's beside it: every result
+    would come from the previous build. An installed package has no sources to compare.
+    """
+    _where(monkeypatch, tmp_path, where)
+    monkeypatch.setattr(
+        identity,
+        "_extension_build_info",
+        lambda: {"rust_sources_sha256": "0" * 64, "commit": "", "dirty": ""},
+    )
+    result = CliRunner().invoke(app, ["build-pon", "--help"])
+    assert result.exit_code == (1 if refused else 0), result.output
+    assert ("maturin develop --release" in result.output) is refused
+
+
+@pytest.mark.parametrize("where", ["checkout", "installed"])
+def test_the_code_is_identified_by_git_in_a_checkout_and_by_its_build_otherwise(
+    monkeypatch, tmp_path, fresh_identity, where
+):
+    _where(monkeypatch, tmp_path, where)
+    monkeypatch.setattr(
+        identity,
+        "_extension_build_info",
+        lambda: {"rust_sources_sha256": "", "commit": "c" * 40, "dirty": "true"},
+    )
+    if where == "checkout":
+
+        def git(*args):
+            return subprocess.run(
+                ["git", *args], cwd=_REPO, capture_output=True, text=True, check=True
+            ).stdout.strip()
+
+        changed = git("status", "--porcelain", "--untracked-files=no")
+        expected = CodeIdentity(git("rev-parse", "HEAD"), bool(changed), "checkout")
+    else:
+        expected = CodeIdentity("c" * 40, True, "build")
+    assert identity.code_identity() == expected

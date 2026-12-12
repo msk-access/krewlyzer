@@ -64,8 +64,10 @@ if TYPE_CHECKING:  # pandas is imported where it is used, as everywhere in this 
 
 logger = logging.getLogger("core.output_provenance")
 
-#: The columns this module adds. Named once so the gate and the tests can both
-#: refer to them without restating the list (invariant #5, one level down).
+#: The columns this module adds that extraction does not, so a record holding one was written by a
+#: later stage (`refuse_a_record_in_use`). Named once so the gate and the tests can both refer to
+#: them without restating the list (invariant #5, one level down). `provenance_fields` also
+#: writes `identity.IDENTITY_COLUMNS`, which extraction writes too.
 PROVENANCE_COLUMNS = (
     "krewlyzer_version",
     "pon_applied",
@@ -84,13 +86,16 @@ def provenance_fields(
 
     ``pon`` is the loaded model and ``pon_path`` the file it came from; pass
     neither for an unscored run. Both are required for ``pon_applied`` to be
-    True: a path without a loaded model is not a scored run.
+    True: a path without a loaded model is not a scored run. The code that ran is recorded beside
+    the version (`identity.identity_fields`).
     """
     from krewlyzer import __version__
+    from krewlyzer.identity import identity_fields
 
     applied = pon is not None and pon_path is not None
     return {
         "krewlyzer_version": __version__,
+        **identity_fields(),
         "pon_applied": applied,
         # Basename only. The full path would put the operator's home directory
         # into a table that ships, which `scripts/check_phi_guard.sh` exists to
@@ -1275,14 +1280,19 @@ def stamp_metadata(
 
     write_table(frame, base, output_format=output_format, compress=compress)
 
+    code = (
+        f"krewlyzer {fields['krewlyzer_version']} at commit "
+        f"{fields['krewlyzer_commit'] or 'unknown'}"
+        f"{' with uncommitted changes' if fields['krewlyzer_dirty'] else ''}"
+    )
     if fields["pon_applied"]:
         logger.info(
-            f"Provenance: krewlyzer {fields['krewlyzer_version']}, scored against "
+            f"Provenance: {code}, scored against "
             f"{fields['pon_model']} (cohort {fields['pon_cohort_digest'] or 'unrecorded'})"
         )
     else:
         logger.info(
-            f"Provenance: krewlyzer {fields['krewlyzer_version']}, no PON applied — "
+            f"Provenance: {code}, no PON applied — "
             "every z-score column is absent by design, not by failure."
         )
     return True
@@ -1298,6 +1308,7 @@ _RECORD_TEXT = (
     "pon_digest",
     "pon_krewlyzer_version",
     "krewlyzer_version",
+    "krewlyzer_commit",
 )
 
 

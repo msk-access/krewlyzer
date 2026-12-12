@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **Every run records the commit it ran, and refuses an extension built from other sources
+  (#99).** `{sample}.metadata` gains `krewlyzer_commit` and `krewlyzer_dirty`, written by run-all,
+  the single tools and extraction (so a folder extracted from a BED has them): in a checkout,
+  `git rev-parse HEAD` and whether a tracked file differs from it; otherwise the commit and dirty
+  flag the build recorded, empty when it was given none. The version named a release, which a
+  build between two releases, or one with uncommitted edits, shares with code that computes
+  something else. In a checkout, every command now first compares the extension's
+  `rust_sources_sha256` with the checkout's, and refuses with the rebuild command
+  (`maturin develop --release`) when they differ: after a change under `rust/src`, every run had
+  used the previous binary and said nothing. An installed package is not checked; it has no
+  sources beside it. The output contract declares both columns, not required.
 - **The extension records which Rust sources it was built from (#99).** `_core.build_info()`
   returns `rust_sources_sha256`, a hash of `rust/src`, `rust/Cargo.toml` and `rust/Cargo.lock`
   computed by `rust/build.rs`, and `krewlyzer.identity.rust_sources_sha256` computes the same

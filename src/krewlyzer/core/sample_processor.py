@@ -43,6 +43,7 @@ from .output_utils import (
 )  # Unified TSV/Parquet reader + writer for metadata
 
 from krewlyzer import _core
+from krewlyzer.identity import identity_fields
 from .unified_processor import run_features, FeatureOutputs
 from .output_provenance import (
     TABLE_FORMATS,
@@ -976,6 +977,9 @@ def write_extraction_outputs(
         ),
         "gc_fetch_failed": int(result.contig_guard.get("gc_fetch_failed", 0)),
         "timestamp": datetime.now().isoformat(),
+        # Which code made the folder: a folder extracted from a BED holds this record alone, and
+        # build-pon reads its donors' code from it (#99).
+        **identity_fields(),
         # What this folder's tables are written in, so a rerun in another format is refused.
         TABLE_FORMATS: table_formats(output_format=output_format, compress=compress),
     }

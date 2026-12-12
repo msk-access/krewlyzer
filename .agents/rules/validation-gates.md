@@ -23,6 +23,13 @@ testing the *previous* binary and passing for the wrong reason. `cargo test`
 reads the source directly and is unaffected — which is exactly why the two can
 disagree, and why **Python passing is the weaker signal**.
 
+In a checkout, every `krewlyzer` command, and so every test that goes through
+the CLI, refuses an extension built from other Rust sources than the checkout's
+(`krewlyzer.identity.check_extension_is_current`, which hashes `rust/src`,
+`Cargo.toml` and `Cargo.lock` as `rust/build.rs` did for the binary). A test
+that calls Python functions directly is not checked, and an installed package
+has no sources beside it to compare with.
+
 This bites hardest when switching branches. A suite that passed on branch A and
 fails on branch B — or vice versa — is usually a stale extension, not a real
 difference. Rebuild before believing either result.
