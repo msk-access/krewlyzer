@@ -32,6 +32,8 @@ from typer.testing import CliRunner
 from conftest import OWN_COMMIT, requires_data
 from krewlyzer import identity
 from krewlyzer.cli import app
+from krewlyzer.core import sample_processor
+from krewlyzer.core.output_provenance import feature_tables
 from krewlyzer.validate.contract import MOTIF_TABLES, STAGE_TABLES
 
 from .runall import SAMPLE, record, synth_run_all, write_arms, write_vcf
@@ -217,6 +219,30 @@ def test_run_all_reuses_a_bed_only_when_this_runs_code_made_it(
 
     assert ((out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns == bed) is reused
     assert record(out)["krewlyzer_commit"] == then.commit
+
+
+def test_a_rerun_stopped_after_extraction_leaves_no_table_of_the_earlier_code(
+    sample, tmp_path, monkeypatch
+):
+    """run-all at one commit, then at another, killed once it has extracted (a time limit, a
+    preempted node). The new record named the new commit beside every table of the old one,
+    unchanged: downstream read them as the new code's, a single tool at the new commit was
+    admitted beside them, and a later run-all reused the old motif tables once a tool had stamped
+    the record."""
+    out = tmp_path / "out"
+    assert synth_run_all(sample, out) is None
+    assert feature_tables(out, SAMPLE), "the first run wrote no table: void"
+    monkeypatch.setattr(identity, "code_identity", lambda: _code("b" * 40, False))
+
+    def killed(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sample_processor, "write_motif_tables", killed)
+    with pytest.raises(KeyboardInterrupt):
+        synth_run_all(sample, out)
+
+    assert record(out)["krewlyzer_commit"] == "b" * 40
+    assert feature_tables(out, SAMPLE) == []
 
 
 @pytest.mark.parametrize(

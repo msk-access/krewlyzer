@@ -35,6 +35,7 @@ from .output_utils import (
     TABLE_EXTENSIONS,
     drop_tables,
     read_exact_table,
+    remove_earlier_tables,
     strip_table_extension,
     table_extensions,
     table_formats,
@@ -50,6 +51,7 @@ from .output_provenance import (
     Outcome,
     adopt_extraction_record,
     blacklist_digest,
+    feature_tables,
     gc_fields,
     record_stage_outcomes,
     target_regions_digest,
@@ -1191,6 +1193,14 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
     The earlier run's GC factor tables and index go too, whether or not this run wrote its own
     (`remove_factor_tables`): a table belongs to the BED it was fitted on, so a run that fits none,
     or writes another format, must not leave the earlier run's beside its own BED.
+
+    So do the earlier run's feature tables (`feature_tables`), with its record and before anything
+    moves: each was made from the BED this one replaces. Only run-all replaces an extraction beside
+    them (`extract` refuses to, `refuse_to_replace_a_later_record`), and it writes its own after.
+    A rerun stopped in between (a time limit, a preempted node) left them under the new record,
+    which names this run's code: downstream read them as this code's, a single tool at this commit
+    was admitted beside them, and a later run-all reused their motif tables once a tool had stamped
+    the record (#99).
     """
     staged = sorted(stage.iterdir())
     records = [p for p in staged if p.name.startswith(f"{sample}.metadata.")]
@@ -1201,6 +1211,15 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
         for name in copies:
             (output_dir / name).unlink(missing_ok=True)
         cleared = True
+        earlier = remove_earlier_tables(
+            [output_dir / name for name in feature_tables(output_dir, sample)],
+            "which the earlier run made from the BED this extraction replaces",
+        )
+        if earlier:
+            logger.warning(
+                f"{sample}: removed the earlier run's {len(earlier)} table(s), made from the BED "
+                "this extraction replaces: " + ", ".join(p.name for p in earlier)
+            )
         remove_factor_tables(output_dir, sample)
         (output_dir / f"{sample}.bed.gz.tbi").unlink(missing_ok=True)
         for path in [p for p in staged if p not in records] + records:

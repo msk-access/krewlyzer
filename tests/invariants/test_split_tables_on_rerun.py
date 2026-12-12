@@ -18,10 +18,10 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from conftest import clean_commit
+from conftest import OWN_COMMIT, clean_commit
 from typer.testing import CliRunner
 
-from krewlyzer import _core
+from krewlyzer import _core, identity
 from krewlyzer.cli import app
 from krewlyzer.core.output_utils import TABLE_EXTENSIONS
 
@@ -338,16 +338,23 @@ def test_a_single_tool_drops_only_its_own_split_tables(sample, far_targets, tmp_
     [".parquet", ".tsv.gz"],
     ids=["format-written-rust-removes", "other-format-python-removes"],
 )
-@pytest.mark.parametrize("route", ["runall", "fsd"])
+@pytest.mark.parametrize("route", ["runall", "runall-another-commit", "fsd"])
 def test_a_split_table_that_cannot_be_removed_fails_the_run(
-    sample, far_targets, tmp_path, caplog, route, blocked
+    sample, far_targets, tmp_path, caplog, monkeypatch, route, blocked
 ):
     """A table that cannot be removed would be read as this run's: the run stops with exit
     status 1 and names it in the log, whichever writer met it -- not as a traceback the tool's
     handler never saw -- and names the copies it removed before it, which no other line would.
+    run-all at another commit meets it extracting again, which removes the earlier run's tables
+    first; at the same one it reuses the BED and meets it when it writes no on-target table.
     """
     out = tmp_path / "out"
+    first = identity.CodeIdentity(OWN_COMMIT, False, "checkout")
+    monkeypatch.setattr(identity, "code_identity", lambda: first)
     _run_all(sample, out, far_targets)
+    if route == "runall-another-commit":
+        then = identity.CodeIdentity("b" * 40, False, "checkout")
+        monkeypatch.setattr(identity, "code_identity", lambda: then)
     (out / f"{SAMPLE}.FSD.ontarget{blocked}").mkdir()
     removed_first = (
         out / f"{SAMPLE}.FSD.ontarget.tsv"
@@ -357,7 +364,7 @@ def test_a_split_table_that_cannot_be_removed_fails_the_run(
     arms = write_arms(sample.directory / "arms.validated.bed", sample)
 
     with caplog.at_level(logging.ERROR):
-        if route == "runall":
+        if route.startswith("runall"):
             code = synth_run_all(
                 sample,
                 out,
@@ -388,6 +395,8 @@ def test_a_split_table_that_cannot_be_removed_fails_the_run(
         r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
     )
     assert _named(f"{SAMPLE}.FSD.ontarget{blocked}", errors), errors
+    if route == "runall-another-commit":
+        assert "made from the BED this extraction replaces" in errors, errors
     if blocked == ".tsv.gz":
         assert not removed_first.exists()
         assert _named(

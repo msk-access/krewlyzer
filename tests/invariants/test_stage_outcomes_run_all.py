@@ -436,6 +436,7 @@ def test_a_recorded_error_never_reaches_validation_json_as_a_path(failed):
         assert "/" not in finding["message"], finding["message"]
 
 
+@clean_commit
 def test_a_table_left_beside_a_failed_rerun_is_an_error(sample, tmp_path):
     """The rerun failed, so `MDS.gene` is the first run's: downstream would read it as this one."""
     out = tmp_path / "out"
@@ -502,6 +503,7 @@ def test_a_single_region_entropy_after_a_failed_run_all_records_ran(sample, tmp_
     assert outcomes(out)["atac"] == ("not_requested", ""), "not touched: it was not run"
 
 
+@clean_commit
 def test_a_single_tool_in_another_format_leaves_a_stale_parquet_table_flagged(
     sample, tmp_path
 ):
