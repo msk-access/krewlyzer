@@ -408,12 +408,15 @@ def test_a_blacklist_digest_of_digits_reads_back_from_tsv_as_the_same_digest(tmp
         refuse_a_different_configuration,
         table_formats,
     )
+    from krewlyzer.identity import identity_fields
 
     digest = "0" * 63 + "1"
     row = {f: 1 for f in FILTER_FIELDS}
     row.update(
         filters_blacklist_sha256=digest,
         **{TABLE_FORMATS: table_formats(output_format="tsv", compress=False)},
+        # Made by this code, as a tool is held to it.
+        **identity_fields(),
     )
     pd.DataFrame([row]).to_csv(tmp_path / "S1.metadata.tsv", sep="\t", index=False)
 

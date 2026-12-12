@@ -504,6 +504,7 @@ def run_all(
             },
             output_format=resolved_output_format,
             compress=resolved_compress,
+            creates_the_record=True,
         )
     except ConfigurationMismatch as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")

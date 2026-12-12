@@ -392,6 +392,30 @@ def record_vouches_for_targets(
     return frame is not None and not frame.empty and targets_vouched(frame)
 
 
+def _recorded_code(recorded: Mapping[str, Any]) -> Optional[Tuple[str, bool]]:
+    """The commit and the uncommitted-changes flag a record's row holds, or None when it holds
+    either not (`IDENTITY_COLUMNS`): written before they were recorded. As settings are compared:
+    a TSV reads an empty commit back as a missing value, and "False" as truthy text."""
+    from krewlyzer.identity import IDENTITY_COLUMNS
+
+    if any(field not in recorded for field in IDENTITY_COLUMNS):
+        return None
+    return (
+        comparable_setting("krewlyzer_commit", recorded["krewlyzer_commit"]),
+        comparable_setting("krewlyzer_dirty", recorded["krewlyzer_dirty"]) == "true",
+    )
+
+
+def _code_text(code: Optional[Tuple[str, bool]]) -> str:
+    """A `_recorded_code` for a message."""
+    if code is None:
+        return "unrecorded"
+    commit, dirty = code
+    return (
+        f"{commit[:12] or 'unidentified'}{' with uncommitted changes' if dirty else ''}"
+    )
+
+
 def other_code_reason(
     recorded: Mapping[str, Any], own: "CodeIdentity"
 ) -> Optional[str]:
@@ -405,11 +429,12 @@ def other_code_reason(
     """
     from krewlyzer.identity import IDENTITY_COLUMNS
 
-    missing = [field for field in IDENTITY_COLUMNS if field not in recorded]
-    if missing:
+    code = _recorded_code(recorded)
+    if code is None:
+        missing = [field for field in IDENTITY_COLUMNS if field not in recorded]
         were = "it was" if len(missing) == 1 else "they were"
         return f"records no {', '.join(missing)}: written before {were} recorded"
-    commit = comparable_setting("krewlyzer_commit", recorded["krewlyzer_commit"])
+    commit, dirty = code
     if not commit:
         return "code not identified: made by a package built without KREWLYZER_BUILD_COMMIT"
     if commit != own.commit:
@@ -417,7 +442,7 @@ def other_code_reason(
             f"made by another commit, {commit[:12]} "
             f"(this one: {own.commit[:12] or 'not identified'})"
         )
-    if comparable_setting("krewlyzer_dirty", recorded["krewlyzer_dirty"]) == "true":
+    if dirty:
         return f"made by code with uncommitted changes (commit {commit[:12]})"
     return None
 
@@ -572,6 +597,7 @@ def refuse_a_different_configuration(
     *,
     output_format: str,
     compress: bool,
+    creates_the_record: bool = False,
 ) -> None:
     """Refuse a run whose settings differ from the ones the folder's record holds.
 
@@ -594,6 +620,15 @@ def refuse_a_different_configuration(
     The output format is always compared, from ``output_format``/``compress``, and is not a
     ``given`` setting (`TABLE_FORMATS`): a record without the field is judged by the extensions of
     its record files (`_recorded_table_formats`).
+
+    So is the code, for every caller but run-all and `extract`, which write the record
+    (``creates_the_record``): one folder, one code (#99). A tool adding a table beside another
+    code's would leave it under a record naming that code, or, raising ``pon_applied``
+    (`stamp_metadata`), rename the folder's code to its own, and build-pon admits a folder as the
+    code its record names. Compared for equality (`IDENTITY_COLUMNS`); a record without them, from
+    before they were recorded, is another code's. Uncommitted changes at one commit on both sides,
+    or no commit on either, pass: build-pon refuses such folders (`other_code_reason`), and a
+    package installed without a commit still runs its tools one after another.
 
     Raises `ConfigurationMismatch`, naming each differing setting with both values, and saying to
     use a fresh output folder: a legitimate change of settings changes every table anyway.
@@ -638,6 +673,20 @@ def refuse_a_different_configuration(
     rerun_with = ""
     recorded_formats, certain = _recorded_table_formats(output_dir, sample, frame)
     our_formats = table_formats(output_format=output_format, compress=compress)
+    code_note = ""
+    if not creates_the_record:
+        from krewlyzer import identity
+
+        me = identity.code_identity()
+        theirs = _recorded_code(frame.iloc[0].to_dict())
+        if theirs != (me.commit, me.dirty):
+            differing.append(
+                f"code={_code_text(theirs)} there, {_code_text((me.commit, me.dirty))} here"
+            )
+            code_note = (
+                " Two codes' tables would stand under a record naming one, and build-pon would "
+                "admit them all as its."
+            )
     if recorded_formats != our_formats:
         differing.append(
             f"{TABLE_FORMATS}={recorded_formats} there, {our_formats} here"
@@ -653,7 +702,10 @@ def refuse_a_different_configuration(
             f"{sample} in {Path(output_dir).name}/ was written with other settings: "
             + "; ".join(differing)
             + ". A rerun with other settings would leave the first run's extra tables looking "
-            "current." + rerun_with + " Use a fresh output folder, or remove this one."
+            "current."
+            + rerun_with
+            + code_note
+            + " Use a fresh output folder, or remove this one."
         )
 
 
@@ -1269,9 +1321,9 @@ def stamp_metadata(
     `owns_record` is True for run-all and the PON build, which rewrite the whole record. A single
     tool (False) fills the PON fields in where none exist, and otherwise may only raise
     ``pon_applied``, so that flag does not depend on the order single tools ran in. It never
-    writes the GC fields. Which PON and which GC tables are recorded is kept consistent by
-    `refuse_a_second_pon` and `refuse_a_different_gc_choice`, which stop a single tool before any
-    work.
+    writes the GC fields. Which PON, which GC tables and which code are recorded is kept consistent
+    by `refuse_a_second_pon`, `refuse_a_different_gc_choice` and `refuse_a_different_configuration`,
+    which stop a single tool before any work.
 
     Read-modify-write rather than appended at creation: the metadata table is
     written during extraction, before any PON is loaded, so the PON fields are

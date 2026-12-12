@@ -12,24 +12,33 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from conftest import OWN_COMMIT
+from krewlyzer import identity
 from krewlyzer.core.output_provenance import (
     ConfigurationMismatch,
     refuse_a_different_configuration,
 )
 
-pytestmark = pytest.mark.unit
+#: Every check here runs as `OWN_COMMIT`, and every record names it, but where a test says
+#: otherwise: a tool is held to the code that made the folder.
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("one_commit")]
 
 _FORMAT = dict(output_format="parquet", compress=False)
 
+_CODE = {"krewlyzer_commit": OWN_COMMIT, "krewlyzer_dirty": False}
 
-def _record(tmp_path, **fields):
+
+def _record(tmp_path, drop=(), **fields):
     row = {
         "sample_id": "s",
         "genome": "hg19",
         "assay": "xs1",
         "target_regions": "/somewhere/staged/xs1.targets.bed",
+        **_CODE,
     }
     row.update(fields)
+    for field in drop:
+        del row[field]
     pd.DataFrame([row]).to_parquet(tmp_path / "s.metadata.parquet")
     return tmp_path
 
@@ -89,7 +98,7 @@ def test_e1_aggregation_is_compared_when_given(tmp_path):
 def test_a_tsv_record_reads_e1_aggregation_as_a_bool(tmp_path):
     """`bool("False")` is True: read naively, a TSV record's False would refuse its own setting."""
     pd.DataFrame(
-        [{"sample_id": "s", "genome": "hg19", "fsc_e1_aggregation": False}]
+        [{"sample_id": "s", "genome": "hg19", "fsc_e1_aggregation": False, **_CODE}]
     ).to_csv(tmp_path / "s.metadata.tsv", sep="\t", index=False)
     refuse_a_different_configuration(
         tmp_path,
@@ -110,6 +119,60 @@ def test_a_fresh_folder_has_nothing_to_compare(tmp_path):
     refuse_a_different_configuration(tmp_path, "s", {"assay": "xs2"}, **_FORMAT)
 
 
+# One folder, one code (#99). A tool adding a table beside another code's leaves it under a record
+# naming that code, or, raising `pon_applied`, renames the folder's code to its own; build-pon then
+# admits the folder as one code's. run-all and `extract` write the record (`creates_the_record`).
+
+
+@pytest.mark.parametrize(
+    "ours, theirs, creates, refused",
+    [
+        ((OWN_COMMIT, False), (OWN_COMMIT, False), False, False),
+        ((OWN_COMMIT, False), ("b" * 40, False), False, True),
+        ((OWN_COMMIT, False), (OWN_COMMIT, True), False, True),
+        ((OWN_COMMIT, True), (OWN_COMMIT, False), False, True),
+        ((OWN_COMMIT, False), None, False, True),
+        # Equal, though neither names code a commit vouches for: build-pon refuses both folders
+        # (`other_code_reason`), and a package installed without a commit still runs its tools
+        # one after another.
+        ((OWN_COMMIT, True), (OWN_COMMIT, True), False, False),
+        (("", False), ("", False), False, False),
+        ((OWN_COMMIT, False), ("b" * 40, False), True, False),
+    ],
+    ids=[
+        "same",
+        "another-commit",
+        "folder-uncommitted",
+        "tool-uncommitted",
+        "unrecorded",
+        "both-uncommitted",
+        "both-unidentified",
+        "creates-the-record",
+    ],
+)
+def test_a_tool_is_held_to_the_code_that_made_the_folder(
+    tmp_path, monkeypatch, ours, theirs, creates, refused
+):
+    me = identity.CodeIdentity(*ours, "checkout")
+    monkeypatch.setattr(identity, "code_identity", lambda: me)
+    if theirs is None:
+        out = _record(tmp_path, drop=_CODE)
+    else:
+        out = _record(tmp_path, krewlyzer_commit=theirs[0], krewlyzer_dirty=theirs[1])
+
+    def check():
+        refuse_a_different_configuration(
+            out, "s", {}, creates_the_record=creates, **_FORMAT
+        )
+
+    if refused:
+        with pytest.raises(ConfigurationMismatch, match="code=") as refusal:
+            check()
+        assert "Use a fresh output folder" in str(refusal.value)
+    else:
+        check()
+
+
 def test_an_unknown_setting_is_a_programming_error(tmp_path):
     out = _record(tmp_path)
     with pytest.raises(ValueError, match="unknown setting"):
@@ -125,7 +188,7 @@ def test_an_unknown_setting_is_a_programming_error(tmp_path):
 
 def _records(tmp_path, *extensions, **fields):
     """`s.metadata` in each extension, with the same row."""
-    row = {"sample_id": "s", "genome": "hg19", **fields}
+    row = {"sample_id": "s", "genome": "hg19", **_CODE, **fields}
     for ext in extensions:
         path = tmp_path / f"s.metadata{ext}"
         if ext == ".parquet":

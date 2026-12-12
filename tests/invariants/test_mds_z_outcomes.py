@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
+from krewlyzer.identity import identity_fields
 from krewlyzer.pon.model import MdsBaseline
 
 from .synth import BASELINE, make_sample
@@ -280,9 +281,10 @@ def test_motif_records_the_pon_only_if_the_mds_z_score_was_written(
 
     def run(out):
         out.mkdir()
-        pd.DataFrame([{"sample_id": "S", "total_fragments": 1}]).to_parquet(
-            out / "S.metadata.parquet"
-        )
+        # Made by this code, as a tool is held to it.
+        pd.DataFrame(
+            [{"sample_id": "S", "total_fragments": 1, **identity_fields()}]
+        ).to_parquet(out / "S.metadata.parquet")
         args = [
             "motif",
             "-i",

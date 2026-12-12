@@ -10,6 +10,7 @@ For full test coverage, use: git clone + pip install -e .
 """
 
 import os
+import re
 
 import pytest
 from pathlib import Path
@@ -138,6 +139,12 @@ requires_full_assets = pytest.mark.skipif(
 # edits, so a test of what a build does with a donor runs as `OWN_COMMIT`, clean, and makes its
 # donors as it. krewlyzer is imported inside the fixtures: the quick-checks job loads this file
 # without the package installed.
+
+def plain(output: str) -> str:
+    """CLI output as one line of text: without the ANSI styling Typer turns on under CI
+    (`GITHUB_ACTIONS`), the borders of its error box, or line wrapping."""
+    return " ".join(re.sub(r"\x1b\[[0-9;]*m", "", output).replace("│", " ").split())
+
 
 #: The commit every donor of a pinned test is made by, and every build of one runs as.
 OWN_COMMIT = "e" * 40

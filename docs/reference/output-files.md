@@ -1278,7 +1278,12 @@ writes Parquet, so a tool run by hand without `-F` into a Nextflow folder rewrot
 TSV and left the Parquet ones, which downstream reads, from the earlier run. The refusal names
 the option to pass (`--output-format parquet`). A folder written before `table_formats` was
 recorded is judged by its record files: `S.metadata.parquet` alone is Parquet, and a
-`.parquet` with a `.tsv` is `both`. To change settings, use a fresh output folder. Nextflow cannot be checked
+`.parquet` with a `.tsv` is `both`. So is the code that made the folder (`krewlyzer_commit`,
+`krewlyzer_dirty`), for every tool but `extract` and run-all, which write the record: a tool of
+another commit, or with uncommitted changes on one side only, is refused, since its tables would
+stand under a record naming other code, which build-pon admits as that code's. A record from
+before they were recorded is another code's; run-all rerun into the folder extracts its BED again.
+To change settings or code, use a fresh output folder. Nextflow cannot be checked
 this way, since each task starts in an empty work folder; there, publish a different
 configuration to a different `--outdir`.
 
