@@ -28,9 +28,11 @@ from .buildpon import (
     build_with_a_bed_donor,
     edit_record,
     kept_bed,
+    past_the_model,
     synth_build_pon,
 )
-from .pon_donor import dense_panel
+from .pon_donor import dense_panel, extract
+from .runall import SAMPLE
 from .synth import BASELINE, make_sample
 
 pytestmark = pytest.mark.invariant
@@ -71,7 +73,9 @@ def test_a_bed_donor_whose_record_names_no_read_filters_is_refused(
 
     assert result.exit_code == 1, result.output
     assert "skipping BEDDONOR.bed.gz" in logged, logged
-    assert "no record of the read filters" in logged, logged
+    assert (
+        "records no filters_skip_duplicates, filters_require_proper_pair" in logged
+    ), logged
 
 
 def test_a_bed_donor_is_held_to_the_proper_pair_setting_of_the_build(
@@ -156,22 +160,102 @@ def test_a_linked_bed_donor_with_its_record_beside_the_bed_it_reaches_goes_on(
 
 
 @requires_data
+def test_a_donor_that_failed_is_counted_neither_in_the_pon_nor_in_any_baseline(
+    tmp_path, monkeypatch
+):
+    """In process, with --allow-failures: a donor whose processing failed is not one of the PON's.
+    `n_samples` counted the GC records and the cohort digest every input asked for, so the PON
+    named a donor it was not built from. Every baseline counts the one donor it was. (The model,
+    as the build would write it: `past_the_model`.)"""
+    from krewlyzer.pon.provenance import cohort_digest
+    from krewlyzer.validate.pon_gate import expected_blocks
+
+    dense, _ = dense_panel(tmp_path)
+    broken = tmp_path / "broken.bam"
+    broken.write_text("not a BAM\n")
+    models = past_the_model(monkeypatch)
+
+    built = synth_build_pon(
+        dense, tmp_path / "build", "--allow-failures", donors=[broken], keep=False
+    )
+
+    assert built.exit_code == 0, built.output
+    (pon,) = models
+    assert (pon.n_samples, pon.cohort_digest) == (1, cohort_digest([dense.bam]))
+    assert pon.baseline_donors == {
+        block: {"used": 1, "excluded": {}} for block in expected_blocks(False, "bam")
+    }
+
+
+@requires_data
+@pytest.mark.parametrize("with_bam", [False, True], ids=["beds", "bam-and-bed"])
+def test_an_in_process_build_counts_a_bed_donor_in_every_baseline(
+    tmp_path, monkeypatch, with_bam
+):
+    """A donor given as a fragment BED had no record in the build's folder, so the build took
+    every stage of it as run: a WGS build stopped reading an on-target table no WGS run writes,
+    and one with a BAM donor beside it stopped at the Region-MDS baseline, which neither used the
+    BED donor nor left it out. Every baseline counts it, used or left out with the reason, and
+    those only a BAM gives leave it out. (WGS: the dense donor, extracted by `extract`, is one the
+    bundled GC reference fits a table for, so the build reaches its model and goes past it,
+    `past_the_model`. On targets, a synthetic donor's on-target entropy tables have no labels and
+    the build refuses it first; what a panel BED donor's record says is in
+    test_pon_cache_record.py.)"""
+    from krewlyzer.validate.pon_gate import BAM_ONLY_BLOCKS
+
+    dense, _ = dense_panel(tmp_path)
+    extracted = extract(dense, tmp_path / "bed", None, output_format="tsv")
+    assert extracted.exit_code == 0, extracted.output
+    models = past_the_model(monkeypatch)
+
+    built = synth_build_pon(
+        dense,
+        tmp_path / "build",
+        "--exclude-regions",
+        dense.assets.blacklist,
+        "--require-proper-pair",  # as `extract` read the BED
+        donors=[tmp_path / "bed" / f"{SAMPLE}.bed.gz"],
+        bam=with_bam,
+    )
+
+    assert built.exit_code == 0, built.output
+    (pon,) = models
+    n_donors = 1 + with_bam
+    assert pon.n_samples == n_donors
+    unaccounted = {
+        block: tally
+        for block, tally in pon.baseline_donors.items()
+        if tally["used"] + sum(tally["excluded"].values()) != n_donors
+    }
+    assert not unaccounted, unaccounted
+    if with_bam:
+        assert {b: pon.baseline_donors[b]["used"] for b in BAM_ONLY_BLOCKS} == {
+            b: 1 for b in BAM_ONLY_BLOCKS
+        }
+
+
+@requires_data
 def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
-    tmp_path, caplog
+    tmp_path, caplog, monkeypatch
 ):
     """A kept cache's rebuild command named the build's targets and genome, not its read filters:
     a build with `--require-proper-pair` printed a `--from-outputs` command that refused every
-    donor it had just extracted. Run as printed, it must rebuild from them. (The dense panel is
-    the synthetic donor the bundled GC reference fits a table for, so the build completes.)
+    donor it had just extracted. Run as printed, it must not refuse them for their filters. (The
+    dense panel is the synthetic donor the bundled GC reference fits a table for, so the build
+    reaches its model, and goes past it (`past_the_model`). Its fragments reach no xs2 gene and no
+    panel anchor, so its Region-MDS and panel WPS tables have no rows, which `validate-output`
+    refuses (`ROWS`) and so does the rebuild.)
     """
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
 
     dense, _ = dense_panel(tmp_path)
+    past_the_model(monkeypatch)
     with caplog.at_level(logging.INFO, logger="build-pon"):
         built = synth_build_pon(dense, tmp_path / "build", "--require-proper-pair")
     assert built.exit_code == 0, built.output
+    monkeypatch.undo()
     offered = [
         r.getMessage() for r in caplog.records if "Rebuild from" in r.getMessage()
     ]
@@ -180,7 +264,10 @@ def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
     assert argv[:2] == ["krewlyzer", "build-pon"], argv
     argv[argv.index("-o") + 1] = str(tmp_path / "rebuilt.pon.parquet")
 
-    rebuilt = CliRunner().invoke(app, argv[1:])
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="build-pon"):
+        CliRunner().invoke(app, argv[1:])
 
-    assert rebuilt.exit_code == 0, rebuilt.output
-    assert (tmp_path / "rebuilt.pon.parquet").exists()
+    refusals = [r.getMessage() for r in caplog.records if "skipping " in r.getMessage()]
+    assert refusals, caplog.text
+    assert all("has no rows" in refusal for refusal in refusals), refusals

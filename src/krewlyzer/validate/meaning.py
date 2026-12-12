@@ -487,6 +487,20 @@ MEANINGS: Dict[str, Meaning] = {
             "`total` per bin. A ratio from a bin with a handful of fragments is noise with a plausible-looking value, and the ratio alone cannot tell you which bins those are."
         ),
     ),
+    ".fsc_counts.ontarget.parquet": Meaning(
+        "As the per-bin fragment counts, from on-target fragments only. Written by a panel run "
+        "that counted some on-target fragment, for FSC and FSR on target.",
+        None,
+        why=(
+            "The on-target ratios are computed from these counts, and the counts are how much evidence each ratio stands on."
+        ),
+        how=(
+            "The same single pass, counting only fragments that overlap a target; absent when it counted none (fsc_ontarget=unavailable)."
+        ),
+        what=(
+            "`total` per bin, as the whole-sample counts. Panel bins with few on-target fragments give the noisiest on-target ratios."
+        ),
+    ),
     ".correction_factors.parquet": Meaning(
         "The GC bias model extraction fitted: the correction factor for each "
         "fragment-length and GC-content bin. The sample's record "

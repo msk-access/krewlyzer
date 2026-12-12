@@ -171,18 +171,20 @@ Both BAM/CRAM and BED.gz inputs are supported:
     extraction did not write (a feature step's refit, `recomputed`), or was written before the
     record named them, is refused before any donor is read.
 
-!!! warning "A BED.gz donor needs its record, naming the PON's blacklist and read filters"
+!!! warning "A BED.gz donor needs its record, naming the PON's blacklist, read filters, genome and target BED"
     The build does not extract a BED, so neither its blacklist (`-x`, or the genome's bundled
-    one) nor its read filters (the mapq, length range and duplicate filter it extracts BAM donors
-    with, and `--require-proper-pair`) ever reach one. Each BED.gz is held instead to the record
-    its extraction wrote beside it (`{sample}.metadata.*`). A donor is refused, by name and
-    before any donor is read, if its record is missing or cannot be read, says no blacklist was
-    applied, names another blacklist than the build's, does not name every read filter (a record
-    written before they were recorded), or names other read filters than the build's. The build stops,
-    or with `--allow-failures` builds without it. This is the rule `--from-outputs` holds a
-    donor folder to. A BED.gz given as a link is judged by the record beside the BED it reaches,
-    where its GC factor tables are found too. Extract BED donors with the blacklist and read
-    filters the PON is built with: `krewlyzer extract` requires proper pairs by default and
+    one), its read filters (the mapq, length range and duplicate filter it extracts BAM donors
+    with, and `--require-proper-pair`), its genome (`--genome`) nor its target BED ever reach one.
+    Each BED.gz is held instead to the record its extraction wrote beside it
+    (`{sample}.metadata.*`). A donor is refused, by name and before any donor is read, if its
+    record is missing or cannot be read, says no blacklist was applied, names another blacklist
+    than the build's, does not name one of these settings (a record written before it was
+    recorded), or names another value of one than the build's. The target BED is compared by
+    content (`target_regions_sha256`), not by path or name. The build stops, or with
+    `--allow-failures` builds without it. This is the rule `--from-outputs` holds a donor folder
+    to. A BED.gz given as a link is judged by the record beside the BED it reaches, where its GC
+    factor tables are found too. Extract BED donors with the blacklist, read filters, genome and
+    target BED the PON is built with: `krewlyzer extract` requires proper pairs by default and
     `build-pon` does not, so give one of them the other's setting.
 
 ## Output
@@ -427,7 +429,8 @@ leave-one-out calibration would have cost *n* of those. The script keeps them,
 and they survive a failed build. A rerun re-extracts every donor; a successful
 build ends by printing the `--from-outputs` command that rebuilds from the kept
 folders instead, with how many donors it can rebuild from and each it would
-refuse. A donor given as a BED is not extracted, so its folder cannot be rebuilt
+refuse. Each folder holds its donor's tables as Parquet, the format
+`--from-outputs` reads. A donor given as a BED is not extracted, so its folder cannot be rebuilt
 from.
 
 The directory must be new or empty: `build-pon` refuses one an earlier run used,

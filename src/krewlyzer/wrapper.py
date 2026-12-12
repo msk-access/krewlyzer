@@ -723,6 +723,7 @@ def run_all(
         # 1. EXTRACT + MOTIF (Using unified extract_sample)
         # ═══════════════════════════════════════════════════════════════════
         from .core.sample_processor import (
+            ONTARGET_MOTIF_STAGES,
             extract_sample,
             extract_to_folder,
             write_motif_tables,
@@ -1259,7 +1260,7 @@ def run_all(
     # not: without targets these depend on the configuration alone, which the guard has held to
     # the record's.
     if not is_panel_mode:
-        for stage in ("motif_ontarget", "mds_z_ontarget"):
+        for stage in ONTARGET_MOTIF_STAGES:
             stage_outcomes.setdefault(stage, Outcome("not_requested"))
     record_stage_outcomes(
         output,

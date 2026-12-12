@@ -12,6 +12,7 @@ a factor table was written, beside the table this build had just fitted.
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 
 import pandas as pd
@@ -19,6 +20,7 @@ import pytest
 
 from conftest import requires_data
 
+from .buildpon import past_the_model, synth_build_pon
 from .pon_donor import build_donor, dense_panel, extract, factor_tables
 from .runall import SAMPLE, write_arms
 
@@ -46,16 +48,18 @@ def panel(tmp_path_factory):
 
 
 def _record(folder):
-    path = folder / f"{SAMPLE}.metadata.tsv"
+    """The folder's record, from its Parquet: the build writes its donors' tables so, and the
+    extractions compared with it here are asked to."""
+    path = folder / f"{SAMPLE}.metadata.parquet"
     assert path.exists(), f"no record in {folder.name}"
-    return pd.read_csv(path, sep="\t").iloc[0]
+    return pd.read_parquet(path).iloc[0]
 
 
 def test_the_pon_build_writes_the_record_extract_writes(panel, tmp_path):
     """One donor through `extract` and through the build's per-donor path, with the same settings:
     every column `extract` records, the same, and the same factor tables beside it."""
     extracted, built = tmp_path / "extract", tmp_path / "build"
-    result = extract(panel.donor, extracted, panel.fitted, output_format="tsv")
+    result = extract(panel.donor, extracted, panel.fitted, output_format="parquet")
     assert result.exit_code == 0, result.output
     build_donor(panel.donor, built, panel.fitted)
 
@@ -72,6 +76,67 @@ def test_the_pon_build_writes_the_record_extract_writes(panel, tmp_path):
     populations = ("off_target", "on_target")
     assert factor_tables(extracted, *populations) == factor_tables(built, *populations)
     assert len(factor_tables(built, *populations)) == 2, "a population fitted no table"
+
+
+def test_a_bed_donor_carries_its_extraction_s_record_with_this_run_s_stages(
+    panel, tmp_path
+):
+    """The per-donor path given a BED, as `build-pon` is given one, wrote no record: nothing in
+    the folder said which stages its run did, and the build took every one as run. It carries the
+    record of the extraction that wrote the BED, every column as `extract` wrote it, with the
+    stages this run recorded and none an earlier run (run-all) recorded beside the BED. On
+    targets, no on-target motif table can be written from a BED, and the record says so.
+    """
+    extracted, built = tmp_path / "extract", tmp_path / "build"
+    result = extract(panel.donor, extracted, panel.fitted, output_format="parquet")
+    assert result.exit_code == 0, result.output
+    earlier = {"motif_ontarget_status": "ran", "region_mds_status": "ran"}
+    record = extracted / f"{SAMPLE}.metadata.parquet"
+    pd.read_parquet(record).assign(**earlier).to_parquet(record, index=False)
+
+    build_donor(
+        panel.donor, built, panel.fitted, input_path=extracted / f"{SAMPLE}.bed.gz"
+    )
+
+    want, got = _record(extracted), _record(built)
+    differ = {
+        column: (want[column], got.get(column))
+        for column in want.index
+        if column not in RUN_SPECIFIC | set(earlier)
+        and str(want[column]) != str(got.get(column))
+    }
+    assert not differ, f"the build's record differs from extract's: {differ}"
+    assert got["motif_ontarget_status"] == "unavailable"
+    assert "region_mds_status" not in got.index
+
+
+def test_a_failed_region_mds_step_is_recorded_and_logged_by_its_class_alone(
+    panel, tmp_path, caplog, monkeypatch
+):
+    """The build's region-mds step logged a failure with its message, which can carry the BAM's
+    path, and sample folders are named for the patient (invariant #4). The donor's record and
+    the warning name the exception's class. (The dense donor's build goes past its model:
+    `past_the_model`.)"""
+    from krewlyzer import _core
+
+    where = f"{tmp_path}/P-0000000/sample.bam"
+
+    def fails(*args, **kwargs):
+        raise OSError(f"cannot open {where}")
+
+    monkeypatch.setattr(_core.region_mds, "run_region_mds", fails)
+    past_the_model(monkeypatch)
+    with caplog.at_level(logging.WARNING):
+        built = synth_build_pon(panel.donor, tmp_path / "build")
+
+    assert built.exit_code == 0, built.output
+    stem = panel.donor.bam.stem
+    row = pd.read_parquet(
+        tmp_path / "build" / "kept" / stem / f"{stem}.metadata.parquet"
+    ).iloc[0]
+    assert (row["region_mds_status"], row["region_mds_error"]) == ("failed", "OSError")
+    assert "region-mds failed (OSError)" in caplog.text, caplog.text
+    assert "P-0000000" not in caplog.text, caplog.text
 
 
 def test_from_outputs_gc_check_accepts_the_donor_the_build_accepted(panel, tmp_path):
@@ -103,19 +168,30 @@ def test_from_outputs_gc_check_refuses_the_donor_for_the_build_s_reason(
     ), reason
 
 
-def test_an_earlier_record_in_the_folder_is_replaced(panel, tmp_path):
+@pytest.mark.parametrize("given", ["bam", "bed"])
+def test_an_earlier_record_in_the_folder_is_replaced(panel, tmp_path, given):
     """The per-donor path into a folder holding an `extract --no-gc-correct` record of the donor.
     It fits both tables, and that record, saying none was written, disowned them: the GC gate
-    refused the donor for having no off-target table. The record must be this run's. (`build-pon`
-    itself refuses a used `--keep-sample-outputs` directory; the per-donor path must not depend on
-    that.)"""
+    refused the donor for having no off-target table. The record must be this run's, from its
+    extraction or the BED's, and no copy of the earlier one, in any format, is left beside it.
+    (`build-pon` itself refuses a used `--keep-sample-outputs` directory; the per-donor path must
+    not depend on that.)"""
     cache = tmp_path / SAMPLE
     result = extract(
         panel.donor, cache, panel.fitted, "--no-gc-correct", output_format="tsv"
     )
     assert result.exit_code == 0, result.output
-    assert not _record(cache)["gc_correction_computed"]
+    earlier = cache / f"{SAMPLE}.metadata.tsv"
+    assert not pd.read_csv(earlier, sep="\t").iloc[0]["gc_correction_computed"]
+    bed = None
+    if given == "bed":
+        extracted = tmp_path / "extract"
+        result = extract(panel.donor, extracted, panel.fitted, output_format="tsv")
+        assert result.exit_code == 0, result.output
+        bed = extracted / f"{SAMPLE}.bed.gz"
 
-    build_donor(panel.donor, cache, panel.fitted, arms=panel.arms)  # raises if refused
+    # raises if refused
+    build_donor(panel.donor, cache, panel.fitted, input_path=bed, arms=panel.arms)
 
     assert _record(cache)["gc_correction_computed"]
+    assert not earlier.exists()

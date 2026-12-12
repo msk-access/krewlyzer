@@ -453,6 +453,120 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A PON that is missing a block is not written (#99).** The Region-MDS (gene and exon) and
+  gene and region FSC baselines were dropped with a warning when their builder failed, the WPS
+  background baseline returned None on any failure but a refusal, and a baseline that came out
+  empty was simply not written. Either way `build-pon` wrote a PON without the block and exited
+  0, for `validate-pon` to refuse afterwards (`PON.BLOCK_MISSING`), or for a run that skips the
+  gate to apply. A baseline whose builder fails now stops the build. Before writing, the build
+  checks the PON against the blocks it should hold, the list `validate-pon` checks
+  (`expected_blocks`: the core ones, the on-target ones in panel mode, the BAM-only ones for a
+  cohort read from BAMs), and against the model's own validation, which only warned. Short of
+  either, it exits 1 and writes nothing, naming each missing block and the donors its input
+  came from. This replaces the error the in-process build logged when no donor wrote a
+  Region-MDS table, and went on.
+  > **Behaviour change:** a build from BAMs for an assay with no bundled gene BED (the panels'
+  > are GRCh37's) now stops here, with `no region_mds block (... region_mds unavailable ...)`,
+  > where it wrote a PON that `validate-pon` refused.
+- **`validate-pon`'s JSON report says how many models it checked (#99).** It wrote
+  `n_samples: 0` and an empty `samples` list whatever it checked, as its console summary once
+  read "0 sample(s)". It now writes `n_models` and `models`, the file names of the PONs it
+  checked, in their place. `validate-output` and `validate-cohort` reports are unchanged. Test:
+  `tests/unit/test_validate_report_lines.py`.
+- **The PON builders refuse a table they cannot read, and the WPS one no longer loops on one
+  (#99).** The Rust readers behind the FSD, WPS and Region-MDS baselines skipped, with an INFO
+  line, a table they could not open or read, and fitted the rest; the WPS reader retried a page
+  damaged past its footer without end, so the build never finished. Each now refuses the table
+  by its file's name and the cause, `{file}: cannot be read (...)`, and a table that reads
+  without what its baseline is built from: no size-bin columns (FSD), no `region_id` column
+  (WPS), no `gene` or `mds_mean` column (Region-MDS, which took a table without `gene` by its
+  first column), or no lines at all. The WPS-background builder, which left a table without
+  `group_id` out, refuses it too. The GC model skipped a sample without its `gc` curve and
+  counted it; it refuses a sample without any of its four curves. A table handed to those
+  readers that is missing or has no rows is refused by name, where it was left out and named
+  only when no table read. In a build from BAMs, each donor's GC, FSD, OCF and FSC tables were
+  read in a `try` that logged a failure at DEBUG and left the donor out of that input, and a
+  table without the columns its input is built from was passed over without a line, while the
+  PON counted the donor. They are now read and shaped by the code `--from-outputs` uses, and one
+  the build cannot read, cannot find, that has no rows, or that lacks those columns stops the
+  build by its name,
+  with or without `--allow-failures`. A TFBS or ATAC table that sample processing cannot read
+  back, or that gives no label and entropy, fails that donor: the build stops, or with
+  `--allow-failures` builds without it. One was logged as a warning, or on target not at all,
+  and left out. Tests: `tests/unit/test_build_pon_from_outputs.py` (each Rust builder given a
+  missing, empty or damaged table, in a subprocess with a timeout),
+  `tests/unit/test_rust_readers_take_plain_tsv.py` and
+  `tests/invariants/test_pon_build_temp_folder.py`.
+- **A PON records how many donors each baseline was built from, and `validate-pon` holds each
+  to the floor (#99).** `n_samples` counted the donors with a GC table, and said nothing of a
+  baseline that a stage had left short: a model of 21 donors could hold an on-target OCF
+  baseline fitted to two, and pass. (The gene FSC, Region-MDS and WPS blocks count donors per
+  entry, which `validate-pon` already checked; the rest count none.) The PON now records, per baseline, how many of its donors
+  it was built from and why it left out any of the rest (`baseline_donors`, JSON in the
+  metadata row), and the build log names each baseline left short. `validate-pon` fails a
+  baseline built from fewer than 3 donors (`PON.BASELINE_FEW_DONORS`), and warns for a model
+  that records no counts (`PON.NO_DONOR_COUNTS`), as every model built before this does. Every
+  donor is either in a baseline's input or left out of it with a reason; one in neither stops
+  the build. `n_samples` is the donors the PON was built from: the in-process build (from
+  BAMs) counted, in its cohort digest, a donor that failed under `--allow-failures`. That build
+  also takes a stage's tables only from a donor whose record says the stage ran, as
+  `--from-outputs` does, so a rebuild from its kept cache leaves a donor out of the same
+  baselines for a stage that did not run. A table that a stage which ran should have written,
+  and did not, is still met differently: `--from-outputs` refuses that donor whole, and the
+  in-process build does not, so such a rebuild can hold fewer donors.
+- **A PON donor must have been made with the build's genome, assay and target BED (#99).**
+  `build-pon` held a donor it does not extract, a BED or a `--from-outputs` folder, to the
+  build's blacklist and read filters only: a donor run on another genome, for another assay or
+  with another panel's target BED entered the baseline, exit 0. Its record must now name the
+  build's genome and target BED (by content, `target_regions_sha256`, never by path or name),
+  and a `--from-outputs` donor the build's assay; a donor made with another, or whose record
+  does not name one, is refused by name with both values. A record from before the target BED's
+  digest is refused, and must be rerun. run-all's E1 setting (`fsc_e1_aggregation`), which made
+  the gene FSC tables, must be named and agreed on by every `--from-outputs` donor, or the build
+  stops, even with `--allow-failures`, as for two blacklists without `-x`. The PON records the
+  target BED's digest (`target_regions_sha256`) beside its name.
+- **A donor enters a PON baseline only through a stage its record says ran (#99).** `build-pon
+  --from-outputs` read every table it found, and ignored `{stage}_status`: a stage that failed
+  left an earlier run's table in the folder, and that table went into the baseline as this
+  run's (a donor recorded `gene_fsc=failed` with an old `FSC.gene` entered the gene-FSC
+  baseline). A stage's tables are now read only from a donor whose record says it ran. A donor
+  whose stage did not run is left out of that stage's baselines alone, and the build log counts
+  it with the reason, for example `gene_fsc failed (KeyError)`. A record with no status for a
+  stage the build reads is refused: it was written before stage outcomes were recorded. A table
+  the donor's run wrote that is absent, has no rows, or lacks the columns its baseline is built
+  from refuses the donor, as `validate-output` refuses the table. Before, an empty table or one
+  without the columns left the donor out of that one baseline, and only a summary line said so.
+  A `--keep-sample-outputs` cache now records what its Region-MDS and on-target motif stages
+  did, as `run-all` does, so the rebuild the build prints can read it. A donor whose Region-MDS
+  cannot run or fails has an earlier run's Region-MDS tables removed, and the log names the
+  failure by its class alone, never its message, which can carry the BAM's path. A donor given
+  as a BED brings its extraction's record into the build's folder, without the stages an
+  earlier run recorded there, so the in-process build reads its stages as it reads a BAM
+  donor's; in a build from BAMs, a donor whose record holds no status for a stage the build
+  reads stops the build by name.
+- **`build-pon --from-outputs` reads Parquet only, the format `validate-output` judges.**
+  A table was read from the first of `.tsv`, `.tsv.gz` and `.parquet` in the folder, so a stray
+  or stale TSV beside a Parquet went into the baseline in its place, values the gate never saw.
+  A table is now read from its `.parquet` and never from a TSV. A donor folder is one with a
+  Parquet record, `{sample}.metadata.parquet`: the marker was `.MDS.gene`, so a donor run without
+  the optional Region-MDS stage was refused as a run that never finished.
+  > **Behaviour change:** a folder `run-all` wrote as TSV (the command-line default) is refused,
+  > naming `--output-format parquet`; Nextflow writes Parquet by default. The in-process build
+  > writes its donors' tables as Parquet, so a `--keep-sample-outputs` cache is one
+  > `--from-outputs` reads; it wrote TSV. A BED donor's record beside the BED is read in either
+  > format, Parquet first. `scripts/build_pon_array.sh` runs run-all with `--output-format
+  > parquet`, and takes a donor as finished only by its `.MDS.gene.parquet`: at run-all's default
+  > the rebuild it prints refused every donor. Resubmitted over folders an earlier array run
+  > wrote as TSV, it reruns each donor, and run-all refuses each as another table format: give it
+  > fresh folders.
+- **The on-target FSC counts belong to `fsc_ontarget`, and one lookup names each table's
+  stage.** run-all wrote `{sample}.fsc_counts.ontarget` and removed it with the on-target FSC
+  stage, but no stage declared it, so `validate-output` never looked at it and a reader could
+  not tell an earlier run's copy from this run's. It is now one of `fsc_ontarget`'s tables and
+  is listed among those with no column rules: absent beside `fsc_ontarget=unavailable` is
+  accounted for, present beside it is an earlier run's (`STAGE.UNEXPECTED_TABLE`).
+  `contract.stage_of` is the one map from a table to the stage that writes it; the gate's own
+  copy of that map is gone.
 - **An on-target table is this run's or absent, and `validate-output` says which (#143).** A panel
   run writes an on-target table (and OCF an off-target one) only when it counted some fragment on
   that side of the targets (for OCF, one that overlapped an OCF region there), and nothing removed
@@ -675,9 +789,8 @@ All notable changes to this project will be documented in this file.
   and dropped it for this one too, so the build succeeded without gene- or exon-level MDS; it now
   stops. `--from-outputs` refuses such a donor before then. The in-process build has no such
   screen: one of its own tables those builders cannot read now stops it after extraction, with or
-  without `--allow-failures`, where before that donor was left out of that baseline. Its other
-  inputs (GC records, FSD frames, OCF, motifs, FSC) still leave out, at DEBUG, a table they
-  cannot read. The WPS background builder now reads its table by extension, as `collect` does: it
+  without `--allow-failures`, where before that donor was left out of that baseline. The WPS
+  background builder now reads its table by extension, as `collect` does: it
   read every one as Parquet, so a `.tsv` or `.tsv.gz` that `collect` had read would have stopped
   the build as unreadable. krewlyzer writes that table only as Parquet.
 
@@ -690,11 +803,7 @@ All notable changes to this project will be documented in this file.
   folder every table's TSV and Parquet held the same numbers. The record's empty fields read as
   missing from the TSV, as in any TSV folder.
 
-  Not changed: an empty table, or one that reads but lacks the columns a baseline takes, is still
-  left out of that baseline. The Rust WPS reader still retries a table damaged past its footer
-  without end, and the in-process build hands it its own WPS tables, so a build there can still
-  hang on one. The screen reads a donor's on-target tables whatever
-  the build's mode, so a WGS build from panel outputs refuses a donor with an on-target table it
+  Not changed: the screen reads a donor's on-target tables whatever the build's mode, so a WGS build from panel outputs refuses a donor with an on-target table it
   cannot read, though none of its baselines takes one. Tests:
   `tests/unit/test_build_pon_from_outputs.py` (every screened table, in both layouts, each builder
   through the build's own calls, and the blacklist compared after the refusals),

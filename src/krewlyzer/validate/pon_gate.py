@@ -25,12 +25,13 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
 from krewlyzer.core.output_utils import REBUILD_PON, number_names_reason
+from krewlyzer.pon.provenance import parse_baseline_donors
 
 from .findings import Category, Finding, Severity
 
@@ -123,6 +124,20 @@ PANEL_BAM_ONLY_BLOCKS = (
     "breakpoint_motif_baseline_ontarget",
 )
 
+#: The cohorts whose donors were read from BAM/CRAM, so had what the BAM-only blocks need.
+FROM_BAMS = ("bam", "mixed", "outputs")
+
+
+def expected_blocks(panel_mode: bool, input_kind: str) -> Tuple[str, ...]:
+    """The blocks a PON built in this mode from this kind of cohort (``input_kind``) holds: the
+    core blocks, the panel ones in panel mode, and the BAM-only ones of either when its donors were
+    read from BAM/CRAM."""
+    blocks = CORE_BLOCKS + (PANEL_BLOCKS if panel_mode else ())
+    if input_kind in FROM_BAMS:
+        blocks += BAM_ONLY_BLOCKS + (PANEL_BAM_ONLY_BLOCKS if panel_mode else ())
+    return blocks
+
+
 #: Below this, a baseline entry is an anecdote. Matches MIN_SAMPLES_PER_KEY in
 #: the builder; asserted here because the two are enforced in different places.
 MIN_SAMPLES = 3
@@ -201,10 +216,12 @@ def _check_required_blocks(table: pd.DataFrame) -> List[Finding]:
         raw = meta.iloc[0].get("panel_mode")
         panel_mode = bool(raw) and str(raw).lower() not in ("false", "0", "nan")
 
-    expected_error = list(CORE_BLOCKS) + (list(PANEL_BLOCKS) if panel_mode else [])
-    expected_warn = list(BAM_ONLY_BLOCKS) + (
-        list(PANEL_BAM_ONLY_BLOCKS) if panel_mode else []
-    )
+    # What any cohort holds, then what only a BAM/CRAM cohort adds: its absence is an error or a
+    # warning by `input_kind`, below.
+    expected_error = expected_blocks(panel_mode, "")
+    expected_warn = [
+        b for b in expected_blocks(panel_mode, FROM_BAMS[0]) if b not in expected_error
+    ]
 
     missing = [b for b in expected_error if b not in present]
     if missing:
@@ -242,7 +259,7 @@ def _check_required_blocks(table: pd.DataFrame) -> List[Finding]:
         kind = ""
         if not meta.empty:
             kind = str(meta.iloc[0].get("input_kind", "") or "").strip().lower()
-        from_bams = kind in ("bam", "mixed", "outputs")
+        from_bams = kind in FROM_BAMS
 
         found.append(
             Finding(
@@ -317,6 +334,49 @@ def _check_provenance(table: pd.DataFrame, path: Path) -> List[Finding]:
                 category=Category.DEGENERACY,
                 message=f"built from {n} samples; below the floor of {MIN_SAMPLES}",
                 evidence={"n_samples": None if pd.isna(n) else float(n)},
+            )
+        )
+
+    # The floor per baseline. `n_samples` is the donors the model was built from, and a stage
+    # that did not run for some of them leaves its baselines short of that: a model of 21 donors
+    # can hold an on-target OCF baseline fitted to two. Blocks that count donors per entry
+    # (`n_samples`, checked in `_check_blocks`) show it; the rest do not.
+    try:
+        counts = parse_baseline_donors(row.get("baseline_donors"))
+        unknown = "" if counts else "no baseline_donors recorded"
+    except ValueError as exc:
+        counts, unknown = {}, str(exc)
+    if unknown:
+        found.append(
+            Finding(
+                id="PON.NO_DONOR_COUNTS",
+                severity=Severity.WARN,
+                category=Category.SCHEMA,
+                message=(
+                    f"{unknown}, so no baseline can be held to the floor of {MIN_SAMPLES} "
+                    "donors, only the model. Rebuild with build-pon to record them."
+                ),
+            )
+        )
+    few = {
+        block: int(c["used"])
+        for block, c in counts.items()
+        if int(c["used"]) < MIN_SAMPLES
+    }
+    if few:
+        found.append(
+            Finding(
+                id="PON.BASELINE_FEW_DONORS",
+                severity=Severity.ERROR,
+                category=Category.DEGENERACY,
+                message=(
+                    f"below the floor of {MIN_SAMPLES} donors: "
+                    + ", ".join(f"{block} ({n_used})" for block, n_used in few.items())
+                    + f", of the {n} the model was built from. A stage that failed for most "
+                    "donors left these baselines to the rest; `baseline_donors` in the "
+                    "metadata says why each was left out."
+                ),
+                evidence={"few": few},
             )
         )
     return found

@@ -11,7 +11,7 @@ Architecture:
     extract_to_folder()       - Extract into a sample's folder: BED, index, tables and record,
                                 all or none (extract, run-all and the PON build)
     extract_sample()          - Core extraction, returns ExtractionResult
-    write_motif_outputs()     - Write motif files from ExtractionResult
+    write_motif_tables()      - Write motif files from ExtractionResult, and their stage outcomes
     write_extraction_outputs() - Write the record, BED index and GC factor tables (every path)
     process_sample()          - High-level orchestrator (backward compatible)
 
@@ -39,6 +39,7 @@ from .output_utils import (
     table_extensions,
     table_formats,
     write_table,
+    written_table,
 )  # Unified TSV/Parquet reader + writer for metadata
 
 from krewlyzer import _core
@@ -46,8 +47,10 @@ from .unified_processor import run_features, FeatureOutputs
 from .output_provenance import (
     TABLE_FORMATS,
     Outcome,
+    adopt_extraction_record,
     blacklist_digest,
     gc_fields,
+    record_stage_outcomes,
     target_regions_digest,
 )
 from .motif_processor import compute_mds
@@ -556,24 +559,10 @@ def extract_sample(
 # =============================================================================
 
 
-def write_motif_outputs(
-    result: ExtractionResult,
-    output_dir: Path,
-    *,
-    pon: Optional[Any] = None,
-    include_ontarget: bool = True,
-    output_format: str,
-    compress: bool,
-) -> Dict[str, Path]:
-    """Write the motif tables; returns ``{kind: path}``. See `write_motif_tables`."""
-    return write_motif_tables(
-        result,
-        output_dir,
-        pon=pon,
-        include_ontarget=include_ontarget,
-        output_format=output_format,
-        compress=compress,
-    )[0]
+#: The motif stages only a run with targets asks for. A caller that owns the sample's record (run-all,
+#: and the PON build for its donors) records them `not_requested` without targets; the motif tool,
+#: which owns no record, never does.
+ONTARGET_MOTIF_STAGES = ("motif_ontarget", "mds_z_ontarget")
 
 
 def write_motif_tables(
@@ -1296,7 +1285,8 @@ def process_sample(
 
     From a BAM it writes the BED and what run-all and `extract` write beside it (the record, the
     GC factor tables and the index) by their writer, `extract_to_folder`, then the features. A BED input
-    is not extracted, so nothing is written for it before the features.
+    is not extracted: the record its extraction wrote beside it is adopted into the folder first
+    (`adopt_extraction_record`), then the features.
 
     To extract alone into a sample's folder, use `extract_to_folder`. `extract_sample` writes a
     BED in place and removes no earlier factor table, so it suits a folder of its own, not one an
@@ -1319,8 +1309,8 @@ def process_sample(
         SampleOutputs with all results
 
     Raises:
-        ValueError: If reference is required but not provided
-        FileNotFoundError: If input file doesn't exist
+        ValueError: If reference is required but not provided, or a BED input's record has no row
+        FileNotFoundError: If input file doesn't exist, or a BED input has no record beside it
     """
     params = params or SampleParams()
 
@@ -1336,6 +1326,8 @@ def process_sample(
 
     # Initialize outputs
     outputs = SampleOutputs(sample_id=sample_name, bed_path=input_path)
+    #: What the motif stages did, for the donor's record (`write_motif_files` only).
+    motif_outcomes: Dict[str, Outcome] = {}
 
     # Short sample ID for logging (first 20 chars)
     short_id = sample_name[:20] + "..." if len(sample_name) > 20 else sample_name
@@ -1398,7 +1390,7 @@ def process_sample(
 
         # Write the motif tables, when asked.
         #
-        # This has to live here: `write_motif_outputs` takes an
+        # This has to live here: `write_motif_tables` takes an
         # `ExtractionResult`, which is live at this point and never returned,
         # so no caller can do it afterwards. `run-all` calls it itself and
         # `build-pon` did not, which is why a `--keep-sample-outputs` cache has
@@ -1412,12 +1404,15 @@ def process_sample(
         #
         # Default False so `run-all` keeps writing them at its own call site
         # and nothing is written twice.
+        #
+        # Their outcomes go into the donor's record, as run-all's do:
+        # `--from-outputs` reads the on-target tables only through it.
         if write_motif_files:
             try:
-                written = write_motif_outputs(
+                written, motif_outcomes = write_motif_tables(
                     result,
                     output_dir,
-                    include_ontarget=bool(result.em_counts_ontarget),
+                    include_ontarget=result.is_panel_mode,
                     output_format=output_format,
                     compress=compress,
                 )
@@ -1433,6 +1428,11 @@ def process_sample(
                     f"{type(exc).__name__}: {exc}. This sample's cache will be "
                     "rejected by build-pon --from-outputs."
                 )
+                if result.is_panel_mode:
+                    motif_outcomes = {"motif_ontarget": Outcome.failed(exc)}
+            if not result.is_panel_mode:
+                for stage in ONTARGET_MOTIF_STAGES:
+                    motif_outcomes.setdefault(stage, Outcome("not_requested"))
 
         # Log checkpoint after extraction
         elapsed = time.time() - phase_start
@@ -1442,6 +1442,20 @@ def process_sample(
         )
     else:
         outputs.bed_path = input_path
+        # The record of the extraction that wrote this BED, as this donor's: `run_features` stamps
+        # it and records the stages it ran, as for a BAM extracted above, and so does the PON
+        # build's region-mds step. Without it, nothing in the folder said what this run did.
+        adopt_extraction_record(
+            input_path,
+            output_dir,
+            sample_name,
+            output_format=output_format,
+            compress=compress,
+        )
+        # No extraction result, so no on-target motif table can be written from a BED.
+        if write_motif_files:
+            unwritten = Outcome("unavailable" if target_regions else "not_requested")
+            motif_outcomes = {stage: unwritten for stage in ONTARGET_MOTIF_STAGES}
         logger.info("Using pre-extracted BED.gz")
 
     # === Phase 2: Run feature extraction ===
@@ -1478,6 +1492,14 @@ def process_sample(
     )
 
     outputs.feature_outputs = feature_outputs
+    # After `run_features`, which records this donor's other stages in the same record.
+    record_stage_outcomes(
+        output_dir,
+        sample_name,
+        motif_outcomes,
+        output_format=output_format,
+        compress=compress,
+    )
 
     # A donor whose GC factors were not found would enter the baseline uncorrected, and corrected
     # samples would be scored against it. Refuse it here, before any of its features are kept.
@@ -1498,43 +1520,38 @@ def process_sample(
         )
 
     # === Phase 3: Extract TFBS/ATAC entropy data for PON building ===
+    # The tables this run just wrote, read back from the files written in this run's format
+    # (`written_table`: `FeatureOutputs` names each by its `.tsv`). One that cannot be read, or
+    # gives no label and entropy, fails the sample by the file's name: it was logged (on target,
+    # not even that) and left out of its baseline while the PON counted the donor (#99). One this
+    # run did not write is the build's to account for (`from_outputs.unwritten_reason`).
     if pon_mode:
         from .region_entropy_processor import load_entropy_tsv, extract_entropy_data
+        from krewlyzer.pon.from_outputs import NO_ENTROPY, UnreadableTableError
 
-        # TFBS entropy data
-        if feature_outputs.tfbs and feature_outputs.tfbs.exists():
+        for named, field in (
+            (feature_outputs.tfbs, "tfbs_data"),
+            (feature_outputs.tfbs_ontarget, "tfbs_data_ontarget"),
+            (feature_outputs.atac, "atac_data"),
+            (feature_outputs.atac_ontarget, "atac_data_ontarget"),
+        ):
+            if named is None:
+                continue
+            table = written_table(named, output_format=output_format, compress=compress)
+            if not table.exists():
+                continue
             try:
-                df = load_entropy_tsv(feature_outputs.tfbs)
-                outputs.tfbs_data = extract_entropy_data(df)
-                logger.debug(f"  Extracted {len(outputs.tfbs_data)} TFBS labels")
-            except Exception as e:
-                logger.warning(f"Failed to extract TFBS data: {e}")
-
-        if feature_outputs.tfbs_ontarget and feature_outputs.tfbs_ontarget.exists():
+                frame = load_entropy_tsv(table)
+            except Exception as exc:
+                raise UnreadableTableError(table, exc) from exc
             try:
-                df = load_entropy_tsv(feature_outputs.tfbs_ontarget)
-                outputs.tfbs_data_ontarget = extract_entropy_data(df)
-            except Exception:
-                pass
-
-        # ATAC entropy data
-        if feature_outputs.atac and feature_outputs.atac.exists():
-            try:
-                df = load_entropy_tsv(feature_outputs.atac)
-                outputs.atac_data = extract_entropy_data(df)
-                logger.debug(f"  Extracted {len(outputs.atac_data)} ATAC labels")
-            except Exception as e:
-                logger.warning(f"Failed to extract ATAC data: {e}")
-
-        if feature_outputs.atac_ontarget and feature_outputs.atac_ontarget.exists():
-            try:
-                df = load_entropy_tsv(feature_outputs.atac_ontarget)
-                outputs.atac_data_ontarget = extract_entropy_data(df)
-                logger.debug(
-                    f"  Extracted {len(outputs.atac_data_ontarget)} ATAC on-target labels"
-                )
-            except Exception:
-                pass
+                data = extract_entropy_data(frame)
+            except KeyError as exc:  # no label or entropy column
+                raise ValueError(f"{table.name}: {NO_ENTROPY}") from exc
+            if not data:
+                raise ValueError(f"{table.name}: {NO_ENTROPY}")
+            setattr(outputs, field, data)
+            logger.debug(f"  Extracted {len(data)} labels from {table.name}")
 
     # Final checkpoint
     total_elapsed = time.time() - phase_start

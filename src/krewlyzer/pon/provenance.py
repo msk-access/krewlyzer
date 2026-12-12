@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, Optional
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -183,6 +183,31 @@ def build_provenance(
 #: release behind -- a rule this constant should not be exempt from so much as
 #: outside of.
 MIN_PON_VERSION = (0, 9, 0)
+
+
+def parse_baseline_donors(raw: object) -> Dict[str, Dict[str, Any]]:
+    """``{block: {"used": n, "excluded": {reason: count}}}`` from a PON's metadata cell
+    ``baseline_donors`` (JSON, written by `build-pon`), or empty for a model built before it was
+    recorded: no such column, or nothing in it.
+
+    A value of another shape raises `ValueError`: the build writes it with `json.dumps`, so it is
+    a damaged file, not an old one. Loading the model lets that stop the run; the gate
+    (`validate-pon`) reports it.
+    """
+    import json
+
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    try:
+        counts = json.loads(raw)
+        for block in counts.values():
+            int(block["used"])
+            dict(block["excluded"])
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"baseline_donors is not readable ({type(exc).__name__})"
+        ) from exc
+    return counts
 
 
 def format_version(version: tuple) -> str:

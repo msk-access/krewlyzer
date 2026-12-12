@@ -43,11 +43,12 @@ def factor_tables(out: Path, *populations: str) -> List[str]:
 def extract(
     sample: SynthSample,
     out: Path,
-    targets: Path,
+    targets: Optional[Path],
     *extra: str,
     output_format: str = "parquet",
 ):
-    """`krewlyzer extract` on the sample's BAM. Returns the CLI result; ``extra`` are more options."""
+    """`krewlyzer extract` on the sample's BAM, on ``targets`` (None for WGS). Returns the CLI
+    result; ``extra`` are more options."""
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
@@ -66,8 +67,7 @@ def extract(
             SAMPLE,
             "-x",
             str(sample.assets.blacklist),
-            "-T",
-            str(targets),
+            *(["-T", str(targets)] if targets is not None else []),
             "-F",
             output_format,
             *extra,
@@ -89,6 +89,7 @@ def build_donor(
     given it. ``out`` may already exist and hold an earlier run's files.
     """
     from krewlyzer.core.sample_processor import SampleParams, process_sample
+    from krewlyzer.pon.build import CACHE_FORMAT
 
     out.mkdir(parents=True, exist_ok=True)
     process_sample(
@@ -108,6 +109,7 @@ def build_donor(
         enable_tfbs=False,
         enable_atac=False,
         pon_mode=True,
-        output_format="tsv",
+        output_format=CACHE_FORMAT,  # as build-pon writes them
         compress=False,
+        write_motif_files=True,  # as build-pon writes them
     )

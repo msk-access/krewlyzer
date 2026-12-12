@@ -39,8 +39,9 @@ from .contract import (
     STAGE_UNAVAILABLE,
     STAGES,
     TableRule,
+    stage_of,
 )
-from ..core.output_provenance import TABLE_FORMATS
+from ..core.output_provenance import TABLE_FORMATS, recorded_outcomes
 from ..core.output_utils import (
     LABEL_COLUMNS,
     REGENERATE_SAMPLE,
@@ -419,25 +420,12 @@ def _stage_outcomes(sample_dir: Path, sample: str) -> Dict[str, Tuple[str, str]]
         frame = pd.read_parquet(marker, columns=columns) if columns else None
     except Exception:
         return {}  # an unreadable marker is reported where the contract reads it
-    if frame is None or frame.empty:
+    if frame is None:
         return {}
-
-    def text(column: str) -> str:
-        value = frame[column].iloc[0] if column in frame.columns else None
-        return value if isinstance(value, str) else ""
-
-    found = {}
-    for stage in STAGES:
-        status = text(f"{stage}_status")
-        if status:
-            found[stage] = (status, text(f"{stage}_error"))
-    return found
+    return recorded_outcomes(frame)
 
 
-#: Which stage writes each table (`contract.STAGE_TABLES`, inverted).
-_STAGE_OF = {
-    suffix: stage for stage, suffixes in STAGE_TABLES.items() for suffix in suffixes
-}
+#: The tables kreview reads (`TableRule.consumed`).
 _CONSUMED = {rule.suffix for rule in CONTRACT if rule.consumed}
 
 
@@ -630,7 +618,7 @@ def _absence_explained(suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> boo
     (or had no variants, or no input) explains an absent table kreview does not read; a
     consumed table keeps its ABSENT ERROR, since kreview reads it either way.
     """
-    stage = _STAGE_OF.get(suffix)
+    stage = stage_of(suffix)
     if stage is None or stage not in outcomes:
         return False
     status = outcomes[stage][0]
@@ -651,7 +639,7 @@ def _absent(sample: str, suffix: str, outcomes: Dict[str, Tuple[str, str]]) -> F
     one, so the severity stays and the reason comes with it.
     """
     name = suffix.lstrip(".")
-    stage = _STAGE_OF.get(suffix)
+    stage = stage_of(suffix)
     why = (
         f": {STAGE_UNAVAILABLE[stage]} ({stage}=unavailable)"
         if stage is not None and outcomes.get(stage, ("", ""))[0] == "unavailable"

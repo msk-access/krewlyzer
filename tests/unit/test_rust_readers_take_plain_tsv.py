@@ -32,6 +32,7 @@ from krewlyzer.pon.build import (
     _as_plain_tsv,
     _compute_fsd_baseline,
     _compute_region_mds_baseline,
+    _compute_wps_background_baseline,
 )
 from krewlyzer.pon.from_outputs import UnreadableTableError
 
@@ -52,7 +53,7 @@ def _write_every_format(frame: pd.DataFrame, base: Path) -> dict:
 
     Extensions are appended, never `with_suffix`. On a compound base like
     ``s0.MDS.gene`` that call replaces ``.gene`` and yields ``s0.MDS.tsv`` --
-    the trap `write_motif_outputs` documents, met here while writing this file.
+    the trap `write_motif_tables` documents, met here while writing this file.
     """
     plain = Path(f"{base}.tsv")
     frame.to_csv(plain, sep="\t", index=False)
@@ -73,8 +74,10 @@ def fsd_formats(tmp_path):
     return {fmt: [str(w[fmt]) for w in written] for fmt in ("tsv", "tsv.gz", "parquet")}
 
 
-def test_the_premise_gzip_and_parquet_reach_rust_as_nothing(tmp_path, fsd_formats):
-    """Guard the assumption this whole module rests on.
+@pytest.mark.parametrize("fmt", ["tsv.gz", "parquet"])
+def test_the_premise_rust_reads_plain_tsv_only(fmt, fsd_formats):
+    """Guard the assumption this whole module rests on. Rust read these as nothing, and now
+    refuses them, naming the file.
 
     If Rust ever learns to read these formats, the normalisation below becomes
     dead weight and this test says so by failing.
@@ -82,8 +85,8 @@ def test_the_premise_gzip_and_parquet_reach_rust_as_nothing(tmp_path, fsd_format
     from krewlyzer import _core
 
     assert _core.pon_builder.compute_fsd_baseline(fsd_formats["tsv"]), "plain TSV works"
-    assert not _core.pon_builder.compute_fsd_baseline(fsd_formats["tsv.gz"])
-    assert not _core.pon_builder.compute_fsd_baseline(fsd_formats["parquet"])
+    with pytest.raises((OSError, ValueError), match=re.escape(f".FSD.{fmt}: ")):
+        _core.pon_builder.compute_fsd_baseline(fsd_formats[fmt])
 
 
 @pytest.mark.parametrize("fmt", ["tsv", "tsv.gz", "parquet"])
@@ -99,27 +102,48 @@ def test_the_fsd_baseline_is_the_same_whatever_the_format(fmt, fsd_formats):
         assert baseline.arms[arm]["std"] == reference.arms[arm]["std"]
 
 
-def test_an_unreadable_fsd_cohort_says_so_instead_of_returning_empty(tmp_path):
+@pytest.mark.parametrize(
+    "name, text, builder",
+    [
+        ("junk.FSD.tsv", "not\ta\tfsd\ttable\n1\t2\t3\t4\n", "fsd"),
+        ("junk.MDS.gene.tsv", "gene\tsomething_else\nTP53\t1\n", "region_mds"),
+        (
+            "junk.WPS_background.tsv",
+            "group\tnrl_bp\tperiodicity_score\nG\t190\t0.4\n",
+            "wps_background",
+        ),
+    ],
+)
+def test_a_table_without_the_columns_its_baseline_takes_is_named(
+    tmp_path, name, text, builder
+):
     """The old wording blamed the backend for doing what it was asked.
 
     "no data returned from Rust" sent a reader hunting a backend bug once
     already, in `_compute_wps_baseline`. The message has to describe the
-    inputs.
+    inputs. Rust now refuses such a table itself, by name, rather than reading
+    nothing from it: among readable ones, it was left out of the baseline. So
+    does the WPS-background builder, which left such a table out while the
+    PON counted its donor as used.
     """
-    empty = tmp_path / "junk.FSD.tsv"
-    empty.write_text("not\ta\tfsd\ttable\n")
-    with pytest.raises(RuntimeError) as excinfo:
-        _compute_fsd_baseline([], [str(empty)])
+    junk = tmp_path / name
+    junk.write_text(text)
+    with pytest.raises((ValueError, RuntimeError)) as excinfo:
+        if builder == "fsd":
+            _compute_fsd_baseline([], [str(junk)])
+        elif builder == "wps_background":
+            _compute_wps_background_baseline([str(junk)])
+        else:
+            _compute_region_mds_baseline([str(junk)])
     message = str(excinfo.value)
     assert "Rust" not in message, "still blames the backend"
-    assert "junk.FSD.tsv" in message, "does not name an input"
+    assert f"{name}: has no " in message, message
 
 
 def test_plain_tsv_is_passed_through_untouched(tmp_path, fsd_formats):
-    """The in-process path is the common case and must copy nothing."""
-    readable, empty = _as_plain_tsv(fsd_formats["tsv"], tmp_path / "staging")
+    """A table Rust can read as it is is not copied."""
+    readable = _as_plain_tsv(fsd_formats["tsv"], tmp_path / "staging")
     assert readable == fsd_formats["tsv"]
-    assert not empty
 
 
 def test_other_formats_are_materialised_into_the_staging_directory(tmp_path):
@@ -129,8 +153,7 @@ def test_other_formats_are_materialised_into_the_staging_directory(tmp_path):
     source = tmp_path / "s.FSD.parquet"
     _fsd_frame(1.0).to_parquet(source)
 
-    readable, empty = _as_plain_tsv([str(source)], staging)
-    assert not empty
+    readable = _as_plain_tsv([str(source)], staging)
     assert len(readable) == 1
     written = Path(readable[0])
     assert written.parent == staging and written.suffix == ".tsv"
@@ -138,31 +161,43 @@ def test_other_formats_are_materialised_into_the_staging_directory(tmp_path):
     assert pd.read_csv(written, sep="\t").equals(pd.read_parquet(source))
 
 
-def test_an_unreadable_input_is_reported_not_dropped(tmp_path):
-    """Silently shrinking the cohort is the failure being fixed, not the fix."""
+@pytest.mark.parametrize(
+    "name, content, error, reason",
+    [
+        (
+            "bad.FSD.parquet",
+            b"this is not parquet",
+            UnreadableTableError,
+            "cannot be read (pyarrow.lib.ArrowInvalid)",
+        ),
+        (
+            "bad.FSD.tsv",
+            b"\xff\xfe\xfa\n",
+            UnreadableTableError,
+            "cannot be read (UnicodeDecodeError)",
+        ),
+        (
+            "bad.FSD.tsv",
+            None,
+            UnreadableTableError,
+            "cannot be read (FileNotFoundError)",
+        ),
+        ("bad.FSD.tsv", b"region\t65-69\n", ValueError, "has no rows"),
+    ],
+)
+def test_an_input_it_cannot_read_is_refused_not_dropped(
+    tmp_path, name, content, error, reason
+):
+    """Silently shrinking the cohort is the failure being fixed, not the fix. Passed on unread, a
+    plain TSV reached a Rust reader that skipped it at INFO and fitted the rest; a missing or empty
+    one was left out by name, from a baseline the model counted its donor in."""
     good = tmp_path / "good.FSD.tsv"
     _fsd_frame(1.0).to_csv(good, sep="\t", index=False)
-    bad = tmp_path / "bad.FSD.parquet"
-    bad.write_bytes(b"this is not parquet")
+    bad = tmp_path / name
+    if content is not None:
+        bad.write_bytes(content)
 
-    with pytest.raises(
-        UnreadableTableError,
-        match=re.escape("bad.FSD.parquet: cannot be read (pyarrow.lib.ArrowInvalid)"),
-    ):
-        _as_plain_tsv([str(good), str(bad)], tmp_path / "st")
-
-
-def test_a_plain_tsv_that_cannot_be_read_is_not_passed_on(tmp_path):
-    """Passed on unread, it reached a Rust reader that skipped it at INFO and fitted the rest."""
-    good = tmp_path / "good.FSD.tsv"
-    _fsd_frame(1.0).to_csv(good, sep="\t", index=False)
-    bad = tmp_path / "bad.FSD.tsv"
-    bad.write_bytes(b"\xff\xfe\xfa\n")
-
-    with pytest.raises(
-        UnreadableTableError,
-        match=re.escape("bad.FSD.tsv: cannot be read (UnicodeDecodeError)"),
-    ):
+    with pytest.raises(error, match=re.escape(f"{name}: {reason}")):
         _as_plain_tsv([str(good), str(bad)], tmp_path / "st")
 
 
@@ -208,7 +243,7 @@ def test_an_empty_region_mds_result_raises_rather_than_warning(tmp_path):
     is gone. The build is the only place that can notice.
     """
     junk = tmp_path / "junk.MDS.gene.tsv"
-    junk.write_text("gene\tsomething_else\nTP53\t1\n")
+    junk.write_text("gene\tmds_mean\nTP53\t0\n")
     with pytest.raises(RuntimeError, match="region-MDS baseline is empty"):
         _compute_region_mds_baseline([str(junk)])
 

@@ -5,10 +5,13 @@ build after it ran under none, so a build that failed there left the folder in `
 every donor's outputs in it. A `--keep-sample-outputs` folder is the contrast: a failed build is when
 it is worth most, and it stays.
 
-The failure is a natural one, found only when the model is saved, the last step of the model build:
-a folder where the model file goes. The dense panel is the synthetic donor the bundled GC reference
-fits a table for, so its build reaches the model build. The `--from-outputs` half is in
-tests/unit/test_build_pon_from_outputs.py.
+Each failure stops the build where it happens, and names what it could not use: a baseline that
+cannot be built (the Region-MDS one, made to raise: the dense panel's fragments reach no gene, so it
+builds none anyway), and a table of the donor's that the build wrote and cannot read or use, at
+extraction or as the build collects its inputs. Each of those was logged at DEBUG, or not at all,
+and the donor left out of that input while the PON counted it. The dense panel is the synthetic
+donor the bundled GC reference fits a table for, so its build reaches the model build. The
+`--from-outputs` half is in tests/unit/test_build_pon_from_outputs.py.
 """
 
 from __future__ import annotations
@@ -17,9 +20,15 @@ import logging
 import re
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from conftest import requires_data
+from damaged_tables import damage
+
+from krewlyzer.core import region_entropy_processor
+from krewlyzer.pon import build
+from krewlyzer.pon.from_outputs import UnreadableTableError
 
 from .buildpon import synth_build_pon
 from .pon_donor import dense_panel
@@ -33,21 +42,153 @@ def dense(tmp_path_factory):
     return donor
 
 
-def _build_that_cannot_save(dense, workdir: Path, caplog, *extra, keep: bool):
-    (workdir / "pon.parquet").mkdir(parents=True)
+class _Failed(Exception):
+    """What the Region-MDS baseline raises here."""
+
+
+def _cannot_build(paths):
+    raise _Failed("this baseline could not be built")
+
+
+def _harm_when_collected(monkeypatch, harm) -> None:
+    """``harm(sample_dir, stem)`` to the donor's tables after its run wrote them, as the build
+    begins to collect them."""
+    collect = build.stage_outcomes
+
+    def harmed(sample_dir: Path, stem: str):
+        harm(sample_dir, stem)
+        return collect(sample_dir, stem)
+
+    monkeypatch.setattr(build, "stage_outcomes", harmed)
+
+
+def _without_gc(sample_dir: Path, stem: str) -> None:
+    counts = sample_dir / f"{stem}.fsc_counts.parquet"
+    pd.read_parquet(counts).drop(columns="mean_gc").to_parquet(counts, index=False)
+
+
+def _without_region_mds_status(sample_dir: Path, stem: str) -> None:
+    """Drop what the donor's record says its region-mds step did, as a record that could not be
+    read when the step recorded it is left (`record_stage_outcomes`)."""
+    record = sample_dir / f"{stem}.metadata.parquet"
+    pd.read_parquet(record).drop(
+        columns=["region_mds_status", "region_mds_error"]
+    ).to_parquet(record, index=False)
+
+
+def _header_only(path: Path) -> None:
+    """Keep the table's columns and none of its rows."""
+    pd.read_parquet(path).iloc[:0].to_parquet(path, index=False)
+
+
+def _without_entropy(path: Path) -> None:
+    """Drop the table's ``entropy`` column, keeping its rows."""
+    pd.read_parquet(path).drop(columns="entropy").to_parquet(path, index=False)
+
+
+def _harm_when_read_back(monkeypatch, suffix: str, harm=damage) -> None:
+    """``harm`` the donor's ``suffix`` table as its extraction reads it back for the build."""
+    read_back = region_entropy_processor.load_entropy_tsv
+
+    def harmed(path: Path):
+        if path.name.endswith(suffix):
+            harm(path)
+        return read_back(path)
+
+    monkeypatch.setattr(region_entropy_processor, "load_entropy_tsv", harmed)
+
+
+#: How the build fails; the step it fails in, and the next, which it must not reach; what it
+#: raises, and the start of its message, by the donor's stem.
+FAILURES = {
+    "a baseline that cannot be built": (
+        lambda mp: mp.setattr(build, "_compute_region_mds_baseline", _cannot_build),
+        ("PHASE 3: Model Building", "PON model built successfully"),
+        _Failed,
+        "this baseline could not be built",
+    ),
+    "a table it cannot read": (
+        lambda mp: _harm_when_collected(
+            mp, lambda d, s: damage(d / f"{s}.FSD.parquet")
+        ),
+        ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
+        UnreadableTableError,
+        "{stem}.FSD.parquet: cannot be read (",
+    ),
+    "a table without the columns its input is built from": (
+        lambda mp: _harm_when_collected(mp, _without_gc),
+        ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
+        ValueError,
+        "{stem}.fsc_counts.parquet: lacks the columns the gc input is built from",
+    ),
+    "a table without rows": (
+        lambda mp: _harm_when_collected(
+            mp, lambda d, s: _header_only(d / f"{s}.OCF.parquet")
+        ),
+        ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
+        ValueError,
+        "{stem}.OCF.parquet: has no rows",
+    ),
+    "a record without the status of a stage it reads": (
+        lambda mp: _harm_when_collected(mp, _without_region_mds_status),
+        ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
+        RuntimeError,
+        "{stem}'s record holds no status for region_mds",
+    ),
+    "an entropy table it cannot read back": (
+        lambda mp: _harm_when_read_back(mp, ".TFBS.parquet"),
+        ("SAMPLE PROCESSING", "COLLECTING BASELINE DATA"),
+        RuntimeError,
+        "Sample {stem} failed: {stem}.TFBS.parquet: cannot be read (",
+    ),
+    "an entropy table without rows": (
+        lambda mp: _harm_when_read_back(mp, ".ATAC.parquet", _header_only),
+        ("SAMPLE PROCESSING", "COLLECTING BASELINE DATA"),
+        RuntimeError,
+        "Sample {stem} failed: {stem}.ATAC.parquet: has no label and entropy to take",
+    ),
+    "an entropy table without its entropy column": (
+        lambda mp: _harm_when_read_back(mp, ".ATAC.parquet", _without_entropy),
+        ("SAMPLE PROCESSING", "COLLECTING BASELINE DATA"),
+        RuntimeError,
+        "Sample {stem} failed: {stem}.ATAC.parquet: has no label and entropy to take",
+    ),
+}
+
+
+def _build_that_fails(
+    dense, workdir: Path, caplog, monkeypatch, failure: str, *extra, keep: bool
+):
+    """A build that fails as ``failure`` says: it exits 1, writes no PON, and names the cause."""
+    install, (stage, next_stage), error, message = FAILURES[failure]
+    install(monkeypatch)
     with caplog.at_level(logging.INFO, logger="build-pon"):
         result = synth_build_pon(dense, workdir, *extra, keep=keep)
-    assert "PHASE 3: Model Building" in caplog.text, result.output
-    assert isinstance(result.exception, OSError), (result.output, result.exception)
+    assert stage in caplog.text, result.output
+    assert next_stage not in caplog.text, result.output
+    assert isinstance(result.exception, error), (result.output, result.exception)
+    assert str(result.exception).startswith(message.format(stem=dense.bam.stem)), str(
+        result.exception
+    )
+    assert result.exit_code == 1
+    assert not (workdir / "pon.parquet").exists()
 
 
+@pytest.mark.parametrize("failure", FAILURES)
 def test_a_build_that_fails_building_the_model_leaves_no_temporary_folder(
-    dense, tmp_path, caplog
+    dense, tmp_path, caplog, monkeypatch, failure
 ):
     temp = tmp_path / "temp"
     temp.mkdir()
-    _build_that_cannot_save(
-        dense, tmp_path / "build", caplog, "--temp-dir", temp, keep=False
+    _build_that_fails(
+        dense,
+        tmp_path / "build",
+        caplog,
+        monkeypatch,
+        failure,
+        "--temp-dir",
+        temp,
+        keep=False,
     )
 
     made = re.search(r"Temporary output directory: (\S+)", caplog.text)
@@ -55,11 +196,12 @@ def test_a_build_that_fails_building_the_model_leaves_no_temporary_folder(
     assert not list(temp.iterdir()), [p.name for p in temp.iterdir()]
 
 
+@pytest.mark.parametrize("failure", FAILURES)
 def test_a_build_that_fails_building_the_model_keeps_the_outputs_it_was_told_to(
-    dense, tmp_path, caplog
+    dense, tmp_path, caplog, monkeypatch, failure
 ):
     workdir = tmp_path / "build"
-    _build_that_cannot_save(dense, workdir, caplog, keep=True)
+    _build_that_fails(dense, workdir, caplog, monkeypatch, failure, keep=True)
 
     kept = workdir / "kept" / dense.bam.stem
     assert kept.is_dir() and any(kept.iterdir()), kept
