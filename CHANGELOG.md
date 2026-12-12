@@ -21,10 +21,11 @@ All notable changes to this project will be documented in this file.
   release workflow checks that the cp310 wheel and the pushed image report both. run-all reuses a donor's earlier BED, and the GC factor and motif tables made with it,
   only when its record names this run's commit and neither run had uncommitted changes:
   otherwise a rerun after a code change kept the earlier commit's tables under a record naming
-  the new one, which build-pon admitted. Extracting again, run-all first removes the earlier
-  run's tables with its record, since each was made from the BED it replaces: a rerun stopped
-  after extracting (a time limit, a preempted node) left every one of them, unchanged, under the
-  new record naming the new commit. A record whose commit is empty, as a TSV reads it back,
+  the new one, which build-pon admitted. Extracting again, run-all first removes, with the
+  earlier record, the earlier run's tables made from the BED it replaces: a rerun stopped after
+  extracting (a time limit, a preempted node) left every one of them, unchanged, under the new
+  record naming the new commit. UXM's table, which reads the BAM and which kreview does not read,
+  is not among them. A record whose commit is empty, as a TSV reads it back,
   is told its code was not identified rather than that it predates the field. A single tool into a
   folder another commit made, or with uncommitted changes on one side only, is refused before any
   work: its tables would have stood under a record naming the other code, or, raising
