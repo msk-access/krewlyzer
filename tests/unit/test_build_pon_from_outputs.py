@@ -1976,8 +1976,10 @@ def test_a_table_the_donor_should_have_that_is_unusable_refuses_it(
         ("", False, "not identified"),
         (None, False, "records no krewlyzer_commit"),
         (OWN_COMMIT, True, "uncommitted changes"),
+        # Unknown is not clean: a null read as "false" admitted it.
+        (OWN_COMMIT, None, "krewlyzer_dirty holds neither true nor false"),
     ],
-    ids=["another-commit", "no-commit", "unrecorded", "uncommitted"],
+    ids=["another-commit", "no-commit", "unrecorded", "uncommitted", "unknown-dirty"],
 )
 def test_a_donor_made_by_other_code_is_refused(
     corpus, tmp_path, caplog, commit, dirty, says

@@ -10,7 +10,8 @@ All notable changes to this project will be documented in this file.
   A donor folder or a BED whose record names another commit, names none (a package built
   without one, or a source tree git could not name), says its code had uncommitted changes, or
   does not say (a
-  record written before the commit was recorded) is refused by name. build-pon itself stops
+  record written before the commit was recorded, or whose `krewlyzer_dirty` is neither true nor
+  false: unknown is not clean) is refused by name. build-pon itself stops
   before any work, by either route, unless its own code names a commit and has no uncommitted
   changes, and says how to install it so. The PON's metadata gains `krewlyzer_commit`, the
   build's own; `validate-pon` prints it, `stamp-pon` leaves it alone, and the release guide's

@@ -132,6 +132,7 @@ def test_a_fresh_folder_has_nothing_to_compare(tmp_path):
         ((OWN_COMMIT, False), (OWN_COMMIT, True), False, True),
         ((OWN_COMMIT, True), (OWN_COMMIT, False), False, True),
         ((OWN_COMMIT, False), None, False, True),
+        ((OWN_COMMIT, False), (OWN_COMMIT, None), False, True),
         # Equal, though neither names code a commit vouches for: build-pon refuses both folders
         # (`other_code_reason`), and a package installed without a commit still runs its tools
         # one after another.
@@ -145,6 +146,7 @@ def test_a_fresh_folder_has_nothing_to_compare(tmp_path):
         "folder-uncommitted",
         "tool-uncommitted",
         "unrecorded",
+        "unknown-dirty",
         "both-uncommitted",
         "both-unidentified",
         "creates-the-record",

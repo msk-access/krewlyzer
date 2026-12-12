@@ -263,7 +263,8 @@ Every donor must have been made by the build's own code, as its record says
 (`krewlyzer_commit`, `krewlyzer_dirty`): a donor folder or a BED made by another
 commit, by code with uncommitted changes, or by code that names no commit (a
 package built without one, or a source tree git could not name), or whose record does not say (one
-written before the commit was recorded), is refused by name. The version alone
+written before the commit was recorded, or whose `krewlyzer_dirty` is neither
+true nor false), is refused by name. The version alone
 names a release, which a build between two releases, or one with uncommitted
 edits, shares with code that computes something else. Build the PON with the
 code that made its donors, from a commit: build-pon stops before any work, by

@@ -394,16 +394,17 @@ def record_vouches_for_targets(
 
 def _recorded_code(recorded: Mapping[str, Any]) -> Optional[Tuple[str, bool]]:
     """The commit and the uncommitted-changes flag a record's row holds, or None when it holds
-    either not (`IDENTITY_COLUMNS`): written before they were recorded. As settings are compared:
-    a TSV reads an empty commit back as a missing value, and "False" as truthy text."""
+    either not (`IDENTITY_COLUMNS`), written before they were recorded, or holds a flag that is
+    neither true nor false: unknown is not clean. As settings are compared: a TSV reads an empty
+    commit back as a missing value, and "False" as truthy text."""
     from krewlyzer.identity import IDENTITY_COLUMNS
 
     if any(field not in recorded for field in IDENTITY_COLUMNS):
         return None
-    return (
-        comparable_setting("krewlyzer_commit", recorded["krewlyzer_commit"]),
-        comparable_setting("krewlyzer_dirty", recorded["krewlyzer_dirty"]) == "true",
-    )
+    dirty = _FLAG_TEXT.get(str(recorded["krewlyzer_dirty"]).strip().lower())
+    if dirty is None:
+        return None
+    return comparable_setting("krewlyzer_commit", recorded["krewlyzer_commit"]), dirty
 
 
 def _code_text(code: Optional[Tuple[str, bool]]) -> str:
@@ -424,14 +425,20 @@ def other_code_reason(
     One folder, one code (#99): output made by another commit was computed by other code, whatever
     release they share, and output made with uncommitted changes by code no commit names. A record
     without `IDENTITY_COLUMNS` was written before they were recorded; one whose commit is empty (a
-    TSV reads an empty cell back as a missing value) by a package built without one. The caller
-    says what to do about it.
+    TSV reads an empty cell back as a missing value) by a package built without one; one whose
+    `krewlyzer_dirty` is neither true nor false does not say whether its code was clean. The
+    caller says what to do about it.
     """
     from krewlyzer.identity import IDENTITY_COLUMNS
 
     code = _recorded_code(recorded)
     if code is None:
         missing = [field for field in IDENTITY_COLUMNS if field not in recorded]
+        if not missing:
+            return (
+                f"krewlyzer_dirty holds neither true nor false ({recorded['krewlyzer_dirty']!r}): "
+                "whether its code had uncommitted changes is unknown"
+            )
         were = "it was" if len(missing) == 1 else "they were"
         return f"records no {', '.join(missing)}: written before {were} recorded"
     commit, dirty = code
@@ -546,6 +553,18 @@ def _format_flags(value: str) -> Optional[str]:
     return None
 
 
+#: A recorded flag as text, in either format: Parquet's `True`, a TSV's "True", or a number. Any
+#: other text (an empty cell, a null) is not a flag.
+_FLAG_TEXT = {
+    "true": True,
+    "1": True,
+    "1.0": True,
+    "false": False,
+    "0": False,
+    "0.0": False,
+}
+
+
 def comparable_setting(field: str, value: Any) -> str:
     """A setting in the form two runs can compare."""
     if value is None or (isinstance(value, float) and math.isnan(value)):
@@ -574,7 +593,7 @@ def comparable_setting(field: str, value: Any) -> str:
         return text.lower()
     # fsc_e1_aggregation and the two filter flags. Not `bool(text)`: "False" read back from a TSV
     # record is truthy.
-    return "true" if text.lower() in ("true", "1", "1.0") else "false"
+    return "true" if _FLAG_TEXT.get(text.lower()) else "false"
 
 
 def recorded_settings(
@@ -629,7 +648,8 @@ def refuse_a_different_configuration(
     code's would leave it under a record naming that code, or, raising ``pon_applied``
     (`stamp_metadata`), rename the folder's code to its own, and build-pon admits a folder as the
     code its record names. Compared for equality (`IDENTITY_COLUMNS`); a record without them, from
-    before they were recorded, is another code's. Uncommitted changes at one commit on both sides,
+    before they were recorded, or whose `krewlyzer_dirty` is neither true nor false, is another
+    code's. Uncommitted changes at one commit on both sides,
     or no commit on either, pass: build-pon refuses such folders (`other_code_reason`), and a
     package installed without a commit still runs its tools one after another.
 
