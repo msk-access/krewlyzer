@@ -120,8 +120,9 @@ jobs:
 
     - name: Verify the image's commit
       run: |
-        docker run --rm ghcr.io/msk-access/krewlyzer:${{ github.ref_name }} \
-          python -c "from krewlyzer._core import build_info; c = build_info()['commit']; assert c == '${{ github.sha }}', c"
+        # The image's entrypoint is `krewlyzer`, which would take `python` for a command.
+        docker run --rm --entrypoint python ghcr.io/msk-access/krewlyzer:${{ github.ref_name }} \
+          -c "from krewlyzer._core import build_info; c = build_info()['commit']; assert c == '${{ github.sha }}', c"
 
     # -----------------------------------------------------------------------
     # Create the GitHub Release.
