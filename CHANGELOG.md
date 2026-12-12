@@ -52,7 +52,8 @@ All notable changes to this project will be documented in this file.
   otherwise; a build given a commit stops unless the second is `true` or `false`, since by
   default every such build reported a clean tree nobody had looked at. The build script runs no `git`, so a commit that changes no Rust needs no rebuild.
   A file or folder under `rust/src` whose name starts with `.` (a Mac's `.DS_Store`, an editor's
-  swap file) is not a source and is not hashed, and a build given a `KREWLYZER_BUILD_COMMIT` that
+  swap file) is not a source and is not hashed, nor is a link, there or as `Cargo.toml` or
+  `Cargo.lock`, as in Python's hash; and a build given a `KREWLYZER_BUILD_COMMIT` that
   is not a full SHA stops, naming it: a short one would never equal the commit a checkout reads.
   New build dependency: `sha2`.
 - **`validate-cohort --expect` names every expected sample that has no fingerprint.** The cohort

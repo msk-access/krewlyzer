@@ -7,9 +7,11 @@
 //! commit that touches no Rust needs no rebuild, and an sdist or image has no `.git`.
 //!
 //! The hash covers every regular file under `src/`, then `Cargo.toml` and `Cargo.lock` where they
-//! exist, sorted by their path relative to the crate written with `/`. Each feeds SHA-256 its
-//! path, a NUL, its length in decimal, a NUL and its bytes. A file or folder whose name starts
-//! with `.` is not a source (a Mac's `.DS_Store`, an editor's swap file) and is left out.
+//! exist as regular files, sorted by their path relative to the crate written with `/`. Each
+//! feeds SHA-256 its path, a NUL, its length in decimal, a NUL and its bytes. Links are not
+//! followed, here or under `src/`: Python leaves them out, and a linked `Cargo.lock` hashed here
+//! made every run refuse the extension as stale, rebuilt or not. A file or folder whose name
+//! starts with `.` is not a source (a Mac's `.DS_Store`, an editor's swap file) and is left out.
 //!
 //! `KREWLYZER_BUILD_COMMIT` and `KREWLYZER_BUILD_DIRTY` are passed through as set at build time,
 //! or empty: a build from a checkout leaves them to be read from git when the extension runs. The
@@ -52,7 +54,8 @@ fn main() {
     regular_files(&crate_dir.join("src"), &mut files);
     for name in ["Cargo.toml", "Cargo.lock"] {
         let path = crate_dir.join(name);
-        if path.is_file() {
+        // Not `is_file()`, which follows a link.
+        if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
             files.push(path);
         }
     }
