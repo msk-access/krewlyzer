@@ -19,8 +19,7 @@ import pytest
 from .buildpon import bed_donor, build_with_a_bed_donor, edit_record, kept_bed
 from .synth import BASELINE, make_sample
 
-#: Every donor here is made by `OWN_COMMIT`, and every build here runs as it, but for one that takes
-#: `own_code`.
+#: Every donor here is made by `OWN_COMMIT`, and every build here runs as it.
 pytestmark = [pytest.mark.invariant, pytest.mark.usefixtures("one_commit")]
 
 

@@ -32,8 +32,7 @@ from .buildpon import (
 )
 from .synth import BASELINE, BLACKLIST_WINDOW, make_sample
 
-#: Every donor here is made by `OWN_COMMIT`, and every build here runs as it, but for one that takes
-#: `own_code`.
+#: Every donor here is made by `OWN_COMMIT`, and every build here runs as it.
 pytestmark = [pytest.mark.invariant, pytest.mark.usefixtures("one_commit")]
 
 LFS_POINTER = (
