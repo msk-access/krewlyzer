@@ -30,13 +30,21 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from conftest import OWN_COMMIT
 from damaged_tables import damage
+from krewlyzer import identity
+from krewlyzer.identity import CodeIdentity
 from krewlyzer.pon import build, from_outputs
 from krewlyzer.validate.contract import STAGE_TABLES, STAGES
 from krewlyzer.validate.pon_gate import expected_blocks
 
 # Enough samples to clear MIN_SAMPLES_PER_KEY with one to spare.
 N_SAMPLES = 4
+
+#: Every donor here is made by `OWN_COMMIT`, clean, and every build here runs as it.
+pytestmark = pytest.mark.usefixtures("one_commit")
+
+
 GENES = ("TP53", "EGFR", "KRAS")
 KMERS = ["".join(p) for p in __import__("itertools").product("ACTG", repeat=4)]
 # The blacklist every donor of the corpus was extracted with, as its record names it.
@@ -398,6 +406,9 @@ def _sample_dir(
                 "gc_correction_applied_ontarget": True,
                 **READ_FILTERS,
                 "filters_blacklist_sha256": BLACKLIST_SHA,
+                # The code that made it: the build's own (`OWN_COMMIT`, clean), as `identity_reason` requires.
+                "krewlyzer_commit": OWN_COMMIT,
+                "krewlyzer_dirty": False,
             }
         ]
     ).to_parquet(directory / f"{stem}.metadata.parquet")
@@ -1947,3 +1958,105 @@ def test_a_table_the_donor_should_have_that_is_unusable_refuses_it(
     _, skipped = from_outputs.collect(donors)
     assert [d for d, _ in skipped] == [donors[0]]
     assert suffix in skipped[0][1]
+
+
+# ---------------------------------------------------------------------------
+# One cohort, one code (#99)
+# ---------------------------------------------------------------------------
+#
+# The version names a release, which a build between two releases, or one with uncommitted edits,
+# shares with code that computes something else. A donor made by other code than the build's is
+# refused by its record (`krewlyzer_commit`, `krewlyzer_dirty`).
+
+
+@pytest.mark.parametrize(
+    "commit, dirty, says",
+    [
+        ("0" * 40, False, "another commit"),
+        ("", False, "not identified"),
+        (None, False, "records no krewlyzer_commit"),
+        (OWN_COMMIT, True, "uncommitted changes"),
+        # Unknown is not clean: a null read as "false" admitted it.
+        (OWN_COMMIT, None, "krewlyzer_dirty holds neither true nor false"),
+    ],
+    ids=["another-commit", "no-commit", "unrecorded", "uncommitted", "unknown-dirty"],
+)
+def test_a_donor_made_by_other_code_is_refused(
+    corpus, tmp_path, caplog, commit, dirty, says
+):
+    victim = sorted(corpus.iterdir())[0]
+    if commit is None:
+        _set_record(victim, drop=("krewlyzer_commit",))
+    else:
+        _set_record(victim, krewlyzer_commit=commit, krewlyzer_dirty=dirty)
+
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, tmp_path / "a.pon.parquet")
+
+    assert result.exit_code == 1, result.output
+    assert says in caplog.text, caplog.text
+    assert victim.name in caplog.text
+    assert not (tmp_path / "a.pon.parquet").exists()
+
+
+@pytest.mark.parametrize("commit", [OWN_COMMIT, "a" * 40], ids=["one", "another"])
+def test_the_pon_records_the_commit_that_built_it(
+    corpus, tmp_path, monkeypatch, commit
+):
+    """Phase 2.8 of the release guide asks whether a release changes what a PON means: the diff
+    from the commit that built it answers that. Two commits, two records (invariant #1); every
+    donor here names both, as this test's build sees them.
+    """
+    me = CodeIdentity(commit, False, "checkout")
+    monkeypatch.setattr(identity, "code_identity", lambda: me)
+    for donor in corpus.iterdir():
+        _set_record(donor, krewlyzer_commit=commit)
+
+    pon = _built(corpus, tmp_path)
+
+    assert pon.krewlyzer_commit == commit
+
+
+@pytest.mark.parametrize("route", ["from-outputs", "sample-list"])
+@pytest.mark.parametrize(
+    "commit, dirty, source, says",
+    [
+        ("", False, "build", "use a release wheel or the Docker image"),
+        ("", False, "checkout", "git cannot name this source tree's commit"),
+        (OWN_COMMIT, True, "checkout", "uncommitted changes (commit eeeeeeeeeeee)"),
+    ],
+    ids=["installed-no-commit", "checkout-no-commit", "uncommitted"],
+)
+def test_build_pon_from_code_no_commit_vouches_for_stops_before_any_work(
+    corpus, tmp_path, monkeypatch, caplog, route, commit, dirty, source, says
+):
+    """Its donors must be its own code's, and the PON names that code's commit. Code a commit
+    does not vouch for makes neither, the donors it would extract from BAMs itself included: it
+    is refused before any work, by either route, with what to do instead -- which depends on
+    whether an installed package named no commit or git could not name a source tree's.
+    """
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    me = CodeIdentity(commit, dirty, source)
+    monkeypatch.setattr(identity, "code_identity", lambda: me)
+    output, kept = tmp_path / "a.pon.parquet", tmp_path / "kept"
+    samples = tmp_path / "samples.txt"
+    samples.write_text("donor.bam\n")
+    (corpus.parent / "targets.bed").write_bytes(TARGETS)  # as `_build` writes it
+    before = sorted(tmp_path.iterdir())
+
+    with caplog.at_level(logging.ERROR):
+        if route == "from-outputs":
+            result = _build(corpus, output)
+        else:
+            result = CliRunner().invoke(
+                app,
+                ["build-pon", str(samples), "--assay", "xs1", "-r", "/dev/null", "-o",
+                 str(output), "--keep-sample-outputs", str(kept)],
+            )  # fmt: skip
+
+    assert result.exit_code == 1, result.output
+    assert says in caplog.text, caplog.text
+    assert sorted(tmp_path.iterdir()) == before, "a refused build wrote something"

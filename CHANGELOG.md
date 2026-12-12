@@ -6,6 +6,60 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **build-pon admits only donors made by its own code, and the PON records the commit (#99).**
+  A donor folder or a BED whose record names another commit, names none (a package built
+  without one, or a source tree git could not name), says its code had uncommitted changes, or
+  does not say (a
+  record written before the commit was recorded, or whose `krewlyzer_dirty` is neither true nor
+  false: unknown is not clean) is refused by name. build-pon itself stops
+  before any work, by either route, unless its own code names a commit and has no uncommitted
+  changes, and says how to install it so. The PON's metadata gains `krewlyzer_commit`, the
+  build's own; `validate-pon` prints it, `stamp-pon` leaves it alone, and the release guide's
+  Phase 2.8 diffs a release against it.
+  The Docker image and the release wheels are built with `KREWLYZER_BUILD_COMMIT` set to the
+  release commit and `KREWLYZER_BUILD_DIRTY` to `false`, as are the packages CI tests; the
+  release workflow checks that the cp310 wheel and the pushed image report both. run-all reuses a donor's earlier BED, and the GC factor and motif tables made with it,
+  only when its record names this run's commit and neither run had uncommitted changes:
+  otherwise a rerun after a code change kept the earlier commit's tables under a record naming
+  the new one, which build-pon admitted. Extracting again, run-all first removes, with the
+  earlier record, the earlier run's tables made from the BED it replaces: a rerun stopped after
+  extracting (a time limit, a preempted node) left every one of them, unchanged, under the new
+  record naming the new commit. UXM's table reads the BAM, not the BED, so it stays only when
+  that record names this run's code, and goes first, before the record. A record whose commit is empty, as a TSV reads it back,
+  is told its code was not identified rather than that it predates the field. A single tool into a
+  folder another commit made, or with uncommitted changes on one side only, is refused before any
+  work: its tables would have stood under a record naming the other code, or, raising
+  `pon_applied`, renamed the folder's code to its own. A BED tool given a BED from another
+  folder is refused when the record beside it names other code than the folder's, or none: its
+  tables, and the GC factor table beside it, would have stood under the folder's record. The
+  wheel check now runs in a venv of its own: the old step's `pip install` put the
+  wheel outside the uv venv, which has no pip, and then checked the earlier build. A BED donor's
+  record is now read with the record's text columns as text, as every other record reader reads
+  it: a TSV record's digit-only commit or blacklist digest read back as a number.
+- **Every run records the commit it ran, and refuses an extension built from other sources
+  (#99).** `{sample}.metadata` gains `krewlyzer_commit` and `krewlyzer_dirty`, written by run-all,
+  the single tools and extraction (so a folder extracted from a BED has them): in a checkout,
+  `git rev-parse HEAD` and whether a tracked file differs from it (only in a checkout of its own:
+  a copy of the sources inside another repository names none, rather than that repository's
+  commit); otherwise the commit and dirty flag the build recorded, empty when it was given none. The version named a release, which a
+  build between two releases, or one with uncommitted edits, shares with code that computes
+  something else. In a checkout, every command now first compares the extension's
+  `rust_sources_sha256` with the checkout's, and refuses with the rebuild command
+  (`maturin develop --release`) when they differ: after a change under `rust/src`, every run had
+  used the previous binary and said nothing. An installed package is not checked; it has no
+  sources beside it. The output contract declares both columns, not required.
+- **The extension records which Rust sources it was built from (#99).** `_core.build_info()`
+  returns `rust_sources_sha256`, a hash of `rust/src`, `rust/Cargo.toml` and `rust/Cargo.lock`
+  computed by `rust/build.rs`, and `krewlyzer.identity.rust_sources_sha256` computes the same
+  value from a checkout, so the two can be compared. It also returns `commit` and `dirty`, as a
+  build is given them in `KREWLYZER_BUILD_COMMIT` and `KREWLYZER_BUILD_DIRTY`, and empty
+  otherwise; a build given a commit stops unless the second is `true` or `false`, since by
+  default every such build reported a clean tree nobody had looked at. The build script runs no `git`, so a commit that changes no Rust needs no rebuild.
+  A file or folder under `rust/src` whose name starts with `.` (a Mac's `.DS_Store`, an editor's
+  swap file) is not a source and is not hashed, nor is a link, there or as `Cargo.toml` or
+  `Cargo.lock`, as in Python's hash; and a build given a `KREWLYZER_BUILD_COMMIT` that
+  is not a full SHA stops, naming it: a short one would never equal the commit a checkout reads.
+  New build dependency: `sha2`.
 - **`validate-cohort --expect` names every expected sample that has no fingerprint.** The cohort
   check reads one fingerprint per sample whose output was checked, so a sample whose run did not
   finish was simply absent from it, and the cohort passed on the rest. `--expect`, read as
@@ -90,6 +144,8 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **The Rust floor is 1.88 (was 1.87).** `sha2` 0.11, which `rust/build.rs` uses to hash the
+  sources the extension is built from (#99), requires it; `rust/Cargo.toml` declared 1.87.
 - **`AGENTS.md` has testing rules.** One test per behaviour, with input variations parametrized
   (pytest's `parametrize`, `rstest` in Rust). An existing test of the same behaviour is extended
   before a new one is added, and no new test file is added where one already covers the module.

@@ -10,6 +10,7 @@ For full test coverage, use: git clone + pip install -e .
 """
 
 import os
+import re
 
 import pytest
 from pathlib import Path
@@ -127,6 +128,75 @@ requires_full_assets = pytest.mark.skipif(
         "set KREWLYZER_FULL_ASSETS=1 (CI does this once the assets are verified)"
     ),
 )
+
+
+# =============================================================================
+# The code that made a donor (#99)
+# =============================================================================
+#
+# build-pon admits only donors made by its own commit, from a commit. The process's own code names
+# no commit in an install built without one, and is dirty in a tree with uncommitted
+# edits, so a test of what a build does with a donor runs as `OWN_COMMIT`, clean, and makes its
+# donors as it. krewlyzer is imported inside the fixtures: the quick-checks job loads this file
+# without the package installed.
+
+
+def plain(output: str) -> str:
+    """CLI output as one line of text: without the ANSI styling Typer turns on under CI
+    (`GITHUB_ACTIONS`), the borders of its error box, or line wrapping."""
+    return " ".join(re.sub(r"\x1b\[[0-9;]*m", "", output).replace("│", " ").split())
+
+
+#: The commit every donor of a pinned test is made by, and every build of one runs as.
+OWN_COMMIT = "e" * 40
+
+
+@pytest.fixture
+def one_commit(monkeypatch):
+    """Run the test as `OWN_COMMIT`, with no uncommitted changes, whatever this process's code is."""
+    from krewlyzer import identity
+
+    own = identity.CodeIdentity(OWN_COMMIT, False, "checkout")
+    monkeypatch.setattr(identity, "code_identity", lambda: own)
+    return own
+
+
+#: For a test of what only a clean commit's code does: run-all reusing its own earlier work (when
+#: that work and this run are one commit's, with no uncommitted changes: `cache_code_reason`), and
+#: build-pon, which runs from no other code. The test's runs are `OWN_COMMIT`'s, whatever this
+#: tree's code is.
+clean_commit = pytest.mark.usefixtures("one_commit")
+
+
+@pytest.fixture(scope="session")
+def _process_code():
+    """This process's `code_identity`, taken before any pin: pytest sets a session fixture up
+    before the function fixtures of the test that first asks for it (`one_commit`)."""
+    from krewlyzer import identity
+
+    return identity.code_identity
+
+
+@pytest.fixture
+def own_code(monkeypatch, _process_code):
+    """Run the test as this process's own code, as a build's worker processes do: they record it
+    in the donors they make, and no pin reaches them. Skipped unless that code names a commit and
+    has no uncommitted changes, since the build refuses donors made by any other."""
+    from krewlyzer import identity
+
+    monkeypatch.setattr(identity, "code_identity", _process_code)
+    me = _process_code()
+    if not me.commit:
+        pytest.skip(
+            "this package names no commit; install it editable, or build it with "
+            "KREWLYZER_BUILD_COMMIT and KREWLYZER_BUILD_DIRTY set"
+        )
+    if me.dirty:
+        pytest.skip(
+            "the tree has uncommitted changes, which the donors this test's build makes in "
+            "worker processes record, and build-pon refuses; run it from a commit"
+        )
+    return me
 
 
 # =============================================================================

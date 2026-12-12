@@ -930,6 +930,11 @@ class PonModel:
     # something else. Empty for anything built before this release, which is
     # exactly the signal the version guard refuses on.
     krewlyzer_version: str = ""
+    #: The commit of the code that built it (`identity.code_identity`), which build-pon requires
+    #: to have no uncommitted changes. Every donor was made by the same code (`identity_reason`),
+    #: and the release guide's Phase 2.8 diffs a release against this commit. Empty for a PON
+    #: built before it was recorded.
+    krewlyzer_commit: str = ""
     cohort_digest: str = ""
     #: sha256 of the baseline rows (`provenance.baseline_digest`), computed on load rather than
     #: stored, so every PON has one -- the shipped ones included.
@@ -1464,6 +1469,7 @@ class PonModel:
             target_regions_file=str(meta.get("target_regions_file", "")),
             target_regions_sha256=str(meta.get("target_regions_sha256", "") or ""),
             krewlyzer_version=str(meta.get("krewlyzer_version", "")),
+            krewlyzer_commit=str(meta.get("krewlyzer_commit", "") or ""),
             cohort_digest=str(meta.get("cohort_digest", "")),
             pon_digest=baseline_digest(df_all),
             cohort_label=str(meta.get("cohort_label", "")),

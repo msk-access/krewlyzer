@@ -23,7 +23,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from conftest import requires_data
+from conftest import clean_commit, requires_data
 from damaged_tables import damage
 
 from krewlyzer.core import region_entropy_processor
@@ -33,7 +33,7 @@ from krewlyzer.pon.from_outputs import UnreadableTableError
 from .buildpon import synth_build_pon
 from .pon_donor import dense_panel
 
-pytestmark = [pytest.mark.invariant, requires_data]
+pytestmark = [pytest.mark.invariant, requires_data, clean_commit]
 
 
 @pytest.fixture(scope="module")

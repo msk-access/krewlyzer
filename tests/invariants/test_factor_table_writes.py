@@ -26,7 +26,7 @@ import pandas as pd
 import pysam
 import pytest
 
-from conftest import requires_data
+from conftest import clean_commit, requires_data
 
 from .pon_donor import build_donor, dense_panel, extract, factor_tables
 from .runall import SAMPLE, synth_run_all
@@ -381,6 +381,7 @@ def test_a_single_tool_leaves_no_table_a_run_all_rerun_takes_for_extractions(tmp
     assert not record["gc_correction_applied_offtarget"]
 
 
+@clean_commit
 def test_a_run_all_rerun_does_not_take_an_earlier_builds_refit_for_extractions(
     tmp_path, caplog
 ):

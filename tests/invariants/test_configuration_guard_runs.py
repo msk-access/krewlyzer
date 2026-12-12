@@ -4,7 +4,8 @@ The leftover Greptile found needs a second run into a folder an earlier run used
 that write fewer tables. Each entry point that writes a settings-dependent set of tables checks
 the folder's record first: run-all, `extract` (which rewrites the record), the `run_features`
 tools, `motif`, `region-entropy`, `region-mds`, `uxm` and `mfsd`. The output format is one such
-setting for every one of them. The comparison rules are pinned in
+setting for every one of them, and the code that made the folder for every one but run-all and
+`extract`, which write the record (#99). The comparison rules are pinned in
 `tests/unit/test_configuration_guard.py`; these pin who checks, and that nothing is written.
 """
 
@@ -13,7 +14,8 @@ from __future__ import annotations
 import pytest
 from typer.testing import CliRunner
 
-from conftest import requires_data
+from conftest import OWN_COMMIT, plain, requires_data
+from krewlyzer import identity
 from krewlyzer.cli import app
 
 from .runall import record, synth_run_all, write_vcf
@@ -383,6 +385,58 @@ def test_mfsd_without_the_format_into_a_parquet_folder_is_refused(sample, tmp_pa
     assert result.exit_code == 1, result.output
     assert "table_formats" in result.output and "Traceback" not in result.output
     assert _files(out) == before
+
+
+#: Each tool that adds tables to a folder another run made, at the folder's format.
+ADDERS = {
+    "fsc": lambda s, out, tmp: (
+        "fsc", "-i", out / "S.bed.gz", "-o", out, "-s", "S", "--skip-target-regions",
+        "--skip-pon", "-b", s.assets.bins, "--output-format", "parquet",
+    ),
+    "motif": lambda s, out, tmp: (
+        "motif", "-i", s.bam, "-r", s.reference, "-o", out, "-s", "S", "-x",
+        s.assets.blacklist, "--skip-target-regions", "--skip-pon", "--output-format", "parquet",
+    ),
+    "region-entropy": lambda s, out, tmp: (
+        "region-entropy", "-i", out / "S.bed.gz", "-o", out, "-s", "S", "--skip-pon",
+        "--output-format", "parquet",
+    ),
+    "region-mds": lambda s, out, tmp: (
+        "region-mds", s.bam, s.reference, out, "--sample-name", "S", "-g", s.assets.genes,
+        "--skip-pon", "--output-format", "parquet",
+    ),
+    "uxm": lambda s, out, tmp: (
+        "uxm", "-i", s.bisulfite_bam, "-o", out, "--sample-name", "S", "--output-format", "parquet",
+    ),
+    "mfsd": lambda s, out, tmp: (
+        "mfsd", "-i", s.bam, "-V", write_vcf(tmp / "variants.vcf"), "-o", out, "-s", "S",
+        "-g", s.reference, "--output-format", "parquet",
+    ),
+}  # fmt: skip
+
+#: `region-mds` reports every refusal as a usage error, in Typer's error box.
+EXIT = {"region-mds": 2}
+
+
+@pytest.mark.parametrize("tool", list(ADDERS))
+def test_a_tool_into_a_folder_another_commit_made_is_refused(
+    sample, tmp_path, monkeypatch, tool
+):
+    out = tmp_path / "out"
+    made_by = identity.CodeIdentity("b" * 40, False, "checkout")
+    monkeypatch.setattr(identity, "code_identity", lambda: made_by)
+    assert synth_run_all(sample, out) is None
+    before = _files(out)
+
+    me = identity.CodeIdentity(OWN_COMMIT, False, "checkout")
+    monkeypatch.setattr(identity, "code_identity", lambda: me)
+    result = _cli(*ADDERS[tool](sample, out, tmp_path))
+
+    assert result.exit_code == EXIT.get(tool, 1), result.output
+    said = plain(result.output)
+    assert "code=bbbbbbbbbbbb there, eeeeeeeeeeee here" in said, said
+    assert "Traceback" not in result.output
+    assert _files(out) == before, "a refused run wrote into the folder"
 
 
 def test_the_record_says_the_format_it_was_written_in(sample, tmp_path):

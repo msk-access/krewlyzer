@@ -173,6 +173,17 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     fn version() -> &'static str {
         env!("CARGO_PKG_VERSION")
     }
+
+    // What the extension was built from, recorded by build.rs: the hash of its Rust sources, and
+    // the commit and dirty flag a release build is given (empty from a checkout).
+    #[pyfn(m)]
+    fn build_info() -> std::collections::HashMap<&'static str, &'static str> {
+        std::collections::HashMap::from([
+            ("rust_sources_sha256", env!("KREWLYZER_RUST_SOURCES_SHA256")),
+            ("commit", env!("KREWLYZER_BUILD_COMMIT")),
+            ("dirty", env!("KREWLYZER_BUILD_DIRTY")),
+        ])
+    }
     
     Ok(())
 }

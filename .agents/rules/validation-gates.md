@@ -23,6 +23,13 @@ testing the *previous* binary and passing for the wrong reason. `cargo test`
 reads the source directly and is unaffected — which is exactly why the two can
 disagree, and why **Python passing is the weaker signal**.
 
+In a checkout, every `krewlyzer` command, and so every test that goes through
+the CLI, refuses an extension built from other Rust sources than the checkout's
+(`krewlyzer.identity.check_extension_is_current`, which hashes `rust/src`,
+`Cargo.toml` and `Cargo.lock` as `rust/build.rs` did for the binary). A test
+that calls Python functions directly is not checked, and an installed package
+has no sources beside it to compare with.
+
 This bites hardest when switching branches. A suite that passed on branch A and
 fails on branch B — or vice versa — is usually a stale extension, not a real
 difference. Rebuild before believing either result.
@@ -31,7 +38,7 @@ difference. Rebuild before believing either result.
 
 | Gate | Blind to |
 |---|---|
-| `pytest tests/ -q` | Anything in Rust you did not rebuild. Also every test that passes vacuously — see below |
+| `pytest tests/ -q` | Anything in Rust you did not rebuild. Also every test that passes vacuously — see below. In a tree with uncommitted edits, or an install that names no commit, the tests that take `own_code` (a kept cache rebuilt from the donors a build's worker processes made) skip: build-pon refuses donors made by such code (#99). The tests that build a PON, or rerun run-all over its own work, run as one clean commit (`clean_commit`), since build-pon runs from no other code and run-all reuses no other code's work: they cannot see what that code's identity does. Run them from a commit, as CI does |
 | `cargo test` | Any path only reachable through the Python API, and anything about the *bundled assets*, which it never loads |
 | `black` / `ruff` / `mypy` | Only `src/krewlyzer/` and `tests/` are checked in CI. `scripts/` is **not** linted |
 | `check_output_format.py` | Whether a CLI *exposes* an option — it only verifies internal call sites forward it |

@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from conftest import requires_data
+from conftest import clean_commit, requires_data
 from krewlyzer.cli import app
 
 from .buildpon import kept_bed, synth_build_pon
@@ -226,6 +226,7 @@ def test_run_all_refuses_to_run_without_the_genomes_blacklist(
     assert not (out / f"{SAMPLE}.metadata.parquet").exists()
 
 
+@clean_commit
 def test_build_pon_refuses_to_run_without_the_genomes_blacklist(
     sample, tmp_path, empty_data_dir
 ):

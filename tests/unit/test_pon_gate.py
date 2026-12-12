@@ -317,11 +317,21 @@ def test_something_that_is_not_a_pon_exits_2(tmp_path):
     assert exit_code(check_pon(path)) == 2
 
 
-def test_describe_reports_provenance_without_identifiers(tmp_path):
-    path = _write(tmp_path, _metadata(), _background([4.0, 5.0, 6.0, 4.5, 5.5]))
+@pytest.mark.parametrize(
+    "code, says",
+    [
+        ({"krewlyzer_commit": "d" * 40}, "commit " + "d" * 40),
+        ({}, "commit unrecorded"),
+    ],
+    ids=["recorded", "unrecorded"],
+)
+def test_describe_reports_provenance_without_identifiers(tmp_path, code, says):
+    """With the commit that built it, which the release guide's Phase 2.8 diffs against."""
+    path = _write(tmp_path, _metadata(**code), _background([4.0, 5.0, 6.0, 4.5, 5.5]))
     line = describe(path)
     assert "0.9.0" in line and "deadbeefcafe0000" in line
     assert "healthy-donors" in line
+    assert says in line, line
 
 
 # ---------------------------------------------------------------------------

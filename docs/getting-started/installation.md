@@ -86,6 +86,16 @@ krewlyzer --version
     With `pip install -e .` (editable mode), Python runs code directly from the source directory.
     Asset paths resolve to `src/krewlyzer/data/` where all LFS files exist.
 
+!!! note "Which commit an install names"
+    Every sample's record names the commit of the code that made it (`krewlyzer_commit`), and
+    `build-pon` runs only from code that names one, with no uncommitted changes. An editable
+    install reads the checkout's commit, and whether it has uncommitted changes, from git each
+    time it runs. A plain `pip install .` names none, and run-all then extracts every sample again
+    rather than reuse a BED no commit vouches for. The release wheels and the Docker image name
+    theirs. A build of your own names one only when given both `KREWLYZER_BUILD_COMMIT` (the full
+    SHA) and `KREWLYZER_BUILD_DIRTY` (`true` or `false`), and stops on the first without the
+    second.
+
 ---
 
 ## Option 4: pip Install + Data Clone

@@ -62,10 +62,14 @@ from .output_utils import (
 if TYPE_CHECKING:  # pandas is imported where it is used, as everywhere in this module
     import pandas as pd
 
+    from krewlyzer.identity import CodeIdentity
+
 logger = logging.getLogger("core.output_provenance")
 
-#: The columns this module adds. Named once so the gate and the tests can both
-#: refer to them without restating the list (invariant #5, one level down).
+#: The columns this module adds that extraction does not, so a record holding one was written by a
+#: later stage (`refuse_a_record_in_use`). Named once so the gate and the tests can both refer to
+#: them without restating the list (invariant #5, one level down). `provenance_fields` also
+#: writes `identity.IDENTITY_COLUMNS`, which extraction writes too.
 PROVENANCE_COLUMNS = (
     "krewlyzer_version",
     "pon_applied",
@@ -84,13 +88,16 @@ def provenance_fields(
 
     ``pon`` is the loaded model and ``pon_path`` the file it came from; pass
     neither for an unscored run. Both are required for ``pon_applied`` to be
-    True: a path without a loaded model is not a scored run.
+    True: a path without a loaded model is not a scored run. The code that ran is recorded beside
+    the version (`identity.identity_fields`).
     """
     from krewlyzer import __version__
+    from krewlyzer.identity import identity_fields
 
     applied = pon is not None and pon_path is not None
     return {
         "krewlyzer_version": __version__,
+        **identity_fields(),
         "pon_applied": applied,
         # Basename only. The full path would put the operator's home directory
         # into a table that ships, which `scripts/check_phi_guard.sh` exists to
@@ -385,6 +392,94 @@ def record_vouches_for_targets(
     return frame is not None and not frame.empty and targets_vouched(frame)
 
 
+def _recorded_code(recorded: Mapping[str, Any]) -> Optional[Tuple[str, bool]]:
+    """The commit and the uncommitted-changes flag a record's row holds, or None when it holds
+    either not (`IDENTITY_COLUMNS`), written before they were recorded, or holds a flag that is
+    neither true nor false: unknown is not clean. As settings are compared: a TSV reads an empty
+    commit back as a missing value, and "False" as truthy text."""
+    from krewlyzer.identity import IDENTITY_COLUMNS
+
+    if any(field not in recorded for field in IDENTITY_COLUMNS):
+        return None
+    dirty = _FLAG_TEXT.get(str(recorded["krewlyzer_dirty"]).strip().lower())
+    if dirty is None:
+        return None
+    return comparable_setting("krewlyzer_commit", recorded["krewlyzer_commit"]), dirty
+
+
+def _code_text(code: Optional[Tuple[str, bool]]) -> str:
+    """A `_recorded_code` for a message."""
+    if code is None:
+        return "unrecorded"
+    commit, dirty = code
+    return (
+        f"{commit[:12] or 'unidentified'}{' with uncommitted changes' if dirty else ''}"
+    )
+
+
+def other_code_reason(
+    recorded: Mapping[str, Any], own: "CodeIdentity"
+) -> Optional[str]:
+    """Why output whose record holds ``recorded`` was made by other code than ``own``, or None.
+
+    One folder, one code (#99): output made by another commit was computed by other code, whatever
+    release they share, and output made with uncommitted changes by code no commit names. A record
+    without `IDENTITY_COLUMNS` was written before they were recorded; one whose commit is empty (a
+    TSV reads an empty cell back as a missing value) by a package built without one; one whose
+    `krewlyzer_dirty` is neither true nor false does not say whether its code was clean. The
+    caller says what to do about it.
+    """
+    from krewlyzer.identity import IDENTITY_COLUMNS
+
+    code = _recorded_code(recorded)
+    if code is None:
+        missing = [field for field in IDENTITY_COLUMNS if field not in recorded]
+        if not missing:
+            return (
+                f"krewlyzer_dirty holds neither true nor false ({recorded['krewlyzer_dirty']!r}): "
+                "whether its code had uncommitted changes is unknown"
+            )
+        were = "it was" if len(missing) == 1 else "they were"
+        return f"records no {', '.join(missing)}: written before {were} recorded"
+    commit, dirty = code
+    if not commit:
+        return (
+            "code not identified: made by code that named no commit (a package built without "
+            "one, or a source tree git could not name)"
+        )
+    if commit != own.commit:
+        return (
+            f"made by another commit, {commit[:12]} "
+            f"(this one: {own.commit[:12] or 'not identified'})"
+        )
+    if dirty:
+        return f"made by code with uncommitted changes (commit {commit[:12]})"
+    return None
+
+
+def cache_code_reason(
+    output_dir: Path, sample: str, *, output_format: str, compress: bool
+) -> Optional[str]:
+    """Why the extraction cached for ``sample`` cannot be shown to be this run's code's, or None.
+
+    For a cache, as `record_vouches_for_filters`: run-all reuses a BED, and the GC factor and motif
+    tables made with it, only when the record names this run's commit and neither run had
+    uncommitted changes, which can differ between two runs at one commit. Otherwise a rerun after
+    a code change kept the earlier commit's tables under a record naming the new one, and
+    build-pon admitted the donor as the new code's (#99).
+    """
+    from krewlyzer import identity
+
+    me = identity.code_identity()
+    if me.dirty:
+        return "this run's code has uncommitted changes"
+    frame = _read_record(
+        record_path(output_dir, sample, output_format=output_format, compress=compress)
+    )
+    held = {} if frame is None or frame.empty else frame.iloc[0].to_dict()
+    return other_code_reason(held, me)
+
+
 def record_vouches_for_filters(
     output_dir: Path, sample: str, *, output_format: str, compress: bool
 ) -> bool:
@@ -458,6 +553,18 @@ def _format_flags(value: str) -> Optional[str]:
     return None
 
 
+#: A recorded flag as text, in either format: Parquet's `True`, a TSV's "True", or a number. Any
+#: other text (an empty cell, a null) is not a flag.
+_FLAG_TEXT = {
+    "true": True,
+    "1": True,
+    "1.0": True,
+    "false": False,
+    "0": False,
+    "0.0": False,
+}
+
+
 def comparable_setting(field: str, value: Any) -> str:
     """A setting in the form two runs can compare."""
     if value is None or (isinstance(value, float) and math.isnan(value)):
@@ -478,11 +585,15 @@ def comparable_setting(field: str, value: Any) -> str:
         return Path(text).name if text else ""
     if field in ("filters_mapq", "filters_min_length", "filters_max_length"):
         return text
-    if field in ("filters_blacklist_sha256", "target_regions_sha256"):
+    if field in (
+        "filters_blacklist_sha256",
+        "target_regions_sha256",
+        "krewlyzer_commit",
+    ):
         return text.lower()
     # fsc_e1_aggregation and the two filter flags. Not `bool(text)`: "False" read back from a TSV
     # record is truthy.
-    return "true" if text.lower() in ("true", "1", "1.0") else "false"
+    return "true" if _FLAG_TEXT.get(text.lower()) else "false"
 
 
 def recorded_settings(
@@ -508,6 +619,7 @@ def refuse_a_different_configuration(
     *,
     output_format: str,
     compress: bool,
+    creates_the_record: bool = False,
 ) -> None:
     """Refuse a run whose settings differ from the ones the folder's record holds.
 
@@ -530,6 +642,16 @@ def refuse_a_different_configuration(
     The output format is always compared, from ``output_format``/``compress``, and is not a
     ``given`` setting (`TABLE_FORMATS`): a record without the field is judged by the extensions of
     its record files (`_recorded_table_formats`).
+
+    So is the code, for every caller but run-all and `extract`, which write the record
+    (``creates_the_record``): one folder, one code (#99). A tool adding a table beside another
+    code's would leave it under a record naming that code, or, raising ``pon_applied``
+    (`stamp_metadata`), rename the folder's code to its own, and build-pon admits a folder as the
+    code its record names. Compared for equality (`IDENTITY_COLUMNS`); a record without them, from
+    before they were recorded, or whose `krewlyzer_dirty` is neither true nor false, is another
+    code's. Uncommitted changes at one commit on both sides,
+    or no commit on either, pass: build-pon refuses such folders (`other_code_reason`), and a
+    package installed without a commit still runs its tools one after another.
 
     Raises `ConfigurationMismatch`, naming each differing setting with both values, and saying to
     use a fresh output folder: a legitimate change of settings changes every table anyway.
@@ -574,6 +696,20 @@ def refuse_a_different_configuration(
     rerun_with = ""
     recorded_formats, certain = _recorded_table_formats(output_dir, sample, frame)
     our_formats = table_formats(output_format=output_format, compress=compress)
+    code_note = ""
+    if not creates_the_record:
+        from krewlyzer import identity
+
+        me = identity.code_identity()
+        theirs = _recorded_code(frame.iloc[0].to_dict())
+        if theirs != (me.commit, me.dirty):
+            differing.append(
+                f"code={_code_text(theirs)} there, {_code_text((me.commit, me.dirty))} here"
+            )
+            code_note = (
+                " Two codes' tables would stand under a record naming one, and build-pon would "
+                "admit them all as its."
+            )
     if recorded_formats != our_formats:
         differing.append(
             f"{TABLE_FORMATS}={recorded_formats} there, {our_formats} here"
@@ -589,7 +725,10 @@ def refuse_a_different_configuration(
             f"{sample} in {Path(output_dir).name}/ was written with other settings: "
             + "; ".join(differing)
             + ". A rerun with other settings would leave the first run's extra tables looking "
-            "current." + rerun_with + " Use a fresh output folder, or remove this one."
+            "current."
+            + rerun_with
+            + code_note
+            + " Use a fresh output folder, or remove this one."
         )
 
 
@@ -647,11 +786,47 @@ def feature_tables(
     them beside a BED means the BED cannot be replaced without leaving it stale."""
     from krewlyzer.validate.contract import feature_table_suffixes
 
+    return _tables_present(
+        Path(output_dir),
+        sample,
+        [suffix for suffix in feature_table_suffixes() if suffix not in excluding],
+    )
+
+
+def uxm_tables_of_other_code(output_dir: Path, sample: str) -> Tuple[list, str]:
+    """The names of the sample's UXM tables, in any format, unless its record names this run's
+    code, and why (`other_code_reason`, or no record); ``([], "")`` when it does.
+
+    UXM reads the BAM, never the BED, so a new BED leaves its table no staler (`feature_tables`
+    leaves it out), but other code may have made it: the record about to be replaced is all that
+    says which. Without one nothing does, and unknown is not this code's: a rerun stopped after
+    removing the record, then run again by other code, would install that code's record beside
+    it. A table the `uxm` tool wrote into a folder without a record (it writes into one only when
+    there is one) goes too; the pipeline runs it in a folder of its own. The record is read only
+    when a UXM table is there to judge; one that cannot be read raises, as it does for every
+    reader of it here (`refuse_to_replace_a_later_record`).
+    """
+    from krewlyzer import identity
+    from krewlyzer.validate.contract import STAGE_TABLES
+
     folder = Path(output_dir)
+    tables = _tables_present(folder, sample, STAGE_TABLES["uxm"])
+    if not tables:
+        return [], ""
+    frame = _read_record(record_file(folder / f"{sample}.metadata"))
+    if frame is None:
+        return tables, "no record says which code made it"
+    held = {} if frame.empty else frame.iloc[0].to_dict()
+    reason = other_code_reason(held, identity.code_identity())
+    return (tables, reason) if reason else ([], "")
+
+
+def _tables_present(folder: Path, sample: str, suffixes: Sequence[str]) -> list:
+    """The names of the sample's tables with ``suffixes`` (as the contract names them, `.parquet`)
+    that ``folder`` holds, in any format."""
     return [
         name
-        for suffix in feature_table_suffixes()
-        if suffix not in excluding
+        for suffix in suffixes
         for ext in TABLE_EXTENSIONS
         if (
             folder / (name := f"{sample}{suffix.removesuffix('.parquet')}{ext}")
@@ -921,9 +1096,9 @@ def refuse_a_bed_the_record_does_not_describe(
     - **Another sample's BED** (not named for this sample) is refused, whatever filters made it:
       nothing shows its fragments are this sample's.
     - **A BED from another folder** is compared with the folder's record by the record beside it,
-      over `genome`, `assay`, `target_regions`, `target_regions_sha256` and `FILTER_FIELDS`: the
-      GC factor table beside it
-      comes with it. A record that does not hold all six filters
+      over `genome`, `assay`, `target_regions`, `target_regions_sha256`, `FILTER_FIELDS` and the
+      code that made it (`IDENTITY_COLUMNS`; a record naming none differs from one that does):
+      the GC factor table beside it comes with it. A record that does not hold all six filters
       (`filters_vouched`), none beside the BED, or one that cannot be read, cannot be compared,
       and is refused too. One beside it from before the target BED's digest (`targets_vouched`)
       is compared by the target BED's name only, with a WARNING, as
@@ -1012,6 +1187,16 @@ def refuse_a_bed_the_record_does_not_describe(
             differing.append(
                 f"{field}={recorded or '(none)'} in {here}, {given or '(none)'} in {where}"
             )
+    # And the code that made it (#99): the folder's record names this run's (as
+    # `refuse_a_different_configuration` has required), so tables from another code's BED would
+    # stand under it, and build-pon would admit them as this code's.
+    code_here, code_there = _recorded_code(ours.iloc[0].to_dict()), _recorded_code(
+        theirs.iloc[0].to_dict()
+    )
+    if code_here != code_there:
+        differing.append(
+            f"code={_code_text(code_here)} in {here}, {_code_text(code_there)} in {where}"
+        )
     if differing:
         raise ConfigurationMismatch(
             f"{bed.name} in {where} was extracted with other settings than the record in "
@@ -1205,9 +1390,9 @@ def stamp_metadata(
     `owns_record` is True for run-all and the PON build, which rewrite the whole record. A single
     tool (False) fills the PON fields in where none exist, and otherwise may only raise
     ``pon_applied``, so that flag does not depend on the order single tools ran in. It never
-    writes the GC fields. Which PON and which GC tables are recorded is kept consistent by
-    `refuse_a_second_pon` and `refuse_a_different_gc_choice`, which stop a single tool before any
-    work.
+    writes the GC fields. Which PON, which GC tables and which code are recorded is kept consistent
+    by `refuse_a_second_pon`, `refuse_a_different_gc_choice` and `refuse_a_different_configuration`,
+    which stop a single tool before any work.
 
     Read-modify-write rather than appended at creation: the metadata table is
     written during extraction, before any PON is loaded, so the PON fields are
@@ -1275,14 +1460,19 @@ def stamp_metadata(
 
     write_table(frame, base, output_format=output_format, compress=compress)
 
+    code = (
+        f"krewlyzer {fields['krewlyzer_version']} at commit "
+        f"{fields['krewlyzer_commit'] or 'unknown'}"
+        f"{' with uncommitted changes' if fields['krewlyzer_dirty'] else ''}"
+    )
     if fields["pon_applied"]:
         logger.info(
-            f"Provenance: krewlyzer {fields['krewlyzer_version']}, scored against "
+            f"Provenance: {code}, scored against "
             f"{fields['pon_model']} (cohort {fields['pon_cohort_digest'] or 'unrecorded'})"
         )
     else:
         logger.info(
-            f"Provenance: krewlyzer {fields['krewlyzer_version']}, no PON applied — "
+            f"Provenance: {code}, no PON applied — "
             "every z-score column is absent by design, not by failure."
         )
     return True
@@ -1298,23 +1488,31 @@ _RECORD_TEXT = (
     "pon_digest",
     "pon_krewlyzer_version",
     "krewlyzer_version",
+    "krewlyzer_commit",
 )
 
 
-def _read_record(path: Optional[Path]):
-    """A sample record, its text columns read as text, every stage column included.
+def record_dtypes() -> Dict[str, type]:
+    """The columns of a sample record read as text from a TSV: `_RECORD_TEXT`, and every stage's
+    status and error.
 
-    As text: a digit-only digest such as '0123…' reads back from TSV as an integer, and an empty
-    one as NaN. One dtype map for every reader, so a column added to the record is read the same
-    way everywhere.
+    As text: a digit-only digest or commit such as '0123…' reads back from TSV as an integer, and
+    an empty one as NaN. One dtype map for every reader of a record (this module's and
+    `from_outputs`'), so a column added to the record is read the same way everywhere.
     """
-    if path is None:
-        return None
     from krewlyzer.validate.contract import STAGES
 
-    text = {name: str for name in _RECORD_TEXT}
+    text: Dict[str, type] = {name: str for name in _RECORD_TEXT}
     text.update({f"{s}_{f}": str for s in STAGES for f in ("status", "error")})
-    return read_exact_table(path, dtype=text)
+    return text
+
+
+def _read_record(path: Optional[Path]):
+    """A sample record, its text columns read as text (`record_dtypes`), every stage column
+    included."""
+    if path is None:
+        return None
+    return read_exact_table(path, dtype=record_dtypes())
 
 
 @dataclass(frozen=True)
