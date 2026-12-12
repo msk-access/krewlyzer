@@ -63,30 +63,27 @@ def _harm_when_collected(monkeypatch, harm) -> None:
 
 
 def _without_gc(sample_dir: Path, stem: str) -> None:
-    counts = sample_dir / f"{stem}.fsc_counts.tsv"
-    pd.read_csv(counts, sep="\t").drop(columns="mean_gc").to_csv(
-        counts, sep="\t", index=False
-    )
+    counts = sample_dir / f"{stem}.fsc_counts.parquet"
+    pd.read_parquet(counts).drop(columns="mean_gc").to_parquet(counts, index=False)
 
 
 def _without_region_mds_status(sample_dir: Path, stem: str) -> None:
     """Drop what the donor's record says its region-mds step did, as a record that could not be
     read when the step recorded it is left (`record_stage_outcomes`)."""
-    record = sample_dir / f"{stem}.metadata.tsv"
-    pd.read_csv(record, sep="\t").drop(
+    record = sample_dir / f"{stem}.metadata.parquet"
+    pd.read_parquet(record).drop(
         columns=["region_mds_status", "region_mds_error"]
-    ).to_csv(record, sep="\t", index=False)
+    ).to_parquet(record, index=False)
 
 
 def _header_only(path: Path) -> None:
-    """Keep the table's header and none of its rows."""
-    path.write_text(path.read_text().splitlines()[0] + "\n")
+    """Keep the table's columns and none of its rows."""
+    pd.read_parquet(path).iloc[:0].to_parquet(path, index=False)
 
 
 def _without_entropy(path: Path) -> None:
     """Drop the table's ``entropy`` column, keeping its rows."""
-    frame = pd.read_csv(path, sep="\t")
-    frame.drop(columns="entropy").to_csv(path, sep="\t", index=False)
+    pd.read_parquet(path).drop(columns="entropy").to_parquet(path, index=False)
 
 
 def _harm_when_read_back(monkeypatch, suffix: str, harm=damage) -> None:
@@ -111,16 +108,18 @@ FAILURES = {
         "this baseline could not be built",
     ),
     "a table it cannot read": (
-        lambda mp: _harm_when_collected(mp, lambda d, s: damage(d / f"{s}.FSD.tsv")),
+        lambda mp: _harm_when_collected(
+            mp, lambda d, s: damage(d / f"{s}.FSD.parquet")
+        ),
         ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
         UnreadableTableError,
-        "{stem}.FSD.tsv: cannot be read (",
+        "{stem}.FSD.parquet: cannot be read (",
     ),
     "a table without the columns its input is built from": (
         lambda mp: _harm_when_collected(mp, _without_gc),
         ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
         ValueError,
-        "{stem}.fsc_counts.tsv: lacks the columns the gc input is built from",
+        "{stem}.fsc_counts.parquet: lacks the columns the gc input is built from",
     ),
     "a record without the status of a stage it reads": (
         lambda mp: _harm_when_collected(mp, _without_region_mds_status),
@@ -129,22 +128,22 @@ FAILURES = {
         "{stem}'s record holds no status for region_mds",
     ),
     "an entropy table it cannot read back": (
-        lambda mp: _harm_when_read_back(mp, ".TFBS.tsv"),
+        lambda mp: _harm_when_read_back(mp, ".TFBS.parquet"),
         ("SAMPLE PROCESSING", "COLLECTING BASELINE DATA"),
         RuntimeError,
-        "Sample {stem} failed: {stem}.TFBS.tsv: cannot be read (",
+        "Sample {stem} failed: {stem}.TFBS.parquet: cannot be read (",
     ),
     "an entropy table without rows": (
-        lambda mp: _harm_when_read_back(mp, ".ATAC.tsv", _header_only),
+        lambda mp: _harm_when_read_back(mp, ".ATAC.parquet", _header_only),
         ("SAMPLE PROCESSING", "COLLECTING BASELINE DATA"),
         RuntimeError,
-        "Sample {stem} failed: {stem}.ATAC.tsv: has no label and entropy to take",
+        "Sample {stem} failed: {stem}.ATAC.parquet: has no label and entropy to take",
     ),
     "an entropy table without its entropy column": (
-        lambda mp: _harm_when_read_back(mp, ".ATAC.tsv", _without_entropy),
+        lambda mp: _harm_when_read_back(mp, ".ATAC.parquet", _without_entropy),
         ("SAMPLE PROCESSING", "COLLECTING BASELINE DATA"),
         RuntimeError,
-        "Sample {stem} failed: {stem}.ATAC.tsv: has no label and entropy to take",
+        "Sample {stem} failed: {stem}.ATAC.parquet: has no label and entropy to take",
     ),
 }
 

@@ -51,18 +51,17 @@ from krewlyzer.core.output_provenance import (
     CONFIGURATION_FIELDS,
     comparable_setting,
     extraction_wrote_no_factor_table,
+    record_file,
     recorded_outcomes,
 )
 from krewlyzer.core.output_utils import (
     LABEL_COLUMNS,
     REGENERATE_SAMPLE,
-    TABLE_EXTENSIONS,
     NamesStoredAsNumbersError,
     arrow_type_is_text,
     number_column_reason,
     number_names,
     read_exact_table,
-    resolve_table_path,
 )
 from krewlyzer.validate.contract import stage_of
 
@@ -367,17 +366,16 @@ def discover_samples(directory: Path) -> List[Path]:
 
 
 def sample_stem(sample_dir: Path) -> Optional[str]:
-    """The ``{stem}`` that this directory's files are named for.
+    """The ``{stem}`` that this directory's files are named for: by its Parquet record, the
+    completion marker of a run whose tables this route reads (`_table_path`).
 
     Taken from the marker file rather than the directory name: the two agree
     for ``run-all`` output but need not in general, and the files are what the
     readers below will open.
     """
-    for extension in TABLE_EXTENSIONS:
-        hits = sorted(sample_dir.glob(f"*{COMPLETION_MARKER}{extension}"))
-        if hits:
-            return hits[0].name[: -len(f"{COMPLETION_MARKER}{extension}")]
-    return None
+    marker = f"{COMPLETION_MARKER}.parquet"
+    hits = sorted(sample_dir.glob(f"*{marker}"))
+    return hits[0].name[: -len(marker)] if hits else None
 
 
 def incomplete_reason(sample_dir: Path) -> Optional[str]:
@@ -395,6 +393,11 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
     """
     stem = sample_stem(sample_dir)
     if stem is None:
+        if any(sample_dir.glob(f"*{COMPLETION_MARKER}.tsv*")):
+            return (
+                f"no {COMPLETION_MARKER}.parquet: its tables were written as TSV, which "
+                "validate-output does not judge; rerun run-all with --output-format parquet"
+            )
         return f"no {COMPLETION_MARKER} -- the run did not finish"
     # Names first: every check after it reads the metadata table, and a reader refuses a table
     # that stores names as numbers by raising.
@@ -432,10 +435,9 @@ def names_reason(sample_dir: Path, stem: str) -> Optional[str]:
     build still succeeded. So the Parquet of each table this route reads (`SCREENED_SUFFIXES`) is
     judged here, before any table is read; a table no baseline reads is not.
 
-    The build reads a table's Parquet where there is one (`_table_path`), and a TSV reads back
-    as text, so the Parquet is the only record of how the names were stored. For the same reason
-    a Parquet whose schema or name columns cannot be read refuses the folder, by name: its names
-    cannot be checked.
+    The build reads a table's Parquet (`_table_path`), the only record of how its names were
+    stored: a TSV reads back as text. For the same reason a Parquet whose schema or name columns
+    cannot be read refuses the folder, by name: its names cannot be checked.
 
     Reads each schema, and only the name columns whose type is not text, so a Parquet damaged
     only in other columns passes here. `collect` reads every table it takes whole, and refuses the
@@ -478,7 +480,7 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
     Raises `UnreadableTableError` for a record that exists but cannot be read: that is not one
     written before the fix, and saying so would send its owner to re-run a sound extraction.
     """
-    meta = _read(sample_dir / f"{stem}.metadata")
+    meta = _read_record(sample_dir / f"{stem}.metadata")
     if meta is None or meta.empty or "gc_factors_offtarget" not in meta.columns:
         return (
             "written before the GC-lookup fix (no gc_factors_offtarget in its metadata), so it "
@@ -517,7 +519,7 @@ def recorded_blacklist(record: Path) -> Optional[str]:
     ``record`` (a path without its extension) says; None when there is none or it does not say.
     Raises `UnreadableTableError` when the record exists and cannot be read: it may say.
     """
-    meta = _read(record)
+    meta = _read_record(record)
     if meta is None or meta.empty or BLACKLIST_COLUMN not in meta.columns:
         return None
     value = meta[BLACKLIST_COLUMN].iloc[0]
@@ -557,7 +559,7 @@ def recorded_configuration(record: Path) -> Dict[str, Any]:
     is every one without a record. Raises `UnreadableTableError` when the record exists and cannot
     be read.
     """
-    meta = _read(record)
+    meta = _read_record(record)
     if meta is None or meta.empty:
         return {}
     return {f: meta[f].iloc[0] for f in CONFIGURATION_FIELDS if f in meta.columns}
@@ -626,18 +628,16 @@ def configuration_reason(
 
 
 def _table_path(base: Path) -> Optional[Path]:
-    """The file this route reads for ``base`` (a path without its extension), or None: its
-    `.parquet` when the folder holds one, and otherwise its `.tsv` or `.tsv.gz`
-    (`resolve_table_path`). Every table this module reads is found here.
+    """The file this route reads for ``base`` (a path without its extension): its `.parquet`, or
+    None. Every table this module reads is found here.
 
-    The Parquet, because it is the table `validate-output` judges and downstream reads: a TSV
-    beside it is never read, so a stray or stale one cannot put into a baseline other values than
-    the ones the gate passed. A folder without one is read from its TSV: the in-process build keeps
-    its donors' tables as TSV (`--keep-sample-outputs`), and run-all and `extract` write TSV unless
-    asked for Parquet.
+    The Parquet, because it is the table `validate-output` judges and downstream reads. A TSV is
+    never read: beside the Parquet, a stray or stale one put into a baseline other values than the
+    ones the gate passed, and alone it is a table the gate never judged. The in-process build keeps
+    its donors' tables as Parquet too (`--keep-sample-outputs`), so its rebuild reads them.
     """
     parquet = base.parent / f"{base.name}.parquet"
-    return parquet if parquet.exists() else resolve_table_path(base)
+    return parquet if parquet.exists() else None
 
 
 def _read(base: Path) -> Optional[pd.DataFrame]:
@@ -645,13 +645,22 @@ def _read(base: Path) -> Optional[pd.DataFrame]:
 
     Read from the file `_table_path` finds, and from exactly that file (`read_exact_table`). It is
     the file Rust is handed for the tables it reads by path, so a donor's table comes from one file
-    whichever reader takes it, and it is the file a refusal names. (`read_table` recovered a
-    `.tsv.gz` that `read_exact_table`, which the baseline builders use, refuses.)
+    whichever reader takes it, and it is the file a refusal names.
 
     Raises `UnreadableTableError` for a table that exists and cannot be read, which refuses its
     donor. None would read it as absent, which every caller takes as a fact about the donor.
     """
-    path = _table_path(base)
+    return _read_exactly(_table_path(base))
+
+
+def _read_record(base: Path) -> Optional[pd.DataFrame]:
+    """The record ``base`` (``{stem}.metadata``), from the file `record_file` finds, as `_read`
+    reads a table."""
+    return _read_exactly(record_file(base))
+
+
+def _read_exactly(path: Optional[Path]) -> Optional[pd.DataFrame]:
+    """Exactly the file at ``path``, or None for none; `UnreadableTableError` if it cannot be read."""
     if path is None:
         return None
     try:
@@ -663,7 +672,7 @@ def _read(base: Path) -> Optional[pd.DataFrame]:
 def stage_outcomes(sample_dir: Path, stem: str) -> Dict[str, Tuple[str, str]]:
     """What the donor's record says each stage did (`recorded_outcomes`). Raises
     `UnreadableTableError` for a record that cannot be read."""
-    record = _read(sample_dir / f"{stem}{COMPLETION_MARKER}")
+    record = _read_record(sample_dir / f"{stem}{COMPLETION_MARKER}")
     return recorded_outcomes(record) if record is not None else {}
 
 
@@ -939,9 +948,8 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
         ("mds_exon_paths", None),
     )
     # Paths handed on verbatim. WPS goes to a Rust parquet reader and FSD
-    # to a Rust plain-TSV one; `_compute_fsd_baseline` normalises whatever
-    # arrives (`_as_plain_tsv`), the `.FSD.parquet` of a run-all folder or
-    # the `.FSD.tsv` the in-process build keeps.
+    # to a Rust plain-TSV one; `_compute_fsd_baseline` hands it a plain TSV of
+    # each `.FSD.parquet` (`_as_plain_tsv`).
     #
     # Each is read whole here first, so a donor with a table that cannot be read
     # is refused before any of its inputs reach the cohort's. The Rust readers

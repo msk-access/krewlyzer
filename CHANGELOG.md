@@ -537,13 +537,19 @@ All notable changes to this project will be documented in this file.
   earlier run recorded there, so the in-process build reads its stages as it reads a BAM
   donor's; in a build from BAMs, a donor whose record holds no status for a stage the build
   reads stops the build by name.
-- **`build-pon --from-outputs` reads each donor's Parquet, the table `validate-output` judges.**
+- **`build-pon --from-outputs` reads Parquet only, the format `validate-output` judges.**
   A table was read from the first of `.tsv`, `.tsv.gz` and `.parquet` in the folder, so a stray
   or stale TSV beside a Parquet went into the baseline in its place, values the gate never saw.
-  A table is now read from its `.parquet` when the folder holds one, and from its TSV only
-  without one, as the folders `--keep-sample-outputs` keeps. A donor folder is one with a record,
-  `{sample}.metadata`: the marker was `.MDS.gene`, so a donor run without the optional Region-MDS
-  stage was refused as a run that never finished.
+  A table is now read from its `.parquet` and never from a TSV. A donor folder is one with a
+  Parquet record, `{sample}.metadata.parquet`: the marker was `.MDS.gene`, so a donor run without
+  the optional Region-MDS stage was refused as a run that never finished.
+  > **Behaviour change:** a folder `run-all` wrote as TSV (the command-line default) is refused,
+  > naming `--output-format parquet`; Nextflow writes Parquet by default. The in-process build
+  > writes its donors' tables as Parquet, so a `--keep-sample-outputs` cache is one
+  > `--from-outputs` reads; it wrote TSV. A BED donor's record beside the BED is read in either
+  > format, Parquet first. `scripts/build_pon_array.sh` runs run-all with `--output-format
+  > parquet`, and takes a donor as finished only by its `.MDS.gene.parquet`: at run-all's default
+  > the rebuild it prints refused every donor.
 - **The on-target FSC counts belong to `fsc_ontarget`, and one lookup names each table's
   stage.** run-all wrote `{sample}.fsc_counts.ontarget` and removed it with the on-target FSC
   stage, but no stage declared it, so `validate-output` never looked at it and a reader could

@@ -121,10 +121,10 @@ fi
 
 # Skip what is already finished.
 #
-# The marker is the *last* output a sample writes, matching what
-# `--from-outputs` checks. Anything earlier would call a half-written
-# directory complete and let the aggregation read it.
-if compgen -G "${SAMPLE_DIR}/${SAMPLE}.MDS.gene.*" >/dev/null 2>&1 \
+# The marker is the *last* table run-all writes, in the format `--from-outputs`
+# reads. Anything earlier would call a half-written directory complete; a TSV
+# run's would call finished a donor the aggregation refuses.
+if [ -f "${SAMPLE_DIR}/${SAMPLE}.MDS.gene.parquet" ] \
    && [ -z "${FORCE_REPROCESS:-}" ]; then
     echo "${SAMPLE}: already complete, skipping (set FORCE_REPROCESS=1 to redo)"
     exit 0
@@ -142,20 +142,21 @@ echo "==============================================="
 
 # --skip-pon: this cohort is what a PON will be built *from*, so scoring it
 # against an existing one would be both circular and pointless.
+# --output-format parquet: the only format `--from-outputs` reads.
 krewlyzer run-all \
     -i "${BAM}" \
     -r "${REFERENCE}" \
     -o "${SAMPLE_DIR}" \
     --assay "${ASSAY}" \
     --skip-pon \
+    --output-format parquet \
     --threads "${SLURM_CPUS_PER_TASK:-8}"
 
 # Fail the task if the marker is missing, rather than leaving a directory the
 # aggregation will refuse later with no clue which step went wrong.
-if ! compgen -G "${SAMPLE_DIR}/${SAMPLE}.MDS.gene.*" >/dev/null 2>&1; then
-    echo "FATAL: ${SAMPLE} finished but wrote no MDS.gene table, so the run is" >&2
-    echo "       incomplete and --from-outputs will refuse it. Check the" >&2
-    echo "       region-mds warnings above." >&2
+if [ ! -f "${SAMPLE_DIR}/${SAMPLE}.MDS.gene.parquet" ]; then
+    echo "FATAL: ${SAMPLE} finished but wrote no ${SAMPLE}.MDS.gene.parquet, so the" >&2
+    echo "       run is incomplete. Check the region-mds warnings above." >&2
     exit 4
 fi
 

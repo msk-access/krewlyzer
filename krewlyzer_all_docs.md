@@ -7406,7 +7406,8 @@ leave-one-out calibration would have cost *n* of those. The script keeps them,
 and they survive a failed build. A rerun re-extracts every donor; a successful
 build ends by printing the `--from-outputs` command that rebuilds from the kept
 folders instead, with how many donors it can rebuild from and each it would
-refuse. A donor given as a BED is not extracted, so its folder cannot be rebuilt
+refuse. Each folder holds its donor's tables as Parquet, the format
+`--from-outputs` reads. A donor given as a BED is not extracted, so its folder cannot be rebuilt
 from.
 
 The directory must be new or empty: `build-pon` refuses one an earlier run used,
@@ -11853,7 +11854,10 @@ left out of its baseline while the model counted its donor.
 A from-scratch build re-extracts every fragment and takes roughly 15 hours for
 a 47-donor cohort. Most rebuilds do not need that: **aggregation** is what
 changed, not the per-sample features. `--from-outputs` re-aggregates a
-directory of existing `run-all` outputs in minutes per model.
+directory of existing `run-all` outputs in minutes per model. It reads Parquet
+only, the format `validate-output` judges and Nextflow writes by default: a
+folder `run-all` wrote as TSV, its command-line default, is refused, naming
+`--output-format parquet` (`both` serves too).
 
 ```bash
 # --require-proper-pair: run-all reads with proper pairs only by default, build-pon does not
@@ -11921,13 +11925,12 @@ with entropy regions of its own writes. A `--keep-sample-outputs` cache records
 its stages as `run-all` does.
 
 Every table a donor's baselines take is read whole before the build starts, from
-the file the build resolves for it: its `.parquet`, the table `validate-output`
-judges, when the folder holds one, and otherwise its `.tsv` or `.tsv.gz`, as the
-folders `--keep-sample-outputs` keeps. A TSV beside a Parquet is never read. A
-donor with a table that exists but cannot be read is refused by that file and
-the error's class, for example `{sample}.FSD.tsv.gz: cannot be read
-(zlib.error)`, rather than left out of that table's baseline while the rest of
-the model counts it. The build stops, or with `--allow-failures` builds without
+its `.parquet`, the table `validate-output` judges. A TSV is never read, beside
+the Parquet or in its place, so a table without a Parquet is missing. A donor
+with a table that exists but cannot be read is refused by that file and the
+error's class, for example `{sample}.FSD.parquet: cannot be read (OSError)`,
+rather than left out of that table's baseline while the rest of the model
+counts it. The build stops, or with `--allow-failures` builds without
 the donor. A record that cannot be read is named the same way, not taken for a
 record that does not say.
 

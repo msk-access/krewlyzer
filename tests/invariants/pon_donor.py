@@ -89,6 +89,7 @@ def build_donor(
     given it. ``out`` may already exist and hold an earlier run's files.
     """
     from krewlyzer.core.sample_processor import SampleParams, process_sample
+    from krewlyzer.pon.build import CACHE_FORMAT
 
     out.mkdir(parents=True, exist_ok=True)
     process_sample(
@@ -108,7 +109,7 @@ def build_donor(
         enable_tfbs=False,
         enable_atac=False,
         pon_mode=True,
-        output_format="tsv",
+        output_format=CACHE_FORMAT,  # as build-pon writes them
         compress=False,
         write_motif_files=True,  # as build-pon writes them
     )

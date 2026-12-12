@@ -48,16 +48,18 @@ def panel(tmp_path_factory):
 
 
 def _record(folder):
-    path = folder / f"{SAMPLE}.metadata.tsv"
+    """The folder's record, from its Parquet: the build writes its donors' tables so, and the
+    extractions compared with it here are asked to."""
+    path = folder / f"{SAMPLE}.metadata.parquet"
     assert path.exists(), f"no record in {folder.name}"
-    return pd.read_csv(path, sep="\t").iloc[0]
+    return pd.read_parquet(path).iloc[0]
 
 
 def test_the_pon_build_writes_the_record_extract_writes(panel, tmp_path):
     """One donor through `extract` and through the build's per-donor path, with the same settings:
     every column `extract` records, the same, and the same factor tables beside it."""
     extracted, built = tmp_path / "extract", tmp_path / "build"
-    result = extract(panel.donor, extracted, panel.fitted, output_format="tsv")
+    result = extract(panel.donor, extracted, panel.fitted, output_format="parquet")
     assert result.exit_code == 0, result.output
     build_donor(panel.donor, built, panel.fitted)
 
@@ -86,13 +88,11 @@ def test_a_bed_donor_carries_its_extraction_s_record_with_this_run_s_stages(
     targets, no on-target motif table can be written from a BED, and the record says so.
     """
     extracted, built = tmp_path / "extract", tmp_path / "build"
-    result = extract(panel.donor, extracted, panel.fitted, output_format="tsv")
+    result = extract(panel.donor, extracted, panel.fitted, output_format="parquet")
     assert result.exit_code == 0, result.output
     earlier = {"motif_ontarget_status": "ran", "region_mds_status": "ran"}
-    record = extracted / f"{SAMPLE}.metadata.tsv"
-    pd.read_csv(record, sep="\t").assign(**earlier).to_csv(
-        record, sep="\t", index=False
-    )
+    record = extracted / f"{SAMPLE}.metadata.parquet"
+    pd.read_parquet(record).assign(**earlier).to_parquet(record, index=False)
 
     build_donor(
         panel.donor, built, panel.fitted, input_path=extracted / f"{SAMPLE}.bed.gz"
@@ -131,8 +131,8 @@ def test_a_failed_region_mds_step_is_recorded_and_logged_by_its_class_alone(
 
     assert built.exit_code == 0, built.output
     stem = panel.donor.bam.stem
-    row = pd.read_csv(
-        tmp_path / "build" / "kept" / stem / f"{stem}.metadata.tsv", sep="\t"
+    row = pd.read_parquet(
+        tmp_path / "build" / "kept" / stem / f"{stem}.metadata.parquet"
     ).iloc[0]
     assert (row["region_mds_status"], row["region_mds_error"]) == ("failed", "OSError")
     assert "region-mds failed (OSError)" in caplog.text, caplog.text
@@ -178,11 +178,11 @@ def test_an_earlier_record_in_the_folder_is_replaced(panel, tmp_path, given):
     not depend on that.)"""
     cache = tmp_path / SAMPLE
     result = extract(
-        panel.donor, cache, panel.fitted, "--no-gc-correct", output_format="parquet"
+        panel.donor, cache, panel.fitted, "--no-gc-correct", output_format="tsv"
     )
     assert result.exit_code == 0, result.output
-    earlier = cache / f"{SAMPLE}.metadata.parquet"
-    assert not pd.read_parquet(earlier).iloc[0]["gc_correction_computed"]
+    earlier = cache / f"{SAMPLE}.metadata.tsv"
+    assert not pd.read_csv(earlier, sep="\t").iloc[0]["gc_correction_computed"]
     bed = None
     if given == "bed":
         extracted = tmp_path / "extract"

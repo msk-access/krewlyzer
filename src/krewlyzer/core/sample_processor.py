@@ -39,6 +39,7 @@ from .output_utils import (
     table_extensions,
     table_formats,
     write_table,
+    written_table,
 )  # Unified TSV/Parquet reader + writer for metadata
 
 from krewlyzer import _core
@@ -1518,21 +1519,25 @@ def process_sample(
         )
 
     # === Phase 3: Extract TFBS/ATAC entropy data for PON building ===
-    # The tables this run just wrote, read back. One that cannot be read, or gives no label and
-    # entropy, fails the sample by the file's name: it was logged (on target, not even that) and
-    # left out of its baseline while the PON counted the donor (#99). One this run did not write
-    # is the build's to account for (`from_outputs.unwritten_reason`).
+    # The tables this run just wrote, read back from the files written in this run's format
+    # (`written_table`: `FeatureOutputs` names each by its `.tsv`). One that cannot be read, or
+    # gives no label and entropy, fails the sample by the file's name: it was logged (on target,
+    # not even that) and left out of its baseline while the PON counted the donor (#99). One this
+    # run did not write is the build's to account for (`from_outputs.unwritten_reason`).
     if pon_mode:
         from .region_entropy_processor import load_entropy_tsv, extract_entropy_data
         from krewlyzer.pon.from_outputs import NO_ENTROPY, UnreadableTableError
 
-        for table, field in (
+        for named, field in (
             (feature_outputs.tfbs, "tfbs_data"),
             (feature_outputs.tfbs_ontarget, "tfbs_data_ontarget"),
             (feature_outputs.atac, "atac_data"),
             (feature_outputs.atac_ontarget, "atac_data_ontarget"),
         ):
-            if table is None or not table.exists():
+            if named is None:
+                continue
+            table = written_table(named, output_format=output_format, compress=compress)
+            if not table.exists():
                 continue
             try:
                 frame = load_entropy_tsv(table)

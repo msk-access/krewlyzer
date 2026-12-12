@@ -780,6 +780,19 @@ def record_beside_bed(bed: Path) -> Path:
     return bed.parent / f"{name}.metadata"
 
 
+def record_file(base: Path) -> Optional[Path]:
+    """The file the record ``base`` (``{stem}.metadata``, without its extension) is read from: its
+    Parquet, else whichever exists; None without one.
+
+    A donor folder's record is its Parquet, as `--from-outputs` reads every table there. The
+    record beside a BED is in the format its extraction was asked for (`extract` writes TSV unless
+    asked for Parquet), and says only how the BED was made, which no baseline reads. One rule for
+    the build's judgment of a BED donor and for the record it adopts, so the two read one file.
+    """
+    parquet = base.with_name(f"{base.name}.parquet")
+    return parquet if parquet.exists() else resolve_table_path(base)
+
+
 def adopt_extraction_record(
     bed: Path, output_dir: Path, sample: str, *, output_format: str, compress: bool
 ) -> None:
@@ -797,7 +810,7 @@ def adopt_extraction_record(
     """
     from krewlyzer.validate.contract import STAGES
 
-    source = resolve_table_path(record_beside_bed(bed))
+    source = record_file(record_beside_bed(bed))
     if source is None:
         raise FileNotFoundError(
             f"{bed.name}: no record beside it says how it was extracted"

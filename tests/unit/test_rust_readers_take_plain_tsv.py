@@ -141,7 +141,7 @@ def test_a_table_without_the_columns_its_baseline_takes_is_named(
 
 
 def test_plain_tsv_is_passed_through_untouched(tmp_path, fsd_formats):
-    """The in-process path is the common case and must copy nothing."""
+    """A table Rust can read as it is is not copied."""
     readable = _as_plain_tsv(fsd_formats["tsv"], tmp_path / "staging")
     assert readable == fsd_formats["tsv"]
 

@@ -27,6 +27,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import requires_data
+from krewlyzer.core.output_utils import resolve_table_path
 from krewlyzer.pon import from_outputs
 
 # A PON build fits GC, and fails without the bundled GC reference.
@@ -37,6 +38,7 @@ pytestmark = requires_data
 def processed_sample(tmp_path, real_bam, real_reference):
     """One sample through `process_sample`, as `build-pon` invokes it."""
     from krewlyzer.core.sample_processor import SampleParams, process_sample
+    from krewlyzer.pon.build import CACHE_FORMAT
 
     out = tmp_path / "DONOR1"
     out.mkdir(parents=True)
@@ -60,7 +62,7 @@ def processed_sample(tmp_path, real_bam, real_reference):
         enable_tfbs=False,  # also GC-weighted; off, as the comment above intends
         enable_atac=False,
         pon_mode=True,
-        output_format="tsv",
+        output_format=CACHE_FORMAT,
         compress=False,
         write_motif_files=True,
     )
@@ -68,12 +70,12 @@ def processed_sample(tmp_path, real_bam, real_reference):
 
 
 def test_the_motif_tables_are_written(processed_sample):
-    """The two files a kept cache used to lack."""
+    """The two files a kept cache used to lack, as the Parquet `--from-outputs` reads."""
     stem = "DONOR1"
     for name in ("EndMotif", "MDS"):
-        assert from_outputs.resolve_table_path(
-            processed_sample / f"{stem}.{name}"
-        ), f"{name} table absent; the cache is not re-aggregatable"
+        assert (
+            processed_sample / f"{stem}.{name}.parquet"
+        ).exists(), f"{name} table absent; the cache is not re-aggregatable"
 
 
 def test_the_record_says_what_the_on_target_motif_stage_did(processed_sample):
@@ -82,7 +84,7 @@ def test_the_record_says_what_the_on_target_motif_stage_did(processed_sample):
     """
     import pandas as pd
 
-    record = pd.read_csv(processed_sample / "DONOR1.metadata.tsv", sep="\t").iloc[0]
+    record = pd.read_parquet(processed_sample / "DONOR1.metadata.parquet").iloc[0]
     assert record.get("motif_ontarget_status") == "not_requested", dict(record)
 
 
@@ -90,8 +92,7 @@ def test_the_end_motif_table_holds_real_frequencies(processed_sample):
     """Present is not enough -- it has to carry the k-mer distribution."""
     import pandas as pd
 
-    path = from_outputs.resolve_table_path(processed_sample / "DONOR1.EndMotif")
-    frame = pd.read_csv(path, sep="\t")
+    frame = pd.read_parquet(processed_sample / "DONOR1.EndMotif.parquet")
     assert {"Motif", "Frequency"}.issubset(frame.columns)
     assert len(frame) == 256, "expected the full 4-mer alphabet"
     assert frame["Frequency"].sum() == pytest.approx(1.0, abs=1e-3)
@@ -134,4 +135,4 @@ def test_writing_them_is_off_by_default(tmp_path, real_bam, real_reference):
         output_format="tsv",
         compress=False,
     )
-    assert from_outputs.resolve_table_path(out / "DONOR2.EndMotif") is None
+    assert resolve_table_path(out / "DONOR2.EndMotif") is None

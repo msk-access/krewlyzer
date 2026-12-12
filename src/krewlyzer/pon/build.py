@@ -145,7 +145,7 @@ from krewlyzer.core.output_provenance import (
     record_stage_outcomes,
     target_regions_digest,
 )
-from krewlyzer.core.output_utils import drop_tables
+from krewlyzer.core.output_utils import convert_rust_tsv, drop_tables, written_table
 
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
@@ -163,6 +163,16 @@ from krewlyzer.pon.from_outputs import (
     unwritten_reason,
 )
 from krewlyzer.validate.pon_gate import expected_blocks
+
+#: The format the build writes each donor's tables in: Parquet, the only one `--from-outputs` reads
+#: (`from_outputs._table_path`), so a kept cache (`--keep-sample-outputs`) can be rebuilt from.
+CACHE_FORMAT = "parquet"
+
+
+def _kept(path: Path) -> Path:
+    """The file the build wrote for a donor's table ``path``, which names its `.tsv`: Rust and
+    `FeatureOutputs` name every table so, whatever the format it was written in."""
+    return written_table(path, output_format=CACHE_FORMAT, compress=False)
 
 
 def _donor_input(path: Path, name: str) -> Any:
@@ -233,13 +243,16 @@ def _region_mds_for_donor(
         outcome = Outcome("unavailable")
         why = f"no gene BED resolved for assay {assay!r}"
     else:
+        exon, gene = (
+            output_dir / f"{sample_name}.MDS.{t}.tsv" for t in ("exon", "gene")
+        )
         try:
             _core.region_mds.run_region_mds(
                 str(sample_path),  # BAM/CRAM path
                 str(reference),  # Reference FASTA
                 str(gene_bed),  # Gene BED file
-                str(output_dir / f"{sample_name}.MDS.exon.tsv"),  # Per-exon output
-                str(output_dir / f"{sample_name}.MDS.gene.tsv"),  # Per-gene output
+                str(exon),  # Per-exon output
+                str(gene),  # Per-gene output
                 e1_only=False,
                 mapq=params.mapq,
                 min_len=params.minlen,
@@ -259,6 +272,9 @@ def _region_mds_for_donor(
                 max_len=params.maxlen,
                 silent=True,
             )
+            # Rust writes TSV; the cache holds each table in the build's format.
+            for table in (exon, gene):
+                convert_rust_tsv(table, output_format=CACHE_FORMAT, compress=False)
             outcome, why = Outcome("ran"), ""
         except Exception as exc:
             outcome = Outcome.failed(exc)
@@ -276,7 +292,7 @@ def _region_mds_for_donor(
         output_dir,
         sample_name,
         {"region_mds": outcome},
-        output_format="tsv",
+        output_format=CACHE_FORMAT,
         compress=False,
     )
 
@@ -298,18 +314,8 @@ def _process_sample_subprocess(
     This wrapper configures the rayon thread pool for this subprocess,
     then calls process_sample. It's designed to be called via ProcessPoolExecutor.
 
-    NOTE on output format: process_sample() is always called with
-    output_format="tsv" and compress=False here. The intermediate files
-    written to temp_output_dir are read back by build-pon's aggregation
-    loop as TSV (read_exact_table goes by the extension). If output_format
-    were "parquet", Rust would write Parquet binary content into
-    .FSD.tsv/.OCF.tsv paths (paths are hardcoded with .tsv extension in
-    unified_processor.py) and those reads would fail silently inside bare
-    except blocks, causing
-    the PON to be built from partial/zero data with no loud error.
-
-    WPS outputs ({sample}.WPS.parquet etc.) are always Parquet regardless of
-    output_format — Rust hardcodes Parquet for WPS — and are not affected.
+    The donor's tables are written in `CACHE_FORMAT`, the format `--from-outputs` reads, and
+    collected from the files written (`_kept`): `FeatureOutputs` names each by its `.tsv`.
 
     Args:
         sample_path: Path to BAM/CRAM or BED.gz file.
@@ -351,11 +357,9 @@ def _process_sample_subprocess(
     # Create output directory
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Process sample — intermediate files written to temp_output_dir.
-    # output_format is forced to "tsv" so FSD/OCF/FSC.gene outputs are always
-    # plain TSV, matching the TSV reads in the aggregation loop. See docstring above for full failure-mode rationale.
+    # Process sample — its tables written to output_dir, in CACHE_FORMAT.
     proc_logger.debug(
-        f"[{short_id}] Calling process_sample (output_format=tsv, pon_mode=True)"
+        f"[{short_id}] Calling process_sample (output_format={CACHE_FORMAT}, pon_mode=True)"
     )
     outputs = process_sample(
         input_path=sample_path,
@@ -371,8 +375,8 @@ def _process_sample_subprocess(
         enable_wps=True,
         enable_ocf=True,
         pon_mode=True,  # Skip PON normalization (we're building it)
-        output_format="tsv",  # MUST be tsv — aggregation loop reads TSV
-        compress=False,  # Temp files only — no compression needed
+        output_format=CACHE_FORMAT,
+        compress=False,
         # Makes the kept cache readable by --from-outputs.
         #
         # The k-mer counts already reach the model through memory, so this
@@ -405,8 +409,9 @@ def build_pon(
     from_outputs: Optional[Path] = typer.Option(
         None,
         "--from-outputs",
-        help="Aggregate an existing directory of per-sample run-all outputs "
-        "instead of extracting features. No BAM is read.",
+        help="Aggregate an existing directory of per-sample run-all outputs, written as "
+        "Parquet (--output-format parquet or both), instead of extracting features. "
+        "No BAM is read.",
     ),
     assay: str = typer.Option(
         ..., "--assay", "-a", help="Assay name (e.g., msk-access-v2)"
@@ -1100,9 +1105,6 @@ def build_pon(
                 logger.info(f"[{i}/{n_samples}] Processing: {sample_name}")
 
                 try:
-                    # output_format forced to "tsv" — see _process_sample_subprocess
-                    # docstring for full rationale. FSD/OCF/FSC.gene outputs must be
-                    # TSV so the aggregation loop's TSV reads succeed.
                     outputs = process_sample(
                         input_path=sample_path,
                         output_dir=Path(temp_output_dir) / sample_name,
@@ -1117,8 +1119,8 @@ def build_pon(
                         enable_wps=True,
                         enable_ocf=True,
                         pon_mode=True,  # Skip PON normalization (we're building it)
-                        output_format="tsv",  # MUST be tsv — aggregation loop reads TSV
-                        compress=False,  # Temp files only — no compression needed
+                        output_format=CACHE_FORMAT,  # as in the subprocess path above
+                        compress=False,
                         # As in the subprocess path above: the cache is only
                         # re-aggregatable if it carries the motif tables.
                         write_motif_files=True,
@@ -1272,6 +1274,7 @@ def build_pon(
             )
             for name, table, paths in tables:
                 if ran(name) and table is not None:
+                    table = _kept(table)
                     getattr(collected, name).append(_donor_input(table, name))
                     if paths is not None:  # the baselines Rust reads by path
                         paths.append(str(table))
@@ -1294,7 +1297,7 @@ def build_pon(
                 wps_panel_paths.append(str(feat.wps_panel))
 
             # Collect region MDS gene paths (generated during processing)
-            sample_mds_gene = (
+            sample_mds_gene = _kept(
                 Path(temp_output_dir) / sample_name / f"{sample_name}.MDS.gene.tsv"
             )
             if ran("mds_gene_paths") and sample_mds_gene.exists():
@@ -1303,7 +1306,7 @@ def build_pon(
             # The exon table is written by the same run_region_mds call, so it
             # costs nothing extra to baseline -- and it is the finest
             # localisation krewlyzer produces, which had no baseline at all.
-            sample_mds_exon = (
+            sample_mds_exon = _kept(
                 Path(temp_output_dir) / sample_name / f"{sample_name}.MDS.exon.tsv"
             )
             if ran("mds_exon_paths") and sample_mds_exon.exists():
@@ -1978,11 +1981,11 @@ def _compute_gc_bias_model(all_gc_data: List[dict]) -> GcBiasModel:
 
 
 def _as_plain_tsv(paths: List[str], staging: Path) -> List[str]:
-    """Return every input as a plain TSV, materialising the ones that are not.
+    """Return every input as a plain TSV, materialising the ones that are not: the Rust readers
+    take plain TSV only, and both routes hand on each donor's Parquet.
 
     Parquet and gzipped tables are read with ``read_exact_table`` and written
-    out uncompressed into ``staging``. Plain TSVs are passed through untouched,
-    so the common in-process case copies nothing.
+    out uncompressed into ``staging``. A plain TSV is passed on as it is.
 
     ``read_exact_table``, not ``read_table``: the caller has already resolved
     which file it wants, and ``read_table`` is parquet-first, so it would
@@ -2267,9 +2270,8 @@ def _compute_region_mds_exon_baseline(
         f"Computing region-MDS exon baseline from {len(valid_paths)} samples..."
     )
 
-    # Exactly each donor's file. The build writes it as TSV, and `--from-outputs` hands on the
-    # path it resolved; a Parquet-first read took an earlier run's `.parquet` beside the TSV in a
-    # kept cache and fitted the baseline from that run's values.
+    # Exactly each donor's file, the Parquet both routes hand on: a format-first read once took an
+    # earlier run's table beside it in a kept cache and fitted the baseline from that run's values.
     from krewlyzer.core.output_utils import read_exact_table
 
     frames = []
@@ -2490,8 +2492,7 @@ def _compute_wps_background_baseline(
     all_groups = []
     for path in valid_paths:
         try:
-            # By its extension, as `collect` read it: the file it resolved, which is a TSV
-            # when one is beside the Parquet.
+            # Exactly the file handed on, as `collect` read it.
             df = read_exact_table(Path(path))
         except Exception as e:
             # Stops the build (below), as a table it cannot read must: it was left out at
