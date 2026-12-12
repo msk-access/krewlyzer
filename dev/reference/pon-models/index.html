@@ -3380,8 +3380,20 @@ healthy.</p>
 <td><code>bam</code>, <code>bed</code>, <code>mixed</code> or <code>outputs</code> — what the cohort was made of, so the gate can tell a block that was never asked for from one that failed</td>
 </tr>
 <tr>
-<td><code>n_samples</code>, <code>build_date</code>, <code>assay</code>, <code>panel_mode</code></td>
+<td><code>n_samples</code></td>
+<td>The donors the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> was built from: not one it refused, or one that failed under <code>--allow-failures</code></td>
+</tr>
+<tr>
+<td><code>baseline_donors</code></td>
+<td>Per baseline, how many of those donors it was built from and why it left out any of the rest, as JSON: <code>{"fsc_gene_baseline": {"used": 20, "excluded": {"gene_fsc failed (KeyError)": 1}}, ...}</code>. <code>validate-pon</code> holds each baseline to the floor <code>n_samples</code> is held to</td>
+</tr>
+<tr>
+<td><code>build_date</code>, <code>assay</code>, <code>panel_mode</code></td>
 <td>As named</td>
+</tr>
+<tr>
+<td><code>target_regions_file</code>, <code>target_regions_sha256</code></td>
+<td>The target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> was built for, by name and by content (<code>""</code> without one). Its donors were run with that content; a sample scored against the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> should be too</td>
 </tr>
 </tbody>
 </table>
@@ -3470,11 +3482,35 @@ z-scores up to 6.1 × 10¹⁸ before 0.9.0.</p>
 - Minimum 10 healthy samples recommended
 - Same assay/panel as samples to be processed
 - Same reference genome</p>
+<p><strong>A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is written whole or not at all.</strong> It must hold every block its build
+should: the core ones, the on-target ones in panel mode, and the ones that need
+<abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>/CRAM input (motifs and Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>) when its donors were read from BAMs, the
+same list <code>validate-pon</code> checks (<code>PON.BLOCK_MISSING</code>). A baseline whose builder
+fails stops the build. One that comes out empty, because no donor gave it input
+or no entry was backed by 3 donors, is missing, and the build stops before
+writing the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>, naming each missing block and the donors its input came from.
+So does a model its own validation rejects. Both routes, <code>--from-outputs</code> and
+from BAMs, exit 1 and write no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>; <code>--allow-failures</code> does not change this,
+since it leaves donors out, not blocks.</p>
+<p><strong>A table a baseline is built from is read or refused, never left out.</strong> In a
+build from BAMs, a table of a donor's run that the build cannot read, cannot
+find, that has no rows, or that lacks the columns its baseline is built from
+stops the build, naming the file: <code>{sample}.FSD.parquet: cannot be read (OSError)</code>,
+<code>{sample}.fsc_counts.parquet: lacks the columns the gc input is built from</code>. A <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>
+or <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> table that cannot be read back, or gives no label and entropy, fails
+that donor, as any failure in its processing does. The baseline builders refuse
+such a table too, by name, in both routes: one that is missing, has no rows, or
+lacks what the baseline takes (size-bin columns for <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <code>region_id</code> for <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>,
+<code>group_id</code> for <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> background, <code>gene</code> and <code>mds_mean</code> for Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>). Each was
+left out of its baseline while the model counted its donor.</p>
 <h3 id="rebuilding-without-re-reading-the-bams-from-outputs">Rebuilding without re-reading the BAMs (<code>--from-outputs</code>)</h3>
 <p>A from-scratch build re-extracts every fragment and takes roughly 15 hours for
 a 47-donor cohort. Most rebuilds do not need that: <strong>aggregation</strong> is what
 changed, not the per-sample features. <code>--from-outputs</code> re-aggregates a
-directory of existing <code>run-all</code> outputs in minutes per model.</p>
+directory of existing <code>run-all</code> outputs in minutes per model. It reads Parquet
+only, the format <code>validate-output</code> judges and Nextflow writes by default: a
+folder <code>run-all</code> wrote as <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>, its command-line default, is refused, naming
+<code>--output-format parquet</code> (<code>both</code> serves too).</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># --require-proper-pair: run-all reads with proper pairs only by default, build-pon does not</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>krewlyzer<span class="w"> </span>build-pon<span class="w"> </span>--from-outputs<span class="w"> </span>/path/to/runall_dirs<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span>--assay<span class="w"> </span>xs1<span class="w"> </span>--genome<span class="w"> </span>hg19<span class="w"> </span>--require-proper-pair<span class="w"> </span>-o<span class="w"> </span>xs1.all_unique.pon.parquet
@@ -3496,19 +3532,52 @@ donors extracted with another. A donor refused for another reason (incomplete,
 read with other filters, or holding a table that cannot be read) has no say.</p>
 <p>The record must name the read filters too (the <code>filters_*</code> fields), and they
 must be the build's own: the mapq, length range and duplicate filter it extracts
-<abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donors with, and <code>--require-proper-pair</code>. A donor read with others, or whose
-record does not name every one (one written before they were recorded), is
-refused by name, so the donors also agree with each other. <code>run-all</code> requires
-proper pairs by default and <code>build-pon</code> does not: rebuild a cohort <code>run-all</code> read
-with its defaults with <code>--require-proper-pair</code>. A donor that differs from the
-build in proper pairs alone is told so, with the setting that takes it.</p>
+<abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donors with, and <code>--require-proper-pair</code>. So must its <code>genome</code>, <code>assay</code> and
+target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (<code>--genome</code>, <code>--assay</code> and the target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> the build resolves), the
+target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> by content (<code>target_regions_sha256</code>), never by path or name: Nextflow
+stages it at a new path in every task, and another panel's <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> can share its
+name. A donor made with another, or whose record does not name one (one written
+before it was recorded), is refused by name, so the donors also agree with each
+other. <code>run-all</code> requires proper pairs by default and <code>build-pon</code> does not:
+rebuild a cohort <code>run-all</code> read with its defaults with <code>--require-proper-pair</code>. A
+donor that differs from the build in proper pairs alone is told so, with the
+setting that takes it. run-all's E1 setting (<code>fsc_e1_aggregation</code>), which made
+the gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> tables, is not the build's to decide: the donors must name it and
+agree on it, or the build stops, even with <code>--allow-failures</code>, as it does for two
+blacklists without <code>-x</code>.</p>
+<p>A donor folder is one with a record, <code>{sample}.metadata</code>; one without is refused
+as a run that did not finish. The record also says what each optional stage did
+(<code>{stage}_status</code>), and a stage's tables are read only from a donor whose record
+says it ran. A stage that fails or cannot run leaves an earlier run's table where
+it was, and that table is not read: the donor is left out of that stage's
+baselines alone, and the build log and the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> (<code>baseline_donors</code>) count it with
+the reason, for example <code>gene_fsc failed (KeyError)</code>. The in-process build takes
+its donors' tables the same way, so a rebuild from its kept cache leaves a donor
+out of the same baselines for a stage that did not run. A table that a stage which
+ran should have written, and did not, is still met differently: <code>--from-outputs</code>
+refuses that donor whole, and the in-process build does not, so such a rebuild can
+hold fewer donors. A donor given as a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> brings the record its extraction wrote into
+the build's folder, without any stage an earlier run recorded there, and the
+build records its stages as it does a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donor's: Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> and the on-target
+motifs, which read alignments, as <code>unavailable</code>. A donor neither in a baseline nor
+left out of it with a reason stops the build. A record with no status for a stage
+the build reads was written before stage outcomes were recorded; its donor is
+refused, and must be rerun. In a build from BAMs, such a record stops the build,
+naming the donor.</p>
+<p>Every table a donor's run wrote is required: each core table, and each table of a
+stage it ran. One that is absent, has no rows, or lacks the columns its baseline is
+built from refuses the donor, as <code>validate-output</code> refuses such a table. Two kinds
+are optional even then: <code>.MDS</code> and <code>.MDS.ontarget</code>, which are recomputed exactly
+from the motif table, and the on-target <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> tables, which only an assay
+with entropy regions of its own writes. A <code>--keep-sample-outputs</code> cache records
+its stages as <code>run-all</code> does.</p>
 <p>Every table a donor's baselines take is read whole before the build starts, from
-the file the build resolves for it: the first of <code>.tsv</code>, <code>.tsv.gz</code> and
-<code>.parquet</code> in the folder, which is the file each baseline is built from. A
-donor with a table that exists but cannot be read is refused by that file and
-the error's class, for example <code>{sample}.FSD.tsv.gz: cannot be read
-(zlib.error)</code>, rather than left out of that table's baseline while the rest of
-the model counts it. The build stops, or with <code>--allow-failures</code> builds without
+its <code>.parquet</code>, the table <code>validate-output</code> judges. A <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> is never read, beside
+the Parquet or in its place, so a table without a Parquet is missing. A donor
+with a table that exists but cannot be read is refused by that file and the
+error's class, for example <code>{sample}.FSD.parquet: cannot be read (OSError)</code>,
+rather than left out of that table's baseline while the rest of the model
+counts it. The build stops, or with <code>--allow-failures</code> builds without
 the donor. A record that cannot be read is named the same way, not taken for a
 record that does not say.</p>
 <blockquote>
@@ -3855,7 +3924,7 @@ z = \frac{x_{\text{sample}} - \mu_{\text{PON}}}{\sigma_{\text{PON}}}
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 4, 2026 20:11:07 UTC"><span class="timeago" datetime="2026-12-04T20:11:07+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 4, 2026 20:11:07 UTC">2026-12-04</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 01:42:30 UTC"><span class="timeago" datetime="2026-12-12T01:42:30+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 01:42:30 UTC">2026-12-12</span>
   </span>
 
     

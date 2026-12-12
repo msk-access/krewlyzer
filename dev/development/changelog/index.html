@@ -3713,6 +3713,124 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> that is missing a block is not written (#99).</strong> The Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> (gene and exon) and
+  gene and region <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> baselines were dropped with a warning when their builder failed, the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>
+  background baseline returned None on any failure but a refusal, and a baseline that came out
+  empty was simply not written. Either way <code>build-pon</code> wrote a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> without the block and exited
+  0, for <code>validate-pon</code> to refuse afterwards (<code>PON.BLOCK_MISSING</code>), or for a run that skips the
+  gate to apply. A baseline whose builder fails now stops the build. Before writing, the build
+  checks the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> against the blocks it should hold, the list <code>validate-pon</code> checks
+  (<code>expected_blocks</code>: the core ones, the on-target ones in panel mode, the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>-only ones for a
+  cohort read from BAMs), and against the model's own validation, which only warned. Short of
+  either, it exits 1 and writes nothing, naming each missing block and the donors its input
+  came from. This replaces the error the in-process build logged when no donor wrote a
+  Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> table, and went on.<blockquote>
+<p><strong>Behaviour change:</strong> a build from BAMs for an assay with no bundled gene <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (the panels'
+are GRCh37's) now stops here, with <code>no region_mds block (... region_mds unavailable ...)</code>,
+where it wrote a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> that <code>validate-pon</code> refused.</p>
+</blockquote>
+</li>
+<li><strong><code>validate-pon</code>'s JSON report says how many models it checked (#99).</strong> It wrote
+  <code>n_samples: 0</code> and an empty <code>samples</code> list whatever it checked, as its console summary once
+  read "0 sample(s)". It now writes <code>n_models</code> and <code>models</code>, the file names of the PONs it
+  checked, in their place. <code>validate-output</code> and <code>validate-cohort</code> reports are unchanged. Test:
+  <code>tests/unit/test_validate_report_lines.py</code>.</li>
+<li><strong>The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> builders refuse a table they cannot read, and the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> one no longer loops on one
+  (#99).</strong> The Rust readers behind the <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> and Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> baselines skipped, with an INFO
+  line, a table they could not open or read, and fitted the rest; the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> reader retried a page
+  damaged past its footer without end, so the build never finished. Each now refuses the table
+  by its file's name and the cause, <code>{file}: cannot be read (...)</code>, and a table that reads
+  without what its baseline is built from: no size-bin columns (<abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>), no <code>region_id</code> column
+  (<abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>), no <code>gene</code> or <code>mds_mean</code> column (Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>, which took a table without <code>gene</code> by its
+  first column), or no lines at all. The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>-background builder, which left a table without
+  <code>group_id</code> out, refuses it too. The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model skipped a sample without its <code>gc</code> curve and
+  counted it; it refuses a sample without any of its four curves. A table handed to those
+  readers that is missing or has no rows is refused by name, where it was left out and named
+  only when no table read. In a build from BAMs, each donor's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> and <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> tables were
+  read in a <code>try</code> that logged a failure at DEBUG and left the donor out of that input, and a
+  table without the columns its input is built from was passed over without a line, while the
+  <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> counted the donor. They are now read and shaped by the code <code>--from-outputs</code> uses, and one
+  the build cannot read, cannot find, that has no rows, or that lacks those columns stops the
+  build by its name,
+  with or without <code>--allow-failures</code>. A <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> or <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> table that sample processing cannot read
+  back, or that gives no label and entropy, fails that donor: the build stops, or with
+  <code>--allow-failures</code> builds without it. One was logged as a warning, or on target not at all,
+  and left out. Tests: <code>tests/unit/test_build_pon_from_outputs.py</code> (each Rust builder given a
+  missing, empty or damaged table, in a subprocess with a timeout),
+  <code>tests/unit/test_rust_readers_take_plain_tsv.py</code> and
+  <code>tests/invariants/test_pon_build_temp_folder.py</code>.</li>
+<li><strong>A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> records how many donors each baseline was built from, and <code>validate-pon</code> holds each
+  to the floor (#99).</strong> <code>n_samples</code> counted the donors with a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> table, and said nothing of a
+  baseline that a stage had left short: a model of 21 donors could hold an on-target <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>
+  baseline fitted to two, and pass. (The gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> and <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> blocks count donors per
+  entry, which <code>validate-pon</code> already checked; the rest count none.) The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> now records, per baseline, how many of its donors
+  it was built from and why it left out any of the rest (<code>baseline_donors</code>, JSON in the
+  metadata row), and the build log names each baseline left short. <code>validate-pon</code> fails a
+  baseline built from fewer than 3 donors (<code>PON.BASELINE_FEW_DONORS</code>), and warns for a model
+  that records no counts (<code>PON.NO_DONOR_COUNTS</code>), as every model built before this does. Every
+  donor is either in a baseline's input or left out of it with a reason; one in neither stops
+  the build. <code>n_samples</code> is the donors the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> was built from: the in-process build (from
+  BAMs) counted, in its cohort digest, a donor that failed under <code>--allow-failures</code>. That build
+  also takes a stage's tables only from a donor whose record says the stage ran, as
+  <code>--from-outputs</code> does, so a rebuild from its kept cache leaves a donor out of the same
+  baselines for a stage that did not run. A table that a stage which ran should have written,
+  and did not, is still met differently: <code>--from-outputs</code> refuses that donor whole, and the
+  in-process build does not, so such a rebuild can hold fewer donors.</li>
+<li><strong>A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> donor must have been made with the build's genome, assay and target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (#99).</strong>
+<code>build-pon</code> held a donor it does not extract, a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> or a <code>--from-outputs</code> folder, to the
+  build's blacklist and read filters only: a donor run on another genome, for another assay or
+  with another panel's target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> entered the baseline, exit 0. Its record must now name the
+  build's genome and target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (by content, <code>target_regions_sha256</code>, never by path or name),
+  and a <code>--from-outputs</code> donor the build's assay; a donor made with another, or whose record
+  does not name one, is refused by name with both values. A record from before the target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s
+  digest is refused, and must be rerun. run-all's E1 setting (<code>fsc_e1_aggregation</code>), which made
+  the gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> tables, must be named and agreed on by every <code>--from-outputs</code> donor, or the build
+  stops, even with <code>--allow-failures</code>, as for two blacklists without <code>-x</code>. The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> records the
+  target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s digest (<code>target_regions_sha256</code>) beside its name.</li>
+<li><strong>A donor enters a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> baseline only through a stage its record says ran (#99).</strong> <code>build-pon
+  --from-outputs</code> read every table it found, and ignored <code>{stage}_status</code>: a stage that failed
+  left an earlier run's table in the folder, and that table went into the baseline as this
+  run's (a donor recorded <code>gene_fsc=failed</code> with an old <code>FSC.gene</code> entered the gene-<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>
+  baseline). A stage's tables are now read only from a donor whose record says it ran. A donor
+  whose stage did not run is left out of that stage's baselines alone, and the build log counts
+  it with the reason, for example <code>gene_fsc failed (KeyError)</code>. A record with no status for a
+  stage the build reads is refused: it was written before stage outcomes were recorded. A table
+  the donor's run wrote that is absent, has no rows, or lacks the columns its baseline is built
+  from refuses the donor, as <code>validate-output</code> refuses the table. Before, an empty table or one
+  without the columns left the donor out of that one baseline, and only a summary line said so.
+  A <code>--keep-sample-outputs</code> cache now records what its Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> and on-target motif stages
+  did, as <code>run-all</code> does, so the rebuild the build prints can read it. A donor whose Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>
+  cannot run or fails has an earlier run's Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> tables removed, and the log names the
+  failure by its class alone, never its message, which can carry the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>'s path. A donor given
+  as a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> brings its extraction's record into the build's folder, without the stages an
+  earlier run recorded there, so the in-process build reads its stages as it reads a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>
+  donor's; in a build from BAMs, a donor whose record holds no status for a stage the build
+  reads stops the build by name.</li>
+<li><strong><code>build-pon --from-outputs</code> reads Parquet only, the format <code>validate-output</code> judges.</strong>
+  A table was read from the first of <code>.tsv</code>, <code>.tsv.gz</code> and <code>.parquet</code> in the folder, so a stray
+  or stale <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> beside a Parquet went into the baseline in its place, values the gate never saw.
+  A table is now read from its <code>.parquet</code> and never from a <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>. A donor folder is one with a
+  Parquet record, <code>{sample}.metadata.parquet</code>: the marker was <code>.MDS.gene</code>, so a donor run without
+  the optional Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> stage was refused as a run that never finished.<blockquote>
+<p><strong>Behaviour change:</strong> a folder <code>run-all</code> wrote as <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> (the command-line default) is refused,
+naming <code>--output-format parquet</code>; Nextflow writes Parquet by default. The in-process build
+writes its donors' tables as Parquet, so a <code>--keep-sample-outputs</code> cache is one
+<code>--from-outputs</code> reads; it wrote <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>. A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor's record beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is read in either
+format, Parquet first. <code>scripts/build_pon_array.sh</code> runs run-all with <code>--output-format
+parquet</code>, and takes a donor as finished only by its <code>.MDS.gene.parquet</code>: at run-all's default
+the rebuild it prints refused every donor. Resubmitted over folders an earlier array run
+wrote as <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>, it reruns each donor, and run-all refuses each as another table format: give it
+fresh folders.</p>
+</blockquote>
+</li>
+<li><strong>The on-target <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> counts belong to <code>fsc_ontarget</code>, and one lookup names each table's
+  stage.</strong> run-all wrote <code>{sample}.fsc_counts.ontarget</code> and removed it with the on-target <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>
+  stage, but no stage declared it, so <code>validate-output</code> never looked at it and a reader could
+  not tell an earlier run's copy from this run's. It is now one of <code>fsc_ontarget</code>'s tables and
+  is listed among those with no column rules: absent beside <code>fsc_ontarget=unavailable</code> is
+  accounted for, present beside it is an earlier run's (<code>STAGE.UNEXPECTED_TABLE</code>).
+  <code>contract.stage_of</code> is the one map from a table to the stage that writes it; the gate's own
+  copy of that map is gone.</li>
 <li><strong>An on-target table is this run's or absent, and <code>validate-output</code> says which (#143).</strong> A panel
   run writes an on-target table (and <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> an off-target one) only when it counted some fragment on
   that side of the targets (for <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, one that overlapped an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region there), and nothing removed
@@ -3938,9 +4056,8 @@ this release has none, and no later tool adds them: re-extract it before
   and dropped it for this one too, so the build succeeded without gene- or exon-level <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>; it now
   stops. <code>--from-outputs</code> refuses such a donor before then. The in-process build has no such
   screen: one of its own tables those builders cannot read now stops it after extraction, with or
-  without <code>--allow-failures</code>, where before that donor was left out of that baseline. Its other
-  inputs (<abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> records, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> frames, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, motifs, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>) still leave out, at DEBUG, a table they
-  cannot read. The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> background builder now reads its table by extension, as <code>collect</code> does: it
+  without <code>--allow-failures</code>, where before that donor was left out of that baseline. The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>
+  background builder now reads its table by extension, as <code>collect</code> does: it
   read every one as Parquet, so a <code>.tsv</code> or <code>.tsv.gz</code> that <code>collect</code> had read would have stopped
   the build as unreadable. krewlyzer writes that table only as Parquet.</p>
 <p>Each table is read from exactly the file the build resolves for it: the first of <code>.tsv</code>,
@@ -3951,11 +4068,7 @@ this release has none, and no later tool adds them: re-extract it before
   before: <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> only, <code>.tsv.gz</code>, and Parquet only (the Nextflow default). In a synthetic <code>both</code>
   folder every table's <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> and Parquet held the same numbers. The record's empty fields read as
   missing from the <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>, as in any <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> folder.</p>
-<p>Not changed: an empty table, or one that reads but lacks the columns a baseline takes, is still
-  left out of that baseline. The Rust <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> reader still retries a table damaged past its footer
-  without end, and the in-process build hands it its own <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> tables, so a build there can still
-  hang on one. The screen reads a donor's on-target tables whatever
-  the build's mode, so a WGS build from panel outputs refuses a donor with an on-target table it
+<p>Not changed: the screen reads a donor's on-target tables whatever the build's mode, so a WGS build from panel outputs refuses a donor with an on-target table it
   cannot read, though none of its baselines takes one. Tests:
   <code>tests/unit/test_build_pon_from_outputs.py</code> (every screened table, in both layouts, each builder
   through the build's own calls, and the blacklist compared after the refusals),

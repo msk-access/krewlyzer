@@ -1729,18 +1729,20 @@ extraction did not write (a feature step's refit, <code>recomputed</code>), or w
 record named them, is refused before any donor is read.</p>
 </div>
 <div class="admonition warning">
-<p class="admonition-title">A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz donor needs its record, naming the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s blacklist and read filters</p>
+<p class="admonition-title">A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz donor needs its record, naming the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s blacklist, read filters, genome and target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr></p>
 <p>The build does not extract a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, so neither its blacklist (<code>-x</code>, or the genome's bundled
-one) nor its read filters (the mapq, length range and duplicate filter it extracts <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donors
-with, and <code>--require-proper-pair</code>) ever reach one. Each <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz is held instead to the record
-its extraction wrote beside it (<code>{sample}.metadata.*</code>). A donor is refused, by name and
-before any donor is read, if its record is missing or cannot be read, says no blacklist was
-applied, names another blacklist than the build's, does not name every read filter (a record
-written before they were recorded), or names other read filters than the build's. The build stops,
-or with <code>--allow-failures</code> builds without it. This is the rule <code>--from-outputs</code> holds a
-donor folder to. A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz given as a link is judged by the record beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> it reaches,
-where its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables are found too. Extract <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donors with the blacklist and read
-filters the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is built with: <code>krewlyzer extract</code> requires proper pairs by default and
+one), its read filters (the mapq, length range and duplicate filter it extracts <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> donors
+with, and <code>--require-proper-pair</code>), its genome (<code>--genome</code>) nor its target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> ever reach one.
+Each <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz is held instead to the record its extraction wrote beside it
+(<code>{sample}.metadata.*</code>). A donor is refused, by name and before any donor is read, if its
+record is missing or cannot be read, says no blacklist was applied, names another blacklist
+than the build's, does not name one of these settings (a record written before it was
+recorded), or names another value of one than the build's. The target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is compared by
+content (<code>target_regions_sha256</code>), not by path or name. The build stops, or with
+<code>--allow-failures</code> builds without it. This is the rule <code>--from-outputs</code> holds a donor folder
+to. A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz given as a link is judged by the record beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> it reaches, where its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
+factor tables are found too. Extract <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donors with the blacklist, read filters, genome and
+target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is built with: <code>krewlyzer extract</code> requires proper pairs by default and
 <code>build-pon</code> does not, so give one of them the other's setting.</p>
 </div>
 <h2 id="output">Output</h2>
@@ -2159,7 +2161,8 @@ leave-one-out calibration would have cost <em>n</em> of those. The script keeps 
 and they survive a failed build. A rerun re-extracts every donor; a successful
 build ends by printing the <code>--from-outputs</code> command that rebuilds from the kept
 folders instead, with how many donors it can rebuild from and each it would
-refuse. A donor given as a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is not extracted, so its folder cannot be rebuilt
+refuse. Each folder holds its donor's tables as Parquet, the format
+<code>--from-outputs</code> reads. A donor given as a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is not extracted, so its folder cannot be rebuilt
 from.</p>
 <p>The directory must be new or empty: <code>build-pon</code> refuses one an earlier run used,
 because the rebuild reads every folder and file in it as this build's. Give each
@@ -2187,7 +2190,7 @@ were measuring something else.</p>
 <span class="md-icon" title="Last update">
 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
 </span>
-<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 4, 2026 23:41:41 UTC"><span class="timeago" datetime="2026-12-04T23:41:41+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 4, 2026 23:41:41 UTC">2026-12-04</span>
+<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 12, 2026 00:05:23 UTC"><span class="timeago" datetime="2026-12-12T00:05:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 12, 2026 00:05:23 UTC">2026-12-12</span>
 </span>
 <span class="md-source-file__fact">
 <span class="md-icon" title="Created">
