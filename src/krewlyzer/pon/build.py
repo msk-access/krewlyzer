@@ -128,6 +128,7 @@ from krewlyzer import _core
 
 # Import unified sample processor
 from krewlyzer import __version__
+from krewlyzer import identity
 from krewlyzer.core.sample_processor import process_sample, SampleParams, SampleOutputs
 
 # Import asset resolution functions
@@ -574,6 +575,32 @@ def build_pon(
         )
         raise typer.Exit(2)
 
+    # One cohort, one code (#99): every donor must be this build's code's, and the PON records its
+    # commit. Code no commit vouches for makes neither -- the donors it would extract from BAMs
+    # itself included, which no later build could admit -- so it is refused before any work.
+    me = identity.code_identity()
+    if not me.commit and me.source == "checkout":
+        logger.error(
+            "build-pon runs only from code a commit names, and git cannot name this source "
+            "tree's commit (the warning above says why). Run it from krewlyzer's own git "
+            "checkout, where `git status` works."
+        )
+        raise typer.Exit(1)
+    if not me.commit:
+        logger.error(
+            "build-pon runs only from code a commit names, and this installed krewlyzer names "
+            "none. From a git checkout, install it with `pip install -e .`, which reads the "
+            "commit from git when it runs; or use a release wheel or the Docker image."
+        )
+        raise typer.Exit(1)
+    if me.dirty:
+        logger.error(
+            "build-pon runs only from code a commit names, and this checkout has uncommitted "
+            f"changes (commit {me.commit[:12]}). Commit them, or build from a checkout without "
+            "them."
+        )
+        raise typer.Exit(1)
+
     if sample_list is not None and not sample_list.exists():
         logger.error(f"Sample list not found: {sample_list}")
         raise typer.Exit(1)
@@ -784,8 +811,9 @@ def build_pon(
     # A donor given as a BED is not extracted here, so neither the blacklist above nor the read
     # filters reach it: it is held to the ones its extraction recorded beside it, by the rule
     # --from-outputs holds a donor folder to. A BED filtered with none, or with others, is a donor
-    # of another population. Its GC record is judged too, as a donor folder's is: its features are
-    # corrected with the table beside it, which must be one its extraction says it fitted.
+    # of another population, and one extracted by other code than this build's (`identity_reason`)
+    # a donor of another code. Its GC record is judged too, as a donor folder's is: its features
+    # are corrected with the table beside it, which must be one its extraction says it fitted.
     if from_outputs is None:
         from krewlyzer.pon import from_outputs as _from_outputs
 
@@ -799,12 +827,15 @@ def build_pon(
                 continue
             record = record_beside_bed(sample_path)
             try:
+                # The blacklist first: a BED with no record beside it is told so there, where
+                # the identity check would call it a record written before the code was recorded.
                 reason = (
                     _from_outputs.blacklist_reason(
                         _from_outputs.recorded_blacklist(record),
                         wanted,
                         resolved_exclude_path.name,
                     )
+                    or _from_outputs.identity_reason(record, identity.code_identity())
                     or _from_outputs.configuration_reason(
                         _from_outputs.recorded_configuration(record), donor_settings
                     )
@@ -819,9 +850,10 @@ def build_pon(
         if refused_beds and not allow_failures:
             logger.error(
                 f"{len(refused_beds)} of {n_samples} donors are BEDs whose records do not "
-                f"show them extracted with this PON's blacklist ({resolved_exclude_path.name}), "
-                "read filters, genome and target BED, and GC-corrected by extraction's tables "
-                "(listed above). Use --allow-failures to build without them."
+                "show them extracted by this build's code, with this PON's blacklist "
+                f"({resolved_exclude_path.name}), read filters, genome and target BED, and "
+                "GC-corrected by extraction's tables (listed above). Use --allow-failures to "
+                "build without them."
             )
             raise typer.Exit(1)
         samples = [s for s in samples if s not in refused_beds]
@@ -2813,6 +2845,8 @@ def _save_pon_model(
                 # through meta.get(key, default), so unknown keys are ignored
                 # and the four models already in the repo still load.
                 "krewlyzer_version": model.krewlyzer_version,
+                # The commit that built it: Phase 2.8 of the release guide diffs against it.
+                "krewlyzer_commit": model.krewlyzer_commit,
                 "cohort_digest": model.cohort_digest,
                 "input_kind": model.input_kind,
                 "cohort_label": model.cohort_label,

@@ -54,6 +54,13 @@ jobs:
   full-assets:
     name: Asset integrity (real LFS)
     runs-on: ubuntu-latest
+    # The commit `rust/build.rs` records in every build this job makes (#99): the package is
+    # installed, not run from a checkout, so this is the only commit it can name, and build-pon
+    # refuses to run from code that names none, and donors made by it. A build given a commit must
+    # say whether its tree had uncommitted changes; this job builds a fresh checkout of it.
+    env:
+      KREWLYZER_BUILD_COMMIT: ${{ github.sha }}
+      KREWLYZER_BUILD_DIRTY: "false"
     steps:
       - name: Checkout code with the real LFS objects
         uses: actions/checkout@v5

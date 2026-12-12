@@ -27,6 +27,16 @@ def configure_threads(num_threads: int = 0) -> None:
     """
     ...
 
+def build_info() -> dict[str, str]:
+    """What the extension was built from, recorded by ``rust/build.rs``.
+
+    Keys: ``rust_sources_sha256`` (`krewlyzer.identity.rust_sources_sha256` of the crate it was
+    built from); ``commit`` and ``dirty``, ``KREWLYZER_BUILD_COMMIT`` and
+    ``KREWLYZER_BUILD_DIRTY`` as the build was given them, or empty. A build given a commit must
+    give ``dirty`` as ``true`` or ``false``.
+    """
+    ...
+
 def check_bam(path: str) -> None:
     """Refuse a BAM htslib cannot read, before a command writes anything.
 

@@ -4,6 +4,7 @@ import typer
 from pathlib import Path
 from rich.console import Console
 from rich.logging import RichHandler
+from rich.markup import escape
 import logging
 
 console = Console(stderr=True)
@@ -57,6 +58,7 @@ from krewlyzer.validate.cli import (
     validate_output,
 )
 from krewlyzer import __version__
+from krewlyzer.identity import StaleExtensionError, check_extension_is_current
 
 
 # -------------------------------------------------------------------
@@ -189,6 +191,11 @@ def main(
     ),
 ):
     """Krewlyzer: ctDNA fragmentomics analysis toolkit."""
+    try:
+        check_extension_is_current()
+    except StaleExtensionError as error:
+        console.print(f"[red]{escape(str(error))}[/red]")
+        raise typer.Exit(1)
     if version:
         typer.echo(f"krewlyzer {__version__}")
         raise typer.Exit()

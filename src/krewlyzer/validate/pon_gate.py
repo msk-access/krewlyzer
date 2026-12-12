@@ -503,7 +503,10 @@ def describe(path: Path) -> Optional[str]:
         return None
     row = meta.iloc[0]
     version = str(row.get("krewlyzer_version", "") or "unknown")
+    # The commit is what the release guide's Phase 2.8 diffs a release against.
+    commit = row.get("krewlyzer_commit")
+    commit = "unrecorded" if pd.isna(commit) or not str(commit) else str(commit)
     digest = str(row.get("cohort_digest", "") or "unrecorded")
     label = str(row.get("cohort_label", "") or "")
     suffix = f" [{label}]" if label else ""
-    return f"built by krewlyzer {version}, cohort {digest}{suffix}"
+    return f"built by krewlyzer {version} at commit {commit}, cohort {digest}{suffix}"

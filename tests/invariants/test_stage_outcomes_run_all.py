@@ -20,7 +20,7 @@ import pandas as pd
 import pytest
 
 import krewlyzer.core.gene_bed as gene_bed_module
-from conftest import requires_data
+from conftest import clean_commit, requires_data
 from krewlyzer.assets import AssetManager
 
 from .runall import lfs_pointer, outcomes, record, synth_run_all, write_vcf
@@ -339,6 +339,7 @@ def test_a_pon_without_an_mds_baseline_gives_mds_z_unavailable(sample, tmp_path)
     assert result["region_mds_z"] == ("not_requested", ""), "no assay, so no Region-MDS"
 
 
+@clean_commit
 def test_a_cached_motif_step_leaves_the_mds_z_record_alone(sample, tmp_path):
     """A rerun that reuses the motif tables (same PON) did not z-score them; their record
     stands, failures included.
@@ -435,6 +436,7 @@ def test_a_recorded_error_never_reaches_validation_json_as_a_path(failed):
         assert "/" not in finding["message"], finding["message"]
 
 
+@clean_commit
 def test_a_table_left_beside_a_failed_rerun_is_an_error(sample, tmp_path):
     """The rerun failed, so `MDS.gene` is the first run's: downstream would read it as this one."""
     out = tmp_path / "out"
@@ -501,6 +503,7 @@ def test_a_single_region_entropy_after_a_failed_run_all_records_ran(sample, tmp_
     assert outcomes(out)["atac"] == ("not_requested", ""), "not touched: it was not run"
 
 
+@clean_commit
 def test_a_single_tool_in_another_format_leaves_a_stale_parquet_table_flagged(
     sample, tmp_path
 ):
@@ -616,6 +619,7 @@ def test_cached_motif_tables_are_redone_when_the_record_names_the_pon_but_mds_wa
 _MOTIF_TABLES = ("EndMotif", "EndMotif1mer", "BreakPointMotif", "MDS")
 
 
+@clean_commit
 def test_a_parquet_run_reuses_its_own_motif_tables(sample, tmp_path):
     """The other half: under Parquet the cache never fired at all."""
     out = tmp_path / "out"

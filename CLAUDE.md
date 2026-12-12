@@ -22,10 +22,13 @@
   per clone — `git config core.hooksPath .githooks` — because git offers no way
   to enable them from a checkout. CI repeats every check as the backstop.
 - **The extension can be stale.** `src/krewlyzer/_core*.so` is gitignored and
-  built by `maturin develop --release`. Python tests import whatever was built
-  last, so after any `rust/src/` change the suite is testing the *old* binary
-  until you rebuild. `cargo test` reads the source directly and is unaffected —
-  which means the two can disagree, and Python passing is the weaker signal.
+  built by `maturin develop --release`. In a checkout, every `krewlyzer`
+  command refuses an extension built from other Rust sources than the
+  checkout's and names the rebuild. A test that calls Python functions
+  directly does not go through that check: it imports whatever was built last,
+  so after any `rust/src/` change it tests the *old* binary until you rebuild.
+  `cargo test` reads the source directly and is unaffected — which means the
+  two can disagree, and Python passing is the weaker signal.
 
 ## Behavioural guidelines (Karpathy)
 

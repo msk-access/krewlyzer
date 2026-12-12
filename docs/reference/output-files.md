@@ -1216,6 +1216,8 @@ mean.
 | Column | Type | Description |
 |--------|------|-------------|
 | `krewlyzer_version` | str | The build that wrote this sample |
+| `krewlyzer_commit` | str | The commit of the code that wrote this sample: from git when run from a checkout, or as an image or wheel's build was given it (`KREWLYZER_BUILD_COMMIT`). Empty when it cannot be named. Extraction records it too, so a folder extracted from a BED has it. Absent from directories written before this release |
+| `krewlyzer_dirty` | bool | `True` when that code had uncommitted changes to tracked files, so the commit alone does not say what ran: from git when run from a checkout, or as an image or wheel's build was told (`KREWLYZER_BUILD_DIRTY`, which a build given a commit must set). A value neither true nor false says nothing, and is not read as clean: build-pon and the tools refuse the folder as another code's. Absent from directories written before this release |
 | `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, storing names as numbers, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
 | `pon_model` | str | The PON, by **basename** — never the full path |
 | `pon_cohort_digest` | str | The salted digest of the healthy cohort that PON was fitted to; answers "the same cohort?" without naming anyone |
@@ -1245,9 +1247,9 @@ cannot extract again, so over such a record they refuse when the folder holds th
 another step made, and otherwise warn that the filters could not be compared, and run. run-all also
 refuses tables with no record beside them, since the record it writes would vouch for them; a
 single tool writes no record into such a folder, and runs. A tool reading the BED from another
-folder (`fsd -i a/S.bed.gz -o b`) compares the genome, assay, targets, read filters and blacklist
-recorded beside that BED with the output folder's record (the GC factor table beside the BED comes
-with it), and refuses other ones, a record on either side that cannot name the filters, or one
+folder (`fsd -i a/S.bed.gz -o b`) compares the genome, assay, targets, read filters, blacklist and
+the code that made it (`krewlyzer_commit`, `krewlyzer_dirty`) recorded beside that BED with the
+output folder's record (the GC factor table beside the BED comes with it), and refuses other ones, a record on either side that cannot name the filters, or one
 beside the BED that cannot be read. It refuses a BED not named for the sample
 (`fsd -i b/T.bed.gz -s S`) whatever made it. A link to a BED is followed to its end, as the reader
 follows it, and judged, with the GC factor table beside it, at the last file along it that an
@@ -1276,7 +1278,12 @@ writes Parquet, so a tool run by hand without `-F` into a Nextflow folder rewrot
 TSV and left the Parquet ones, which downstream reads, from the earlier run. The refusal names
 the option to pass (`--output-format parquet`). A folder written before `table_formats` was
 recorded is judged by its record files: `S.metadata.parquet` alone is Parquet, and a
-`.parquet` with a `.tsv` is `both`. To change settings, use a fresh output folder. Nextflow cannot be checked
+`.parquet` with a `.tsv` is `both`. So is the code that made the folder (`krewlyzer_commit`,
+`krewlyzer_dirty`), for every tool but `extract` and run-all, which write the record: a tool of
+another commit, or with uncommitted changes on one side only, is refused, since its tables would
+stand under a record naming other code, which build-pon admits as that code's. A record from
+before they were recorded is another code's; run-all rerun into the folder extracts its BED again.
+To change settings or code, use a fresh output folder. Nextflow cannot be checked
 this way, since each task starts in an empty work folder; there, publish a different
 configuration to a different `--outdir`.
 

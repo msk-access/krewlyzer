@@ -18,13 +18,13 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from conftest import requires_data
+from conftest import clean_commit, requires_data
 
 from .buildpon import past_the_model, synth_build_pon
 from .pon_donor import build_donor, dense_panel, extract, factor_tables
 from .runall import SAMPLE, write_arms
 
-pytestmark = [pytest.mark.invariant, requires_data]
+pytestmark = [pytest.mark.invariant, requires_data, clean_commit]
 
 #: Record columns that differ between two extractions of the same input by design.
 RUN_SPECIFIC = {"timestamp", "extraction_time_seconds"}

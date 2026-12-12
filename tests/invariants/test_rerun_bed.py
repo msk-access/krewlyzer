@@ -13,6 +13,10 @@ it is read as one sample. Two reruns broke that while every stage still said `ra
   tables beside a record that looks like extraction's alone, and `extract` with new filters
   replaced the BED and the marker beside them. It now also refuses when any table the output
   contract declares exists for the sample.
+- **run-all reused a BED made by other code** (#99). A rerun after a code change kept the earlier
+  commit's BED, GC factors and motif tables, and the record then named the new commit, so
+  build-pon admitted the donor as the new code's. A BED is now reused only when the record names
+  this run's commit and neither run had uncommitted changes.
 """
 
 from __future__ import annotations
@@ -25,14 +29,23 @@ import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
-from conftest import requires_data
+from conftest import OWN_COMMIT, requires_data
+from krewlyzer import identity
 from krewlyzer.cli import app
+from krewlyzer.core import sample_processor
+from krewlyzer.core.output_provenance import feature_tables
 from krewlyzer.validate.contract import MOTIF_TABLES, STAGE_TABLES
 
 from .runall import SAMPLE, record, synth_run_all, write_arms, write_vcf
 from .synth import BASELINE, make_sample
 
-pytestmark = [pytest.mark.invariant, requires_data]
+#: Every run here is `OWN_COMMIT`'s, clean, but where a test says otherwise: a rerun reuses a BED
+#: only when the record names this run's code, and the process's own may be dirty or unnamed.
+pytestmark = [
+    pytest.mark.invariant,
+    requires_data,
+    pytest.mark.usefixtures("one_commit"),
+]
 
 #: Each filter: what `extract` is given (not the default), run-all's option at its default, the
 #: record column, and a second run-all value.
@@ -176,6 +189,130 @@ def test_run_all_with_the_same_filters_reuses_the_bed(sample, tmp_path):
 
     assert (out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns == bed, "BED re-extracted"
     assert int(record(out)["filters_min_length"]) == 80
+
+
+def _code(commit, dirty):
+    return identity.CodeIdentity(commit, dirty, "checkout")
+
+
+@pytest.mark.parametrize(
+    "first, then, reused",
+    [
+        (_code(OWN_COMMIT, False), _code(OWN_COMMIT, False), True),
+        (_code(OWN_COMMIT, False), _code("b" * 40, False), False),
+        # Two sets of uncommitted changes at one commit look alike: neither is vouched for.
+        (_code(OWN_COMMIT, True), _code(OWN_COMMIT, True), False),
+        (_code(OWN_COMMIT, False), _code(OWN_COMMIT, True), False),
+    ],
+    ids=["same-commit", "another-commit", "both-uncommitted", "now-uncommitted"],
+)
+def test_run_all_reuses_a_bed_only_when_this_runs_code_made_it(
+    sample, tmp_path, monkeypatch, first, then, reused
+):
+    out = tmp_path / "out"
+    monkeypatch.setattr(identity, "code_identity", lambda: first)
+    assert _extract(sample, out, "--minlen", "80").exit_code == 0
+    bed = (out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns
+
+    monkeypatch.setattr(identity, "code_identity", lambda: then)
+    assert synth_run_all(sample, out, minlen=80) is None
+
+    assert ((out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns == bed) is reused
+    assert record(out)["krewlyzer_commit"] == then.commit
+
+
+@pytest.mark.parametrize(
+    "then, uxm_kept",
+    [(_code("b" * 40, False), False), (_code(OWN_COMMIT, False), True)],
+    ids=["another-commit", "same-commit"],
+)
+def test_a_rerun_stopped_after_extraction_leaves_no_table_of_the_earlier_code(
+    sample, tmp_path, monkeypatch, caplog, then, uxm_kept
+):
+    """run-all at one commit, then at another, killed once it has extracted (a time limit, a
+    preempted node). The new record named the new commit beside every table of the old one,
+    unchanged: downstream read them as the new code's, a single tool at the new commit was
+    admitted beside them, and a later run-all reused the old motif tables once a tool had stamped
+    the record. UXM's table reads the BAM, not the BED, so it goes only with the code: at the same
+    commit, extracting again because the first run fitted no GC factor table, it is still this
+    code's. The synthetic run computes no UXM, so its table is planted."""
+    out = tmp_path / "out"
+    monkeypatch.setattr(identity, "code_identity", lambda: _code(OWN_COMMIT, False))
+    assert synth_run_all(sample, out, gc_correct=False) is None
+    assert feature_tables(out, SAMPLE), "the first run wrote no table: void"
+    uxm = out / f"{SAMPLE}{STAGE_TABLES['uxm'][0]}"
+    pd.DataFrame({"region": ["EARLIER_RUN"], "U": [1]}).to_parquet(uxm)
+    bed = (out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns
+    monkeypatch.setattr(identity, "code_identity", lambda: then)
+
+    def killed(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sample_processor, "write_motif_tables", killed)
+    with caplog.at_level(logging.WARNING), pytest.raises(KeyboardInterrupt):
+        synth_run_all(sample, out)
+
+    assert (out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns != bed, "not extracted again"
+    assert record(out)["krewlyzer_commit"] == then.commit
+    assert feature_tables(out, SAMPLE) == []
+    assert uxm.exists() is uxm_kept
+    warned = " ".join(
+        r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING
+    )
+    assert (uxm.name in warned) is not uxm_kept, "a removal no warning names"
+
+
+@pytest.mark.parametrize(
+    "step, nth, retry_writes",
+    [
+        ("remove_earlier_tables", 1, True),
+        # The BED's tables are left with no record, which the retry refuses.
+        ("remove_earlier_tables", 2, False),
+        ("remove_factor_tables", 1, True),
+    ],
+    ids=["first-removal", "second-removal", "factor-tables"],
+)
+@pytest.mark.parametrize(
+    "stopped",
+    [_code("b" * 40, False), _code(OWN_COMMIT, False)],
+    ids=["new-code", "same-code"],
+)
+def test_a_rerun_stopped_while_clearing_then_retried_keeps_no_uxm_table_of_the_earlier_code(
+    sample, tmp_path, monkeypatch, stopped, step, nth, retry_writes
+):
+    """run-all extracting again, stopped as it clears the earlier extraction (at its first or
+    second removal of the earlier tables, or at the GC factor tables, after both), then run again
+    by another commit. The stopped run was
+    the other commit's, or the first one's, which keeps the UXM table (extracting again because
+    the first run fitted no GC factor table). Once the earlier record was gone, nothing said
+    whose the UXM table was, and the retry kept it under its own record. A retry may also refuse
+    a folder whose tables no record vouches for; it must not vouch for the earlier UXM table.
+    """
+    out = tmp_path / "out"
+    monkeypatch.setattr(identity, "code_identity", lambda: _code(OWN_COMMIT, False))
+    assert synth_run_all(sample, out, gc_correct=False) is None
+    uxm = out / f"{SAMPLE}{STAGE_TABLES['uxm'][0]}"
+    pd.DataFrame({"region": ["EARLIER_RUN"], "U": [1]}).to_parquet(uxm)
+    monkeypatch.setattr(identity, "code_identity", lambda: stopped)
+    real = getattr(sample_processor, step)
+    calls = []
+
+    def interrupted(*args, **kwargs):
+        calls.append(None)
+        if len(calls) == nth:
+            raise KeyboardInterrupt
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sample_processor, step, interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        synth_run_all(sample, out)
+    monkeypatch.setattr(sample_processor, step, real)
+    monkeypatch.setattr(identity, "code_identity", lambda: _code("b" * 40, False))
+
+    assert synth_run_all(sample, out) == (None if retry_writes else 1)
+    if retry_writes:
+        assert record(out)["krewlyzer_commit"] == "b" * 40
+        assert not uxm.exists(), "the earlier code's UXM table under the retry's record"
 
 
 @pytest.mark.parametrize(
@@ -799,8 +936,8 @@ def test_run_all_into_a_folder_of_tables_without_a_record_is_refused(sample, tmp
 # ── 1c. A BED read from another folder ───────────────────────────────────────────────────────
 #
 # The tools that read the BED are given it by path. `fsd -i A/S.bed.gz -o B` wrote B's FSD from
-# A's fragments under B's record, whatever filters each record names (third review). The
-# five `run_features` tools share one check; `region-entropy` makes its own call.
+# A's fragments under B's record, whatever filters, or code, each record names (third review; #99).
+# The five `run_features` tools share one check; `region-entropy` makes its own call.
 
 
 def _fsd(sample, bed, out, targets=None):
@@ -840,21 +977,45 @@ def _region_entropy(sample, bed, out):
     )
 
 
+@pytest.mark.parametrize(
+    "other, shown",
+    [
+        ("filters", "filters_min_length=65 in b/, 150 in a/"),
+        ("commit", "code=eeeeeeeeeeee in b/, bbbbbbbbbbbb in a/"),
+        ("unrecorded-code", "code=eeeeeeeeeeee in b/, unrecorded in a/"),
+    ],
+)
 @pytest.mark.parametrize("tool", [_fsd, _region_entropy], ids=["fsd", "region-entropy"])
-def test_a_bed_tool_refuses_a_bed_extracted_with_other_filters(sample, tmp_path, tool):
+def test_a_bed_tool_refuses_a_bed_extracted_by_other_settings(
+    sample, tmp_path, monkeypatch, one_commit, tool, other, shown
+):
     """The review's case: `extract --minlen 150 -o a`, run-all into b, then a BED tool given a's
-    BED into b, which would hold tables from two fragment sets under one record."""
+    BED into b, which would hold tables from two fragment sets under one record. So with a's BED
+    made by another commit, or by code its record does not name: b's record would name this
+    commit over another's tables, and build-pon would admit them as its own (#99)."""
     a, b = tmp_path / "a", tmp_path / "b"
-    assert _extract(sample, a, "--minlen", "150").exit_code == 0
+    if other == "commit":
+        made_by = identity.CodeIdentity("b" * 40, False, "checkout")
+        monkeypatch.setattr(identity, "code_identity", lambda: made_by)
+    assert (
+        _extract(
+            sample, a, *(("--minlen", "150") if other == "filters" else ())
+        ).exit_code
+        == 0
+    )
+    monkeypatch.setattr(identity, "code_identity", lambda: one_commit)
+    if other == "unrecorded-code":
+        a_record = a / f"{SAMPLE}.metadata.parquet"
+        pd.read_parquet(a_record).drop(
+            columns=list(identity.IDENTITY_COLUMNS)
+        ).to_parquet(a_record, index=False)
     assert synth_run_all(sample, b) is None
     before = _files(b)
 
     result = tool(sample, a / f"{SAMPLE}.bed.gz", b)
 
     assert result.exit_code != 0, _message(result)
-    assert "filters_min_length=65 in b/, 150 in a/" in _message(result), _message(
-        result
-    )
+    assert shown in _message(result), _message(result)
     assert _files(b) == before
 
 

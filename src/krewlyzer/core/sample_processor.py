@@ -35,6 +35,7 @@ from .output_utils import (
     TABLE_EXTENSIONS,
     drop_tables,
     read_exact_table,
+    remove_earlier_tables,
     strip_table_extension,
     table_extensions,
     table_formats,
@@ -43,15 +44,18 @@ from .output_utils import (
 )  # Unified TSV/Parquet reader + writer for metadata
 
 from krewlyzer import _core
+from krewlyzer.identity import identity_fields
 from .unified_processor import run_features, FeatureOutputs
 from .output_provenance import (
     TABLE_FORMATS,
     Outcome,
     adopt_extraction_record,
     blacklist_digest,
+    feature_tables,
     gc_fields,
     record_stage_outcomes,
     target_regions_digest,
+    uxm_tables_of_other_code,
 )
 from .motif_processor import compute_mds
 from .asset_resolution import require_blacklist_file
@@ -976,6 +980,9 @@ def write_extraction_outputs(
         ),
         "gc_fetch_failed": int(result.contig_guard.get("gc_fetch_failed", 0)),
         "timestamp": datetime.now().isoformat(),
+        # Which code made the folder: a folder extracted from a BED holds this record alone, and
+        # build-pon reads its donors' code from it (#99).
+        **identity_fields(),
         # What this folder's tables are written in, so a rerun in another format is refused.
         TABLE_FORMATS: table_formats(output_format=output_format, compress=compress),
     }
@@ -1187,16 +1194,47 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
     The earlier run's GC factor tables and index go too, whether or not this run wrote its own
     (`remove_factor_tables`): a table belongs to the BED it was fitted on, so a run that fits none,
     or writes another format, must not leave the earlier run's beside its own BED.
+
+    So do the earlier run's feature tables (`feature_tables`), with its record and before anything
+    moves: each was made from the BED this one replaces. Only run-all replaces an extraction beside
+    them (`extract` refuses to, `refuse_to_replace_a_later_record`), and it writes its own after.
+    A rerun stopped in between (a time limit, a preempted node) left them under the new record,
+    which names this run's code: downstream read them as this code's, a single tool at this commit
+    was admitted beside them, and a later run-all reused their motif tables once a tool had stamped
+    the record (#99). UXM's table reads the BAM, not the BED, so it stays only when the record this
+    replaces names this run's code (`uxm_tables_of_other_code`): with no record, nothing says whose
+    it is. It goes first, before that record: a rerun stopped after the record went left nothing
+    to say the table was another code's, and its retry kept it under its own.
     """
+    uxm, other_code = uxm_tables_of_other_code(output_dir, sample)
     staged = sorted(stage.iterdir())
     records = [p for p in staged if p.name.startswith(f"{sample}.metadata.")]
     copies = [f"{sample}.metadata{ext}" for ext in TABLE_EXTENSIONS]
     had_record = any((output_dir / name).exists() for name in copies)
     cleared = False
     try:
+        other_codes = remove_earlier_tables(
+            [output_dir / name for name in uxm],
+            f"which no record shows this run's code made ({other_code})",
+        )
+        if other_codes:
+            logger.warning(
+                f"{sample}: removed the earlier run's "
+                + ", ".join(p.name for p in other_codes)
+                + f", which no record shows this run's code made ({other_code})"
+            )
         for name in copies:
             (output_dir / name).unlink(missing_ok=True)
         cleared = True
+        earlier = remove_earlier_tables(
+            [output_dir / name for name in feature_tables(output_dir, sample)],
+            "which the earlier run made from the BED this extraction replaces",
+        )
+        if earlier:
+            logger.warning(
+                f"{sample}: removed the earlier run's {len(earlier)} table(s), made from the BED "
+                "this extraction replaces: " + ", ".join(p.name for p in earlier)
+            )
         remove_factor_tables(output_dir, sample)
         (output_dir / f"{sample}.bed.gz.tbi").unlink(missing_ok=True)
         for path in [p for p in staged if p not in records] + records:

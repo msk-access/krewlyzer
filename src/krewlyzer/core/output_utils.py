@@ -555,6 +555,35 @@ def strip_table_extension(name: str) -> str:
     return name
 
 
+def remove_earlier_tables(paths: Sequence[Path], left: str) -> List[Path]:
+    """Remove each of ``paths`` an earlier run left, and return those that were there.
+
+    A table that cannot be removed would be read as this run's, so it raises `RuntimeError` naming
+    it, why it was there (``left``), and the copies removed before it, which no other line
+    reports: the class a failed feature pass raises, which the tools and run-all catch and log (an
+    `OSError` escaped the tools' handlers as a bare traceback). The caller names what it removed
+    in a WARNING.
+    """
+    removed: List[Path] = []
+    for path in paths:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            already = (
+                f" (removed before it: {', '.join(p.name for p in removed)})"
+                if removed
+                else ""
+            )
+            raise RuntimeError(
+                f"cannot remove {path.name}, {left} ({e.strerror or e}); it would be read as "
+                f"this run's{already}"
+            ) from e
+        removed.append(path)
+    return removed
+
+
 def drop_tables(
     output_dir: Path, sample: str, stems: Sequence[str], reason: str
 ) -> List[Path]:
@@ -565,31 +594,17 @@ def drop_tables(
     run's (#143). Called once the run has decided, after the pass that would have written them,
     never before it starts, so a run that fails earlier leaves the folder as the record describes
     it. Logs one WARNING with ``reason``, whether or not anything was removed: a table absent for
-    a reason is not the same as a table that was not asked for. Returns the paths removed. A
-    table that cannot be removed would be read as this run's, so it raises `RuntimeError` naming
-    it, and the copies it removed before it, which no other line reports: the class a failed
-    feature pass raises, which the tools and run-all catch and log (an `OSError` escaped the
-    tools' handlers as a bare traceback).
+    a reason is not the same as a table that was not asked for. Returns the paths removed; one
+    that cannot be removed stops the run (`remove_earlier_tables`).
     """
-    removed: List[Path] = []
-    for stem in stems:
-        for ext in TABLE_EXTENSIONS:
-            path = Path(output_dir) / f"{sample}.{stem}{ext}"
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                continue
-            except OSError as e:
-                already = (
-                    f" (removed before it: {', '.join(p.name for p in removed)})"
-                    if removed
-                    else ""
-                )
-                raise RuntimeError(
-                    f"cannot remove {path.name}, which an earlier run left and this run did not "
-                    f"write ({e.strerror or e}); it would be read as this run's{already}"
-                ) from e
-            removed.append(path)
+    removed = remove_earlier_tables(
+        [
+            Path(output_dir) / f"{sample}.{stem}{ext}"
+            for stem in stems
+            for ext in TABLE_EXTENSIONS
+        ],
+        "which an earlier run left and this run did not write",
+    )
     message = f"{', '.join(stems)} not written for {sample}: {reason}"
     if removed:
         message += (

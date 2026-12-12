@@ -177,6 +177,25 @@ def test_recorded_filters_are_the_ones_the_run_used(sample, tmp_path):
     assert len(set(recorded.values())) == 2, "two runs, one record"
 
 
+@pytest.mark.parametrize("commit, dirty", [("a" * 40, False), ("b" * 40, True)])
+def test_the_record_names_the_code_that_ran(tmp_path, monkeypatch, commit, dirty):
+    """A folder extracted from a BED holds extraction's record alone, and build-pon reads which
+    code made the donor there."""
+    from krewlyzer import identity
+    from krewlyzer.core.sample_processor import write_extraction_outputs
+
+    monkeypatch.setattr(
+        identity,
+        "code_identity",
+        lambda: identity.CodeIdentity(commit, dirty, "checkout"),
+    )
+    write_extraction_outputs(
+        _extraction(tmp_path, {(40, 50): 1}), tmp_path, output_format="parquet"
+    )
+    row = record(tmp_path)
+    assert (row["krewlyzer_commit"], bool(row["krewlyzer_dirty"])) == (commit, dirty)
+
+
 def _extraction(directory, gc_observations):
     """An `ExtractionResult` as `extract_sample` returns one, over a one-fragment BED."""
     from krewlyzer.core.sample_processor import ExtractionResult

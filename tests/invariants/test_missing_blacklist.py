@@ -32,7 +32,8 @@ from .buildpon import (
 )
 from .synth import BASELINE, BLACKLIST_WINDOW, make_sample
 
-pytestmark = pytest.mark.invariant
+#: Every donor here is made by `OWN_COMMIT`, and every build here runs as it.
+pytestmark = [pytest.mark.invariant, pytest.mark.usefixtures("one_commit")]
 
 LFS_POINTER = (
     "version https://git-lfs.github.com/spec/v1\n"

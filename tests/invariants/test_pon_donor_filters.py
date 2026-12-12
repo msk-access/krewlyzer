@@ -35,7 +35,9 @@ from .pon_donor import dense_panel, extract
 from .runall import SAMPLE
 from .synth import BASELINE, make_sample
 
-pytestmark = pytest.mark.invariant
+#: Every donor here is made by `OWN_COMMIT`, and every build here runs as it, but for one that takes
+#: `own_code`.
+pytestmark = [pytest.mark.invariant, pytest.mark.usefixtures("one_commit")]
 
 
 @pytest.fixture(scope="module")
@@ -76,6 +78,30 @@ def test_a_bed_donor_whose_record_names_no_read_filters_is_refused(
     assert (
         "records no filters_skip_duplicates, filters_require_proper_pair" in logged
     ), logged
+
+
+@pytest.mark.parametrize(
+    "commit, says",
+    [
+        # All digits: read as a number, it would name commit 0.
+        ("0" * 40, "another commit"),
+        # An empty cell reads back from a TSV as a missing value, not as a missing column.
+        ("", "not identified"),
+    ],
+    ids=["another-commit", "no-commit"],
+)
+def test_a_bed_donor_made_by_other_code_is_refused(
+    sample, tmp_path, caplog, commit, says
+):
+    """A BED's record is read as its extraction wrote it, as text here (#99)."""
+    bed = bed_donor(sample, tmp_path / "bed", sample.assets.blacklist)
+    edit_record(bed, krewlyzer_commit=commit)
+
+    result, logged = build_with_a_bed_donor(sample, tmp_path, bed, caplog)
+
+    assert result.exit_code == 1, result.output
+    assert "skipping BEDDONOR.bed.gz" in logged, logged
+    assert says in logged, logged
 
 
 def test_a_bed_donor_is_held_to_the_proper_pair_setting_of_the_build(
@@ -236,7 +262,7 @@ def test_an_in_process_build_counts_a_bed_donor_in_every_baseline(
 
 @requires_data
 def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
-    tmp_path, caplog, monkeypatch
+    tmp_path, caplog, monkeypatch, own_code
 ):
     """A kept cache's rebuild command named the build's targets and genome, not its read filters:
     a build with `--require-proper-pair` printed a `--from-outputs` command that refused every

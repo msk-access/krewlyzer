@@ -610,6 +610,25 @@ CONTRACT: Tuple[TableRule, ...] = (
                     "cross-sample check is for"
                 ),
             ),
+            # The code that wrote the sample (`identity.IDENTITY_COLUMNS`). Not required: a folder
+            # written before they were recorded lacks them, and validate-output judges what
+            # downstream reads; build-pon is what requires them of its donors.
+            ColumnRule(
+                "krewlyzer_commit",
+                Kind.STRING,
+                Vary.NEVER,
+                required=False,
+                constant_reason="one commit writes one cohort, as one build does",
+            ),
+            ColumnRule(
+                "krewlyzer_dirty",
+                Kind.NUMERIC,
+                Vary.NEVER,
+                required=False,
+                constant_reason=(
+                    "whether the code had uncommitted changes; one build writes one cohort"
+                ),
+            ),
             ColumnRule(
                 "pon_applied",
                 Kind.NUMERIC,
