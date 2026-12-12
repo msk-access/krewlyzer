@@ -138,11 +138,14 @@ def rust_sources_sha256(crate_dir: Path) -> str:
 
     Every regular file under ``src/``, then ``Cargo.toml`` and ``Cargo.lock`` where they exist,
     sorted by their path relative to ``crate_dir`` written with ``/``. Each feeds SHA-256 its
-    path, a NUL, its length in decimal, a NUL and its bytes. Links are not followed.
+    path, a NUL, its length in decimal, a NUL and its bytes. Links are not followed, and a file or
+    folder whose name starts with ``.`` (a Mac's ``.DS_Store``, an editor's swap file) is not a
+    source.
     """
     files = []
     for folder, dirs, names in os.walk(crate_dir / "src"):
-        files += [Path(folder) / name for name in names]
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        files += [Path(folder) / name for name in names if not name.startswith(".")]
     files += [crate_dir / name for name in ("Cargo.toml", "Cargo.lock")]
     named = sorted(
         (path.relative_to(crate_dir).as_posix(), path)

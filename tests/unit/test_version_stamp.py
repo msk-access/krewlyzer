@@ -172,9 +172,22 @@ def _copy_crate(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize(
-    "change", ["edit_byte", "add_file", "rename_file", "edit_lock"]
+    "change, changes",
+    [
+        ("edit_byte", True),
+        ("add_file", True),
+        ("rename_file", True),
+        ("edit_lock", True),
+        # What a Mac or an editor leaves beside the sources: hashed, every command refused the
+        # extension as stale until a rebuild, and again once the file was gone.
+        ("finder_file", False),
+        ("swap_file", False),
+        ("hidden_folder", False),
+    ],
 )
-def test_the_source_hash_changes_with_any_rust_source(tmp_path, change):
+def test_the_source_hash_changes_with_a_rust_source_and_nothing_else(
+    tmp_path, change, changes
+):
     crate = _copy_crate(tmp_path)
     before = rust_sources_sha256(crate)
     lib = crate / "src" / "lib.rs"
@@ -184,10 +197,17 @@ def test_the_source_hash_changes_with_any_rust_source(tmp_path, change):
         (crate / "src" / "unused.rs").write_text("")
     elif change == "rename_file":
         lib.rename(crate / "src" / "lib2.rs")
-    else:
+    elif change == "edit_lock":
         lock = crate / "Cargo.lock"
         lock.write_bytes(lock.read_bytes() + b"\n")
-    assert rust_sources_sha256(crate) != before
+    elif change == "finder_file":
+        (crate / "src" / ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
+    elif change == "swap_file":
+        (crate / "src" / ".lib.rs.swp").write_bytes(b"b0VIM 9.1")
+    else:
+        (crate / "src" / ".idea").mkdir()
+        (crate / "src" / ".idea" / "workspace.xml").write_text("<project/>")
+    assert (rust_sources_sha256(crate) != before) is changes
 
 
 # ---------------------------------------------------------------------------

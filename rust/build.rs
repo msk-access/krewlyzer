@@ -8,10 +8,13 @@
 //!
 //! The hash covers every regular file under `src/`, then `Cargo.toml` and `Cargo.lock` where they
 //! exist, sorted by their path relative to the crate written with `/`. Each feeds SHA-256 its
-//! path, a NUL, its length in decimal, a NUL and its bytes.
+//! path, a NUL, its length in decimal, a NUL and its bytes. A file or folder whose name starts
+//! with `.` is not a source (a Mac's `.DS_Store`, an editor's swap file) and is left out.
 //!
 //! `KREWLYZER_BUILD_COMMIT` and `KREWLYZER_BUILD_DIRTY` are passed through as set at build time,
-//! or empty: a build from a checkout leaves them to be read from git when the extension runs.
+//! or empty: a build from a checkout leaves them to be read from git when the extension runs. The
+//! commit must be the full SHA (`git rev-parse HEAD`): a PON admits donors whose commit equals its
+//! own, and a short one would never equal the one a checkout reads.
 
 use sha2::{Digest, Sha256};
 use std::env;
@@ -21,11 +24,14 @@ use std::path::{Path, PathBuf};
 /// The environment values `build_info` reports, as the build was given them.
 const PASSED_THROUGH: [&str; 2] = ["KREWLYZER_BUILD_COMMIT", "KREWLYZER_BUILD_DIRTY"];
 
-/// Every regular file under `dir`, recursively, not following links.
+/// Every regular file under `dir`, recursively, not following links, and not hidden.
 fn regular_files(dir: &Path, found: &mut Vec<PathBuf>) {
     let entries = fs::read_dir(dir).unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
     for entry in entries {
         let entry = entry.unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
         let kind = entry
             .file_type()
             .unwrap_or_else(|e| panic!("cannot stat {}: {e}", entry.path().display()));
@@ -78,6 +84,13 @@ fn main() {
     for var in PASSED_THROUGH {
         println!("cargo:rerun-if-env-changed={var}");
         println!("cargo:rustc-env={var}={}", env::var(var).unwrap_or_default());
+    }
+    let commit = env::var("KREWLYZER_BUILD_COMMIT").unwrap_or_default();
+    let full_sha = commit.len() == 40 && commit.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if !commit.is_empty() && !full_sha {
+        panic!(
+            "KREWLYZER_BUILD_COMMIT is {commit:?}, not a full commit SHA: set it to `git rev-parse HEAD`"
+        );
     }
     for path in ["src", "Cargo.toml", "Cargo.lock"] {
         println!("cargo:rerun-if-changed={path}");

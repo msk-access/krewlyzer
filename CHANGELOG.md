@@ -35,6 +35,9 @@ All notable changes to this project will be documented in this file.
   value from a checkout, so the two can be compared. It also returns `commit` and `dirty`, as a
   build is given them in `KREWLYZER_BUILD_COMMIT` and `KREWLYZER_BUILD_DIRTY`, and empty
   otherwise. The build script runs no `git`, so a commit that changes no Rust needs no rebuild.
+  A file or folder under `rust/src` whose name starts with `.` (a Mac's `.DS_Store`, an editor's
+  swap file) is not a source and is not hashed, and a build given a `KREWLYZER_BUILD_COMMIT` that
+  is not a full SHA stops, naming it: a short one would never equal the commit a checkout reads.
   New build dependency: `sha2`.
 - **`validate-cohort --expect` names every expected sample that has no fingerprint.** The cohort
   check reads one fingerprint per sample whose output was checked, so a sample whose run did not
