@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+
+from conftest import clean_commit
 from typer.testing import CliRunner
 
 from krewlyzer import _core
@@ -491,6 +493,7 @@ def test_no_fragment_on_target_leaves_no_earlier_motif_table(
     assert f"not written for {SAMPLE}: {NO_TARGET}" in caplog.text
 
 
+@clean_commit
 def test_runall_twice_with_no_fragment_on_target(sample, far_targets, tmp_path, caplog):
     """Review Focus 5: with no on-target motif table to find, the second run-all reuses the
     motif tables the first wrote, since its record says the step wrote no on-target one and none

@@ -23,7 +23,7 @@ import pandas as pd
 import pytest
 
 import nextflow_modules as nf
-from conftest import requires_data
+from conftest import clean_commit, requires_data
 from krewlyzer.assets import AssetManager
 from krewlyzer.core import gene_bed as gene_bed_module
 
@@ -367,6 +367,7 @@ def _corrected_tables(out: Path) -> Dict[str, pd.DataFrame]:
 ALL_STAGES = dict(no_tfbs=False, no_atac=False)
 
 
+@clean_commit
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
     sample, tmp_path, monkeypatch, layout
@@ -406,6 +407,7 @@ def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
     _assert_as(out, fresh, layout, corrected=False)
 
 
+@clean_commit
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_run_all_switched_on_over_its_own_folder_corrects(
     sample, tmp_path, caplog, layout
@@ -427,6 +429,7 @@ def test_run_all_switched_on_over_its_own_folder_corrects(
     _assert_as(out, fresh, layout, corrected=True)
 
 
+@clean_commit
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_run_all_on_off_on_reuses_a_bed_that_has_its_tables(
     sample, tmp_path, caplog, layout

@@ -140,6 +140,7 @@ requires_full_assets = pytest.mark.skipif(
 # donors as it. krewlyzer is imported inside the fixtures: the quick-checks job loads this file
 # without the package installed.
 
+
 def plain(output: str) -> str:
     """CLI output as one line of text: without the ANSI styling Typer turns on under CI
     (`GITHUB_ACTIONS`), the borders of its error box, or line wrapping."""
@@ -158,6 +159,12 @@ def one_commit(monkeypatch):
     own = identity.CodeIdentity(OWN_COMMIT, False, "checkout")
     monkeypatch.setattr(identity, "code_identity", lambda: own)
     return own
+
+
+#: For a test of run-all reusing its own earlier work, which it does only when that work and this
+#: run are one commit's, with no uncommitted changes (`cache_code_reason`): the test's runs are
+#: `OWN_COMMIT`'s, whatever this tree's code is.
+clean_commit = pytest.mark.usefixtures("one_commit")
 
 
 @pytest.fixture(scope="session")

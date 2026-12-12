@@ -20,7 +20,7 @@ import pandas as pd
 import pytest
 
 import krewlyzer.core.gene_bed as gene_bed_module
-from conftest import requires_data
+from conftest import clean_commit, requires_data
 from krewlyzer.assets import AssetManager
 
 from .runall import lfs_pointer, outcomes, record, synth_run_all, write_vcf
@@ -339,6 +339,7 @@ def test_a_pon_without_an_mds_baseline_gives_mds_z_unavailable(sample, tmp_path)
     assert result["region_mds_z"] == ("not_requested", ""), "no assay, so no Region-MDS"
 
 
+@clean_commit
 def test_a_cached_motif_step_leaves_the_mds_z_record_alone(sample, tmp_path):
     """A rerun that reuses the motif tables (same PON) did not z-score them; their record
     stands, failures included.
@@ -616,6 +617,7 @@ def test_cached_motif_tables_are_redone_when_the_record_names_the_pon_but_mds_wa
 _MOTIF_TABLES = ("EndMotif", "EndMotif1mer", "BreakPointMotif", "MDS")
 
 
+@clean_commit
 def test_a_parquet_run_reuses_its_own_motif_tables(sample, tmp_path):
     """The other half: under Parquet the cache never fired at all."""
     out = tmp_path / "out"
