@@ -1,0 +1,85 @@
+//! Records which Rust sources the extension is built from, for `_core.build_info()`.
+//!
+//! The extension is built by hand and Python imports whichever one was built last, so after a
+//! change under `src/` every run used the previous binary and nothing said so (#99). The hash
+//! lets a checkout compare its sources with the ones the binary holds
+//! (`krewlyzer.identity.rust_sources_sha256` computes the same value). No `git` is run: a
+//! commit that touches no Rust needs no rebuild, and an sdist or image has no `.git`.
+//!
+//! The hash covers every regular file under `src/`, then `Cargo.toml` and `Cargo.lock` where they
+//! exist, sorted by their path relative to the crate written with `/`. Each feeds SHA-256 its
+//! path, a NUL, its length in decimal, a NUL and its bytes.
+//!
+//! `KREWLYZER_BUILD_COMMIT` and `KREWLYZER_BUILD_DIRTY` are passed through as set at build time,
+//! or empty: a build from a checkout leaves them to be read from git when the extension runs.
+
+use sha2::{Digest, Sha256};
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The environment values `build_info` reports, as the build was given them.
+const PASSED_THROUGH: [&str; 2] = ["KREWLYZER_BUILD_COMMIT", "KREWLYZER_BUILD_DIRTY"];
+
+/// Every regular file under `dir`, recursively, not following links.
+fn regular_files(dir: &Path, found: &mut Vec<PathBuf>) {
+    let entries = fs::read_dir(dir).unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
+    for entry in entries {
+        let entry = entry.unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
+        let kind = entry
+            .file_type()
+            .unwrap_or_else(|e| panic!("cannot stat {}: {e}", entry.path().display()));
+        if kind.is_dir() {
+            regular_files(&entry.path(), found);
+        } else if kind.is_file() {
+            found.push(entry.path());
+        }
+    }
+}
+
+fn main() {
+    let crate_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
+
+    let mut files = Vec::new();
+    regular_files(&crate_dir.join("src"), &mut files);
+    for name in ["Cargo.toml", "Cargo.lock"] {
+        let path = crate_dir.join(name);
+        if path.is_file() {
+            files.push(path);
+        }
+    }
+    let mut named: Vec<(String, PathBuf)> = files
+        .into_iter()
+        .map(|path| {
+            let relative = path
+                .strip_prefix(&crate_dir)
+                .expect("found under the crate")
+                .components()
+                .map(|part| part.as_os_str().to_str().expect("a UTF-8 path").to_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            (relative, path)
+        })
+        .collect();
+    named.sort();
+
+    let mut hasher = Sha256::new();
+    for (relative, path) in &named {
+        let bytes = fs::read(path).unwrap_or_else(|e| panic!("cannot read {relative}: {e}"));
+        hasher.update(relative.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(bytes.len().to_string().as_bytes());
+        hasher.update(b"\0");
+        hasher.update(&bytes);
+    }
+    let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    println!("cargo:rustc-env=KREWLYZER_RUST_SOURCES_SHA256={hex}");
+
+    for var in PASSED_THROUGH {
+        println!("cargo:rerun-if-env-changed={var}");
+        println!("cargo:rustc-env={var}={}", env::var(var).unwrap_or_default());
+    }
+    for path in ["src", "Cargo.toml", "Cargo.lock"] {
+        println!("cargo:rerun-if-changed={path}");
+    }
+}

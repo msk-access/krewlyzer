@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **The extension records which Rust sources it was built from (#99).** `_core.build_info()`
+  returns `rust_sources_sha256`, a hash of `rust/src`, `rust/Cargo.toml` and `rust/Cargo.lock`
+  computed by `rust/build.rs`, and `krewlyzer.identity.rust_sources_sha256` computes the same
+  value from a checkout, so the two can be compared. It also returns `commit` and `dirty`, as a
+  build is given them in `KREWLYZER_BUILD_COMMIT` and `KREWLYZER_BUILD_DIRTY`, and empty
+  otherwise. The build script runs no `git`, so a commit that changes no Rust needs no rebuild.
+  New build dependency: `sha2`.
 - **`validate-cohort --expect` names every expected sample that has no fingerprint.** The cohort
   check reads one fingerprint per sample whose output was checked, so a sample whose run did not
   finish was simply absent from it, and the cohort passed on the rest. `--expect`, read as

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import re
+import shutil
 from pathlib import Path
 from typing import List, Tuple
 
@@ -25,6 +26,7 @@ import pytest
 
 import krewlyzer
 from krewlyzer.core.feature_serializer import FeatureSerializer
+from krewlyzer.identity import rust_sources_sha256
 
 #: Anchored on this file, not on ``krewlyzer.__file__``.
 #:
@@ -136,3 +138,48 @@ def test_the_declared_versions_agree(path, pattern):
         f"{path} declares {match.group(1)!r} but the package reports "
         f"{krewlyzer.__version__!r}; a version bump was applied unevenly"
     )
+
+
+# ---------------------------------------------------------------------------
+# The extension knows which Rust sources it was built from (#99)
+# ---------------------------------------------------------------------------
+#
+# `src/krewlyzer/_core*.so` is built by hand and imported by whatever was built last: after a
+# change under `rust/src`, every run used the previous binary, and nothing said so.
+
+
+def test_the_extension_was_built_from_this_checkouts_rust_sources():
+    crate = _REPO / "rust"
+    if not (crate / "Cargo.toml").exists():
+        pytest.skip("not a checkout")
+    from krewlyzer import _core
+
+    assert _core.build_info()["rust_sources_sha256"] == rust_sources_sha256(crate)
+
+
+def _copy_crate(tmp_path: Path) -> Path:
+    """The files the hash covers, and only those: ``src/``, ``Cargo.toml`` and ``Cargo.lock``."""
+    crate = tmp_path / "rust"
+    shutil.copytree(_REPO / "rust" / "src", crate / "src")
+    for name in ("Cargo.toml", "Cargo.lock"):
+        shutil.copy(_REPO / "rust" / name, crate / name)
+    return crate
+
+
+@pytest.mark.parametrize(
+    "change", ["edit_byte", "add_file", "rename_file", "edit_lock"]
+)
+def test_the_source_hash_changes_with_any_rust_source(tmp_path, change):
+    crate = _copy_crate(tmp_path)
+    before = rust_sources_sha256(crate)
+    lib = crate / "src" / "lib.rs"
+    if change == "edit_byte":
+        lib.write_bytes(lib.read_bytes() + b" ")
+    elif change == "add_file":
+        (crate / "src" / "unused.rs").write_text("")
+    elif change == "rename_file":
+        lib.rename(crate / "src" / "lib2.rs")
+    else:
+        lock = crate / "Cargo.lock"
+        lock.write_bytes(lock.read_bytes() + b"\n")
+    assert rust_sources_sha256(crate) != before

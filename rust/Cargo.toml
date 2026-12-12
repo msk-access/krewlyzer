@@ -80,6 +80,10 @@ lto = true
 codegen-units = 1
 opt-level = 3
 
+[build-dependencies]
+# build.rs hashes the Rust sources the extension is built from (`_core.build_info()`)
+sha2 = "0.11"
+
 [dev-dependencies]
 # Required by the #[cfg(test)] modules in src/output_utils.rs
 tempfile = "3"
