@@ -575,6 +575,25 @@ def build_pon(
         )
         raise typer.Exit(2)
 
+    # One cohort, one code (#99): every donor must be this build's code's, and the PON records its
+    # commit. Code no commit vouches for makes neither -- the donors it would extract from BAMs
+    # itself included, which no later build could admit -- so it is refused before any work.
+    me = identity.code_identity()
+    if not me.commit:
+        logger.error(
+            "build-pon runs only from code a commit names, and this krewlyzer names none "
+            f"(from the {me.source}). Install it from a checkout with `pip install -e .`, or build it with "
+            "KREWLYZER_BUILD_COMMIT=$(git rev-parse HEAD) set."
+        )
+        raise typer.Exit(1)
+    if me.dirty:
+        logger.error(
+            "build-pon runs only from code a commit names, and this checkout has uncommitted "
+            f"changes (commit {me.commit[:12]}). Commit them, or build from a checkout without "
+            "them."
+        )
+        raise typer.Exit(1)
+
     if sample_list is not None and not sample_list.exists():
         logger.error(f"Sample list not found: {sample_list}")
         raise typer.Exit(1)
@@ -2821,7 +2840,6 @@ def _save_pon_model(
                 "krewlyzer_version": model.krewlyzer_version,
                 # The commit that built it: Phase 2.8 of the release guide diffs against it.
                 "krewlyzer_commit": model.krewlyzer_commit,
-                "krewlyzer_dirty": model.krewlyzer_dirty,
                 "cohort_digest": model.cohort_digest,
                 "input_kind": model.input_kind,
                 "cohort_label": model.cohort_label,

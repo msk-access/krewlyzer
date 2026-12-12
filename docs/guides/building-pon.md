@@ -22,6 +22,15 @@ Creates a PON model containing all baselines needed for cfDNA analysis from a co
 
 This model is used for bias correction and z-score normalization during sample processing.
 
+!!! warning "Build from a commit"
+    build-pon stops before any work unless the code running it names a commit and has no
+    uncommitted changes: every donor must have been made by that code, and the PON records the
+    commit (`krewlyzer_commit`). In a checkout, commit your changes first. An installed package
+    names its commit only if it was built with one, as the release wheels and the Docker image
+    are; from a source checkout, install with `pip install -e .`, or with
+    `KREWLYZER_BUILD_COMMIT=$(git rev-parse HEAD) pip install .`. Its donors must be made by the
+    same commit: run-all records it in each one's `{sample}.metadata`.
+
 ## Arguments
 
 | Argument | Description |

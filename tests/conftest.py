@@ -161,9 +161,10 @@ def one_commit(monkeypatch):
     return own
 
 
-#: For a test of run-all reusing its own earlier work, which it does only when that work and this
-#: run are one commit's, with no uncommitted changes (`cache_code_reason`): the test's runs are
-#: `OWN_COMMIT`'s, whatever this tree's code is.
+#: For a test of what only a clean commit's code does: run-all reusing its own earlier work (when
+#: that work and this run are one commit's, with no uncommitted changes: `cache_code_reason`), and
+#: build-pon, which runs from no other code. The test's runs are `OWN_COMMIT`'s, whatever this
+#: tree's code is.
 clean_commit = pytest.mark.usefixtures("one_commit")
 
 

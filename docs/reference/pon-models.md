@@ -109,7 +109,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | Field | Meaning |
 |---|---|
 | `krewlyzer_version` | The release the model **ships with**, set by `stamp-pon` — not the version of the code that happened to build it |
-| `krewlyzer_commit`, `krewlyzer_dirty` | The commit of the code that built it, and whether that code had uncommitted changes: from git when built from a checkout, or as the image or wheel was given it (`KREWLYZER_BUILD_COMMIT`). Every donor was made by this commit. `stamp-pon` leaves both alone, and the release guide's Phase 2.8 diffs a release against the commit. Empty and `False` for a model built before they were recorded |
+| `krewlyzer_commit` | The commit of the code that built it: from git when built from a checkout, or as the image or wheel was given it (`KREWLYZER_BUILD_COMMIT`). build-pon runs only from a commit with no uncommitted changes, and every donor was made by this commit. `stamp-pon` leaves it alone, and the release guide's Phase 2.8 diffs a release against it. Empty for a model built before it was recorded |
 | `cohort_digest` | A salted, non-reversible fingerprint of the donor set. Two builds from the same cohort match; it reveals nothing about who is in it |
 | `cohort_label` | Optional free-text name |
 | `input_kind` | `bam`, `bed`, `mixed` or `outputs` — what the cohort was made of, so the gate can tell a block that was never asked for from one that failed |
@@ -266,7 +266,12 @@ commit, by code with uncommitted changes, or by a package that names no commit
 written before the commit was recorded), is refused by name. The version alone
 names a release, which a build between two releases, or one with uncommitted
 edits, shares with code that computes something else. Build the PON with the
-code that made its donors, from a commit.
+code that made its donors, from a commit: build-pon stops before any work, by
+either route, unless its own code names a commit and has no uncommitted changes.
+An installed package names one only if it was built with `KREWLYZER_BUILD_COMMIT`,
+as the release wheels and the Docker image are; from a source checkout, install
+with `pip install -e .`, or set `KREWLYZER_BUILD_COMMIT=$(git rev-parse HEAD)`
+when installing.
 
 A donor folder is one with a record, `{sample}.metadata`; one without is refused
 as a run that did not finish. The record also says what each optional stage did

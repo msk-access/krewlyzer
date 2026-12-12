@@ -1997,14 +1997,62 @@ def test_a_donor_made_by_other_code_is_refused(
     assert not (tmp_path / "a.pon.parquet").exists()
 
 
-@pytest.mark.parametrize("dirty", [False, True], ids=["committed", "uncommitted"])
-def test_the_pon_records_the_code_that_built_it(corpus, tmp_path, monkeypatch, dirty):
+@pytest.mark.parametrize("commit", [OWN_COMMIT, "a" * 40], ids=["one", "another"])
+def test_the_pon_records_the_commit_that_built_it(
+    corpus, tmp_path, monkeypatch, commit
+):
     """Phase 2.8 of the release guide asks whether a release changes what a PON means: the diff
-    from the commit that built it answers that. A build with uncommitted edits says so.
+    from the commit that built it answers that. Two commits, two records (invariant #1); every
+    donor here names both, as this test's build sees them.
     """
-    me = CodeIdentity(OWN_COMMIT, dirty, "checkout")
+    me = CodeIdentity(commit, False, "checkout")
     monkeypatch.setattr(identity, "code_identity", lambda: me)
+    for donor in corpus.iterdir():
+        _set_record(donor, krewlyzer_commit=commit)
 
     pon = _built(corpus, tmp_path)
 
-    assert (pon.krewlyzer_commit, pon.krewlyzer_dirty) == (me.commit, dirty)
+    assert pon.krewlyzer_commit == commit
+
+
+@pytest.mark.parametrize("route", ["from-outputs", "sample-list"])
+@pytest.mark.parametrize(
+    "commit, dirty, says",
+    [
+        ("", False, "KREWLYZER_BUILD_COMMIT=$(git rev-parse HEAD)"),
+        (OWN_COMMIT, True, "uncommitted changes (commit eeeeeeeeeeee)"),
+    ],
+    ids=["no-commit", "uncommitted"],
+)
+def test_build_pon_from_code_no_commit_vouches_for_stops_before_any_work(
+    corpus, tmp_path, monkeypatch, caplog, route, commit, dirty, says
+):
+    """Its donors must be its own code's, and the PON names that code's commit. Code a commit
+    does not vouch for makes neither, the donors it would extract from BAMs itself included: it
+    is refused before any work, by either route, with what to do instead.
+    """
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    me = CodeIdentity(commit, dirty, "checkout")
+    monkeypatch.setattr(identity, "code_identity", lambda: me)
+    output, kept = tmp_path / "a.pon.parquet", tmp_path / "kept"
+    samples = tmp_path / "samples.txt"
+    samples.write_text("donor.bam\n")
+    (corpus.parent / "targets.bed").write_bytes(TARGETS)  # as `_build` writes it
+    before = sorted(tmp_path.iterdir())
+
+    with caplog.at_level(logging.ERROR):
+        if route == "from-outputs":
+            result = _build(corpus, output)
+        else:
+            result = CliRunner().invoke(
+                app,
+                ["build-pon", str(samples), "--assay", "xs1", "-r", "/dev/null", "-o",
+                 str(output), "--keep-sample-outputs", str(kept)],
+            )  # fmt: skip
+
+    assert result.exit_code == 1, result.output
+    assert says in caplog.text, caplog.text
+    assert sorted(tmp_path.iterdir()) == before, "a refused build wrote something"

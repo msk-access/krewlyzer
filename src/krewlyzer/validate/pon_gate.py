@@ -506,9 +506,7 @@ def describe(path: Path) -> Optional[str]:
     # The commit is what the release guide's Phase 2.8 diffs a release against.
     commit = row.get("krewlyzer_commit")
     commit = "unrecorded" if pd.isna(commit) or not str(commit) else str(commit)
-    dirty = row.get("krewlyzer_dirty")
-    changes = " with uncommitted changes" if pd.notna(dirty) and bool(dirty) else ""
     digest = str(row.get("cohort_digest", "") or "unrecorded")
     label = str(row.get("cohort_label", "") or "")
     suffix = f" [{label}]" if label else ""
-    return f"built by krewlyzer {version} at commit {commit}{changes}, cohort {digest}{suffix}"
+    return f"built by krewlyzer {version} at commit {commit}, cohort {digest}{suffix}"

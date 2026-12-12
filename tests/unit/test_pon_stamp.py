@@ -39,7 +39,6 @@ def _pon(tmp_path, *, nrl_std, version="0.8.3", name="t.pon.parquet"):
                 "target_regions_file": "t",
                 "krewlyzer_version": version,
                 "krewlyzer_commit": "c" * 40,
-                "krewlyzer_dirty": False,
                 "cohort_digest": "abc123def4567890",
                 "cohort_label": "healthy-donors",
                 "input_kind": "bed",
@@ -138,7 +137,7 @@ def test_nothing_but_the_version_changes(tmp_path):
     assert meta.build_date == "2026-08-03"
     assert meta.cohort_digest == "abc123def4567890"
     # The commit that built it, which the release guide's Phase 2.8 diffs against.
-    assert (meta.krewlyzer_commit, bool(meta.krewlyzer_dirty)) == ("c" * 40, False)
+    assert meta.krewlyzer_commit == "c" * 40
     assert meta.n_samples == 21.0
 
 

@@ -9,9 +9,11 @@ All notable changes to this project will be documented in this file.
 - **build-pon admits only donors made by its own code, and the PON records the commit (#99).**
   A donor folder or a BED whose record names another commit, names none (a package installed
   without `KREWLYZER_BUILD_COMMIT`), says its code had uncommitted changes, or does not say (a
-  record written before the commit was recorded) is refused by name. The PON's metadata gains
-  `krewlyzer_commit` and `krewlyzer_dirty`, the build's own; `validate-pon` prints the commit,
-  `stamp-pon` leaves both alone, and the release guide's Phase 2.8 diffs a release against it.
+  record written before the commit was recorded) is refused by name. build-pon itself stops
+  before any work, by either route, unless its own code names a commit and has no uncommitted
+  changes, and says how to install it so. The PON's metadata gains `krewlyzer_commit`, the
+  build's own; `validate-pon` prints it, `stamp-pon` leaves it alone, and the release guide's
+  Phase 2.8 diffs a release against it.
   The Docker image and the release wheels are built with `KREWLYZER_BUILD_COMMIT` set to the
   release commit, and the release workflow checks that each reports it; so are the packages CI
   tests. run-all reuses a donor's earlier BED, and the GC factor and motif tables made with it,

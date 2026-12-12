@@ -237,7 +237,7 @@ incompatibility the floor exists to catch.
 
 To answer the question, diff this release against the commit each bundled PON
 was built from, rather than relying on memory. A PON records it
-(`krewlyzer_commit`, and `krewlyzer_dirty` if the build had uncommitted
+(`krewlyzer_commit`: build-pon runs only from a commit with no uncommitted
 changes), `stamp-pon` leaves it alone, and `validate-pon` prints it on each
 model's first line ("built by krewlyzer X.Y.Z at commit <sha>"):
 

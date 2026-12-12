@@ -320,17 +320,10 @@ def test_something_that_is_not_a_pon_exits_2(tmp_path):
 @pytest.mark.parametrize(
     "code, says",
     [
-        (
-            {"krewlyzer_commit": "d" * 40, "krewlyzer_dirty": False},
-            "commit " + "d" * 40,
-        ),
-        (
-            {"krewlyzer_commit": "d" * 40, "krewlyzer_dirty": True},
-            "with uncommitted changes",
-        ),
+        ({"krewlyzer_commit": "d" * 40}, "commit " + "d" * 40),
         ({}, "commit unrecorded"),
     ],
-    ids=["committed", "uncommitted", "unrecorded"],
+    ids=["recorded", "unrecorded"],
 )
 def test_describe_reports_provenance_without_identifiers(tmp_path, code, says):
     """With the commit that built it, which the release guide's Phase 2.8 diffs against."""
