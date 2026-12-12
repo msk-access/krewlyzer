@@ -75,18 +75,28 @@ def code_identity() -> CodeIdentity:
     """The code this process runs, read once.
 
     In a checkout, from git: ``HEAD``, and whether a tracked file differs from it (untracked files
-    are not code the build reads). Otherwise from what the build recorded
+    are not code the build reads). Only a checkout of its own: a copy of the sources inside
+    another repository would name that repository's ``HEAD``, and an edit here may be a file it
+    does not track, so such a tree names no commit. Otherwise from what the build recorded
     (``_core.build_info()``): the commit and dirty flag a release build is given, or empty.
     """
     if _in_checkout():
         try:
-            commit = _git("rev-parse", "HEAD")
+            # The repository's top folder, then its HEAD.
+            top, commit = _git("rev-parse", "--show-toplevel", "HEAD").splitlines()
             dirty = bool(_git("status", "--porcelain", "--untracked-files=no"))
         except (OSError, subprocess.SubprocessError) as error:
             # The class only: git's message names the checkout's path.
             logger.warning(
                 f"git could not name this checkout's commit ({type(error).__name__}); records "
                 "will name no commit, and build-pon refuses donors that name none"
+            )
+            return CodeIdentity("", False, "checkout")
+        if Path(top).resolve() != _CRATE.parent.resolve():
+            logger.warning(
+                "this source tree is inside another git repository, not a checkout of its own, "
+                "so no commit names its code; records will name no commit, and build-pon "
+                "refuses donors that name none"
             )
             return CodeIdentity("", False, "checkout")
         found = CodeIdentity(commit, dirty, "checkout")

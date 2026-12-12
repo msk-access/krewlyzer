@@ -248,16 +248,43 @@ def test_a_stale_extension_refuses_to_start(monkeypatch, tmp_path, where, refuse
     assert ("maturin develop --release" in result.output) is refused
 
 
-@pytest.mark.parametrize("where", ["checkout", "installed"])
+@pytest.mark.parametrize(
+    "where", ["checkout", "installed", "inside-another-repository", "not-a-repository"]
+)
 def test_the_code_is_identified_by_git_in_a_checkout_and_by_its_build_otherwise(
-    monkeypatch, tmp_path, fresh_identity, where
+    monkeypatch, tmp_path, caplog, fresh_identity, where
 ):
-    _where(monkeypatch, tmp_path, where)
+    """A checkout's code is its HEAD and the changes to it; an installed package's is what its
+    build was given. A source tree git cannot name names none (#99): one in no repository, or a
+    copy inside another repository, whose HEAD is that repository's code and where an edit here
+    need not even be tracked.
+    """
     monkeypatch.setattr(
         identity,
         "_extension_build_info",
         lambda: {"rust_sources_sha256": "", "commit": "c" * 40, "dirty": "true"},
     )
+    if where in ("checkout", "installed"):
+        _where(monkeypatch, tmp_path, where)
+    else:
+        outer = tmp_path / "outer"
+        crate = outer / "vendor" / "krewlyzer" / "rust"
+        crate.mkdir(parents=True)
+        shutil.copy(_REPO / "rust" / "Cargo.toml", crate / "Cargo.toml")
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+        if where == "inside-another-repository":
+            for variable in ("AUTHOR", "COMMITTER"):
+                monkeypatch.setenv(f"GIT_{variable}_NAME", "test")
+                monkeypatch.setenv(f"GIT_{variable}_EMAIL", "test@example.invalid")
+            for args in (
+                ["init", "-q"],
+                ["add", "-A"],
+                ["commit", "-q", "--no-verify", "--no-gpg-sign", "-m", "outer"],
+            ):
+                subprocess.run(
+                    ["git", *args], cwd=outer, check=True, capture_output=True
+                )
+        monkeypatch.setattr(identity, "_CRATE", crate)
     if where == "checkout":
 
         def git(*args):
@@ -267,6 +294,12 @@ def test_the_code_is_identified_by_git_in_a_checkout_and_by_its_build_otherwise(
 
         changed = git("status", "--porcelain", "--untracked-files=no")
         expected = CodeIdentity(git("rev-parse", "HEAD"), bool(changed), "checkout")
-    else:
+    elif where == "installed":
         expected = CodeIdentity("c" * 40, True, "build")
+    else:
+        expected = CodeIdentity("", False, "checkout")
     assert identity.code_identity() == expected
+    if where == "inside-another-repository":
+        assert "inside another git repository" in caplog.text, caplog.text
+    elif where == "not-a-repository":
+        assert "git could not name this checkout's commit" in caplog.text, caplog.text

@@ -33,8 +33,9 @@ All notable changes to this project will be documented in this file.
 - **Every run records the commit it ran, and refuses an extension built from other sources
   (#99).** `{sample}.metadata` gains `krewlyzer_commit` and `krewlyzer_dirty`, written by run-all,
   the single tools and extraction (so a folder extracted from a BED has them): in a checkout,
-  `git rev-parse HEAD` and whether a tracked file differs from it; otherwise the commit and dirty
-  flag the build recorded, empty when it was given none. The version named a release, which a
+  `git rev-parse HEAD` and whether a tracked file differs from it (only in a checkout of its own:
+  a copy of the sources inside another repository names none, rather than that repository's
+  commit); otherwise the commit and dirty flag the build recorded, empty when it was given none. The version named a release, which a
   build between two releases, or one with uncommitted edits, shares with code that computes
   something else. In a checkout, every command now first compares the extension's
   `rust_sources_sha256` with the checkout's, and refuses with the rebuild command
