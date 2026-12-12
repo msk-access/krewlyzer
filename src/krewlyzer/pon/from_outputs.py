@@ -42,7 +42,7 @@ import logging
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from collections import Counter
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Type
 
 import pandas as pd
 
@@ -63,6 +63,7 @@ from krewlyzer.core.output_utils import (
     number_names,
     read_exact_table,
 )
+from krewlyzer.validate.checks import SIZE_BIN
 from krewlyzer.validate.contract import stage_of
 
 logger = logging.getLogger("build-pon")
@@ -87,7 +88,26 @@ def unreadable_reason(path: Path, exc: BaseException) -> str:
     return f"{path.name}: cannot be read ({name})"
 
 
-class UnreadableTableError(Exception):
+class _TableError(Exception):
+    """An error about one of a donor's tables, carried by its message alone.
+
+    Pickle rebuilds an exception from its ``args``, which hold the message, not the constructor's
+    arguments. Raised in a `build-pon --parallel-samples` worker, one the build could not rebuild
+    broke the pool: every donor in flight failed as `BrokenProcessPool`, and none named the table.
+    """
+
+    def __reduce__(self):
+        return (_with_message, (type(self), str(self)))
+
+
+def _with_message(kind: Type[_TableError], message: str) -> _TableError:
+    """A ``kind`` error holding ``message``, as it was raised (`_TableError.__reduce__`)."""
+    error = kind.__new__(kind)
+    Exception.__init__(error, message)
+    return error
+
+
+class UnreadableTableError(_TableError):
     """A donor's table exists and cannot be read. Its message is the refusal: `unreadable_reason`.
 
     Raised rather than returned as None, which every caller reads as an absent table, a fact about
@@ -102,7 +122,7 @@ class UnreadableTableError(Exception):
         super().__init__(unreadable_reason(path, exc))
 
 
-class UnusableTableError(Exception):
+class UnusableTableError(_TableError):
     """A table the donor's run wrote (`_written`) is absent, has no rows, or lacks the columns its
     input is built from. Refuses the donor whole, as `UnreadableTableError` does and for the same
     reason: left out of that one input, it was still counted in the cohort digest and the rest.
@@ -115,8 +135,9 @@ class UnusableTableError(Exception):
 
 
 #: The record every run writes beside its tables, ``{stem}.metadata``: run-all and `extract` at
-#: extraction, and the in-process build for each donor it keeps. Held without an extension and
-#: found in any format (`_table_path`), since `--output-format` decides which. Not ``.MDS.gene``,
+#: extraction, and the in-process build for each donor it keeps. Held without an extension: a
+#: folder is taken by its Parquet (`sample_stem`), and a BED's record beside it is read in the
+#: format it was extracted in (`record_file`). Not ``.MDS.gene``,
 #: the last table run-all writes: Region-MDS is an optional stage, so a donor run without it was
 #: refused as a run that never finished.
 COMPLETION_MARKER = ".metadata"
@@ -843,8 +864,54 @@ SHAPES: Dict[str, Callable[[pd.DataFrame], Any]] = {
 }
 
 
+#: The columns the WPS-background block is built from (`build._compute_wps_background_baseline`):
+#: the group, its repeat length and periodicity, and whether that length sits at the edge of the
+#: band it was searched in.
+WPS_BACKGROUND_COLUMNS = (
+    "group_id",
+    "nrl_bp",
+    "periodicity_score",
+    "nrl_at_band_limit",
+)
+
+#: The columns the Region-MDS exon baseline is built from (`build._compute_region_mds_exon_baseline`).
+MDS_EXON_COLUMNS = ("gene", "name", "mds")
+
+
+def _with(*columns: str) -> Callable[[pd.DataFrame], bool]:
+    """Whether a frame has every one of ``columns``."""
+    return lambda frame: all(c in frame.columns for c in columns)
+
+
+def _size_bins(frame: pd.DataFrame) -> bool:
+    """Whether a frame has a size-bin column (`SIZE_BIN`), what the FSD baselines take."""
+    return any(SIZE_BIN.match(str(c)) for c in frame.columns)
+
+
+def _wps_regions(frame: pd.DataFrame) -> bool:
+    """Whether a frame has the region key the WPS baselines are built by."""
+    return "region_id" in frame.columns or "group_id" in frame.columns
+
+
+#: Whether each table handed on by path has what its baseline is built from: the Python builders'
+#: columns (above) and the Rust readers' (`pon_builder.rs`: a size bin, a ``region_id`` or
+#: ``group_id``, and ``gene`` with ``mds_mean``). Checked at collection, as `SHAPES` is for the
+#: inputs shaped here, so a donor without them is refused by name. The builders refuse such a table
+#: too, and there it stopped the whole build, --allow-failures or not.
+BUILT_FROM: Dict[str, Callable[[pd.DataFrame], bool]] = {
+    "fsd_paths": _size_bins,
+    "fsd_ontarget_paths": _size_bins,
+    "wps_paths": _wps_regions,
+    "wps_panel_paths": _wps_regions,
+    "wps_background_paths": _with(*WPS_BACKGROUND_COLUMNS),
+    "mds_gene_paths": _with("gene", "mds_mean"),
+    "mds_exon_paths": _with(*MDS_EXON_COLUMNS),
+}
+
+
 def lacks_columns(name: str) -> str:
-    """Why a table is refused whose frame its ``name`` input cannot be built from (`SHAPES`)."""
+    """Why a table is refused that its ``name`` input cannot be built from (`SHAPES`,
+    `BUILT_FROM`)."""
     return f"lacks the columns the {name} input is built from"
 
 
@@ -951,8 +1018,9 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     # to a Rust plain-TSV one; `_compute_fsd_baseline` hands it a plain TSV of
     # each `.FSD.parquet` (`_as_plain_tsv`).
     #
-    # Each is read whole here first, so a donor with a table that cannot be read
-    # is refused before any of its inputs reach the cohort's. The Rust readers
+    # Each is read whole here first, so a donor with a table that cannot be read, or without the
+    # columns its baseline is built from (`BUILT_FROM`), is refused before any of its inputs
+    # reach the cohort's. The Rust readers
     # refuse such a table too, by name (#99); they once skipped it at INFO, and
     # the WPS one retried a damaged page without end.
     for path_input, frame_input in path_targets:
@@ -961,6 +1029,8 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
             continue
         base = path(path_input)
         frame = _usable(base, _read(base))
+        if not BUILT_FROM[path_input](frame):
+            raise UnusableTableError(base, lacks_columns(path_input))
         getattr(donor, path_input).append(str(_table_path(base)))
         if frame_input:
             getattr(donor, frame_input).append(frame)

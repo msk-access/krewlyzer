@@ -11839,9 +11839,9 @@ since it leaves donors out, not blocks.
 
 **A table a baseline is built from is read or refused, never left out.** In a
 build from BAMs, a table of a donor's run that the build cannot read, cannot
-find, or that lacks the columns its baseline is built from stops the build,
-naming the file: `{sample}.FSD.tsv: cannot be read (UnicodeDecodeError)`,
-`{sample}.fsc_counts.tsv: lacks the columns the gc input is built from`. A TFBS
+find, that has no rows, or that lacks the columns its baseline is built from
+stops the build, naming the file: `{sample}.FSD.parquet: cannot be read (OSError)`,
+`{sample}.fsc_counts.parquet: lacks the columns the gc input is built from`. A TFBS
 or ATAC table that cannot be read back, or gives no label and entropy, fails
 that donor, as any failure in its processing does. The baseline builders refuse
 such a table too, by name, in both routes: one that is missing, has no rows, or
@@ -11906,8 +11906,11 @@ says it ran. A stage that fails or cannot run leaves an earlier run's table wher
 it was, and that table is not read: the donor is left out of that stage's
 baselines alone, and the build log and the PON (`baseline_donors`) count it with
 the reason, for example `gene_fsc failed (KeyError)`. The in-process build takes
-its donors' tables the same way, so a PON rebuilt from its kept cache holds the
-same donors. A donor given as a BED brings the record its extraction wrote into
+its donors' tables the same way, so a rebuild from its kept cache leaves a donor
+out of the same baselines for a stage that did not run. A table that a stage which
+ran should have written, and did not, is still met differently: `--from-outputs`
+refuses that donor whole, and the in-process build does not, so such a rebuild can
+hold fewer donors. A donor given as a BED brings the record its extraction wrote into
 the build's folder, without any stage an earlier run recorded there, and the
 build records its stages as it does a BAM donor's: Region-MDS and the on-target
 motifs, which read alignments, as `unavailable`. A donor neither in a baseline nor

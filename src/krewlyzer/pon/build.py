@@ -151,7 +151,9 @@ from krewlyzer.core.output_utils import convert_rust_tsv, drop_tables, written_t
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
 
 from krewlyzer.pon.from_outputs import (
+    MDS_EXON_COLUMNS,
     SHAPES,
+    WPS_BACKGROUND_COLUMNS,
     CollectedInputs,
     UnreadableTableError,
     baseline_donors,
@@ -180,8 +182,9 @@ def _donor_input(path: Path, name: str) -> Any:
     `CollectedInputs`): shaped as `--from-outputs` shapes it (`from_outputs.SHAPES`), or the frame.
 
     The build wrote the table in this run, so one it cannot read, or that is gone, raises
-    `UnreadableTableError`, and one without the columns its input is built from raises ValueError,
-    each naming the file.
+    `UnreadableTableError`, and one without rows, or without the columns its input is built from,
+    raises ValueError, each naming the file: `--from-outputs` refuses such a donor (`_usable`), and
+    one taken here gave its input nothing while counted as used.
     """
     from krewlyzer.core.output_utils import read_exact_table
 
@@ -191,6 +194,8 @@ def _donor_input(path: Path, name: str) -> Any:
         raise UnreadableTableError(path, exc) from exc
     if frame is None:
         raise UnreadableTableError(path, FileNotFoundError())
+    if frame.empty:
+        raise ValueError(f"{path.name}: has no rows")
     shape = SHAPES.get(name)
     if shape is None:
         return frame
@@ -1224,7 +1229,7 @@ def build_pon(
             # A stage the donor's record says did not run gives no input, whatever is in its
             # folder, and leaves the donor out of the inputs built from it, with the reason: as
             # --from-outputs takes the same donor from the same folder (`stage_exclusions`), so a
-            # PON rebuilt from a kept cache holds the donors this one does. Every donor's folder
+            # rebuild from a kept cache leaves it out of the same baselines. Every donor's folder
             # holds a record of this run, a BED donor's too (`adopt_extraction_record`); one
             # without a stage's status would have that stage taken as run.
             outcomes = stage_outcomes(Path(temp_output_dir) / sample_name, sample_name)
@@ -1920,8 +1925,8 @@ def _log_rebuild_command(command: str, cache: Path) -> None:
     (`incomplete_reason`), not by what the build was given. Their read filters and blacklist are
     this build's, and the command carries its proper-pair setting, so the rebuild's filter and
     blacklist checks pass them. A donor given as a BED is not extracted, so its folder holds no
-    record and no motif tables, and a BAM donor whose motif tables were not written lacks them
-    too. (One whose Region-MDS did not run is not refused: its record says so, and the rebuild
+    motif tables (its record is its extraction's, adopted from beside the BED), and a BAM donor
+    whose motif tables were not written lacks them too. (One whose Region-MDS did not run is not refused: its record says so, and the rebuild
     leaves it out of those two baselines.) Each refused folder is named with its reason, and with
     none to rebuild from, no command is offered.
     """
@@ -2284,7 +2289,7 @@ def _compute_region_mds_exon_baseline(
             raise UnreadableTableError(Path(path), exc) from exc
         if frame is None:
             continue
-        missing = [c for c in ("gene", "name", "mds") if c not in frame.columns]
+        missing = [c for c in MDS_EXON_COLUMNS if c not in frame.columns]
         if missing:
             # Loud, not silent: a renamed column here would otherwise produce
             # an empty baseline that looks exactly like "no exon data".
@@ -2292,7 +2297,7 @@ def _compute_region_mds_exon_baseline(
                 f"{Path(path).name} is missing {missing}; found "
                 f"{sorted(frame.columns)}. Refusing to build a partial baseline."
             )
-        frames.append(frame[["gene", "name", "mds"]])
+        frames.append(frame[list(MDS_EXON_COLUMNS)])
 
     if not frames:
         logger.warning("No readable MDS.exon data for the exon baseline")
@@ -2517,11 +2522,11 @@ def _compute_wps_background_baseline(
     # Combined with the 0.8.x nrl_bp degeneracy that made nrl_z exactly
     # -3.4 for every sample ever produced.
     #
-    # Named once, and their absence is fatal. A baseline that silently
+    # Named once (`WPS_BACKGROUND_COLUMNS`, which `--from-outputs` checks each
+    # donor's table against), and their absence is fatal. A baseline that silently
     # substitutes a literal is worse than a missing one: it is present,
     # plausible, and passes every schema check.
-    nrl_col, periodicity_col = "nrl_bp", "periodicity_score"
-    limit_col = "nrl_at_band_limit"
+    _, nrl_col, periodicity_col, limit_col = WPS_BACKGROUND_COLUMNS
     missing = [
         c for c in (nrl_col, periodicity_col, limit_col) if c not in combined.columns
     ]

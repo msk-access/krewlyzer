@@ -121,6 +121,14 @@ FAILURES = {
         ValueError,
         "{stem}.fsc_counts.parquet: lacks the columns the gc input is built from",
     ),
+    "a table without rows": (
+        lambda mp: _harm_when_collected(
+            mp, lambda d, s: _header_only(d / f"{s}.OCF.parquet")
+        ),
+        ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
+        ValueError,
+        "{stem}.OCF.parquet: has no rows",
+    ),
     "a record without the status of a stage it reads": (
         lambda mp: _harm_when_collected(mp, _without_region_mds_status),
         ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),

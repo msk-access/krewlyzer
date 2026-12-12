@@ -1285,7 +1285,8 @@ def process_sample(
 
     From a BAM it writes the BED and what run-all and `extract` write beside it (the record, the
     GC factor tables and the index) by their writer, `extract_to_folder`, then the features. A BED input
-    is not extracted, so nothing is written for it before the features.
+    is not extracted: the record its extraction wrote beside it is adopted into the folder first
+    (`adopt_extraction_record`), then the features.
 
     To extract alone into a sample's folder, use `extract_to_folder`. `extract_sample` writes a
     BED in place and removes no earlier factor table, so it suits a folder of its own, not one an
@@ -1308,8 +1309,8 @@ def process_sample(
         SampleOutputs with all results
 
     Raises:
-        ValueError: If reference is required but not provided
-        FileNotFoundError: If input file doesn't exist
+        ValueError: If reference is required but not provided, or a BED input's record has no row
+        FileNotFoundError: If input file doesn't exist, or a BED input has no record beside it
     """
     params = params or SampleParams()
 

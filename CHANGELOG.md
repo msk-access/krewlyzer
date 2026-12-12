@@ -465,6 +465,9 @@ All notable changes to this project will be documented in this file.
   either, it exits 1 and writes nothing, naming each missing block and the donors its input
   came from. This replaces the error the in-process build logged when no donor wrote a
   Region-MDS table, and went on.
+  > **Behaviour change:** a build from BAMs for an assay with no bundled gene BED (the panels'
+  > are GRCh37's) now stops here, with `no region_mds block (... region_mds unavailable ...)`,
+  > where it wrote a PON that `validate-pon` refused.
 - **`validate-pon`'s JSON report says how many models it checked (#99).** It wrote
   `n_samples: 0` and an empty `samples` list whatever it checked, as its console summary once
   read "0 sample(s)". It now writes `n_models` and `models`, the file names of the PONs it
@@ -485,7 +488,8 @@ All notable changes to this project will be documented in this file.
   read in a `try` that logged a failure at DEBUG and left the donor out of that input, and a
   table without the columns its input is built from was passed over without a line, while the
   PON counted the donor. They are now read and shaped by the code `--from-outputs` uses, and one
-  the build cannot read, cannot find, or that lacks those columns stops the build by its name,
+  the build cannot read, cannot find, that has no rows, or that lacks those columns stops the
+  build by its name,
   with or without `--allow-failures`. A TFBS or ATAC table that sample processing cannot read
   back, or that gives no label and entropy, fails that donor: the build stops, or with
   `--allow-failures` builds without it. One was logged as a warning, or on target not at all,
@@ -506,7 +510,10 @@ All notable changes to this project will be documented in this file.
   the build. `n_samples` is the donors the PON was built from: the in-process build (from
   BAMs) counted, in its cohort digest, a donor that failed under `--allow-failures`. That build
   also takes a stage's tables only from a donor whose record says the stage ran, as
-  `--from-outputs` does, so a PON rebuilt from its kept cache holds the same donors.
+  `--from-outputs` does, so a rebuild from its kept cache leaves a donor out of the same
+  baselines for a stage that did not run. A table that a stage which ran should have written,
+  and did not, is still met differently: `--from-outputs` refuses that donor whole, and the
+  in-process build does not, so such a rebuild can hold fewer donors.
 - **A PON donor must have been made with the build's genome, assay and target BED (#99).**
   `build-pon` held a donor it does not extract, a BED or a `--from-outputs` folder, to the
   build's blacklist and read filters only: a donor run on another genome, for another assay or
@@ -549,7 +556,9 @@ All notable changes to this project will be documented in this file.
   > `--from-outputs` reads; it wrote TSV. A BED donor's record beside the BED is read in either
   > format, Parquet first. `scripts/build_pon_array.sh` runs run-all with `--output-format
   > parquet`, and takes a donor as finished only by its `.MDS.gene.parquet`: at run-all's default
-  > the rebuild it prints refused every donor.
+  > the rebuild it prints refused every donor. Resubmitted over folders an earlier array run
+  > wrote as TSV, it reruns each donor, and run-all refuses each as another table format: give it
+  > fresh folders.
 - **The on-target FSC counts belong to `fsc_ontarget`, and one lookup names each table's
   stage.** run-all wrote `{sample}.fsc_counts.ontarget` and removed it with the on-target FSC
   stage, but no stage declared it, so `validate-output` never looked at it and a reader could

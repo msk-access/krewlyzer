@@ -886,6 +886,35 @@ def test_a_donor_without_a_parquet_record_is_refused(corpus):
     assert "--output-format parquet" in skipped[0][1], skipped
 
 
+def _raised_in_a_worker(kind: str) -> None:
+    """Raise one of the table errors, as a `build-pon --parallel-samples` worker does."""
+    if kind == "unreadable":
+        raise from_outputs.UnreadableTableError(Path("S.TFBS.parquet"), OSError("x"))
+    raise from_outputs.UnusableTableError(Path("S.FSD"), "has no rows")
+
+
+@pytest.mark.parametrize("kind", ["unreadable", "unusable"])
+def test_a_table_error_reaches_the_build_from_a_worker_process(kind):
+    """`build-pon --parallel-samples` runs each donor in a spawned worker. An error the build could
+    not rebuild there broke the pool: every donor in flight failed as `BrokenProcessPool`, and no
+    message named the table."""
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+
+    spawn = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=1, mp_context=spawn) as pool:
+        future = pool.submit(_raised_in_a_worker, kind)
+        with pytest.raises(Exception) as raised:
+            future.result()
+
+    want = {
+        "unreadable": "S.TFBS.parquet: cannot be read (OSError)",
+        "unusable": "S.FSD: has no rows",
+    }
+    assert type(raised.value).__name__ == f"{kind.capitalize()}TableError", raised.value
+    assert str(raised.value) == want[kind]
+
+
 def test_the_reason_names_the_file_and_not_the_folder_it_is_in(corpus):
     """Sample folders are named for the patient, and an operating system's error carries the
     whole path: the reason gives the file's name and the error's class, never its message.
@@ -1894,13 +1923,25 @@ def test_a_donor_with_no_stage_record_is_refused(corpus):
 
 
 @pytest.mark.parametrize(
-    "suffix", [".FSC.gene", ".OCF"], ids=["ran-stage", "core-pass"]
+    "suffix",
+    [".FSC.gene", ".OCF", ".FSD", ".WPS", ".WPS_background", ".MDS.gene", ".MDS.exon"],
+    ids=[
+        "ran-stage",
+        "core-pass",
+        "fsd",
+        "wps",
+        "wps-background",
+        "mds-gene",
+        "mds-exon",
+    ],
 )
 @pytest.mark.parametrize("damage", ["absent", "empty", "no_columns"])
 def test_a_table_the_donor_should_have_that_is_unusable_refuses_it(
     corpus, suffix, damage
 ):
-    """Left out of that one input, the donor still counted in the digest and every other input."""
+    """Left out of that one input, the donor still counted in the digest and every other input.
+    A table handed on by path is refused here too, not when its baseline is built: there it
+    stopped the whole build, --allow-failures or not."""
     donors = from_outputs.discover_samples(corpus)
     _spoil(donors[0], suffix, damage)
     _, skipped = from_outputs.collect(donors)
