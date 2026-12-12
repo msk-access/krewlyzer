@@ -62,6 +62,8 @@ from .output_utils import (
 if TYPE_CHECKING:  # pandas is imported where it is used, as everywhere in this module
     import pandas as pd
 
+    from krewlyzer.identity import CodeIdentity
+
 logger = logging.getLogger("core.output_provenance")
 
 #: The columns this module adds that extraction does not, so a record holding one was written by a
@@ -390,6 +392,59 @@ def record_vouches_for_targets(
     return frame is not None and not frame.empty and targets_vouched(frame)
 
 
+def other_code_reason(
+    recorded: Mapping[str, Any], own: "CodeIdentity"
+) -> Optional[str]:
+    """Why output whose record holds ``recorded`` was made by other code than ``own``, or None.
+
+    One folder, one code (#99): output made by another commit was computed by other code, whatever
+    release they share, and output made with uncommitted changes by code no commit names. A record
+    without `IDENTITY_COLUMNS` was written before they were recorded; one whose commit is empty (a
+    TSV reads an empty cell back as a missing value) by a package built without one. The caller
+    says what to do about it.
+    """
+    from krewlyzer.identity import IDENTITY_COLUMNS
+
+    missing = [field for field in IDENTITY_COLUMNS if field not in recorded]
+    if missing:
+        were = "it was" if len(missing) == 1 else "they were"
+        return f"records no {', '.join(missing)}: written before {were} recorded"
+    commit = comparable_setting("krewlyzer_commit", recorded["krewlyzer_commit"])
+    if not commit:
+        return "code not identified: made by a package built without KREWLYZER_BUILD_COMMIT"
+    if commit != own.commit:
+        return (
+            f"made by another commit, {commit[:12]} "
+            f"(this one: {own.commit[:12] or 'not identified'})"
+        )
+    if comparable_setting("krewlyzer_dirty", recorded["krewlyzer_dirty"]) == "true":
+        return f"made by code with uncommitted changes (commit {commit[:12]})"
+    return None
+
+
+def cache_code_reason(
+    output_dir: Path, sample: str, *, output_format: str, compress: bool
+) -> Optional[str]:
+    """Why the extraction cached for ``sample`` cannot be shown to be this run's code's, or None.
+
+    For a cache, as `record_vouches_for_filters`: run-all reuses a BED, and the GC factor and motif
+    tables made with it, only when the record names this run's commit and neither run had
+    uncommitted changes, which can differ between two runs at one commit. Otherwise a rerun after
+    a code change kept the earlier commit's tables under a record naming the new one, and
+    build-pon admitted the donor as the new code's (#99).
+    """
+    from krewlyzer import identity
+
+    me = identity.code_identity()
+    if me.dirty:
+        return "this run's code has uncommitted changes"
+    frame = _read_record(
+        record_path(output_dir, sample, output_format=output_format, compress=compress)
+    )
+    held = {} if frame is None or frame.empty else frame.iloc[0].to_dict()
+    return other_code_reason(held, me)
+
+
 def record_vouches_for_filters(
     output_dir: Path, sample: str, *, output_format: str, compress: bool
 ) -> bool:
@@ -483,7 +538,11 @@ def comparable_setting(field: str, value: Any) -> str:
         return Path(text).name if text else ""
     if field in ("filters_mapq", "filters_min_length", "filters_max_length"):
         return text
-    if field in ("filters_blacklist_sha256", "target_regions_sha256"):
+    if field in (
+        "filters_blacklist_sha256",
+        "target_regions_sha256",
+        "krewlyzer_commit",
+    ):
         return text.lower()
     # fsc_e1_aggregation and the two filter flags. Not `bool(text)`: "False" read back from a TSV
     # record is truthy.

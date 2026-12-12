@@ -51,12 +51,13 @@ from krewlyzer.core.output_provenance import (
     CONFIGURATION_FIELDS,
     comparable_setting,
     extraction_wrote_no_factor_table,
+    other_code_reason,
     record_dtypes,
     record_file,
     recorded_outcomes,
 )
 from krewlyzer import identity
-from krewlyzer.identity import IDENTITY_COLUMNS, CodeIdentity
+from krewlyzer.identity import CodeIdentity
 from krewlyzer.core.output_utils import (
     LABEL_COLUMNS,
     REGENERATE_SAMPLE,
@@ -580,46 +581,15 @@ def blacklist_reason(
     return None
 
 
-#: What a donor's record must say of the code that made it (`identity_reason`).
-IDENTITY_FIELDS: Tuple[str, ...] = IDENTITY_COLUMNS
-
-
 def identity_reason(record: Path, own: CodeIdentity) -> Optional[str]:
     """Why a donor whose record is at ``record`` (a path without its extension) was made by other
-    code than ``own``, the build's, or None.
-
-    One cohort, one code (#99): a donor made by another commit computed its tables with other
-    code, whatever release they share, and one made with uncommitted changes by code no commit
-    names. A record without `IDENTITY_FIELDS` was written before they were recorded, and one that
-    names no commit by a package installed without one. Raises `UnreadableTableError` when the
-    record exists and cannot be read.
+    code than ``own``, the build's (`other_code_reason`), or None. One cohort, one code (#99).
+    Raises `UnreadableTableError` when the record exists and cannot be read.
     """
     meta = _read_record(record)
     held: Dict[Any, Any] = {} if meta is None or meta.empty else meta.iloc[0].to_dict()
-    missing = [f for f in IDENTITY_FIELDS if f not in held or pd.isna(held[f])]
-    if missing:
-        were = "it was" if len(missing) == 1 else "they were"
-        return (
-            f"records no {', '.join(missing)}: written before {were} recorded; rerun it"
-        )
-    commit = str(held["krewlyzer_commit"]).strip()
-    if not commit:
-        return (
-            "code not identified: run from a checkout, or a build given "
-            "KREWLYZER_BUILD_COMMIT; rerun it"
-        )
-    if commit != own.commit:
-        return (
-            f"made by another commit, {commit[:12]} (this build's: "
-            f"{own.commit[:12] or 'not identified'}); rerun it with this build's code"
-        )
-    # As a setting is compared (`comparable_setting`): "False" read back from a TSV is truthy.
-    if comparable_setting("krewlyzer_dirty", held["krewlyzer_dirty"]) == "true":
-        return (
-            f"made by code with uncommitted changes (commit {commit[:12]}); rerun it from a "
-            "commit"
-        )
-    return None
+    reason = other_code_reason(held, own)
+    return None if reason is None else f"{reason}; rerun it with this build's code"
 
 
 def recorded_configuration(record: Path) -> Dict[str, Any]:

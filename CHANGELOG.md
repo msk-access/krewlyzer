@@ -14,7 +14,11 @@ All notable changes to this project will be documented in this file.
   `stamp-pon` leaves both alone, and the release guide's Phase 2.8 diffs a release against it.
   The Docker image and the release wheels are built with `KREWLYZER_BUILD_COMMIT` set to the
   release commit, and the release workflow checks that each reports it; so are the packages CI
-  tests. The wheel check now runs in a venv of its own: the old step's `pip install` put the
+  tests. run-all reuses a donor's earlier BED, and the GC factor and motif tables made with it,
+  only when its record names this run's commit and neither run had uncommitted changes:
+  otherwise a rerun after a code change kept the earlier commit's tables under a record naming
+  the new one, which build-pon admitted. A record whose commit is empty, as a TSV reads it back,
+  is told its code was not identified rather than that it predates the field. The wheel check now runs in a venv of its own: the old step's `pip install` put the
   wheel outside the uv venv, which has no pip, and then checked the earlier build. A BED donor's
   record is now read with the record's text columns as text, as every other record reader reads
   it: a TSV record's digit-only commit or blacklist digest read back as a number.

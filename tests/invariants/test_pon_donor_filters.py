@@ -80,16 +80,28 @@ def test_a_bed_donor_whose_record_names_no_read_filters_is_refused(
     ), logged
 
 
-def test_a_bed_donor_made_by_another_commit_is_refused(sample, tmp_path, caplog):
+@pytest.mark.parametrize(
+    "commit, says",
+    [
+        # All digits: read as a number, it would name commit 0.
+        ("0" * 40, "another commit"),
+        # An empty cell reads back from a TSV as a missing value, not as a missing column.
+        ("", "not identified"),
+    ],
+    ids=["another-commit", "no-commit"],
+)
+def test_a_bed_donor_made_by_other_code_is_refused(
+    sample, tmp_path, caplog, commit, says
+):
     """A BED's record is read as its extraction wrote it, as text here (#99)."""
     bed = bed_donor(sample, tmp_path / "bed", sample.assets.blacklist)
-    edit_record(bed, krewlyzer_commit="0" * 40)
+    edit_record(bed, krewlyzer_commit=commit)
 
     result, logged = build_with_a_bed_donor(sample, tmp_path, bed, caplog)
 
     assert result.exit_code == 1, result.output
     assert "skipping BEDDONOR.bed.gz" in logged, logged
-    assert "another commit" in logged, logged
+    assert says in logged, logged
 
 
 def test_a_bed_donor_is_held_to_the_proper_pair_setting_of_the_build(

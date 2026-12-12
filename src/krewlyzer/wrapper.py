@@ -789,6 +789,7 @@ def run_all(
         # --no-tfbs) stays, and validate-output reports it as STAGE.UNEXPECTED_TABLE.
         from .core.output_provenance import (
             UnrecordedFilters,
+            cache_code_reason,
             extracted_without_gc,
             record_vouches_for_filters,
             record_vouches_for_targets,
@@ -826,8 +827,20 @@ def run_all(
             output_format=resolved_output_format,
             compress=resolved_compress,
         )
+        # And made by this run's code: the BED, and the GC factor and motif tables made with it, of
+        # an earlier commit would otherwise stand under a record naming this one (#99).
+        other_code = cache_code_reason(
+            output,
+            sample,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
         should_run_extract = (
-            not bedgz_file.exists() or not vouched or not targets_vouched or without_gc
+            not bedgz_file.exists()
+            or not vouched
+            or not targets_vouched
+            or other_code is not None
+            or without_gc
         )
         if bedgz_file.exists() and should_run_extract:
             # The first reason that holds, in the order they are checked.
@@ -838,6 +851,8 @@ def run_all(
                     "has a record that predates the target BED's digest, so it cannot show "
                     "which target BED split it"
                 )
+            elif other_code is not None:
+                why = f"cannot be shown to be this run's code's ({other_code})"
             else:
                 why = "has no GC factor table to correct with"
             logger.info(f"{bedgz_file.name} {why}; extracting it again")

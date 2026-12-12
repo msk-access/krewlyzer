@@ -13,6 +13,10 @@ it is read as one sample. Two reruns broke that while every stage still said `ra
   tables beside a record that looks like extraction's alone, and `extract` with new filters
   replaced the BED and the marker beside them. It now also refuses when any table the output
   contract declares exists for the sample.
+- **run-all reused a BED made by other code** (#99). A rerun after a code change kept the earlier
+  commit's BED, GC factors and motif tables, and the record then named the new commit, so
+  build-pon admitted the donor as the new code's. A BED is now reused only when the record names
+  this run's commit and neither run had uncommitted changes.
 """
 
 from __future__ import annotations
@@ -25,14 +29,21 @@ import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
-from conftest import requires_data
+from conftest import OWN_COMMIT, requires_data
+from krewlyzer import identity
 from krewlyzer.cli import app
 from krewlyzer.validate.contract import MOTIF_TABLES, STAGE_TABLES
 
 from .runall import SAMPLE, record, synth_run_all, write_arms, write_vcf
 from .synth import BASELINE, make_sample
 
-pytestmark = [pytest.mark.invariant, requires_data]
+#: Every run here is `OWN_COMMIT`'s, clean, but where a test says otherwise: a rerun reuses a BED
+#: only when the record names this run's code, and the process's own may be dirty or unnamed.
+pytestmark = [
+    pytest.mark.invariant,
+    requires_data,
+    pytest.mark.usefixtures("one_commit"),
+]
 
 #: Each filter: what `extract` is given (not the default), run-all's option at its default, the
 #: record column, and a second run-all value.
@@ -176,6 +187,36 @@ def test_run_all_with_the_same_filters_reuses_the_bed(sample, tmp_path):
 
     assert (out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns == bed, "BED re-extracted"
     assert int(record(out)["filters_min_length"]) == 80
+
+
+def _code(commit, dirty):
+    return identity.CodeIdentity(commit, dirty, "checkout")
+
+
+@pytest.mark.parametrize(
+    "first, then, reused",
+    [
+        (_code(OWN_COMMIT, False), _code(OWN_COMMIT, False), True),
+        (_code(OWN_COMMIT, False), _code("b" * 40, False), False),
+        # Two sets of uncommitted changes at one commit look alike: neither is vouched for.
+        (_code(OWN_COMMIT, True), _code(OWN_COMMIT, True), False),
+        (_code(OWN_COMMIT, False), _code(OWN_COMMIT, True), False),
+    ],
+    ids=["same-commit", "another-commit", "both-uncommitted", "now-uncommitted"],
+)
+def test_run_all_reuses_a_bed_only_when_this_runs_code_made_it(
+    sample, tmp_path, monkeypatch, first, then, reused
+):
+    out = tmp_path / "out"
+    monkeypatch.setattr(identity, "code_identity", lambda: first)
+    assert _extract(sample, out, "--minlen", "80").exit_code == 0
+    bed = (out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns
+
+    monkeypatch.setattr(identity, "code_identity", lambda: then)
+    assert synth_run_all(sample, out, minlen=80) is None
+
+    assert ((out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns == bed) is reused
+    assert record(out)["krewlyzer_commit"] == then.commit
 
 
 @pytest.mark.parametrize(
