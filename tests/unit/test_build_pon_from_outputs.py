@@ -1159,13 +1159,13 @@ HARMED_AFTER_COLLECT = {
         ".MDS.exon",
         False,
         _without("mds"),
-        "{name}: lacks the columns the mds_exon_paths input is built from",
+        "{name}: is missing ['mds']",
     ),
     "a WPS_background without its groups": (
         ".WPS_background",
         False,
         _without("group_id"),
-        "{name}: lacks the columns the wps_background_paths input is built from",
+        "{name}: has no group_id column",
     ),
     "no WPS_background with an NRL": (
         ".WPS_background",

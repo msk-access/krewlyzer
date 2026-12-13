@@ -2353,10 +2353,15 @@ def _compute_region_mds_exon_baseline(
             raise UnreadableTableError(Path(path), exc) from exc
         if frame is None:
             continue
-        if any(c not in frame.columns for c in MDS_EXON_COLUMNS):
+        missing = [c for c in MDS_EXON_COLUMNS if c not in frame.columns]
+        if missing:
             # Loud, not silent: a renamed column here would otherwise produce
             # an empty baseline that looks exactly like "no exon data".
-            raise UnusableTableError(Path(path), lacks_columns("mds_exon_paths"))
+            raise UnusableTableError(
+                Path(path),
+                f"is missing {missing}; found {sorted(frame.columns)}. "
+                "Refusing to build a partial baseline.",
+            )
         frames.append(frame[list(MDS_EXON_COLUMNS)])
 
     if not frames:
@@ -2565,7 +2570,7 @@ def _compute_wps_background_baseline(
         if df is None:
             raise UnreadableTableError(Path(path), FileNotFoundError())
         if "group_id" not in df.columns:
-            raise UnusableTableError(Path(path), lacks_columns("wps_background_paths"))
+            raise UnusableTableError(Path(path), "has no group_id column")
         all_groups.append(df)
 
     # Concatenate all samples

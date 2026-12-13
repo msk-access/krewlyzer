@@ -148,7 +148,9 @@ def test_a_renamed_source_column_is_fatal(tmp_path):
     pd.DataFrame({"gene": ["TP53"], "exon": ["ex1"], "mds": [0.9]}).to_csv(
         path, sep="\t", index=False
     )
-    with pytest.raises(ValueError, match="name"):
+    from krewlyzer.pon.from_outputs import UnusableTableError
+
+    with pytest.raises(UnusableTableError, match="name"):
         _compute_region_mds_exon_baseline([str(path)])
 
 

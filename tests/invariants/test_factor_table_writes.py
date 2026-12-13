@@ -502,7 +502,9 @@ def test_the_pon_build_refuses_a_donor_with_no_off_target_table(tmp_path, given)
         result = extract(dense, extracted, targets)
         assert result.exit_code == 0, result.output
         input_path = extracted / f"{SAMPLE}.bed.gz"
-    with pytest.raises(RuntimeError, match="no off-target GC factor table"):
+    from krewlyzer.pon.from_outputs import PonBuildError
+
+    with pytest.raises(PonBuildError, match="no off-target GC factor table"):
         build_donor(
             dense, tmp_path / "out", targets, input_path=input_path, arms=_arms(dense)
         )
