@@ -897,6 +897,21 @@ def test_a_donor_without_a_parquet_record_is_refused(corpus):
     assert "--output-format parquet" in skipped[0][1], skipped
 
 
+def test_two_folders_of_one_donor_stop_the_build(corpus, tmp_path, caplog):
+    """A donor folder copied under a second folder name holds the same donor's record, and the
+    rebuild built from it twice. It stops, naming the donor with its count, `--allow-failures` or
+    not: it cannot tell which of the two is the donor."""
+    first = from_outputs.discover_samples(corpus)[0]
+    shutil.copytree(first, corpus / f"{first.name}-copy")
+    output = tmp_path / "a.pon.parquet"
+    with caplog.at_level(logging.WARNING):
+        result = _build(corpus, output, "--allow-failures")
+    assert result.exit_code == 1, (result.output, result.exception)
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert any(f"{first.name} (2)" in e for e in errors), errors
+    assert not output.exists()
+
+
 def _raised_in_a_worker(kind: str) -> None:
     """Raise one of the table errors, as a `build-pon --parallel-samples` worker does."""
     if kind == "unreadable":

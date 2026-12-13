@@ -509,6 +509,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`build-pon` names each donor one way, and checks the sample list before it extracts any
+  (#110).** A donor's name was its file name with `.bed`, `.bam` and `.cram` replaced anywhere in
+  it, so `S1.bammy.bam` was the donor `S1my`. It is now the file name without one input extension,
+  from the end only. The cohort digest cut each name at its first dot, so two cohorts whose donors
+  differed after it had one digest; it is now of the names whole. A donor given twice (the same
+  BAM twice, two files of one name in two folders, or a BAM and a BED of one donor) was built from
+  twice and counted twice in `n_samples`, with no warning: the build now stops before extracting
+  any donor, naming the donor and its count, `--allow-failures` or not. `--from-outputs` stops the
+  same way on two folders of one donor. An input that does not exist failed only in its turn,
+  after the donors before it were extracted: it is now named, by its donor's name, before any
+  extraction, and the build stops, or with `--allow-failures` goes on without it.
 - **A PON rebuilt from the same kept donors has the same `pon_digest` (#110).** Two
   `build-pon --from-outputs` builds of one cache, by one code, wrote six blocks in a different
   row order each time: FSD and WPS, on and off target, the WPS shape block and the Region-MDS

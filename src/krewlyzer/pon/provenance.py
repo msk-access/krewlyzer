@@ -46,21 +46,43 @@ COHORT_SALT = b"krewlyzer-pon-cohort-v1"
 DIGEST_CHARS = 16
 
 
-def cohort_digest(sample_paths: Iterable[Path]) -> str:
-    """A stable, non-reversible fingerprint of the cohort.
+#: The input extensions `build-pon` takes, longest first: one comes off the end of a donor's file
+#: name, and only one (`donor_name`).
+INPUT_EXTENSIONS = (".bed.gz", ".bed", ".bam", ".cram")
 
-    Derived from the sample *stems*, sorted and de-duplicated, so the digest
-    survives the cohort being moved between filesystems or re-run from a
-    different working directory — which a path-based hash would not, making it
-    useless for the one question it exists to answer.
+
+def donor_name(path: Path) -> str:
+    """The donor an input of `build-pon` is: its file name, without its folder and without one
+    input extension, from the end only. ``S1.sorted.bam`` is the donor ``S1.sorted``, and
+    ``S1.bammy.bam`` the donor ``S1.bammy``.
+
+    The name of the donor's folder of tables, so a rebuild from that folder (whose record has
+    the same name) counts the same donor, and of its cohort digest (`cohort_digest`).
     """
-    stems = sorted({Path(p).name.split(".")[0] for p in sample_paths})
-    if not stems:
+    name = Path(path).name
+    for extension in INPUT_EXTENSIONS:
+        if name.endswith(extension):
+            return name[: -len(extension)]
+    return name
+
+
+def cohort_digest(names: Iterable[str]) -> str:
+    """A stable, non-reversible fingerprint of the cohort: of its donors' names (`donor_name`),
+    sorted, each whole.
+
+    Of names rather than paths, so the digest survives the cohort being moved between
+    filesystems or re-run from a different working directory — which a path-based hash would
+    not, making it useless for the one question it exists to answer. Each name whole: two
+    cohorts whose donors differ only after a dot are two cohorts. The build gives each donor
+    once (`build._stop_on_repeated_donors`), so nothing here removes a repeat.
+    """
+    ordered = sorted(names)
+    if not ordered:
         return ""
     digest = hashlib.sha256(COHORT_SALT)
-    for stem in stems:
+    for name in ordered:
         digest.update(b"\x00")
-        digest.update(stem.encode("utf-8"))
+        digest.update(name.encode("utf-8"))
     return digest.hexdigest()[:DIGEST_CHARS]
 
 
@@ -135,7 +157,7 @@ def baseline_digest(frame: "pd.DataFrame") -> str:
 
 
 def build_provenance(
-    sample_paths: Iterable[Path],
+    donor_names: Iterable[str],
     krewlyzer_version: str,
     cohort_label: Optional[str] = None,
     input_kind: str = "",
@@ -165,7 +187,7 @@ def build_provenance(
     return {
         "krewlyzer_version": krewlyzer_version,
         "krewlyzer_commit": me.commit,
-        "cohort_digest": cohort_digest(sample_paths),
+        "cohort_digest": cohort_digest(donor_names),
         "cohort_label": cohort_label or "",
         "input_kind": input_kind,
     }

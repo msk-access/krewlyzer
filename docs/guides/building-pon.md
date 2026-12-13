@@ -160,6 +160,19 @@ krewlyzer build-pon healthy_samples.txt \
 /path/to/sample3.bed.gz
 ```
 
+Each input is one donor, named by its file name without its folder and one input extension
+(`.bam`, `.cram`, `.bed.gz` or `.bed`), from the end only: `sample1.sorted.bam` is the donor
+`sample1.sorted`. Its folder of tables, its record and the cohort digest all use that name.
+
+The list is checked before any donor is extracted:
+
+- **A donor given twice** stops the build, naming the donor and how often it is given: the same
+  file twice, two files of one name in two folders, or a BAM and a BED.gz of one donor.
+  `--allow-failures` does not choose one. `--from-outputs` stops the same way on two folders
+  whose records hold one donor's name.
+- **An input that does not exist** is named by its donor's name. The build stops, or with
+  `--allow-failures` builds without it and counts it as failed.
+
 Both BAM/CRAM and BED.gz inputs are supported:
 
 | Input Type | Extraction | MDS Baseline | Speed |

@@ -110,7 +110,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 |---|---|
 | `krewlyzer_version` | The release the model **ships with**, set by `stamp-pon` — not the version of the code that happened to build it |
 | `krewlyzer_commit` | The commit of the code that built it: from git when built from a checkout, or as the image or wheel was given it (`KREWLYZER_BUILD_COMMIT`). build-pon runs only from a commit with no uncommitted changes, and every donor was made by this commit. `stamp-pon` leaves it alone, and the release guide's Phase 2.8 diffs a release against it. Empty for a model built before it was recorded |
-| `cohort_digest` | A salted, non-reversible fingerprint of the donor set. Two builds from the same cohort match; it reveals nothing about who is in it |
+| `cohort_digest` | A salted, non-reversible fingerprint of the donor set: of the donors' names, sorted, each whole (`sample1.sorted.bam` is the donor `sample1.sorted`). Two builds from the same cohort match, by either route; it reveals nothing about who is in it |
 | `cohort_label` | Optional free-text name |
 | `input_kind` | `bam`, `bed`, `mixed` or `outputs` — what the cohort was made of, so the gate can tell a block that was never asked for from one that failed |
 | `n_samples` | The donors the PON was built from: not one it refused, or one that failed under `--allow-failures` |
@@ -328,7 +328,7 @@ the donor. A record that cannot be read is named the same way, not taken for a
 record that does not say.
 
 > [!NOTE]
-> The cohort digest is computed from the sample list, so re-aggregating the same
+> The cohort digest is computed from the donors' names, so re-aggregating the same
 > cohort must leave it **unchanged**. A digest that moves means the inputs moved,
 > not the aggregation — investigate before shipping the model.
 

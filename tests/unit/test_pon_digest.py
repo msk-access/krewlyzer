@@ -8,6 +8,8 @@ check let a single tool score against the rebuilt one. `pon_digest` hashes the b
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -144,3 +146,32 @@ def test_a_change_past_the_eighth_digit_changes_the_digest(cell):
         )
 
     assert baseline_digest(frame(0.1234567891)) != baseline_digest(frame(0.1234567894))
+
+
+@pytest.mark.parametrize(
+    "path, name",
+    [
+        ("x/S1.bam", "S1"),
+        ("S1.cram", "S1"),
+        ("S1.bed.gz", "S1"),
+        ("S1.bed", "S1"),
+        ("S1.sorted.bam", "S1.sorted"),
+        ("S1.bammy.bam", "S1.bammy"),
+    ],
+)
+def test_a_donor_is_named_by_its_file_without_one_input_extension(path, name):
+    """`build-pon` replaced `.bed`, `.bam` and `.cram` anywhere in a donor's file name, so
+    `S1.bammy.bam` was the donor `S1my`. One input extension comes off the end, and only that.
+    """
+    from krewlyzer.pon.provenance import donor_name
+
+    assert donor_name(Path(path)) == name
+
+
+def test_the_cohort_digest_is_of_the_names():
+    """The cohort digest cut each name at its first dot, so two cohorts whose donors differ only
+    after it had one digest. It is of the names whole, in any order."""
+    from krewlyzer.pon.provenance import cohort_digest
+
+    assert cohort_digest(["S1.a", "S1.b"]) != cohort_digest(["S1.a"])
+    assert cohort_digest(["B", "A"]) == cohort_digest(["A", "B"])

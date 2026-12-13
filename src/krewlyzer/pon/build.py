@@ -8,7 +8,7 @@ import json
 import typer
 from collections import Counter
 from pathlib import Path
-from typing import Any, Callable, Optional, List, Dict, Sequence, Tuple
+from typing import Any, Callable, Optional, List, Dict, Iterable, Sequence, Tuple
 from datetime import datetime
 import logging
 import tempfile
@@ -18,7 +18,7 @@ import pandas as pd
 from rich.console import Console
 from rich.logging import RichHandler
 
-from .provenance import build_provenance
+from .provenance import build_provenance, donor_name
 from .model import (
     PonModel,
     GcBiasModel,
@@ -223,6 +223,48 @@ def _sample_failed(sample_name: str, exc: BaseException) -> None:
         why = f"failed ({error_class(exc)})"
     logger.error(f"✗ {sample_name}: {why}")
     logger.debug(f"{sample_name}: traceback", exc_info=exc)
+
+
+def _stop_on_repeated_donors(names: Iterable[str], source: str) -> None:
+    """Stop the build when ``source`` gives one donor more than once: the same input twice, two
+    files of one name in two folders, a BAM and a BED of one donor, or two folders of one donor's
+    tables. Each would be built from, and counted in `n_samples` and in every baseline, as two
+    donors. Which of them is the donor is not the build's to guess, so --allow-failures does not
+    choose one. Names each by its name and count, never by a path."""
+    repeated = sorted((name, n) for name, n in Counter(names).items() if n > 1)
+    if repeated:
+        logger.error(
+            f"The {source} gives a donor more than once: "
+            + ", ".join(f"{name} ({n})" for name, n in repeated)
+            + ". Give each donor once."
+        )
+        raise typer.Exit(1)
+
+
+def _check_sample_list(
+    samples: Sequence[Path], *, allow_failures: bool
+) -> Dict[Path, str]:
+    """The inputs of the sample list that do not exist, by their donor's name, checked before any
+    donor is extracted, as a repeated donor is (`_stop_on_repeated_donors`).
+
+    A missing input used to fail only in its turn, after the donors before it were extracted. It
+    is named here on one ERROR line, by its donor's name, never its path. The build stops, or with
+    --allow-failures goes on without it, and counts it with the donors that failed."""
+    _stop_on_repeated_donors((donor_name(s) for s in samples), "sample list")
+    missing = {s: donor_name(s) for s in samples if not s.exists()}
+    if missing:
+        logger.error(
+            f"{len(missing)} of {len(samples)} inputs in the sample list do not exist: "
+            + ", ".join(missing.values())
+            + (
+                ". Building without them (--allow-failures)."
+                if allow_failures
+                else ". Use --allow-failures to build without them."
+            )
+        )
+        if not allow_failures:
+            raise typer.Exit(1)
+    return missing
 
 
 def _stop_unless_donors_agree(
@@ -718,6 +760,16 @@ def build_pon(
         from krewlyzer.pon import from_outputs as _from_outputs
 
         candidates = _from_outputs.discover_samples(from_outputs)
+        # By the name each folder's record holds, which its tables are named for: a folder copied
+        # under a second name is the same donor.
+        _stop_on_repeated_donors(
+            (
+                stem
+                for stem in map(_from_outputs.sample_stem, candidates)
+                if stem is not None
+            ),
+            "output directory",
+        )
         reasons = {d: _from_outputs.incomplete_reason(d) for d in candidates}
         # The blacklist the donors were extracted with, as run-all scores samples with one: `-x`
         # names it, and a donor extracted with another is refused. Without `-x` they must agree,
@@ -808,6 +860,14 @@ def build_pon(
         source = "output directory" if from_outputs is not None else "sample list"
         logger.error(f"No samples found in {source}")
         raise typer.Exit(1)
+
+    # The sample list, checked before any donor is extracted: a donor given twice stops the build,
+    # and an input that does not exist stops it, or with --allow-failures is counted as failed.
+    missing_inputs: Dict[Path, str] = {}
+    if from_outputs is None:
+        missing_inputs = _check_sample_list(samples, allow_failures=allow_failures)
+        samples = [s for s in samples if s not in missing_inputs]
+        n_samples = len(samples)
 
     # The blacklist, by run-all's rule: a PON fitted on donors with blacklisted fragments kept is a
     # baseline for a population no scored sample belongs to, since run-all drops them. Only
@@ -1056,20 +1116,14 @@ def build_pon(
 
     # Process samples
     all_outputs: List[SampleOutputs] = []
-    # Each donor that failed, by its path, with its name.
-    failed_samples: Dict[Path, str] = {}
+    # Each donor that failed, by its path, with its name: an input that does not exist, then each
+    # whose processing failed.
+    failed_samples: Dict[Path, str] = dict(missing_inputs)
     processing_start = time.time()
 
     try:
         # Resolve gene BED once for all samples
         gene_bed = assets.get_gene_bed_for_mode(assay)
-
-        # Helper to extract sample name from path
-        def get_sample_name(sample_path: Path) -> str:
-            name = sample_path.stem
-            for suffix in [".bed", ".bam", ".cram"]:
-                name = name.replace(suffix, "")
-            return name
 
         # Build sample info list
         # Extraction is skipped entirely for --from-outputs: the features
@@ -1079,9 +1133,7 @@ def build_pon(
         sample_infos = (
             []
             if from_outputs is not None
-            else [
-                (sample_path, get_sample_name(sample_path)) for sample_path in samples
-            ]
+            else [(sample_path, donor_name(sample_path)) for sample_path in samples]
         )
 
         if actual_parallel > 1:
@@ -1472,7 +1524,10 @@ def build_pon(
             logger.info(f"  {_from_outputs.describe(collected)}")
 
             # The digest must record what was aggregated, not what was asked for.
-            samples = [Path(stem) for stem in collected.sample_ids]
+            donor_names = list(collected.sample_ids)
+        else:
+            # The donors whose processing succeeded: those that failed were left out above.
+            donor_names = [donor_name(s) for s in samples]
 
         if len(all_gc_data) < 1:
             source = (
@@ -1485,7 +1540,7 @@ def build_pon(
 
         # Every donor in each baseline the model holds is counted, and every one left out of a
         # baseline is counted by its reason; one in neither raises, by block (`baseline_donors`).
-        n_samples = len(samples)
+        n_samples = len(donor_names)
         blocks = expected_blocks(is_panel_mode, input_kind)
         donor_counts = baseline_donors(collected, n_samples, blocks)
         for block, tally in donor_counts.items():
@@ -1682,13 +1737,13 @@ def build_pon(
                 else ""
             ),
             target_regions_sha256=target_digest if is_panel_mode else "",
-            # Provenance, from the sample list actually read at the top of this
-            # function. The four models already in the repo record only n_samples,
+            # Provenance, from the names of the donors the PON is built from
+            # (`donor_names`). The four models already in the repo record only n_samples,
             # so none of them can be reproduced or checked against a rebuild.
             # `input_kind` lets the gate tell "not asked for" from "went wrong":
             # mds_baseline and region_mds need a BAM, so their absence is
             # legitimate for a fragment-BED cohort and a defect for a BAM one.
-            **build_provenance(samples, __version__, cohort_label, input_kind),
+            **build_provenance(donor_names, __version__, cohort_label, input_kind),
             baseline_donors=donor_counts,
             gc_bias=gc_bias,
             fsd_baseline=fsd_baseline,

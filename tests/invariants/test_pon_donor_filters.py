@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import shlex
+import shutil
 from pathlib import Path
 from typing import List, Tuple
 
@@ -200,7 +201,7 @@ def test_a_donor_that_failed_is_counted_neither_in_the_pon_nor_in_any_baseline(
     `n_samples` counted the GC records and the cohort digest every input asked for, so the PON
     named a donor it was not built from. Every baseline counts the four donors it was.
     """
-    from krewlyzer.pon.provenance import cohort_digest
+    from krewlyzer.pon.provenance import cohort_digest, donor_name
     from krewlyzer.validate.pon_gate import expected_blocks
 
     bams = [donor.bam for donor in cohort_env.bams]
@@ -217,7 +218,10 @@ def test_a_donor_that_failed_is_counted_neither_in_the_pon_nor_in_any_baseline(
 
     assert built.exit_code == 0, built.output
     pon = _pon(tmp_path / "build" / "pon.parquet")
-    assert (pon.n_samples, pon.cohort_digest) == (4, cohort_digest(bams))
+    assert (pon.n_samples, pon.cohort_digest) == (
+        4,
+        cohort_digest([donor_name(bam) for bam in bams]),
+    )
     assert pon.baseline_donors == {
         block: {"used": 4, "excluded": {}} for block in expected_blocks(False, "bam")
     }
@@ -253,6 +257,68 @@ def test_an_in_process_build_counts_a_bed_donor_in_every_baseline(
         assert {b: pon.baseline_donors[b]["used"] for b in BAM_ONLY_BLOCKS} == {
             b: n_bams for b in BAM_ONLY_BLOCKS
         }
+
+
+def _copied_elsewhere(cohort, tmp_path) -> Path:
+    """The first donor's BAM, with its index, copied into another folder under its own name."""
+    bam = cohort.bams[0].bam
+    copy = tmp_path / "elsewhere" / bam.name
+    copy.parent.mkdir()
+    shutil.copy(bam, copy)
+    shutil.copy(f"{bam}.bai", f"{copy}.bai")
+    return copy
+
+
+#: A sample list the build checks before it extracts any donor: the input added to the cohort's
+#: four BAMs; the name the refusal gives it; and whether `--allow-failures` builds without it. A
+#: repeated name has no override: the build cannot tell which of the two is the donor.
+LIST_FAULTS = {
+    "the same BAM twice": (lambda cohort, _: cohort.bams[0].bam, "donor1 (2)", False),
+    "a copy in another folder": (_copied_elsewhere, "donor1 (2)", False),
+    "a BAM and a BED of one donor": (
+        lambda cohort, _: cohort.beds[0],
+        "donor1 (2)",
+        False,
+    ),
+    "an input that does not exist": (lambda _, tmp: tmp / "absent.bam", "absent", True),
+}
+
+
+@pytest.mark.parametrize("whole_cohort", ["wgs"], indirect=True)
+@pytest.mark.parametrize("fault", LIST_FAULTS)
+def test_a_sample_list_is_checked_before_extraction(
+    cohort_env, tmp_path, tmp_path_factory, caplog, fault
+):
+    """A donor listed twice -- one BAM twice, two files of one name, or a BAM and a BED of one
+    donor -- was built from twice and counted twice in `n_samples`, with no warning. An input
+    that does not exist failed only in its turn, after the donors before it were extracted. The
+    list is checked first, and each fault named by the donor's name, never its path: the build
+    stops before it extracts a donor, or with `--allow-failures` goes on without a missing input.
+    """
+    add, named, overridable = LIST_FAULTS[fault]
+    inputs = [d.bam for d in cohort_env.bams] + [add(cohort_env, tmp_path)]
+    base = str(tmp_path_factory.getbasetemp())
+
+    for allowed in (False, True):
+        workdir = tmp_path / ("allowed" if allowed else "stopped")
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="build-pon"):
+            result = cohort_build_pon(
+                cohort_env,
+                workdir,
+                *(["--allow-failures"] if allowed else []),
+                inputs=inputs,
+            )
+        errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+        assert any(named in e for e in errors), errors
+        assert not [e for e in errors if base in e], errors
+        if allowed and overridable:
+            assert result.exit_code == 0, result.output
+            assert _pon(workdir / "pon.parquet").n_samples == 4
+            assert "4 succeeded, 1 failed" in caplog.text, caplog.text
+        else:
+            assert result.exit_code == 1, result.output
+            assert not (workdir / "kept").exists()
 
 
 def _printed_rebuild(caplog, output) -> List[str]:
