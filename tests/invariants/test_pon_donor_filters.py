@@ -526,7 +526,9 @@ def test_a_kept_cache_rebuilds_the_same_pon(
         )
     assert built.exit_code == 0, built.output
     argv = _printed_rebuild(caplog, rebuilt_pon)
-    assert argv[argv.index("--cohort-label") + 1] == "test", argv
+    assert ["--cohort-label", "test"] in [
+        argv[i : i + 2] for i in range(len(argv))
+    ], argv
     rebuilt = CliRunner().invoke(app, argv)
     assert rebuilt.exit_code == 0, rebuilt.output
 
