@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 from pathlib import Path
 
 import pandas as pd
@@ -206,3 +207,43 @@ def test_a_build_that_fails_building_the_model_keeps_the_outputs_it_was_told_to(
     kept = workdir / "kept" / dense.bam.stem
     assert kept.is_dir() and any(kept.iterdir()), kept
     assert "Build failed; per-sample outputs kept in" in caplog.text, caplog.text
+
+
+def _cut_after_header(bam: Path, cut: Path) -> None:
+    """A copy of ``bam`` that ends with its first BGZF block, which holds its header, with its
+    intact index beside it: a BAM an interrupted copy leaves, with no end-of-file marker.
+    """
+    data = bam.read_bytes()
+    first = int.from_bytes(data[16:18], "little") + 1
+    cut.parent.mkdir(parents=True)
+    cut.write_bytes(data[:first])
+    shutil.copy(f"{bam}.bai", f"{cut}.bai")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError)
+def test_a_donor_failing_in_a_worker_stops_the_build_with_one_line(
+    dense, tmp_path, tmp_path_factory, caplog, own_code
+):
+    """A donor whose BAM cannot be read fails in its worker process with an OSError, whose message
+    holds the BAM's path, and sample folders are named for the patient. The build stops on one
+    line that names the donor and the error's class, and exits 1 with no traceback."""
+    cut = tmp_path / "P-0000000" / "P-0000000.bam"
+    _cut_after_header(dense.bam, cut)
+
+    with caplog.at_level(logging.INFO, logger="build-pon"):
+        result = synth_build_pon(
+            dense,
+            tmp_path / "build",
+            "--parallel-samples",
+            2,
+            donors=[cut],
+            keep=False,
+        )
+
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 1
+    assert any(e.startswith("✗ P-0000000: failed (OSError)") for e in errors), errors
+    base = str(tmp_path_factory.getbasetemp())
+    assert not [e for e in errors if base in e], errors
+    assert not (tmp_path / "build" / "pon.parquet").exists()
