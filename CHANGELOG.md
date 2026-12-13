@@ -521,7 +521,8 @@ All notable changes to this project will be documented in this file.
   A parallel build names each donor that fails, and the line saying why it stopped comes last:
   it was printed at the first failure while the rest of the queue ran on, and a second donor
   that failed was never named. A worker's own timeout error is reported with its class, not as
-  `--sample-timeout` expiring.
+  `--sample-timeout` expiring. A table the builders written in Rust refuse (FSD, WPS and
+  Region-MDS) still ends in a traceback, which names the file by its name only.
 - **A crash prints no local variables (#110).** Typer printed every frame's local variables
   in a traceback by default before 0.23.0, and krewlyzer allows Typer 0.15.0 and later. A local
   can hold the path of a sample folder, which is named for the patient. The CLI now leaves them

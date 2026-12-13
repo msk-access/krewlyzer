@@ -11913,6 +11913,13 @@ fails, and the line saying why it stopped comes last, naming them all.
 `--verbose` adds the traceback, which can hold paths: read it before you share
 it. Any other error is a bug, and keeps its traceback.
 
+A table the builders written in Rust refuse (FSD, WPS and Region-MDS tables they
+cannot read, or without the columns above) still ends in a traceback. It names
+the file by its name only, and prints no local variables. `--from-outputs` reads
+those columns before it starts, so there this happens only if a table changes
+during the build. A build from BAMs hands those tables to Rust without reading
+their columns first.
+
 ### Rebuilding without re-reading the BAMs (`--from-outputs`)
 
 A from-scratch build re-extracts every fragment and takes roughly 15 hours for
