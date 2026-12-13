@@ -463,9 +463,9 @@ def _bed_written(out: Path) -> int:
 
 def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
     """``out`` is corrected or not as asked, both sides on a panel, and holds the corrected
-    tables a run into a fresh folder writes, bit for bit: the two extract one BAM, and its tables
-    are the same bits on any number of threads. They differed in the 15th digit once the global
-    thread pool was wider than one, as each chunk's sums were grouped by work stealing.
+    tables a run into a fresh folder writes, exactly: the two extract one BAM. They differed in the
+    15th digit once the global thread pool was wider than one, as each chunk's sums were grouped
+    by work stealing; `engine::tests` holds the engine to the same bits on any number of threads.
     """
     row = record(out)
     sides = ("offtarget", "ontarget") if layout == "panel" else ("offtarget",)
@@ -482,7 +482,7 @@ def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
             )
         except AssertionError:
             differ.append(name)
-    assert not differ, f"the rerun is not the fresh run, bit for bit: {differ}"
+    assert not differ, f"the rerun is not the fresh run, exactly: {differ}"
 
 
 def _pon(path: Path) -> Path:

@@ -510,15 +510,16 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - **One fragment file gives the same tables, bit for bit, on any number of threads (#110).**
-  FSC, FSR, FSD, WPS, OCF, gene and exon FSC, and TFBS/ATAC entropy are counted in one pass
-  over the fragment file. Each chunk of fragments was split among the threads as they took work
-  from each other, so a GC-weighted count was summed in a different order in every run and
-  differed in its last digits: two extractions of one BAM wrote different tables, and two builds
-  of one PON from the same BAMs gave different GC models. Each chunk is now cut into pieces of a
-  fixed size, each piece is counted on one thread, and the pieces are added in order, so the
-  order of every sum is the input's alone. The pass is also faster on several threads: in a test
-  of 8 million fragments it took 17 s on 8 threads, down from 146-165 s, and about as long as
-  before on one thread.
+  FSC, FSR, FSD, WPS and its Alu background, OCF, gene and exon FSC, and TFBS/ATAC entropy are
+  counted by one engine, which reads the fragment file in chunks. It split each chunk among the
+  threads as they took work from each other, so a GC-weighted count was summed in a different
+  order in every run and differed in its last digits: two extractions of one BAM wrote different
+  tables. Each chunk is now cut into pieces of a fixed size, each piece is counted on one thread,
+  and the pieces are added in order, so the order of every sum is the input's alone. These
+  passes are also faster on several threads. In a test of 8 million fragments on 8 threads, the
+  FSC, FSD, WPS and OCF pass took 17 s instead of 146-165 s, and FSC with TFBS and ATAC took
+  13 s instead of 213 s and 0.7 GB of memory instead of 2.4 GB. On one thread they took as long
+  as before, and up to 0.35 GB more memory.
 - **build-pon stops on one error line, not a traceback (#110).** A table a baseline could not
   use, a baseline that came out empty, a PON short of a block, and a donor that failed ended in
   a traceback, and a donor's failure was reported with the error's message. An operating
