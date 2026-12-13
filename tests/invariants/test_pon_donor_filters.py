@@ -19,7 +19,10 @@ from __future__ import annotations
 
 import logging
 import shlex
+from pathlib import Path
+from typing import List, Tuple
 
+import pandas as pd
 import pytest
 
 from conftest import requires_data
@@ -252,6 +255,19 @@ def test_an_in_process_build_counts_a_bed_donor_in_every_baseline(
         }
 
 
+def _printed_rebuild(caplog, output) -> List[str]:
+    """The arguments of the `--from-outputs` command the build logged (in ``caplog``), with its
+    output ``output``."""
+    offered = [
+        r.getMessage() for r in caplog.records if "Rebuild from" in r.getMessage()
+    ]
+    assert offered, caplog.text
+    argv = shlex.split(offered[0].split("\n", 1)[1])
+    assert argv[:2] == ["krewlyzer", "build-pon"], argv
+    argv[argv.index("-o") + 1] = str(output)
+    return argv[1:]
+
+
 @pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
 def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
     cohort_env, tmp_path, caplog
@@ -270,19 +286,51 @@ def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
             cohort_env, tmp_path / "build", "--require-proper-pair"
         )
     assert built.exit_code == 0, built.output
-    offered = [
-        r.getMessage() for r in caplog.records if "Rebuild from" in r.getMessage()
-    ]
-    assert offered, caplog.text
-    argv = shlex.split(offered[0].split("\n", 1)[1])
-    assert argv[:2] == ["krewlyzer", "build-pon"], argv
-    argv[argv.index("-o") + 1] = str(tmp_path / "rebuilt.pon.parquet")
+    argv = _printed_rebuild(caplog, tmp_path / "rebuilt.pon.parquet")
 
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="build-pon"):
-        rebuilt = CliRunner().invoke(app, argv[1:])
+        rebuilt = CliRunner().invoke(app, argv)
 
     refusals = [r.getMessage() for r in caplog.records if "skipping " in r.getMessage()]
     assert not refusals, refusals
     assert rebuilt.exit_code == 0, rebuilt.output
     assert _pon(tmp_path / "rebuilt.pon.parquet").n_samples == 4
+
+
+def _rebuilt_twice(cohort, tmp_path, caplog) -> Tuple[Path, Path]:
+    """The cohort built in process, keeping its donors, and then rebuilt twice from that cache
+    with the command the build printed."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    with caplog.at_level(logging.INFO, logger="build-pon"):
+        built = cohort_build_pon(cohort, tmp_path / "build")
+    assert built.exit_code == 0, built.output
+    pons = (tmp_path / "first.pon.parquet", tmp_path / "second.pon.parquet")
+    for pon in pons:
+        rebuilt = CliRunner().invoke(app, _printed_rebuild(caplog, pon))
+        assert rebuilt.exit_code == 0, rebuilt.output
+    return pons
+
+
+#: Two builds of one cohort, by one code: the two PONs they write.
+TWO_BUILDS = {"rebuilt twice": _rebuilt_twice}
+
+
+@pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
+@pytest.mark.parametrize("how", TWO_BUILDS)
+def test_one_cohort_builds_one_pon(cohort_env, tmp_path, caplog, how):
+    """One cohort gives one PON, row for row apart from its build date, with one `pon_digest`.
+    Two `--from-outputs` builds of one kept cache wrote five blocks in different row orders: the
+    builder filled them from hash maps, and the digest hashes rows in file order, so a sample
+    scored against one PON was refused against a rebuild of it."""
+    first, second = TWO_BUILDS[how](cohort_env, tmp_path, caplog)
+
+    pd.testing.assert_frame_equal(
+        pd.read_parquet(first).drop(columns="build_date"),
+        pd.read_parquet(second).drop(columns="build_date"),
+        check_exact=True,
+    )
+    assert _pon(first).pon_digest == _pon(second).pon_digest

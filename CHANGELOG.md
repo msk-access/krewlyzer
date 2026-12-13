@@ -509,6 +509,13 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A PON rebuilt from the same kept donors has the same `pon_digest` (#110).** Two
+  `build-pon --from-outputs` builds of one cache, by one code, wrote six blocks in a different
+  row order each time: FSD and WPS, on and off target, the WPS shape block and the Region-MDS
+  gene block. Their builder filled them from hash maps. `pon_digest` hashes the rows in file
+  order, so a sample folder scored against one build refused a feature tool run with the other,
+  and run-all reused nothing cached under it. Those blocks now list their rows in key order: arm,
+  anchor, gene.
 - **build-pon stops on one error line, not a traceback (#110).** A table a baseline could not
   use, a baseline that came out empty, a PON short of a block, and a donor that failed ended in
   a traceback, and a donor's failure was reported with the error's message. An operating

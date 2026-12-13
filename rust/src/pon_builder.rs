@@ -12,7 +12,7 @@
 use pyo3::exceptions::{PyIOError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use log::{info, warn};
 
 /// A table's file name, for a refusal: never its whole path, since sample folders are named for
@@ -218,8 +218,9 @@ pub fn compute_fsd_baseline(py: Python<'_>, fsd_paths: Vec<String>) -> PyResult<
     
     info!("PON Builder: Computing FSD baseline from {} samples", fsd_paths.len());
     
-    // Aggregation: arm -> size_bin -> list of values
-    let mut arm_data: HashMap<String, HashMap<i32, Vec<f64>>> = HashMap::new();
+    // Aggregation: arm -> size_bin -> list of values. By arm in order, so the block's rows come
+    // out in one order: the PON's digest hashes them in file order.
+    let mut arm_data: BTreeMap<String, HashMap<i32, Vec<f64>>> = BTreeMap::new();
     
     for path in &fsd_paths {
         let file = File::open(path).map_err(|e| unreadable(path, e))?;
@@ -554,8 +555,9 @@ pub fn compute_wps_baseline(py: Python<'_>, wps_paths: Vec<String>) -> PyResult<
     
     info!("PON Builder: Computing WPS vector baseline from {} samples", wps_paths.len());
     
-    // Aggregation: region_id -> list of 200-element vectors
-    let mut region_nuc_vectors: HashMap<String, Vec<Vec<f32>>> = HashMap::new();
+    // Aggregation: region_id -> list of 200-element vectors. The nuc vectors by region in order,
+    // as the rows come out of them (the tf ones are looked up by region).
+    let mut region_nuc_vectors: BTreeMap<String, Vec<Vec<f32>>> = BTreeMap::new();
     let mut region_tf_vectors: HashMap<String, Vec<Vec<f32>>> = HashMap::new();
     
     let mut files_processed = 0;
@@ -736,8 +738,9 @@ pub fn compute_region_mds_baseline(py: Python<'_>, mds_paths: Vec<String>) -> Py
     
     info!("PON Builder: Computing Region MDS baseline from {} samples", mds_paths.len());
     
-    // Aggregation: gene -> (mds_values, mds_e1_values)
-    let mut gene_mds: HashMap<String, Vec<f64>> = HashMap::new();
+    // Aggregation: gene -> (mds_values, mds_e1_values). The mds values by gene in order, as the
+    // rows come out of them (the e1 ones are looked up by gene).
+    let mut gene_mds: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     let mut gene_mds_e1: HashMap<String, Vec<f64>> = HashMap::new();
     
     for path in &mds_paths {
