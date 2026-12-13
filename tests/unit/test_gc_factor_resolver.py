@@ -293,14 +293,15 @@ def test_choice_is_immutable():
 def test_a_pon_donor_without_gc_tables_is_refused(tmp_path):
     # A silently uncorrected donor in a baseline is worse than a missing donor.
     from krewlyzer.core.gc_assets import require_gc_for_pon
+    from krewlyzer.pon.from_outputs import PonBuildError
 
     found = GcFactorsChoice(tmp_path / "d.correction_factors.parquet", "parquet")
     missing = GcFactorsChoice(None, "none", "not found beside the BED")
     require_gc_for_pon({"off_target": found, "on_target": found}, panel_mode=True)
     require_gc_for_pon({"off_target": found, "on_target": missing}, panel_mode=False)
-    with pytest.raises(RuntimeError, match="off-target"):
+    with pytest.raises(PonBuildError, match="off-target"):
         require_gc_for_pon(
             {"off_target": missing, "on_target": found}, panel_mode=False
         )
-    with pytest.raises(RuntimeError, match="on-target"):
+    with pytest.raises(PonBuildError, match="on-target"):
         require_gc_for_pon({"off_target": found, "on_target": missing}, panel_mode=True)

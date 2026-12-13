@@ -1461,11 +1461,16 @@ def process_sample(
                 # Loud. A cache silently short of these files is exactly the
                 # condition this flag exists to remove, and it would only
                 # surface much later as `--from-outputs` refusing the sample.
+                # By the error's class: its message can hold the path of a
+                # folder named for the patient (--verbose shows it).
+                from krewlyzer.pon.from_outputs import error_class
+
                 logger.error(
-                    f"[{short_id}] failed to write motif tables: "
-                    f"{type(exc).__name__}: {exc}. This sample's cache will be "
+                    f"[{short_id}] failed to write motif tables "
+                    f"({error_class(exc)}). This sample's cache will be "
                     "rejected by build-pon --from-outputs."
                 )
+                logger.debug(f"[{short_id}] motif tables: traceback", exc_info=exc)
                 if result.is_panel_mode:
                     motif_outcomes = {"motif_ontarget": Outcome.failed(exc)}
             if not result.is_panel_mode:
@@ -1565,7 +1570,11 @@ def process_sample(
     # run did not write is the build's to account for (`from_outputs.unwritten_reason`).
     if pon_mode:
         from .region_entropy_processor import load_entropy_tsv, extract_entropy_data
-        from krewlyzer.pon.from_outputs import NO_ENTROPY, UnreadableTableError
+        from krewlyzer.pon.from_outputs import (
+            NO_ENTROPY,
+            UnreadableTableError,
+            UnusableTableError,
+        )
 
         for named, field in (
             (feature_outputs.tfbs, "tfbs_data"),
@@ -1585,9 +1594,9 @@ def process_sample(
             try:
                 data = extract_entropy_data(frame)
             except KeyError as exc:  # no label or entropy column
-                raise ValueError(f"{table.name}: {NO_ENTROPY}") from exc
+                raise UnusableTableError(table, NO_ENTROPY) from exc
             if not data:
-                raise ValueError(f"{table.name}: {NO_ENTROPY}")
+                raise UnusableTableError(table, NO_ENTROPY)
             setattr(outputs, field, data)
             logger.debug(f"  Extracted {len(data)} labels from {table.name}")
 

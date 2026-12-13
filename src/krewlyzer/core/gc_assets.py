@@ -308,12 +308,17 @@ def require_gc_for_pon(choices: dict, panel_mode: bool) -> None:
 
     The donor's features would enter the baseline uncorrected and corrected samples would be
     scored against them -- the mismatch item 0 removes. A missing donor is better than that.
+
+    Raises `PonBuildError`, an expected stop: its message names no file (`GcFactorsChoice.reason`).
     """
+    # Here, not at the top: `from_outputs` imports this module.
+    from krewlyzer.pon.from_outputs import PonBuildError
+
     for population in gc_populations_needed(panel_mode):
         choice = choices.get(population)
         if choice is None or not choice.found:
             reason = choice.reason if choice is not None else "not resolved"
-            raise RuntimeError(
+            raise PonBuildError(
                 f"PON donor has no {population.replace('_', '-')} GC factor table ({reason}); "
                 "refusing to build a baseline from uncorrected features"
             )

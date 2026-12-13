@@ -73,27 +73,40 @@ from krewlyzer.validate.contract import stage_of
 logger = logging.getLogger("build-pon")
 
 
+def error_class(exc: BaseException) -> str:
+    """The class of ``exc``, as a refusal or a failure names it in place of its message: an
+    operating system's names the whole path, and sample folders are named for the patient. Named
+    with its module unless it is a builtin, since some say nothing alone (zlib's is ``error``).
+    """
+    kind = type(exc)
+    if kind.__module__ == "builtins":
+        return kind.__qualname__
+    return f"{kind.__module__}.{kind.__qualname__}"
+
+
 def unreadable_reason(path: Path, exc: BaseException) -> str:
     """What a refusal says of the table at ``path`` that reading raised ``exc``.
 
-    The file's name and the error's class, never the error's message: an operating system's names
-    the whole path, and sample folders are named for the patient. The class is named with its
-    module unless it is a builtin, since some say nothing alone (zlib's is ``error``). A refusal of
-    names stored as numbers keeps its message: the file's name, the column and what to do.
+    The file's name and the error's class (`error_class`), never the error's message. A refusal
+    of names stored as numbers keeps its message: the file's name, the column and what to do.
     """
     if isinstance(exc, NamesStoredAsNumbersError):
         return str(exc)
-    kind = type(exc)
-    name = (
-        kind.__qualname__
-        if kind.__module__ == "builtins"
-        else f"{kind.__module__}.{kind.__qualname__}"
-    )
-    return f"{path.name}: cannot be read ({name})"
+    return f"{path.name}: cannot be read ({error_class(exc)})"
 
 
-class _TableError(Exception):
-    """An error about one of a donor's tables, carried by its message alone.
+class PonBuildError(Exception):
+    """The donors given cannot make this PON: a baseline came out empty or short of a block, or a
+    donor has no GC factor table to correct its features with. An expected stop, not a bug: its
+    message names files by their name only, never a path, so `build-pon` stops on it with that
+    one line and exit 1, and no traceback (`--verbose` adds it).
+    """
+
+
+class TableError(Exception):
+    """An error about one of a donor's tables, carried by its message alone, which names the file
+    by its name only, never its path. `build-pon` stops on one, as on a `PonBuildError`, with that
+    one line and exit 1.
 
     Pickle rebuilds an exception from its ``args``, which hold the message, not the constructor's
     arguments. Raised in a `build-pon --parallel-samples` worker, one the build could not rebuild
@@ -104,14 +117,14 @@ class _TableError(Exception):
         return (_with_message, (type(self), str(self)))
 
 
-def _with_message(kind: Type[_TableError], message: str) -> _TableError:
-    """A ``kind`` error holding ``message``, as it was raised (`_TableError.__reduce__`)."""
+def _with_message(kind: Type[TableError], message: str) -> TableError:
+    """A ``kind`` error holding ``message``, as it was raised (`TableError.__reduce__`)."""
     error = kind.__new__(kind)
     Exception.__init__(error, message)
     return error
 
 
-class UnreadableTableError(_TableError):
+class UnreadableTableError(TableError):
     """A donor's table exists and cannot be read. Its message is the refusal: `unreadable_reason`.
 
     Raised rather than returned as None, which every caller reads as an absent table, a fact about
@@ -126,12 +139,13 @@ class UnreadableTableError(_TableError):
         super().__init__(unreadable_reason(path, exc))
 
 
-class UnusableTableError(_TableError):
+class UnusableTableError(TableError):
     """A table the donor's run wrote (`_written`) is absent, has no rows, or lacks the columns its
     input is built from. Refuses the donor whole, as `UnreadableTableError` does and for the same
     reason: left out of that one input, it was still counted in the cohort digest and the rest.
 
-    ``base`` is the table's path without its extension; the message names the file read.
+    ``base`` is the table's path without its extension, or the file read itself; the message names
+    the file read.
     """
 
     def __init__(self, base: Path, why: str) -> None:

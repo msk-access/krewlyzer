@@ -110,32 +110,54 @@ def test_a_bed_donor_carries_its_extraction_s_record_with_this_run_s_stages(
     assert "region_mds_status" not in got.index
 
 
-def test_a_failed_region_mds_step_is_recorded_and_logged_by_its_class_alone(
-    panel, tmp_path, caplog, monkeypatch
-):
-    """The build's region-mds step logged a failure with its message, which can carry the BAM's
-    path, and sample folders are named for the patient (invariant #4). The donor's record and
-    the warning name the exception's class. (The dense donor's build goes past its model:
-    `past_the_model`.)"""
+def _region_mds(monkeypatch, fails):
     from krewlyzer import _core
 
+    monkeypatch.setattr(_core.region_mds, "run_region_mds", fails)
+
+
+def _motif_tables(monkeypatch, fails):
+    from krewlyzer.core import sample_processor
+
+    monkeypatch.setattr(sample_processor, "write_motif_tables", fails)
+
+
+#: A step of the build's per-donor path made to fail: how; the stage its donor's record names
+#: the failure under (none for the genome-wide motif tables, which no stage records yet); and the
+#: line that logs it.
+FAILED_STEPS = {
+    "region-mds": (_region_mds, "region_mds", "region-mds failed (OSError)"),
+    "motif tables": (_motif_tables, None, "failed to write motif tables (OSError)"),
+}
+
+
+@pytest.mark.parametrize("step", FAILED_STEPS)
+def test_a_failed_step_is_recorded_and_logged_by_its_class_alone(
+    panel, tmp_path, caplog, monkeypatch, step
+):
+    """The build's region-mds step, and its motif tables' write, logged a failure with its
+    message, which can carry the BAM's path, and sample folders are named for the patient
+    (invariant #4). The donor's record and the log name the exception's class. (The dense donor's
+    build goes past its model: `past_the_model`.)"""
+    make_fail, stage, logged = FAILED_STEPS[step]
     where = f"{tmp_path}/P-0000000/sample.bam"
 
     def fails(*args, **kwargs):
         raise OSError(f"cannot open {where}")
 
-    monkeypatch.setattr(_core.region_mds, "run_region_mds", fails)
+    make_fail(monkeypatch, fails)
     past_the_model(monkeypatch)
     with caplog.at_level(logging.WARNING):
         built = synth_build_pon(panel.donor, tmp_path / "build")
 
     assert built.exit_code == 0, built.output
-    stem = panel.donor.bam.stem
-    row = pd.read_parquet(
-        tmp_path / "build" / "kept" / stem / f"{stem}.metadata.parquet"
-    ).iloc[0]
-    assert (row["region_mds_status"], row["region_mds_error"]) == ("failed", "OSError")
-    assert "region-mds failed (OSError)" in caplog.text, caplog.text
+    if stage is not None:
+        stem = panel.donor.bam.stem
+        row = pd.read_parquet(
+            tmp_path / "build" / "kept" / stem / f"{stem}.metadata.parquet"
+        ).iloc[0]
+        assert (row[f"{stage}_status"], row[f"{stage}_error"]) == ("failed", "OSError")
+    assert logged in caplog.text, caplog.text
     assert "P-0000000" not in caplog.text, caplog.text
 
 
@@ -159,7 +181,9 @@ def test_from_outputs_gc_check_refuses_the_donor_for_the_build_s_reason(
     from krewlyzer.pon import from_outputs
 
     cache = tmp_path / SAMPLE
-    with pytest.raises(RuntimeError, match="no off-target GC factor table"):
+    with pytest.raises(
+        from_outputs.PonBuildError, match="no off-target GC factor table"
+    ):
         build_donor(panel.donor, cache, panel.unfittable, arms=panel.arms)
 
     reason = from_outputs.gc_reason(cache, SAMPLE)
