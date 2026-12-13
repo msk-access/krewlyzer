@@ -343,9 +343,8 @@ def test_the_record_says_whether_gc_correction_ran(sample, tmp_path):
 
 
 def _same(a: pd.DataFrame, b: pd.DataFrame) -> bool:
-    """Equal as the parity tests compare: to float error. Not `DataFrame.equals`: once a test has
-    set the global thread pool wider than one, FSD's sums come in another order, and two runs of
-    one folder differ in the 15th digit."""
+    """Equal to float error: for the check that the switch changed a table, a table it moved by
+    less has not been corrected or uncorrected by it."""
     try:
         pd.testing.assert_frame_equal(a, b, check_dtype=False)
     except AssertionError:
@@ -464,7 +463,10 @@ def _bed_written(out: Path) -> int:
 
 def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
     """``out`` is corrected or not as asked, both sides on a panel, and holds the corrected
-    tables a run into a fresh folder writes, to float error."""
+    tables a run into a fresh folder writes, bit for bit: the two extract one BAM, and its tables
+    are the same bits on any number of threads. They differed in the 15th digit once the global
+    thread pool was wider than one, as each chunk's sums were grouped by work stealing.
+    """
     row = record(out)
     sides = ("offtarget", "ontarget") if layout == "panel" else ("offtarget",)
     for side in sides:
@@ -472,8 +474,15 @@ def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
         assert applied is corrected, (side, row[f"gc_factors_{side}"])
     rerun, expected = _corrected_tables(out), _corrected_tables(fresh)
     assert expected and set(rerun) == set(expected)
-    differ = [n for n in expected if not _same(expected[n], rerun[n])]
-    assert not differ, f"the rerun is not the fresh run: {differ}"
+    differ = []
+    for name in expected:
+        try:
+            pd.testing.assert_frame_equal(
+                expected[name], rerun[name], check_dtype=False, check_exact=True
+            )
+        except AssertionError:
+            differ.append(name)
+    assert not differ, f"the rerun is not the fresh run, bit for bit: {differ}"
 
 
 def _pon(path: Path) -> Path:
