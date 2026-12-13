@@ -9,9 +9,10 @@ as to its blacklist, and refused by name: the build stops, or with `--allow-fail
 without it.
 
 The `--from-outputs` half is in tests/unit/test_build_pon_from_outputs.py, whose synthetic donor
-folders hold every table that route reads. The synthetic genome fits no GC factor table, so a
-build here never gets past its BAM donor; what is asserted is what the build refused before it
-read any donor, and whether the BAM donor was extracted at all.
+folders hold every table that route reads. The single synthetic sample here fits no GC factor
+table, so a build of it never gets past its BAM donor; what is asserted is what the build refused
+before it read any donor, and whether the BAM donor was extracted at all. The tests of what a whole
+build counts, and of its rebuild command, build from the whole synthetic cohort (`whole_cohort`).
 """
 
 from __future__ import annotations
@@ -26,13 +27,10 @@ from conftest import requires_data
 from .buildpon import (
     bed_donor,
     build_with_a_bed_donor,
+    cohort_build_pon,
     edit_record,
     kept_bed,
-    past_the_model,
-    synth_build_pon,
 )
-from .pon_donor import dense_panel, extract
-from .runall import SAMPLE
 from .synth import BASELINE, make_sample
 
 #: Every donor here is made by `OWN_COMMIT`, and every build here runs as it, but for one that takes
@@ -185,103 +183,93 @@ def test_a_linked_bed_donor_with_its_record_beside_the_bed_it_reaches_goes_on(
     assert "SAMPLE PROCESSING (2 samples)" in logged, logged
 
 
-@requires_data
+def _pon(path):
+    from krewlyzer.pon.model import PonModel
+
+    return PonModel.load(path)
+
+
+@pytest.mark.parametrize("whole_cohort", ["wgs"], indirect=True)
 def test_a_donor_that_failed_is_counted_neither_in_the_pon_nor_in_any_baseline(
-    tmp_path, monkeypatch
+    cohort_env, tmp_path
 ):
     """In process, with --allow-failures: a donor whose processing failed is not one of the PON's.
     `n_samples` counted the GC records and the cohort digest every input asked for, so the PON
-    named a donor it was not built from. Every baseline counts the one donor it was. (The model,
-    as the build would write it: `past_the_model`.)"""
+    named a donor it was not built from. Every baseline counts the four donors it was.
+    """
     from krewlyzer.pon.provenance import cohort_digest
     from krewlyzer.validate.pon_gate import expected_blocks
 
-    dense, _ = dense_panel(tmp_path)
+    bams = [donor.bam for donor in cohort_env.bams]
     broken = tmp_path / "broken.bam"
     broken.write_text("not a BAM\n")
-    models = past_the_model(monkeypatch)
 
-    built = synth_build_pon(
-        dense, tmp_path / "build", "--allow-failures", donors=[broken], keep=False
+    built = cohort_build_pon(
+        cohort_env,
+        tmp_path / "build",
+        "--allow-failures",
+        inputs=[*bams, broken],
+        keep=False,
     )
 
     assert built.exit_code == 0, built.output
-    (pon,) = models
-    assert (pon.n_samples, pon.cohort_digest) == (1, cohort_digest([dense.bam]))
+    pon = _pon(tmp_path / "build" / "pon.parquet")
+    assert (pon.n_samples, pon.cohort_digest) == (4, cohort_digest(bams))
     assert pon.baseline_donors == {
-        block: {"used": 1, "excluded": {}} for block in expected_blocks(False, "bam")
+        block: {"used": 4, "excluded": {}} for block in expected_blocks(False, "bam")
     }
 
 
-@requires_data
-@pytest.mark.parametrize("with_bam", [False, True], ids=["beds", "bam-and-bed"])
+@pytest.mark.parametrize("whole_cohort", ["wgs"], indirect=True)
+@pytest.mark.parametrize("n_bams", [0, 3], ids=["beds", "bams-and-a-bed"])
 def test_an_in_process_build_counts_a_bed_donor_in_every_baseline(
-    tmp_path, monkeypatch, with_bam
+    cohort_env, tmp_path, n_bams
 ):
     """A donor given as a fragment BED had no record in the build's folder, so the build took
     every stage of it as run: a WGS build stopped reading an on-target table no WGS run writes,
     and one with a BAM donor beside it stopped at the Region-MDS baseline, which neither used the
     BED donor nor left it out. Every baseline counts it, used or left out with the reason, and
-    those only a BAM gives leave it out. (WGS: the dense donor, extracted by `extract`, is one the
-    bundled GC reference fits a table for, so the build reaches its model and goes past it,
-    `past_the_model`. On targets, a synthetic donor's on-target entropy tables have no labels and
-    the build refuses it first; what a panel BED donor's record says is in
+    those only a BAM gives leave it out. (What a panel BED donor's record says is in
     test_pon_cache_record.py.)"""
     from krewlyzer.validate.pon_gate import BAM_ONLY_BLOCKS
 
-    dense, _ = dense_panel(tmp_path)
-    extracted = extract(dense, tmp_path / "bed", None, output_format="tsv")
-    assert extracted.exit_code == 0, extracted.output
-    models = past_the_model(monkeypatch)
+    inputs = [d.bam for d in cohort_env.bams[:n_bams]] + list(cohort_env.beds[n_bams:])
 
-    built = synth_build_pon(
-        dense,
-        tmp_path / "build",
-        "--exclude-regions",
-        dense.assets.blacklist,
-        "--require-proper-pair",  # as `extract` read the BED
-        donors=[tmp_path / "bed" / f"{SAMPLE}.bed.gz"],
-        bam=with_bam,
-    )
+    built = cohort_build_pon(cohort_env, tmp_path / "build", inputs=inputs)
 
     assert built.exit_code == 0, built.output
-    (pon,) = models
-    n_donors = 1 + with_bam
-    assert pon.n_samples == n_donors
+    pon = _pon(tmp_path / "build" / "pon.parquet")
+    assert pon.n_samples == 4
     unaccounted = {
         block: tally
         for block, tally in pon.baseline_donors.items()
-        if tally["used"] + sum(tally["excluded"].values()) != n_donors
+        if tally["used"] + sum(tally["excluded"].values()) != 4
     }
     assert not unaccounted, unaccounted
-    if with_bam:
+    if n_bams:
         assert {b: pon.baseline_donors[b]["used"] for b in BAM_ONLY_BLOCKS} == {
-            b: 1 for b in BAM_ONLY_BLOCKS
+            b: n_bams for b in BAM_ONLY_BLOCKS
         }
 
 
-@requires_data
+@pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
 def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
-    tmp_path, caplog, monkeypatch, own_code
+    cohort_env, tmp_path, caplog
 ):
     """A kept cache's rebuild command named the build's targets and genome, not its read filters:
     a build with `--require-proper-pair` printed a `--from-outputs` command that refused every
-    donor it had just extracted. Run as printed, it must not refuse them for their filters. (The
-    dense panel is the synthetic donor the bundled GC reference fits a table for, so the build
-    reaches its model, and goes past it (`past_the_model`). Its fragments reach no xs2 gene and no
-    panel anchor, so its Region-MDS and panel WPS tables have no rows, which `validate-output`
-    refuses (`ROWS`) and so does the rebuild.)
+    donor it had just extracted. Run as printed, it rebuilds the PON from every donor the build
+    kept, refusing none.
     """
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
 
-    dense, _ = dense_panel(tmp_path)
-    past_the_model(monkeypatch)
     with caplog.at_level(logging.INFO, logger="build-pon"):
-        built = synth_build_pon(dense, tmp_path / "build", "--require-proper-pair")
+        built = cohort_build_pon(
+            cohort_env, tmp_path / "build", "--require-proper-pair"
+        )
     assert built.exit_code == 0, built.output
-    monkeypatch.undo()
     offered = [
         r.getMessage() for r in caplog.records if "Rebuild from" in r.getMessage()
     ]
@@ -292,8 +280,9 @@ def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
 
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="build-pon"):
-        CliRunner().invoke(app, argv[1:])
+        rebuilt = CliRunner().invoke(app, argv[1:])
 
     refusals = [r.getMessage() for r in caplog.records if "skipping " in r.getMessage()]
-    assert refusals, caplog.text
-    assert all("has no rows" in refusal for refusal in refusals), refusals
+    assert not refusals, refusals
+    assert rebuilt.exit_code == 0, rebuilt.output
+    assert _pon(tmp_path / "rebuilt.pon.parquet").n_samples == 4

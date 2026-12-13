@@ -20,7 +20,7 @@ import pytest
 
 from conftest import clean_commit, requires_data
 
-from .buildpon import past_the_model, synth_build_pon
+from .buildpon import cohort_build_pon
 from .pon_donor import build_donor, dense_panel, extract, factor_tables
 from .runall import SAMPLE, write_arms
 
@@ -122,41 +122,60 @@ def _motif_tables(monkeypatch, fails):
     monkeypatch.setattr(sample_processor, "write_motif_tables", fails)
 
 
-#: A step of the build's per-donor path made to fail: how; the stage its donor's record names
-#: the failure under (none for the genome-wide motif tables, which no stage records yet); and the
-#: line that logs it.
+#: A step of the build's per-donor path made to fail, in every donor: how; the stage its donors'
+#: records name the failure under (none for the genome-wide motif tables, which no stage records
+#: yet); the line that logs it; and what that does to the build. Without a Region-MDS table from
+#: any donor its baselines cannot be built, so the build stops naming them; the motif counts it
+#: takes from memory, and it builds.
 FAILED_STEPS = {
-    "region-mds": (_region_mds, "region_mds", "region-mds failed (OSError)"),
-    "motif tables": (_motif_tables, None, "failed to write motif tables (OSError)"),
+    "region-mds": (
+        _region_mds,
+        "region_mds",
+        "region-mds failed (OSError)",
+        "the PON was not written: no region_mds block",
+    ),
+    "motif tables": (
+        _motif_tables,
+        None,
+        "failed to write motif tables (OSError)",
+        None,
+    ),
 }
 
 
+@pytest.mark.parametrize("whole_cohort", ["wgs"], indirect=True)
 @pytest.mark.parametrize("step", FAILED_STEPS)
 def test_a_failed_step_is_recorded_and_logged_by_its_class_alone(
-    panel, tmp_path, caplog, monkeypatch, step
+    cohort_env, tmp_path, caplog, monkeypatch, step
 ):
     """The build's region-mds step, and its motif tables' write, logged a failure with its
     message, which can carry the BAM's path, and sample folders are named for the patient
-    (invariant #4). The donor's record and the log name the exception's class. (The dense donor's
-    build goes past its model: `past_the_model`.)"""
-    make_fail, stage, logged = FAILED_STEPS[step]
+    (invariant #4). The donors' records and the log name the exception's class."""
+    make_fail, stage, logged, stop = FAILED_STEPS[step]
     where = f"{tmp_path}/P-0000000/sample.bam"
 
     def fails(*args, **kwargs):
         raise OSError(f"cannot open {where}")
 
     make_fail(monkeypatch, fails)
-    past_the_model(monkeypatch)
     with caplog.at_level(logging.WARNING):
-        built = synth_build_pon(panel.donor, tmp_path / "build")
+        built = cohort_build_pon(cohort_env, tmp_path / "build")
 
-    assert built.exit_code == 0, built.output
+    if stop is None:
+        assert built.exit_code == 0, built.output
+    else:
+        assert built.exit_code == 1, built.output
+        assert stop in caplog.text, caplog.text
     if stage is not None:
-        stem = panel.donor.bam.stem
-        row = pd.read_parquet(
-            tmp_path / "build" / "kept" / stem / f"{stem}.metadata.parquet"
-        ).iloc[0]
-        assert (row[f"{stage}_status"], row[f"{stage}_error"]) == ("failed", "OSError")
+        for donor in cohort_env.bams:
+            stem = donor.bam.stem
+            row = pd.read_parquet(
+                tmp_path / "build" / "kept" / stem / f"{stem}.metadata.parquet"
+            ).iloc[0]
+            assert (row[f"{stage}_status"], row[f"{stage}_error"]) == (
+                "failed",
+                "OSError",
+            ), stem
     assert logged in caplog.text, caplog.text
     assert "P-0000000" not in caplog.text, caplog.text
 

@@ -151,14 +151,21 @@ def plain(output: str) -> str:
 OWN_COMMIT = "e" * 40
 
 
-@pytest.fixture
-def one_commit(monkeypatch):
-    """Run the test as `OWN_COMMIT`, with no uncommitted changes, whatever this process's code is."""
+def pin_own_commit(monkeypatch):
+    """Make ``monkeypatch`` run what follows as `OWN_COMMIT`, with no uncommitted changes, whatever
+    this process's code is. Returns that identity. For a fixture wider than one test, which takes a
+    ``pytest.MonkeyPatch.context()``."""
     from krewlyzer import identity
 
     own = identity.CodeIdentity(OWN_COMMIT, False, "checkout")
     monkeypatch.setattr(identity, "code_identity", lambda: own)
     return own
+
+
+@pytest.fixture
+def one_commit(monkeypatch):
+    """Run the test as `OWN_COMMIT`, with no uncommitted changes, whatever this process's code is."""
+    return pin_own_commit(monkeypatch)
 
 
 #: For a test of what only a clean commit's code does: run-all reusing its own earlier work (when
@@ -168,12 +175,15 @@ def one_commit(monkeypatch):
 clean_commit = pytest.mark.usefixtures("one_commit")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="session", autouse=True)
 def _process_code():
-    """This process's `code_identity`, taken before any pin: pytest sets a session fixture up
-    before the function fixtures of the test that first asks for it (`one_commit`)."""
-    from krewlyzer import identity
-
+    """This process's `code_identity`, taken once, before the first test sets anything up, and so
+    before any pin (`one_commit`, or a cohort's extractions). None without the package: the
+    quick-checks job loads this file without it."""
+    try:
+        from krewlyzer import identity
+    except ImportError:
+        return None
     return identity.code_identity
 
 
@@ -182,6 +192,8 @@ def own_code(monkeypatch, _process_code):
     """Run the test as this process's own code, as a build's worker processes do: they record it
     in the donors they make, and no pin reaches them. Skipped unless that code names a commit and
     has no uncommitted changes, since the build refuses donors made by any other."""
+    if _process_code is None:
+        pytest.skip("krewlyzer is not installed")
     from krewlyzer import identity
 
     monkeypatch.setattr(identity, "code_identity", _process_code)
