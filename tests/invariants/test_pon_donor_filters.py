@@ -259,6 +259,31 @@ def test_an_in_process_build_counts_a_bed_donor_in_every_baseline(
         }
 
 
+@pytest.mark.parametrize("whole_cohort", ["wgs"], indirect=True)
+def test_a_bed_donor_s_kept_folder_can_be_rebuilt_from(cohort_env, tmp_path):
+    """Motifs are counted while reading a BAM, so a donor given as a fragment BED has no motif
+    tables, and its record could not say why: `--from-outputs` refused its kept folder as missing
+    `.EndMotif`, and a build with a BED donor could not be rebuilt from its folders. Its record
+    says the `motif` stage was unavailable, the BAM donors' that it ran, and every folder is one
+    the rebuild reads."""
+    from krewlyzer.pon.from_outputs import incomplete_reason
+
+    inputs = [d.bam for d in cohort_env.bams[:3]] + [cohort_env.beds[3]]
+    built = cohort_build_pon(cohort_env, tmp_path / "build", inputs=inputs)
+
+    assert built.exit_code == 0, built.output
+    folders = sorted((tmp_path / "build" / "kept").iterdir())
+    assert {
+        d.name: pd.read_parquet(d / f"{d.name}.metadata.parquet")["motif_status"].iloc[
+            0
+        ]
+        for d in folders
+    } == {"donor1": "ran", "donor2": "ran", "donor3": "ran", "donor4": "unavailable"}
+    assert {d.name: incomplete_reason(d) for d in folders} == {
+        d.name: None for d in folders
+    }
+
+
 def _copied_elsewhere(cohort, tmp_path) -> Path:
     """The first donor's BAM, with its index, copied into another folder under its own name."""
     bam = cohort.bams[0].bam

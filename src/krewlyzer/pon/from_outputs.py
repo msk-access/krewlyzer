@@ -179,7 +179,8 @@ SCREENED_SUFFIXES = (
     ".OCF",
     ".OCF.ontarget",
     ".OCF.offtarget",
-    # Motifs, and the MDS score recomputed from them when its table is absent.
+    # Motifs, and the MDS score recomputed from them when its table is absent: the `motif`
+    # stage's, which a BED donor's record says were unavailable.
     ".EndMotif",
     ".EndMotif.ontarget",
     ".BreakPointMotif",

@@ -1406,8 +1406,9 @@ def build_pon(
             if ran("mds_exon_paths") and sample_mds_exon.exists():
                 mds_exon_paths.append(str(sample_mds_exon))
 
-            # Collect MDS data (from extraction)
-            if outputs.mds_counts:
+            # Collect MDS data (from extraction), as its record says the motif stage ran: a donor
+            # whose motif tables failed is left out with that reason (`stage_exclusions`).
+            if ran("mds") and outputs.mds_counts:
                 all_mds_data.append(
                     {"kmers": outputs.mds_counts, "mds": outputs.mds_score}
                 )
@@ -2023,11 +2024,11 @@ def _log_rebuild_command(command: str, cache: Path) -> None:
     Judged by what the folders hold, as `--from-outputs` judges whether they are complete
     (`incomplete_reason`), not by what the build was given. Their read filters and blacklist are
     this build's, and the command carries its proper-pair setting, so the rebuild's filter and
-    blacklist checks pass them. A donor given as a BED is not extracted, so its folder holds no
-    motif tables (its record is its extraction's, adopted from beside the BED), and a BAM donor
-    whose motif tables were not written lacks them too. (One whose Region-MDS did not run is not refused: its record says so, and the rebuild
-    leaves it out of those two baselines.) Each refused folder is named with its reason, and with
-    none to rebuild from, no command is offered.
+    blacklist checks pass them. A donor given as a BED has no motif tables, and one whose
+    Region-MDS did not run none of its tables: neither is refused, since its record says so
+    (`motif` unavailable, or the Region-MDS status), and the rebuild leaves it out of those
+    baselines. Each refused folder is named with its reason, and with none to rebuild from, no
+    command is offered.
     """
     from krewlyzer.pon import from_outputs as _from_outputs
 

@@ -463,7 +463,7 @@ def _stage_findings(
                     severity=severity,
                     category=Category.COMPLETION,
                     message=(
-                        f"{stage} was run and failed ({error or 'unrecorded'}); run-all "
+                        f"{stage} was run and failed ({error or 'unrecorded'}); the run "
                         f"carried on without it, so {names} is missing or incomplete. The "
                         "run's log has the full error"
                     ),

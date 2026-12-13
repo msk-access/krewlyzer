@@ -144,6 +144,16 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **Every record gains `motif_status` and `motif_error` (#110).** The `motif` stage is the
+  genome-wide motif tables (`EndMotif`, `EndMotif1mer`, `BreakPointMotif`, `MDS`): `ran` when they
+  are written, `unavailable` for a `build-pon` donor given as a fragment BED, which has no reads to
+  count motifs from, and `failed` for a `build-pon` donor whose motif tables could not be written.
+  That donor was put into the motif baselines from memory while its kept folder lacked the
+  tables; it is now left out of them, with the reason, and the tables the write left are removed. Such a donor's kept folder was refused by `--from-outputs` as
+  missing `.EndMotif`, so a PON built with a BED donor could not be rebuilt from its folders; its
+  record now says why the tables are absent, and the rebuild reads the folder. A run-all rerun
+  that reuses its cached motif tables keeps the status the run that wrote them recorded, as it
+  does for `mds_z`. `validate-output`'s message for a failed stage no longer names run-all.
 - **The Rust floor is 1.88 (was 1.87).** `sha2` 0.11, which `rust/build.rs` uses to hash the
   sources the extension is built from (#99), requires it; `rust/Cargo.toml` declared 1.87.
 - **`AGENTS.md` has testing rules.** One test per behaviour, with input variations parametrized

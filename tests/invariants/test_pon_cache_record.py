@@ -123,10 +123,9 @@ def _motif_tables(monkeypatch, fails):
 
 
 #: A step of the build's per-donor path made to fail, in every donor: how; the stage its donors'
-#: records name the failure under (none for the genome-wide motif tables, which no stage records
-#: yet); the line that logs it; and what that does to the build. Without a Region-MDS table from
-#: any donor its baselines cannot be built, so the build stops naming them; the motif counts it
-#: takes from memory, and it builds.
+#: records name the failure under; the line that logs it; and what that does to the build.
+#: Without a Region-MDS or a motif table from any donor, those baselines cannot be built, so the
+#: build stops naming one.
 FAILED_STEPS = {
     "region-mds": (
         _region_mds,
@@ -136,9 +135,9 @@ FAILED_STEPS = {
     ),
     "motif tables": (
         _motif_tables,
-        None,
+        "motif",
         "failed to write motif tables (OSError)",
-        None,
+        "the PON was not written: no mds_baseline block",
     ),
 }
 

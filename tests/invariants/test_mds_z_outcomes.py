@@ -62,6 +62,22 @@ def _write(extracted, out, pon, fmt="parquet"):
     return outcomes
 
 
+@pytest.mark.parametrize(
+    "pon",
+    [None, _pon(), _pon(mean="not-a-number")],
+    ids=["no PON", "a PON", "a baseline it cannot use"],
+)
+def test_the_motif_tables_written_record_that_the_motif_stage_ran(
+    extracted, tmp_path, pon
+):
+    """The `motif` stage is the motif tables, not their z-score: a donor's record says whether
+    its run counted motifs, which a `--from-outputs` build reads before it takes the tables.
+    """
+    outcomes = _write(extracted, tmp_path, pon)
+    assert outcomes["motif"].status == "ran"
+    assert (tmp_path / "S.EndMotif.parquet").exists()
+
+
 def test_a_z_score_that_is_computed_records_ran(extracted, tmp_path):
     outcomes = _write(extracted, tmp_path, _pon())
     assert outcomes["mds_z"].status == "ran"

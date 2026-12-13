@@ -605,8 +605,9 @@ def write_motif_tables(
 
     Returns:
         ``(paths, outcomes)``: the dict mapping output type to file path
-        ({'edm': Path, 'bpm': Path, 'mds': Path, ...}), and what the MDS z-scores and the
-        on-target tables did, for `record_stage_outcomes` (stage ``mds_z``, and in a panel run
+        ({'edm': Path, 'bpm': Path, 'mds': Path, ...}), and what the motif stage, the MDS
+        z-scores and the on-target tables did, for `record_stage_outcomes` (stages ``motif``,
+        ``ran`` once its tables are written, and ``mds_z``, and in a panel run
         ``mds_z_ontarget`` and ``motif_ontarget``: without targets the caller says whether they
         were requested, which only run-all does). A z-score that fails
         is logged and the tables are still written, so the outcome is the only place a caller
@@ -662,7 +663,10 @@ def write_motif_tables(
     logger.debug(f"  Off-target: {total_em:,} EM, {total_bpm:,} BPM, MDS={mds:.4f}")
 
     # Compute MDS z-score if PON provided
-    outcomes: Dict[str, Outcome] = {"mds_z": Outcome("not_requested")}
+    outcomes: Dict[str, Outcome] = {
+        "motif": Outcome("ran"),
+        "mds_z": Outcome("not_requested"),
+    }
     # The on-target z-score is a column of `MDS.ontarget`, which only a panel run writes: without
     # targets this records nothing for it, as for `motif_ontarget` below.
     if result.is_panel_mode:
@@ -1458,21 +1462,32 @@ def process_sample(
                     f"[{short_id}] wrote motif tables: " f"{', '.join(sorted(written))}"
                 )
             except Exception as exc:
-                # Loud. A cache silently short of these files is exactly the
-                # condition this flag exists to remove, and it would only
-                # surface much later as `--from-outputs` refusing the sample.
-                # By the error's class: its message can hold the path of a
-                # folder named for the patient (--verbose shows it).
+                # Loud, and recorded: the donor's record says its motif stages failed, so the
+                # PON leaves it out of the motif baselines with that reason, by either route,
+                # and the tables the write left are removed rather than read as this run's.
+                # By the error's class: its message can hold the path of a folder named for
+                # the patient (--verbose shows it).
                 from krewlyzer.pon.from_outputs import error_class
+                from krewlyzer.validate.contract import STAGE_TABLES
 
                 logger.error(
                     f"[{short_id}] failed to write motif tables "
-                    f"({error_class(exc)}). This sample's cache will be "
-                    "rejected by build-pon --from-outputs."
+                    f"({error_class(exc)}). The donor is left out of the motif baselines."
                 )
                 logger.debug(f"[{short_id}] motif tables: traceback", exc_info=exc)
+                motif_outcomes = {"motif": Outcome.failed(exc)}
                 if result.is_panel_mode:
-                    motif_outcomes = {"motif_ontarget": Outcome.failed(exc)}
+                    motif_outcomes["motif_ontarget"] = Outcome.failed(exc)
+                drop_tables(
+                    output_dir,
+                    sample_name,
+                    [
+                        strip_table_extension(suffix.lstrip("."))
+                        for stage in motif_outcomes
+                        for suffix in STAGE_TABLES[stage]
+                    ],
+                    f"writing them failed ({error_class(exc)})",
+                )
             if not result.is_panel_mode:
                 for stage in ONTARGET_MOTIF_STAGES:
                     motif_outcomes.setdefault(stage, Outcome("not_requested"))
@@ -1495,10 +1510,14 @@ def process_sample(
             output_format=output_format,
             compress=compress,
         )
-        # No extraction result, so no on-target motif table can be written from a BED.
+        # No extraction result, so no motif table can be written from a BED, and the record says
+        # why (`STAGE_UNAVAILABLE["motif"]`): `--from-outputs` reads the donor's folder by it.
         if write_motif_files:
             unwritten = Outcome("unavailable" if target_regions else "not_requested")
-            motif_outcomes = {stage: unwritten for stage in ONTARGET_MOTIF_STAGES}
+            motif_outcomes = {
+                "motif": Outcome("unavailable"),
+                **{stage: unwritten for stage in ONTARGET_MOTIF_STAGES},
+            }
         logger.info("Using pre-extracted BED.gz")
 
     # === Phase 2: Run feature extraction ===
