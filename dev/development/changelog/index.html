@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3769,6 +3769,24 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>build-pon stops on one error line, not a traceback (#110).</strong> A table a baseline could not
+  use, a baseline that came out empty, a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> short of a block, and a donor that failed ended in
+  a traceback, and a donor's failure was reported with the error's message. An operating
+  system's error names the whole path of the file, and sample folders are named for the
+  patient. Each now ends in one error line and exit 1. The line names a file by its name only,
+  and a donor that failed for another reason by the error's class (<code>{sample}: failed
+  (OSError)</code>); <code>--verbose</code> adds the traceback. The same holds for the per-donor line when its
+  motif tables cannot be written. The Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> baseline no longer turns every error into a
+  <code>RuntimeError</code> holding its message: a bug keeps its own traceback, without local variables.
+  A parallel build names each donor that fails, and the line saying why it stopped comes last:
+  it was printed at the first failure while the rest of the queue ran on, and a second donor
+  that failed was never named. A worker's own timeout error is reported with its class, not as
+  <code>--sample-timeout</code> expiring. A table the builders written in Rust refuse (<abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> and
+  Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>) still ends in a traceback, which names the file by its name only.</li>
+<li><strong>A crash prints no local variables (#110).</strong> Typer printed every frame's local variables
+  in a traceback by default before 0.23.0, and krewlyzer allows Typer 0.15.0 and later. A local
+  can hold the path of a sample folder, which is named for the patient. The CLI now leaves them
+  out whatever Typer is installed.</li>
 <li><strong>A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> that is missing a block is not written (#99).</strong> The Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> (gene and exon) and
   gene and region <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> baselines were dropped with a warning when their builder failed, the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>
   background baseline returned None on any failure but a refusal, and a baseline that came out
