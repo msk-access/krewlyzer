@@ -1107,35 +1107,116 @@ def test_the_gc_model_refuses_a_sample_without_its_curves(sample, missing):
         _core.pon_builder.compute_gc_bias_model([good, sample])
 
 
-@pytest.mark.parametrize(
-    "suffix", [".FSD", ".MDS.gene", ".MDS.exon", ".WPS_background"]
-)
-def test_a_table_that_cannot_be_read_when_its_baseline_is_built_stops_the_build(
-    corpus, tmp_path, monkeypatch, suffix
+def _header_only(path: Path) -> None:
+    """Keep the table's columns and none of its rows."""
+    pd.read_parquet(path).iloc[:0].to_parquet(path, index=False)
+
+
+def _without(column: str):
+    def harm(path: Path) -> None:
+        pd.read_parquet(path).drop(columns=column).to_parquet(path, index=False)
+
+    return harm
+
+
+def _no_positive_mds(path: Path) -> None:
+    frame = pd.read_parquet(path)
+    frame["mds_mean"] = 0.0
+    frame.to_parquet(path, index=False)
+
+
+#: A donor's table harmed after `collect` read it, as its baseline's builder then meets it: the
+#: table, whether every donor's is harmed or the first one's only, the harm, and the start of the
+#: line the build stops on, by the harmed table's name.
+HARMED_AFTER_COLLECT = {
+    "an FSD it cannot read": (".FSD", False, damage, "{name}: cannot be read ("),
+    "an MDS.gene it cannot read": (
+        ".MDS.gene",
+        False,
+        damage,
+        "{name}: cannot be read (",
+    ),
+    "an MDS.exon it cannot read": (
+        ".MDS.exon",
+        False,
+        damage,
+        "{name}: cannot be read (",
+    ),
+    "a WPS_background it cannot read": (
+        ".WPS_background",
+        False,
+        damage,
+        "{name}: cannot be read (",
+    ),
+    "an FSD without rows": (".FSD", False, _header_only, "{name}: has no rows"),
+    "an MDS.gene without rows": (
+        ".MDS.gene",
+        False,
+        _header_only,
+        "{name}: has no rows",
+    ),
+    "an MDS.exon without its columns": (
+        ".MDS.exon",
+        False,
+        _without("mds"),
+        "{name}: is missing ['mds']",
+    ),
+    "a WPS_background without its groups": (
+        ".WPS_background",
+        False,
+        _without("group_id"),
+        "{name}: has no group_id column",
+    ),
+    "no WPS_background with an NRL": (
+        ".WPS_background",
+        True,
+        _without("nrl_bp"),
+        "WPS_background is missing ['nrl_bp']",
+    ),
+    "no MDS.gene with a positive MDS": (
+        ".MDS.gene",
+        True,
+        _no_positive_mds,
+        f"region-MDS baseline is empty after reading {N_SAMPLES} MDS.gene tables",
+    ),
+}
+
+
+@pytest.mark.parametrize("harmed", HARMED_AFTER_COLLECT)
+def test_a_table_its_baseline_cannot_use_stops_the_build_with_one_line(
+    corpus, tmp_path, tmp_path_factory, monkeypatch, caplog, harmed
 ):
-    """The line behind `collect`, through the calls `build_pon` makes to the builders. The
-    Region-MDS baselines' callers drop their block with a warning on any other failure, and so
-    dropped it for this one: the build succeeded without gene- or exon-level MDS. Reached when a
-    table is damaged after `collect` read it, as here, and in-process, where no screen reads a
-    donor's tables before its baselines."""
-    victim = from_outputs.discover_samples(corpus)[0]
-    damaged = _read_by_the_build(victim, suffix)
+    """The line behind `collect`, through the calls `build_pon` makes to the builders, reached when
+    a table changes after `collect` read it, as here, and in-process, where no screen reads a
+    donor's tables before its baselines. The Region-MDS baselines' callers dropped their block
+    with a warning on any failure, and later relabelled every error with its message; a table the
+    build cannot use stopped it with a traceback, whose error could carry the table's path. It
+    stops on one ERROR line that names the table by its name, and exits 1."""
+    suffix, every_donor, harm, message = HARMED_AFTER_COLLECT[harmed]
+    donors = from_outputs.discover_samples(corpus)
+    harmed_tables = [
+        _read_by_the_build(d, suffix) for d in (donors if every_donor else donors[:1])
+    ]
     collect = from_outputs.collect
 
-    def collect_then_damage(sample_dirs):
+    def collect_then_harm(sample_dirs):
         collected = collect(sample_dirs)
-        damage(damaged)
+        for table in harmed_tables:
+            harm(table)
         return collected
 
-    monkeypatch.setattr(from_outputs, "collect", collect_then_damage)
+    monkeypatch.setattr(from_outputs, "collect", collect_then_harm)
     output = tmp_path / "a.pon.parquet"
-    result = _build(corpus, output)
+    with caplog.at_level(logging.INFO, logger="build-pon"):
+        result = _build(corpus, output)
 
-    assert isinstance(result.exception, from_outputs.UnreadableTableError), (
-        result.output,
-        result.exception,
-    )
-    assert str(result.exception).startswith(f"{damaged.name}: cannot be read (")
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert isinstance(result.exception, SystemExit), (result.output, result.exception)
+    assert result.exit_code == 1
+    expected = message.format(name=harmed_tables[0].name)
+    assert any(e.startswith(expected) for e in errors), errors
+    base = str(tmp_path_factory.getbasetemp())
+    assert not [e for e in errors if base in e], errors
     assert not output.exists()
 
 
@@ -1160,10 +1241,7 @@ def test_a_build_that_fails_building_the_model_leaves_no_temporary_folder(
     with caplog.at_level(logging.INFO, logger="build-pon"):
         result = _build(corpus, tmp_path / "a.pon.parquet", "--temp-dir", str(temp))
 
-    assert isinstance(result.exception, from_outputs.UnreadableTableError), (
-        result.output,
-        result.exception,
-    )
+    assert isinstance(result.exception, SystemExit), (result.output, result.exception)
     made = re.search(r"Temporary output directory: (\S+)", caplog.text)
     assert made and Path(made.group(1)).parent == temp, caplog.text
     assert not list(temp.iterdir()), [p.name for p in temp.iterdir()]
@@ -1189,7 +1267,7 @@ def _fail(*_args, **_kwargs):
 )
 @pytest.mark.parametrize("failure", ["raises", "returns_none"])
 def test_a_baseline_that_cannot_be_built_fails_the_build(
-    corpus, tmp_path, monkeypatch, builder, block, failure
+    corpus, tmp_path, monkeypatch, caplog, builder, block, failure
 ):
     """A baseline whose builder failed was dropped with a warning (Region-MDS, gene and region
     FSC) or as None (WPS background), and one that built nothing was not written: the build
@@ -1200,21 +1278,22 @@ def test_a_baseline_that_cannot_be_built_fails_the_build(
     )
     output = tmp_path / "pon.parquet"
 
-    result = _build(corpus, output)
+    with caplog.at_level(logging.ERROR, logger="build-pon"):
+        result = _build(corpus, output)
 
     assert result.exit_code == 1, result.output
     assert not output.exists()
     if failure == "raises":
         assert isinstance(result.exception, _Failed), result.exception
     else:
-        assert isinstance(result.exception, build.IncompletePonError), result.exception
-        assert result.exception.missing == [block]
-        assert (
-            f"no {block} block (input from {N_SAMPLES} of {N_SAMPLES} donors)"
-            in str(result.exception)
-        ), str(
-            result.exception
-        )
+        assert isinstance(result.exception, SystemExit), result.exception
+        assert [
+            r.getMessage()
+            for r in caplog.records
+            if r.getMessage().startswith("the PON was not written: ")
+            and f"no {block} block (input from {N_SAMPLES} of {N_SAMPLES} donors)"
+            in r.getMessage()
+        ], caplog.text
 
 
 def test_a_wps_background_it_cannot_aggregate_stops_the_build(corpus, tmp_path):
@@ -1237,20 +1316,20 @@ def test_a_wps_background_it_cannot_aggregate_stops_the_build(corpus, tmp_path):
 
 
 def test_a_model_its_own_validation_rejects_is_not_written(
-    corpus, tmp_path, monkeypatch
+    corpus, tmp_path, monkeypatch, caplog
 ):
     from krewlyzer.pon.model import PonModel
 
     monkeypatch.setattr(PonModel, "validate", lambda self: ["fsd_baseline is empty"])
     output = tmp_path / "pon.parquet"
 
-    result = _build(corpus, output)
+    with caplog.at_level(logging.ERROR, logger="build-pon"):
+        result = _build(corpus, output)
 
     assert result.exit_code == 1, result.output
     assert not output.exists()
-    assert isinstance(result.exception, build.IncompletePonError), result.exception
-    assert result.exception.errors == ["fsd_baseline is empty"]
-    assert "fsd_baseline is empty" in str(result.exception)
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert "the PON was not written: fsd_baseline is empty." in caplog.text, caplog.text
 
 
 def test_a_wgs_cohort_expects_no_on_target_block(tmp_path):

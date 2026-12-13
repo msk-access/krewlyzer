@@ -53,17 +53,21 @@ def test_the_columns_the_builder_used_to_guess_are_refused(tmp_path):
     worse than failing: nothing downstream can distinguish the result from a
     fitted one, and no schema check will ever flag it.
     """
+    from krewlyzer.pon.from_outputs import PonBuildError
+
     path = _write(
         tmp_path, "s", group_id=["Global_All"], nrl=[190.0], periodicity=[0.4]
     )
-    with pytest.raises(ValueError, match="nrl_bp"):
+    with pytest.raises(PonBuildError, match="nrl_bp"):
         _compute_wps_background_baseline([path])
 
 
 def test_the_refusal_names_what_it_found(tmp_path):
     """So the fix is obvious from the error, not from reading the builder."""
+    from krewlyzer.pon.from_outputs import PonBuildError
+
     path = _write(tmp_path, "s", group_id=["G"], nrl_bp=[190.0])
-    with pytest.raises(ValueError) as excinfo:
+    with pytest.raises(PonBuildError) as excinfo:
         _compute_wps_background_baseline([path])
     message = str(excinfo.value)
     assert "periodicity_score" in message, "does not say which column is missing"
@@ -188,6 +192,7 @@ def test_an_empty_wps_baseline_says_why(tmp_path):
     import pyarrow.parquet as pq
 
     from krewlyzer.pon.build import MIN_SAMPLES_PER_KEY, _compute_wps_baseline
+    from krewlyzer.pon.from_outputs import PonBuildError
 
     schema = pa.schema(
         [
@@ -209,7 +214,7 @@ def test_an_empty_wps_baseline_says_why(tmp_path):
         pq.write_table(pa.Table.from_pandas(frame, schema=schema), path)
         paths.append(str(path))
 
-    with pytest.raises(RuntimeError) as excinfo:
+    with pytest.raises(PonBuildError) as excinfo:
         _compute_wps_baseline(paths)
     message = str(excinfo.value)
     assert str(MIN_SAMPLES_PER_KEY) in message, "does not name the floor"
@@ -239,10 +244,12 @@ def test_the_band_limit_flag_is_required(tmp_path):
     Without it the builder cannot tell a repeat length from the edge of the
     window it searched, and silently averages the two.
     """
+    from krewlyzer.pon.from_outputs import PonBuildError
+
     path = _write(
         tmp_path, "s", group_id=["G"], nrl_bp=[250.0], periodicity_score=[0.5]
     )
-    with pytest.raises(ValueError, match="nrl_at_band_limit"):
+    with pytest.raises(PonBuildError, match="nrl_at_band_limit"):
         _compute_wps_background_baseline([path])
 
 

@@ -34,7 +34,11 @@ from krewlyzer.pon.build import (
     _compute_region_mds_baseline,
     _compute_wps_background_baseline,
 )
-from krewlyzer.pon.from_outputs import UnreadableTableError
+from krewlyzer.pon.from_outputs import (
+    PonBuildError,
+    UnreadableTableError,
+    UnusableTableError,
+)
 
 SIZE_BINS = [f"{s}-{s + 4}" for s in range(65, 105, 5)]
 
@@ -128,7 +132,7 @@ def test_a_table_without_the_columns_its_baseline_takes_is_named(
     """
     junk = tmp_path / name
     junk.write_text(text)
-    with pytest.raises((ValueError, RuntimeError)) as excinfo:
+    with pytest.raises((ValueError, UnusableTableError)) as excinfo:
         if builder == "fsd":
             _compute_fsd_baseline([], [str(junk)])
         elif builder == "wps_background":
@@ -182,7 +186,7 @@ def test_other_formats_are_materialised_into_the_staging_directory(tmp_path):
             UnreadableTableError,
             "cannot be read (FileNotFoundError)",
         ),
-        ("bad.FSD.tsv", b"region\t65-69\n", ValueError, "has no rows"),
+        ("bad.FSD.tsv", b"region\t65-69\n", UnusableTableError, "has no rows"),
     ],
 )
 def test_an_input_it_cannot_read_is_refused_not_dropped(
@@ -244,7 +248,7 @@ def test_an_empty_region_mds_result_raises_rather_than_warning(tmp_path):
     """
     junk = tmp_path / "junk.MDS.gene.tsv"
     junk.write_text("gene\tmds_mean\nTP53\t0\n")
-    with pytest.raises(RuntimeError, match="region-MDS baseline is empty"):
+    with pytest.raises(PonBuildError, match="region-MDS baseline is empty"):
         _compute_region_mds_baseline([str(junk)])
 
 

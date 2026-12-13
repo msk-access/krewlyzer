@@ -53,32 +53,6 @@ logger = logging.getLogger("build-pon")
 MIN_SAMPLES_PER_KEY = 3
 
 
-class IncompletePonError(Exception):
-    """A PON short of a block its build should hold (``missing``), or that its own validation
-    rejects (``errors``). It is not written: `validate-pon` would refuse it afterwards
-    (`PON.BLOCK_MISSING`), and a run that skips the gate would apply it (#99)."""
-
-    def __init__(self, model: PonModel, missing: List[str], errors: List[str]) -> None:
-        self.missing = missing
-        self.errors = errors
-        found = []
-        for block in missing:
-            tally = model.baseline_donors.get(block)
-            found.append(
-                f"no {block} block"
-                + (
-                    f" (input from {donors_text(tally, model.n_samples)})"
-                    if tally
-                    else ""
-                )
-            )
-        super().__init__(
-            "the PON was not written: "
-            + "; ".join(found + errors)
-            + ". The warnings above say why a donor was left out, or a baseline came out empty."
-        )
-
-
 def sample_std_or_nan(values) -> float:
     """Sample standard deviation, or NaN when there is no spread to measure.
 
@@ -156,9 +130,13 @@ from krewlyzer.pon.from_outputs import (
     SHAPES,
     WPS_BACKGROUND_COLUMNS,
     CollectedInputs,
+    PonBuildError,
+    TableError,
     UnreadableTableError,
+    UnusableTableError,
     baseline_donors,
     donors_text,
+    error_class,
     lacks_columns,
     stage_exclusions,
     stage_outcomes,
@@ -166,6 +144,33 @@ from krewlyzer.pon.from_outputs import (
     unwritten_reason,
 )
 from krewlyzer.validate.pon_gate import expected_blocks
+
+
+class IncompletePonError(PonBuildError):
+    """A PON short of a block its build should hold (``missing``), or that its own validation
+    rejects (``errors``). It is not written: `validate-pon` would refuse it afterwards
+    (`PON.BLOCK_MISSING`), and a run that skips the gate would apply it (#99)."""
+
+    def __init__(self, model: PonModel, missing: List[str], errors: List[str]) -> None:
+        self.missing = missing
+        self.errors = errors
+        found = []
+        for block in missing:
+            tally = model.baseline_donors.get(block)
+            found.append(
+                f"no {block} block"
+                + (
+                    f" (input from {donors_text(tally, model.n_samples)})"
+                    if tally
+                    else ""
+                )
+            )
+        super().__init__(
+            "the PON was not written: "
+            + "; ".join(found + errors)
+            + ". The warnings above say why a donor was left out, or a baseline came out empty."
+        )
+
 
 #: The format the build writes each donor's tables in: Parquet, the only one `--from-outputs` reads
 #: (`from_outputs._table_path`), so a kept cache (`--keep-sample-outputs`) can be rebuilt from.
@@ -184,8 +189,8 @@ def _donor_input(path: Path, name: str) -> Any:
 
     The build wrote the table in this run, so one it cannot read, or that is gone, raises
     `UnreadableTableError`, and one without rows, or without the columns its input is built from,
-    raises ValueError, each naming the file: `--from-outputs` refuses such a donor (`_usable`), and
-    one taken here gave its input nothing while counted as used.
+    `UnusableTableError`, each naming the file: `--from-outputs` refuses such a donor (`_usable`),
+    and one taken here gave its input nothing while counted as used.
     """
     from krewlyzer.core.output_utils import read_exact_table
 
@@ -196,14 +201,28 @@ def _donor_input(path: Path, name: str) -> Any:
     if frame is None:
         raise UnreadableTableError(path, FileNotFoundError())
     if frame.empty:
-        raise ValueError(f"{path.name}: has no rows")
+        raise UnusableTableError(path, "has no rows")
     shape = SHAPES.get(name)
     if shape is None:
         return frame
     record = shape(frame)
     if record is None:
-        raise ValueError(f"{path.name}: {lacks_columns(name)}")
+        raise UnusableTableError(path, lacks_columns(name))
     return record
+
+
+def _sample_failed(sample_name: str, exc: BaseException) -> None:
+    """Log that the donor ``sample_name`` failed with ``exc``, on one ERROR line: an expected
+    stop's own message (`TableError`, `PonBuildError`), which names files by their name only, or
+    else the error's class alone (`error_class`), never its message, which can hold the path of a
+    folder named for the patient. The traceback goes to DEBUG (`--verbose`), where it can hold
+    paths. Whether the build stops is decided once the donor loop is done."""
+    if isinstance(exc, (TableError, PonBuildError)):
+        why = str(exc)
+    else:
+        why = f"failed ({error_class(exc)})"
+    logger.error(f"✗ {sample_name}: {why}")
+    logger.debug(f"{sample_name}: traceback", exc_info=exc)
 
 
 def _stop_unless_donors_agree(
@@ -948,11 +967,7 @@ def build_pon(
 
     import shutil
     import time
-    from concurrent.futures import (
-        ProcessPoolExecutor,
-        as_completed,
-        TimeoutError as FuturesTimeoutError,
-    )
+    from concurrent.futures import ProcessPoolExecutor, as_completed
     import multiprocessing as mp
 
     # Use 'spawn' context to avoid fork-related deadlocks with Rayon thread pools
@@ -1041,7 +1056,8 @@ def build_pon(
 
     # Process samples
     all_outputs: List[SampleOutputs] = []
-    failed_samples: List[tuple] = []
+    # Each donor that failed, by its path, with its name.
+    failed_samples: Dict[Path, str] = {}
     processing_start = time.time()
 
     try:
@@ -1109,27 +1125,11 @@ def build_pon(
                             f"[{completed}/{n_samples}] ✓ {sample_name} ({outputs.fragment_count:,} frags)"
                         )
 
-                    except FuturesTimeoutError:
-                        error_msg = f"Timed out after {sample_timeout}s"
-                        logger.error(
-                            f"[{completed}/{n_samples}] ✗ {sample_name}: {error_msg}"
-                        )
-                        failed_samples.append((sample_path, error_msg))
-                        if not allow_failures:
-                            raise RuntimeError(
-                                f"Sample {sample_name} timed out. Use --allow-failures to continue."
-                            )
-
                     except Exception as e:
-                        error_msg = str(e)
-                        logger.error(
-                            f"[{completed}/{n_samples}] ✗ {sample_name}: {error_msg}"
-                        )
-                        failed_samples.append((sample_path, error_msg))
-                        if not allow_failures:
-                            raise RuntimeError(
-                                f"Sample {sample_name} failed: {error_msg}. Use --allow-failures to continue."
-                            )
+                        # On to the next: the pool runs every donor submitted to it whatever
+                        # fails, so each is named, and whether to stop is decided after.
+                        failed_samples[sample_path] = sample_name
+                        _sample_failed(sample_name, e)
 
             # Implicit barrier: ProcessPoolExecutor.__exit__ waits for all futures
 
@@ -1182,12 +1182,10 @@ def build_pon(
                     all_outputs.append(outputs)
 
                 except Exception as e:
-                    logger.warning(f"  ✗ Failed: {e}")
-                    failed_samples.append((sample_path, str(e)))
+                    failed_samples[sample_path] = sample_name
+                    _sample_failed(sample_name, e)
                     if not allow_failures:
-                        raise RuntimeError(
-                            f"Sample {sample_name} failed: {e}. Use --allow-failures to continue."
-                        )
+                        break  # the stop is below, for both loops
 
         # ─────────────────────────────────────────────────────────────────
         # PROCESSING COMPLETE - CHECK RESULTS
@@ -1198,13 +1196,20 @@ def build_pon(
             f"Processing complete: {len(all_outputs)} succeeded, {len(failed_samples)} failed ({processing_elapsed:.1f}s)"
         )
 
+        if failed_samples and not allow_failures:
+            # Here, after the loop, not at the failure: a parallel build runs its whole queue
+            # whatever fails, and the line saying why it stopped must come after every donor's.
+            logger.error(
+                f"Stopped: {len(failed_samples)} donor(s) failed "
+                f"({', '.join(failed_samples.values())}). Use --allow-failures to continue"
+            )
+            raise typer.Exit(1)
         if from_outputs is None and len(all_outputs) < 1:
             logger.error("No samples processed successfully")
             raise typer.Exit(1)
         # The donors the PON is built from: the cohort digest and `n_samples` count these, not
         # the ones --allow-failures went on without.
-        failed = {sample_path for sample_path, _ in failed_samples}
-        samples = [s for s in samples if s not in failed]
+        samples = [s for s in samples if s not in failed_samples]
 
         # ═══════════════════════════════════════════════════════════════════════════
         # COLLECT DATA FOR BASELINE AGGREGATION
@@ -1909,7 +1914,7 @@ def build_pon(
         logger.info("=" * 60)
         logger.info(f"✅ PON model built successfully: {output}")
 
-    except Exception:
+    except Exception as exc:
         # On error, cleanup before re-raising -- but never when the caller
         # asked to keep the outputs. A failed build is exactly when the
         # completed samples are worth having: a rerun re-extracts every donor,
@@ -1921,6 +1926,13 @@ def build_pon(
         elif temp_output_dir and Path(temp_output_dir).exists():
             shutil.rmtree(temp_output_dir)
             logger.debug(f"Cleaned up temp directory after error: {temp_output_dir}")
+        if isinstance(exc, (TableError, PonBuildError)):
+            # An expected stop: one line, whose message names files by their name only, and
+            # exit 1. Its traceback can hold the path of a folder named for the patient, so
+            # only --verbose shows it. Anything else is a bug, and keeps its traceback.
+            logger.error(str(exc))
+            logger.debug("traceback", exc_info=exc)
+            raise typer.Exit(1) from None
         raise
 
     # Cleanup, unless the caller asked to keep the sample outputs.
@@ -2031,8 +2043,9 @@ def _as_plain_tsv(paths: List[str], staging: Path) -> List[str]:
     Every input is read whole, a plain TSV too, which is then passed on as it
     is. One that cannot be read, or is missing, raises `UnreadableTableError`,
     named by its file and the error's class, never the error's message, which
-    can carry the path; one without rows raises ValueError, named. Each was left
-    out of its baseline, by name, while the model counted its donor (#99).
+    can carry the path; one without rows raises `UnusableTableError`, named.
+    Each was left out of its baseline, by name, while the model counted its
+    donor (#99).
     """
     from krewlyzer.core.output_utils import read_exact_table
 
@@ -2046,7 +2059,7 @@ def _as_plain_tsv(paths: List[str], staging: Path) -> List[str]:
         if frame is None:
             raise UnreadableTableError(path, FileNotFoundError())
         if frame.empty:
-            raise ValueError(f"{path.name}: has no rows")
+            raise UnusableTableError(path, "has no rows")
         if path.suffix == ".tsv":
             readable.append(raw)
             continue
@@ -2128,7 +2141,8 @@ def _compute_wps_baseline(
         Python side would have to re-read ~44 MB per sample to see them again.
 
     Raises:
-        RuntimeError: If computation fails
+        PonBuildError: no anchor is backed by `MIN_SAMPLES_PER_KEY` donors, so the baseline is
+            empty: a cohort too small for one.
     """
     if not wps_paths:
         logger.warning("No WPS paths provided for baseline computation")
@@ -2144,7 +2158,7 @@ def _compute_wps_baseline(
         # is the >=3-sample floor added in 4cd634b dropping every anchor, which
         # is what a cohort below that floor looks like from here -- and the old
         # message sent the reader looking for a Rust bug instead.
-        raise RuntimeError(
+        raise PonBuildError(
             f"WPS baseline is empty after reading {len(wps_paths)} sample(s). "
             f"Every anchor was backed by fewer than {MIN_SAMPLES_PER_KEY} "
             "samples, so none has a measurable spread. A cohort this small "
@@ -2292,6 +2306,10 @@ def _compute_region_mds_exon_baseline(
 
     Keyed on ``(gene, name)``. ``name`` alone is not unique across genes, and
     coordinates would break whenever the panel BED is regenerated.
+
+    A table that cannot be read raises `UnreadableTableError`, and one without
+    the columns the baseline is built from `UnusableTableError`, as
+    `--from-outputs` refuses it (`BUILT_FROM`).
     """
     from .model import RegionMdsExonBaseline
 
@@ -2325,9 +2343,10 @@ def _compute_region_mds_exon_baseline(
         if missing:
             # Loud, not silent: a renamed column here would otherwise produce
             # an empty baseline that looks exactly like "no exon data".
-            raise ValueError(
-                f"{Path(path).name} is missing {missing}; found "
-                f"{sorted(frame.columns)}. Refusing to build a partial baseline."
+            raise UnusableTableError(
+                Path(path),
+                f"is missing {missing}; found {sorted(frame.columns)}. "
+                "Refusing to build a partial baseline.",
             )
         frames.append(frame[list(MDS_EXON_COLUMNS)])
 
@@ -2389,7 +2408,11 @@ def _compute_region_mds_baseline(
         RegionMdsBaseline with per-gene mean/std MDS values
 
     Raises:
-        RuntimeError: If computation fails
+        UnreadableTableError, UnusableTableError: a table that cannot be read, or has no rows
+            (`_as_plain_tsv`).
+        PonBuildError: every table read, and none held a positive per-gene MDS.
+        Any other failure propagates as itself: it once became a RuntimeError holding its
+        message, bugs included, which could carry a path.
     """
     from .model import RegionMdsBaseline
 
@@ -2398,54 +2421,46 @@ def _compute_region_mds_baseline(
 
     logger.info(f"Computing region-MDS baseline from {len(mds_gene_paths)} samples...")
 
-    try:
-        # Plain TSV, as with FSD -- this Rust reader is the other `BufReader`
-        # one. A `run-all` directory holds `.MDS.gene.parquet` and
-        # `.MDS.gene.tsv.gz` and no plain `.tsv`, and handing either straight
-        # over produced an empty result, one warning line, and a PON with no
-        # `region_mds` block at all. `validate-pon` skips absent blocks, so
-        # nothing downstream would have said so.
-        with tempfile.TemporaryDirectory(prefix="krewlyzer-mdsgene-") as staging:
-            # As for FSD: never fitted from the rest of the donors the model counts.
-            result = _core.pon_builder.compute_region_mds_baseline(
-                _as_plain_tsv(mds_gene_paths, Path(staging))
-            )
+    # Plain TSV, as with FSD -- this Rust reader is the other `BufReader`
+    # one. A `run-all` directory holds `.MDS.gene.parquet` and
+    # `.MDS.gene.tsv.gz` and no plain `.tsv`, and handing either straight
+    # over produced an empty result, one warning line, and a PON with no
+    # `region_mds` block at all. `validate-pon` skips absent blocks, so
+    # nothing downstream would have said so.
+    with tempfile.TemporaryDirectory(prefix="krewlyzer-mdsgene-") as staging:
+        # As for FSD: never fitted from the rest of the donors the model counts.
+        result = _core.pon_builder.compute_region_mds_baseline(
+            _as_plain_tsv(mds_gene_paths, Path(staging))
+        )
 
-        if not result:
-            # Loud: every table read and none held a positive per-gene MDS, and a PON without
-            # this block was written (#99).
-            raise RuntimeError(
-                f"region-MDS baseline is empty after reading {len(mds_gene_paths)} "
-                "MDS.gene tables. They parsed but yielded no per-gene MDS -- "
-                f"check the columns of {Path(mds_gene_paths[0]).name}"
-            )
+    if not result:
+        # Loud: every table read and none held a positive per-gene MDS, and a PON without
+        # this block was written (#99).
+        raise PonBuildError(
+            f"region-MDS baseline is empty after reading {len(mds_gene_paths)} "
+            "MDS.gene tables. They parsed but yielded no per-gene MDS -- "
+            f"check the columns of {Path(mds_gene_paths[0]).name}"
+        )
 
-        # Convert to RegionMdsBaseline.
-        #
-        # No `0.0` / `1.0` defaults: that pair is a standard normal, so a
-        # missing statistic would make z equal the raw MDS -- about 0.95, an
-        # entirely ordinary-looking number. The same fabrication removed from
-        # `_compute_mds_baseline` and `get_periodicity_stats`.
-        gene_baseline = {}
-        for gene, data in result.items():
-            gene_baseline[gene] = {
-                "mds_mean": data.get("mds_mean", float("nan")),
-                "mds_std": data.get("mds_std", float("nan")),
-                "mds_e1_mean": data.get("mds_e1_mean", float("nan")),
-                "mds_e1_std": data.get("mds_e1_std", float("nan")),
-                "n_samples": data.get("n_samples", 0),
-            }
+    # Convert to RegionMdsBaseline.
+    #
+    # No `0.0` / `1.0` defaults: that pair is a standard normal, so a
+    # missing statistic would make z equal the raw MDS -- about 0.95, an
+    # entirely ordinary-looking number. The same fabrication removed from
+    # `_compute_mds_baseline` and `get_periodicity_stats`.
+    gene_baseline = {}
+    for gene, data in result.items():
+        gene_baseline[gene] = {
+            "mds_mean": data.get("mds_mean", float("nan")),
+            "mds_std": data.get("mds_std", float("nan")),
+            "mds_e1_mean": data.get("mds_e1_mean", float("nan")),
+            "mds_e1_std": data.get("mds_e1_std", float("nan")),
+            "n_samples": data.get("n_samples", 0),
+        }
 
-        logger.info(f"Region-MDS baseline: {len(gene_baseline)} genes")
+    logger.info(f"Region-MDS baseline: {len(gene_baseline)} genes")
 
-        return RegionMdsBaseline(gene_baseline=gene_baseline)
-
-    except UnreadableTableError:
-        # Kept as itself, so the build names the file it could not read.
-        raise
-    except Exception as e:
-        logger.error(f"Region-MDS baseline computation failed: {e}")
-        raise RuntimeError(f"Region-MDS baseline computation failed: {e}")
+    return RegionMdsBaseline(gene_baseline=gene_baseline)
 
 
 def _log_baseline_quality(
@@ -2505,7 +2520,8 @@ def _compute_wps_background_baseline(
         `n_at_band_limit` and `n_nrl_fitted` recording why an NRL is absent
 
     Raises:
-        ValueError: a table lacks a column the block is built from.
+        UnusableTableError: a table has no ``group_id`` column.
+        PonBuildError: no table has a column the block is built from.
         UnreadableTableError: a table cannot be read, or is gone.
         Any other failure propagates too. It once returned None, and the build wrote a PON
         without the block and reported success.
@@ -2540,7 +2556,7 @@ def _compute_wps_background_baseline(
         if df is None:
             raise UnreadableTableError(Path(path), FileNotFoundError())
         if "group_id" not in df.columns:
-            raise ValueError(f"{Path(path).name}: has no group_id column")
+            raise UnusableTableError(Path(path), "has no group_id column")
         all_groups.append(df)
 
     # Concatenate all samples
@@ -2575,7 +2591,7 @@ def _compute_wps_background_baseline(
                 "in, so re-run WPS_background with 0.9.0 to build this "
                 "block."
             )
-        raise ValueError(
+        raise PonBuildError(
             f"WPS_background is missing {missing}; found "
             f"{sorted(combined.columns)}. Refusing to substitute a default "
             "-- a fabricated baseline cannot be told apart from a measured "

@@ -33,6 +33,9 @@ def set_log_level(
 app = typer.Typer(
     help="krewlyzer: A comprehensive toolkit for ctDNA fragmentomics analysis.",
     invoke_without_command=True,
+    # A traceback must not print local variables: they can hold the paths of sample folders,
+    # which are named for the patient. Typer leaves them out by default only from 0.23.0.
+    pretty_exceptions_show_locals=False,
 )
 
 from krewlyzer.motif import motif

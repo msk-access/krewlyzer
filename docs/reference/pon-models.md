@@ -209,6 +209,23 @@ lacks what the baseline takes (size-bin columns for FSD, `region_id` for WPS,
 `group_id` for WPS background, `gene` and `mds_mean` for Region-MDS). Each was
 left out of its baseline while the model counted its donor.
 
+**How the build stops.** Each of these stops, a donor that fails, and a missing
+block end in one error line and exit 1, with no traceback. The line names a file
+by its name only, never its path, since sample folders are named for the patient.
+A donor that fails for any other reason is named with the error's class, as in
+`✗ {sample}: failed (OSError)`. A sequential build stops at the first donor that
+fails. A parallel build runs the rest of its queue and names each donor that
+fails, and the line saying why it stopped comes last, naming them all.
+`--verbose` adds the traceback, which can hold paths: read it before you share
+it. Any other error is a bug, and keeps its traceback.
+
+A table the builders written in Rust refuse (FSD, WPS and Region-MDS tables they
+cannot read, or without the columns above) still ends in a traceback. It names
+the file by its name only, and prints no local variables. `--from-outputs` checks
+those columns before it starts, so there this happens only if a table changes
+during the build. A build from BAMs hands those tables to Rust without checking
+their columns first.
+
 ### Rebuilding without re-reading the BAMs (`--from-outputs`)
 
 A from-scratch build re-extracts every fragment and takes roughly 15 hours for
