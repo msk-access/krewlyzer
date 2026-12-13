@@ -187,11 +187,12 @@ the OCF `.sync` tables are the exception: kreview does not read them, but every
 run with OCF writes the genome-wide table and its `.sync`, and the on- and
 off-target `.sync` come with the on- and off-target summaries kreview reads, so
 an absent one is an ERROR. A run without targets writes no on- or off-target
-table, and is reported missing them all the same. Four tables have no
-column rules yet and are only listed: `mFSD`, `FSC.regions.e1only`, `fsc_counts`
-and `correction_factors`. Five more that run-all writes are declared nowhere, so
-`validate-output` does not look at them: the TFBS and ATAC `.sync` tables, their
-on-target copies, and `fsc_counts.ontarget`.
+table, and is reported missing them all the same. Five tables have no
+column rules yet and are only listed: `mFSD`, `FSC.regions.e1only`, `fsc_counts`,
+`fsc_counts.ontarget` and `correction_factors`; the on-target counts belong to
+`fsc_ontarget`, so a panel run that counted no on-target fragment is not asked for
+them. Four more that run-all writes are declared nowhere, so `validate-output` does
+not look at them: the TFBS and ATAC `.sync` tables and their on-target copies.
 
 Every name column a table has (`chrom`, `gene`, `tissue` and the rest of
 `LABEL_COLUMNS` in `krewlyzer/core/output_utils.py`), whether the contract declares
@@ -304,7 +305,9 @@ krewlyzer validate-pon src/krewlyzer/data/pon/GRCh37/*/*.parquet --json-report p
 ```
 
 Same exit codes as `validate-output`: `0` satisfied, `1` violation, `2`
-structural.
+structural. Its JSON report counts the models it checked, as `n_models` and
+`models` (their file names), where `validate-output`'s counts `n_samples` and
+`samples`.
 
 | Check | Why |
 |---|---|
@@ -313,6 +316,8 @@ structural.
 | `krewlyzer_version` recorded | 0.9.0 changes what every feature *means* |
 | `cohort_digest` recorded | Otherwise the model cannot be reproduced or compared |
 | entries backed by ≥ 3 samples | Below that a baseline entry is an anecdote |
+| each baseline built from ≥ 3 donors (`PON.BASELINE_FEW_DONORS`) | A model of 21 donors can hold an on-target OCF baseline that a stage left to two, which no per-entry count shows; `baseline_donors` says why each donor was left out |
+| donors recorded per baseline (`PON.NO_DONOR_COUNTS`, a warning) | Without them only the model as a whole is held to the floor. Every model built before they were recorded warns |
 | name columns hold text (`PON.NAMES_AS_NUMBERS`) | A sample's names are read as text, so names an older krewlyzer stored as numbers match none of them; the run refuses such a PON too. Rebuild with `build-pon` |
 
 !!! warning "Every PON shipped before 0.9.0 fails this"
@@ -1461,6 +1466,20 @@ If you do raise it, every bundled PON must be rebuilt — not merely re-stamped.
 Stamping a model that predates the change would launder exactly the
 incompatibility the floor exists to catch.
 
+To answer the question, diff this release against the commit each bundled PON
+was built from, rather than relying on memory. A PON records it
+(`krewlyzer_commit`: build-pon runs only from a commit with no uncommitted
+changes), `stamp-pon` leaves it alone, and `validate-pon` prints it on each
+model's first line ("built by krewlyzer X.Y.Z at commit <sha>"):
+
+```bash
+krewlyzer validate-pon src/krewlyzer/data/pon/GRCh37/*/*.parquet
+git diff <sha> -- rust/src src/krewlyzer
+```
+
+A model built before the commit was recorded says "commit unrecorded"; for it,
+memory is all there is.
+
 ## Phase 3: Update CHANGELOG
 
 Add new entry at the top of `CHANGELOG.md`:
@@ -1975,15 +1994,22 @@ folder it wrote alone is allowed, with the same genome, assay, targets, format a
 filters are refused like any other setting. The targets are compared by file name and by content
 (`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same file at
 another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
-filters match; with others it is refused.
+filters match; with others it is refused. It also reuses one only when the record names this run's
+commit and neither run had uncommitted changes (`krewlyzer_commit`, `krewlyzer_dirty`); otherwise
+it extracts the BED again, with its GC factor and motif tables, so the record never names code
+that did not make them. From a tree with uncommitted changes, or an install that names no commit
+(a plain `pip install .`), every run-all extracts again.
 
 A record written before `target_regions_sha256` names its target BED by file name only, which
 cannot show which target BED split the BED. run-all extracts such a BED again, under this run's
 target BED, and rewrites or removes every table it was split for: a panel folder from an earlier
-release is extracted again on its first run-all, one more read of the BAM. A run-all stopped
-between moving the new BED in and writing its own record leaves that BED's record beside the
-earlier run's tables, until the next run-all, as a run that re-extracts for a missing GC factor
-table does. The tools reading the BED cannot extract: under such a record, the folder's or the one beside
+release is extracted again on its first run-all, one more read of the BAM. Whenever run-all
+extracts again, it first removes, with the earlier record, the earlier run's tables made from the
+BED it replaces, and UXM's, which reads the BAM, unless that record names this run's code. A run-all
+stopped after moving the new BED in (a time limit, a preempted node) leaves that BED and its
+record with none of them beside it until the next run-all, not the earlier run's tables under a
+record naming this run's code. The tools reading the BED
+cannot extract: under such a record, the folder's or the one beside
 a BED they are given from another folder, they compare the target BED by name only and say so
 in a WARNING, and their on-target tables are corrected with the GC
 factors fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record
@@ -3869,6 +3895,12 @@ UXM exits non-zero and writes no table when:
 
 Under `run-all` the failure is recorded as `uxm_status=failed`, with the error's class in
 `uxm_error`; the message is in the log. The rest of the sample's features are still written.
+
+An extraction into the folder (`extract`, or `run-all` extracting again) removes the sample's UXM
+table, with a warning naming it, unless the record it replaces names the code now running. UXM
+reads the BAM, not the BED, so a new BED leaves the table current, but only that record says
+which code made it. A table `krewlyzer uxm` wrote into a folder without a record goes too: run
+`uxm` after the extraction, or into a folder of its own.
 
 ---
 
@@ -6723,6 +6755,16 @@ krewlyzer --version
     With `pip install -e .` (editable mode), Python runs code directly from the source directory.
     Asset paths resolve to `src/krewlyzer/data/` where all LFS files exist.
 
+!!! note "Which commit an install names"
+    Every sample's record names the commit of the code that made it (`krewlyzer_commit`), and
+    `build-pon` runs only from code that names one, with no uncommitted changes. An editable
+    install reads the checkout's commit, and whether it has uncommitted changes, from git each
+    time it runs. A plain `pip install .` names none, and run-all then extracts every sample again
+    rather than reuse a BED no commit vouches for. The release wheels and the Docker image name
+    theirs. A build of your own names one only when given both `KREWLYZER_BUILD_COMMIT` (the full
+    SHA) and `KREWLYZER_BUILD_DIRTY` (`true` or `false`), and stops on the first without the
+    second.
+
 ---
 
 ## Option 4: pip Install + Data Clone
@@ -7012,6 +7054,14 @@ Creates a PON model containing all baselines needed for cfDNA analysis from a co
 
 This model is used for bias correction and z-score normalization during sample processing.
 
+!!! warning "Build from a commit"
+    build-pon stops before any work unless the code running it names a commit and has no
+    uncommitted changes: every donor must have been made by that code, and the PON records the
+    commit (`krewlyzer_commit`). In a checkout, commit your changes first. From a source checkout,
+    install with `pip install -e .`, which reads the commit from git each time it runs; the
+    release wheels and the Docker image name theirs. Its donors must be made by the same commit:
+    run-all records it in each one's `{sample}.metadata`.
+
 ## Arguments
 
 | Argument | Description |
@@ -7161,18 +7211,20 @@ Both BAM/CRAM and BED.gz inputs are supported:
     extraction did not write (a feature step's refit, `recomputed`), or was written before the
     record named them, is refused before any donor is read.
 
-!!! warning "A BED.gz donor needs its record, naming the PON's blacklist and read filters"
+!!! warning "A BED.gz donor needs its record, naming the PON's blacklist, read filters, genome and target BED"
     The build does not extract a BED, so neither its blacklist (`-x`, or the genome's bundled
-    one) nor its read filters (the mapq, length range and duplicate filter it extracts BAM donors
-    with, and `--require-proper-pair`) ever reach one. Each BED.gz is held instead to the record
-    its extraction wrote beside it (`{sample}.metadata.*`). A donor is refused, by name and
-    before any donor is read, if its record is missing or cannot be read, says no blacklist was
-    applied, names another blacklist than the build's, does not name every read filter (a record
-    written before they were recorded), or names other read filters than the build's. The build stops,
-    or with `--allow-failures` builds without it. This is the rule `--from-outputs` holds a
-    donor folder to. A BED.gz given as a link is judged by the record beside the BED it reaches,
-    where its GC factor tables are found too. Extract BED donors with the blacklist and read
-    filters the PON is built with: `krewlyzer extract` requires proper pairs by default and
+    one), its read filters (the mapq, length range and duplicate filter it extracts BAM donors
+    with, and `--require-proper-pair`), its genome (`--genome`) nor its target BED ever reach one.
+    Each BED.gz is held instead to the record its extraction wrote beside it
+    (`{sample}.metadata.*`). A donor is refused, by name and before any donor is read, if its
+    record is missing or cannot be read, says no blacklist was applied, names another blacklist
+    than the build's, does not name one of these settings (a record written before it was
+    recorded), or names another value of one than the build's. The target BED is compared by
+    content (`target_regions_sha256`), not by path or name. The build stops, or with
+    `--allow-failures` builds without it. This is the rule `--from-outputs` holds a donor folder
+    to. A BED.gz given as a link is judged by the record beside the BED it reaches, where its GC
+    factor tables are found too. Extract BED donors with the blacklist, read filters, genome and
+    target BED the PON is built with: `krewlyzer extract` requires proper pairs by default and
     `build-pon` does not, so give one of them the other's setting.
 
 ## Output
@@ -7417,7 +7469,8 @@ leave-one-out calibration would have cost *n* of those. The script keeps them,
 and they survive a failed build. A rerun re-extracts every donor; a successful
 build ends by printing the `--from-outputs` command that rebuilds from the kept
 folders instead, with how many donors it can rebuild from and each it would
-refuse. A donor given as a BED is not extracted, so its folder cannot be rebuilt
+refuse. Each folder holds its donor's tables as Parquet, the format
+`--from-outputs` reads. A donor given as a BED is not extracted, so its folder cannot be rebuilt
 from.
 
 The directory must be new or empty: `build-pon` refuses one an earlier run used,
@@ -7524,7 +7577,8 @@ nothing to correct with. The sample's record names each population's table as
 single tool that would correct with a table is refused. run-all rerun into the folder with
 correction on extracts the BED again if it was extracted without it, to fit its tables: reused, it
 had none, and every stage ran uncorrected. A BED that keeps the tables an earlier corrected run
-fitted is reused, and corrects with them.
+fitted is reused, and corrects with them, when that run was this one's code; one made by another
+commit is extracted again, and its tables fitted again.
 
 Every PON's baselines are fitted to GC-corrected donors, so `--no-gc-correct` with a PON is
 refused before any work: uncorrected features z-scored against them would carry the sample's GC
@@ -9404,7 +9458,7 @@ The Python layer provides:
 
 | File | Purpose |
 |------|---------|
-| `sample_processor.py` | **Unified BAM extraction** - `extract_sample()`, `write_motif_outputs()`, `write_extraction_outputs()` |
+| `sample_processor.py` | **Unified BAM extraction** - `extract_sample()`, `write_motif_tables()`, `write_extraction_outputs()` |
 | `unified_processor.py` | **Central feature runner** - single-pass FSC/FSR/FSD/WPS/OCF via `run_features()` |
 | `asset_resolution.py` | **Centralized asset resolution** - `resolve_target_regions()`, `resolve_pon_model()` for auto-loading |
 | `logging.py` | **Logging utilities** - `log_startup_banner()`, `ResolvedAsset` dataclass |
@@ -11501,6 +11555,8 @@ mean.
 | Column | Type | Description |
 |--------|------|-------------|
 | `krewlyzer_version` | str | The build that wrote this sample |
+| `krewlyzer_commit` | str | The commit of the code that wrote this sample: from git when run from a checkout, or as an image or wheel's build was given it (`KREWLYZER_BUILD_COMMIT`). Empty when it cannot be named. Extraction records it too, so a folder extracted from a BED has it. Absent from directories written before this release |
+| `krewlyzer_dirty` | bool | `True` when that code had uncommitted changes to tracked files, so the commit alone does not say what ran: from git when run from a checkout, or as an image or wheel's build was told (`KREWLYZER_BUILD_DIRTY`, which a build given a commit must set). A value neither true nor false says nothing, and is not read as clean: build-pon and the tools refuse the folder as another code's. Absent from directories written before this release |
 | `pon_applied` | bool | Whether any feature was z-scored. `False` for `--skip-pon` and for no PON, both legitimately unscored. A PON that cannot be used (unreadable, storing names as numbers, refused by the version guard, or a `--pon-model` path that does not exist) stops the run, so it never appears here. Written by run-all; a single tool fills it in when it is absent and may otherwise only raise it, never lower it |
 | `pon_model` | str | The PON, by **basename** — never the full path |
 | `pon_cohort_digest` | str | The salted digest of the healthy cohort that PON was fitted to; answers "the same cohort?" without naming anyone |
@@ -11530,9 +11586,9 @@ cannot extract again, so over such a record they refuse when the folder holds th
 another step made, and otherwise warn that the filters could not be compared, and run. run-all also
 refuses tables with no record beside them, since the record it writes would vouch for them; a
 single tool writes no record into such a folder, and runs. A tool reading the BED from another
-folder (`fsd -i a/S.bed.gz -o b`) compares the genome, assay, targets, read filters and blacklist
-recorded beside that BED with the output folder's record (the GC factor table beside the BED comes
-with it), and refuses other ones, a record on either side that cannot name the filters, or one
+folder (`fsd -i a/S.bed.gz -o b`) compares the genome, assay, targets, read filters, blacklist and
+the code that made it (`krewlyzer_commit`, `krewlyzer_dirty`) recorded beside that BED with the
+output folder's record (the GC factor table beside the BED comes with it), and refuses other ones, a record on either side that cannot name the filters, or one
 beside the BED that cannot be read. It refuses a BED not named for the sample
 (`fsd -i b/T.bed.gz -s S`) whatever made it. A link to a BED is followed to its end, as the reader
 follows it, and judged, with the GC factor table beside it, at the last file along it that an
@@ -11561,7 +11617,12 @@ writes Parquet, so a tool run by hand without `-F` into a Nextflow folder rewrot
 TSV and left the Parquet ones, which downstream reads, from the earlier run. The refusal names
 the option to pass (`--output-format parquet`). A folder written before `table_formats` was
 recorded is judged by its record files: `S.metadata.parquet` alone is Parquet, and a
-`.parquet` with a `.tsv` is `both`. To change settings, use a fresh output folder. Nextflow cannot be checked
+`.parquet` with a `.tsv` is `both`. So is the code that made the folder (`krewlyzer_commit`,
+`krewlyzer_dirty`), for every tool but `extract` and run-all, which write the record: a tool of
+another commit, or with uncommitted changes on one side only, is refused, since its tables would
+stand under a record naming other code, which build-pon admits as that code's. A record from
+before they were recorded is another code's; run-all rerun into the folder extracts its BED again.
+To change settings or code, use a fresh output folder. Nextflow cannot be checked
 this way, since each task starts in an empty work folder; there, publish a different
 configuration to a different `--outdir`.
 
@@ -11761,10 +11822,14 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | Field | Meaning |
 |---|---|
 | `krewlyzer_version` | The release the model **ships with**, set by `stamp-pon` — not the version of the code that happened to build it |
+| `krewlyzer_commit` | The commit of the code that built it: from git when built from a checkout, or as the image or wheel was given it (`KREWLYZER_BUILD_COMMIT`). build-pon runs only from a commit with no uncommitted changes, and every donor was made by this commit. `stamp-pon` leaves it alone, and the release guide's Phase 2.8 diffs a release against it. Empty for a model built before it was recorded |
 | `cohort_digest` | A salted, non-reversible fingerprint of the donor set. Two builds from the same cohort match; it reveals nothing about who is in it |
 | `cohort_label` | Optional free-text name |
 | `input_kind` | `bam`, `bed`, `mixed` or `outputs` — what the cohort was made of, so the gate can tell a block that was never asked for from one that failed |
-| `n_samples`, `build_date`, `assay`, `panel_mode` | As named |
+| `n_samples` | The donors the PON was built from: not one it refused, or one that failed under `--allow-failures` |
+| `baseline_donors` | Per baseline, how many of those donors it was built from and why it left out any of the rest, as JSON: `{"fsc_gene_baseline": {"used": 20, "excluded": {"gene_fsc failed (KeyError)": 1}}, ...}`. `validate-pon` holds each baseline to the floor `n_samples` is held to |
+| `build_date`, `assay`, `panel_mode` | As named |
+| `target_regions_file`, `target_regions_sha256` | The target BED the PON was built for, by name and by content (`""` without one). Its donors were run with that content; a sample scored against the PON should be too |
 
 ### Version compatibility
 
@@ -11835,12 +11900,38 @@ See [build-pon CLI](../guides/building-pon.md) for detailed options.
 - Same assay/panel as samples to be processed
 - Same reference genome
 
+**A PON is written whole or not at all.** It must hold every block its build
+should: the core ones, the on-target ones in panel mode, and the ones that need
+BAM/CRAM input (motifs and Region-MDS) when its donors were read from BAMs, the
+same list `validate-pon` checks (`PON.BLOCK_MISSING`). A baseline whose builder
+fails stops the build. One that comes out empty, because no donor gave it input
+or no entry was backed by 3 donors, is missing, and the build stops before
+writing the PON, naming each missing block and the donors its input came from.
+So does a model its own validation rejects. Both routes, `--from-outputs` and
+from BAMs, exit 1 and write no PON; `--allow-failures` does not change this,
+since it leaves donors out, not blocks.
+
+**A table a baseline is built from is read or refused, never left out.** In a
+build from BAMs, a table of a donor's run that the build cannot read, cannot
+find, that has no rows, or that lacks the columns its baseline is built from
+stops the build, naming the file: `{sample}.FSD.parquet: cannot be read (OSError)`,
+`{sample}.fsc_counts.parquet: lacks the columns the gc input is built from`. A TFBS
+or ATAC table that cannot be read back, or gives no label and entropy, fails
+that donor, as any failure in its processing does. The baseline builders refuse
+such a table too, by name, in both routes: one that is missing, has no rows, or
+lacks what the baseline takes (size-bin columns for FSD, `region_id` for WPS,
+`group_id` for WPS background, `gene` and `mds_mean` for Region-MDS). Each was
+left out of its baseline while the model counted its donor.
+
 ### Rebuilding without re-reading the BAMs (`--from-outputs`)
 
 A from-scratch build re-extracts every fragment and takes roughly 15 hours for
 a 47-donor cohort. Most rebuilds do not need that: **aggregation** is what
 changed, not the per-sample features. `--from-outputs` re-aggregates a
-directory of existing `run-all` outputs in minutes per model.
+directory of existing `run-all` outputs in minutes per model. It reads Parquet
+only, the format `validate-output` judges and Nextflow writes by default: a
+folder `run-all` wrote as TSV, its command-line default, is refused, naming
+`--output-format parquet` (`both` serves too).
 
 ```bash
 # --require-proper-pair: run-all reads with proper pairs only by default, build-pon does not
@@ -11868,20 +11959,68 @@ read with other filters, or holding a table that cannot be read) has no say.
 
 The record must name the read filters too (the `filters_*` fields), and they
 must be the build's own: the mapq, length range and duplicate filter it extracts
-BAM donors with, and `--require-proper-pair`. A donor read with others, or whose
-record does not name every one (one written before they were recorded), is
-refused by name, so the donors also agree with each other. `run-all` requires
-proper pairs by default and `build-pon` does not: rebuild a cohort `run-all` read
-with its defaults with `--require-proper-pair`. A donor that differs from the
-build in proper pairs alone is told so, with the setting that takes it.
+BAM donors with, and `--require-proper-pair`. So must its `genome`, `assay` and
+target BED (`--genome`, `--assay` and the target BED the build resolves), the
+target BED by content (`target_regions_sha256`), never by path or name: Nextflow
+stages it at a new path in every task, and another panel's BED can share its
+name. A donor made with another, or whose record does not name one (one written
+before it was recorded), is refused by name, so the donors also agree with each
+other. `run-all` requires proper pairs by default and `build-pon` does not:
+rebuild a cohort `run-all` read with its defaults with `--require-proper-pair`. A
+donor that differs from the build in proper pairs alone is told so, with the
+setting that takes it. run-all's E1 setting (`fsc_e1_aggregation`), which made
+the gene FSC tables, is not the build's to decide: the donors must name it and
+agree on it, or the build stops, even with `--allow-failures`, as it does for two
+blacklists without `-x`.
+
+Every donor must have been made by the build's own code, as its record says
+(`krewlyzer_commit`, `krewlyzer_dirty`): a donor folder or a BED made by another
+commit, by code with uncommitted changes, or by code that names no commit (a
+package built without one, or a source tree git could not name), or whose record does not say (one
+written before the commit was recorded, or whose `krewlyzer_dirty` is neither
+true nor false), is refused by name. The version alone
+names a release, which a build between two releases, or one with uncommitted
+edits, shares with code that computes something else. Build the PON with the
+code that made its donors, from a commit: build-pon stops before any work, by
+either route, unless its own code names a commit and has no uncommitted changes.
+From a source checkout, install with `pip install -e .`, which reads the commit
+from git each time it runs; the release wheels and the Docker image name theirs.
+
+A donor folder is one with a record, `{sample}.metadata`; one without is refused
+as a run that did not finish. The record also says what each optional stage did
+(`{stage}_status`), and a stage's tables are read only from a donor whose record
+says it ran. A stage that fails or cannot run leaves an earlier run's table where
+it was, and that table is not read: the donor is left out of that stage's
+baselines alone, and the build log and the PON (`baseline_donors`) count it with
+the reason, for example `gene_fsc failed (KeyError)`. The in-process build takes
+its donors' tables the same way, so a rebuild from its kept cache leaves a donor
+out of the same baselines for a stage that did not run. A table that a stage which
+ran should have written, and did not, is still met differently: `--from-outputs`
+refuses that donor whole, and the in-process build does not, so such a rebuild can
+hold fewer donors. A donor given as a BED brings the record its extraction wrote into
+the build's folder, without any stage an earlier run recorded there, and the
+build records its stages as it does a BAM donor's: Region-MDS and the on-target
+motifs, which read alignments, as `unavailable`. A donor neither in a baseline nor
+left out of it with a reason stops the build. A record with no status for a stage
+the build reads was written before stage outcomes were recorded; its donor is
+refused, and must be rerun. In a build from BAMs, such a record stops the build,
+naming the donor.
+
+Every table a donor's run wrote is required: each core table, and each table of a
+stage it ran. One that is absent, has no rows, or lacks the columns its baseline is
+built from refuses the donor, as `validate-output` refuses such a table. Two kinds
+are optional even then: `.MDS` and `.MDS.ontarget`, which are recomputed exactly
+from the motif table, and the on-target TFBS and ATAC tables, which only an assay
+with entropy regions of its own writes. A `--keep-sample-outputs` cache records
+its stages as `run-all` does.
 
 Every table a donor's baselines take is read whole before the build starts, from
-the file the build resolves for it: the first of `.tsv`, `.tsv.gz` and
-`.parquet` in the folder, which is the file each baseline is built from. A
-donor with a table that exists but cannot be read is refused by that file and
-the error's class, for example `{sample}.FSD.tsv.gz: cannot be read
-(zlib.error)`, rather than left out of that table's baseline while the rest of
-the model counts it. The build stops, or with `--allow-failures` builds without
+its `.parquet`, the table `validate-output` judges. A TSV is never read, beside
+the Parquet or in its place, so a table without a Parquet is missing. A donor
+with a table that exists but cannot be read is refused by that file and the
+error's class, for example `{sample}.FSD.parquet: cannot be read (OSError)`,
+rather than left out of that table's baseline while the rest of the model
+counts it. The build stops, or with `--allow-failures` builds without
 the donor. A record that cannot be read is named the same way, not taken for a
 record that does not say.
 

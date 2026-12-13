@@ -68,6 +68,7 @@ def test_each_meaning_is_substantive(suffix):
 _DIRECTIONLESS = {
     ".metadata.parquet": "provenance, not a measurement",
     ".fsc_counts.parquet": "the input to FSC, not a result — a raw count has no direction",
+    ".fsc_counts.ontarget.parquet": "the input to FSC on target, as the whole-sample counts",
     ".correction_factors.parquet": "a property of the library preparation, not of the tumour",
 }
 

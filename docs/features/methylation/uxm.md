@@ -100,6 +100,12 @@ UXM exits non-zero and writes no table when:
 Under `run-all` the failure is recorded as `uxm_status=failed`, with the error's class in
 `uxm_error`; the message is in the log. The rest of the sample's features are still written.
 
+An extraction into the folder (`extract`, or `run-all` extracting again) removes the sample's UXM
+table, with a warning naming it, unless the record it replaces names the code now running. UXM
+reads the BAM, not the BED, so a new BED leaves the table current, but only that record says
+which code made it. A table `krewlyzer uxm` wrote into a folder without a record goes too: run
+`uxm` after the extraction, or into a folder of its own.
+
 ---
 
 ## What krewlyzer counts

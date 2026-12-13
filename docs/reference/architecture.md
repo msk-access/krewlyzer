@@ -183,7 +183,7 @@ The Python layer provides:
 
 | File | Purpose |
 |------|---------|
-| `sample_processor.py` | **Unified BAM extraction** - `extract_sample()`, `write_motif_outputs()`, `write_extraction_outputs()` |
+| `sample_processor.py` | **Unified BAM extraction** - `extract_sample()`, `write_motif_tables()`, `write_extraction_outputs()` |
 | `unified_processor.py` | **Central feature runner** - single-pass FSC/FSR/FSD/WPS/OCF via `run_features()` |
 | `asset_resolution.py` | **Centralized asset resolution** - `resolve_target_regions()`, `resolve_pon_model()` for auto-loading |
 | `logging.py` | **Logging utilities** - `log_startup_banner()`, `ResolvedAsset` dataclass |

@@ -260,6 +260,7 @@ def extract(
             },
             output_format=output_format,
             compress=compress,
+            creates_the_record=True,
         )
         # Then even with the same settings: a record run-all or a single tool wrote into is
         # theirs. Second, so a run with other settings is told which setting differs.

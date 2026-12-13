@@ -272,8 +272,9 @@ _ABSENT_BECAUSE = {
 
 @pytest.mark.parametrize("stage", _SPLIT_STAGES)
 def test_an_absent_split_table_says_why(tmp_path, stage):
-    """No fragment reached that side, so the run wrote none of the stage's tables: each is still
-    reported absent, at ERROR where downstream reads it, but no longer without a reason.
+    """No fragment reached that side, so the run wrote none of the stage's tables: each one
+    downstream reads is still reported absent, at ERROR, but no longer without a reason. One it
+    does not read (the on-target FSC counts) is accounted for by the status and not reported.
     """
     consumed = {rule.suffix for rule in CONTRACT if rule.consumed}
     directory = _sample(tmp_path, **{stage: "unavailable"})
@@ -282,9 +283,10 @@ def test_an_absent_split_table_says_why(tmp_path, stage):
         f.table: f for f in _findings(directory) if f.id.endswith(".ABSENT") and f.table
     }
     for table in STAGE_TABLES[stage]:
-        assert table in found, table
-        expected = Severity.ERROR if table in consumed else Severity.WARN
-        assert found[table].severity is expected, table
+        if table not in consumed:
+            assert table not in found, table
+            continue
+        assert found[table].severity is Severity.ERROR, table
         assert f"{_ABSENT_BECAUSE[stage]} ({stage}=unavailable)" in found[table].message
 
 
@@ -295,6 +297,10 @@ def test_a_split_table_beside_unavailable_is_flagged(tmp_path, stage, status):
     same table beside a run that wrote it is that run's, and is not flagged."""
     consumed = {rule.suffix for rule in CONTRACT if rule.consumed}
     directory = _sample(tmp_path, **{stage: status})  # tables left in place
+    # and the stage's tables with no column rules, which `_sample` does not write
+    for table in STAGE_TABLES[stage]:
+        if not (directory / f"S0{table}").exists():
+            _add(directory, table)
     found = [f for f in _findings(directory) if f.id == "STAGE.UNEXPECTED_TABLE"]
     if status == "ran":
         assert found == []

@@ -33,7 +33,8 @@ import pandas as pd
 from krewlyzer.core.motif_processor import MOTIF_DECIMALS
 
 ACGT = set("ACGT")
-_SIZE_BIN = re.compile(r"^\d+-\d+$")
+#: A size-bin column, e.g. `65-69`: what the FSD tables hold, and the FSD baselines take.
+SIZE_BIN = re.compile(r"^\d+-\d+$")
 #: The PON log-ratio for one size bin, e.g. `65-69_logR`. Named from the bin, so
 #: it cannot be enumerated in the contract the way a fixed column can.
 _SIZE_BIN_LOGRATIO = re.compile(r"^\d+-\d+_logR$")
@@ -155,7 +156,7 @@ def fsd_only_size_bins(df: pd.DataFrame) -> List[str]:
     stray = sorted(
         c
         for c in numeric - reserved
-        if not _SIZE_BIN.match(str(c)) and not _SIZE_BIN_LOGRATIO.match(str(c))
+        if not SIZE_BIN.match(str(c)) and not _SIZE_BIN_LOGRATIO.match(str(c))
     )
     if stray:
         return [

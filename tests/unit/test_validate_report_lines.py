@@ -120,3 +120,35 @@ def test_validate_cohort_writes_the_warning_lines(tmp_path: Path):
         "EXPECTED.NO_FINGERPRINT" in line and "sample_02" in line for line in written
     )
     assert json.loads((tmp_path / "cohort.json").read_text())["exit_code"] == 1
+
+
+FIXTURE_PON = Path(__file__).parents[1] / "data" / "fixtures" / "test.pon.parquet"
+
+
+def _cohort(tmp_path: Path) -> Path:
+    folder = tmp_path / "fingerprints"
+    Fingerprint(sample="sample_01").save(folder / "sample_01.fingerprint.json")
+    return folder
+
+
+@pytest.mark.parametrize(
+    "command, target, unit, checked",
+    [
+        ("validate-pon", lambda tmp: FIXTURE_PON, "models", [FIXTURE_PON.name]),
+        ("validate-cohort", _cohort, "samples", ["sample_01"]),
+    ],
+)
+def test_the_json_report_counts_what_it_checked(
+    tmp_path: Path, command, target, unit, checked
+):
+    """validate-pon checks models, not samples: its report said ``n_samples: 0`` of every PON
+    it checked (#99)."""
+    report = tmp_path / "report.json"
+    outcome = CliRunner().invoke(
+        app, [command, str(target(tmp_path)), "--json-report", str(report)]
+    )
+    assert report.exists(), outcome.output
+    payload = json.loads(report.read_text())
+    other = {"models": "samples", "samples": "models"}[unit]
+    assert payload[f"n_{unit}"] == len(checked) and payload[unit] == checked, payload
+    assert f"n_{other}" not in payload and other not in payload, payload

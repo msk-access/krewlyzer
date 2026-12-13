@@ -12,6 +12,13 @@ jobs:
       id-token: write  # Required for PyPI Trusted Publisher OIDC
       contents: write  # Required to create the GitHub Release
       packages: write
+    # The commit `rust/build.rs` records in every build this job makes (#99): the package is
+    # installed, not run from a checkout, so this is the only commit it can name, and build-pon
+    # refuses to run from code that names none, and donors made by it. A build given a commit must
+    # say whether its tree had uncommitted changes; this job builds a fresh checkout of it.
+    env:
+      KREWLYZER_BUILD_COMMIT: ${{ github.sha }}
+      KREWLYZER_BUILD_DIRTY: "false"
 
     steps:
     - name: Checkout code
@@ -48,6 +55,8 @@ jobs:
         command: build
         args: --release --out dist --sdist --manifest-path rust/Cargo.toml -i python3.10 python3.11 python3.12
         manylinux: manylinux_2_28
+        # The build runs in a manylinux container, which the job's env does not reach.
+        docker-options: -e KREWLYZER_BUILD_COMMIT -e KREWLYZER_BUILD_DIRTY
         before-script-linux: |
           # Use system OpenSSL instead of building from source
           export OPENSSL_NO_VENDOR=1
@@ -70,10 +79,15 @@ jobs:
         
     - name: Verify Wheel
       run: |
-        . .venv/bin/activate
-        pip install dist/*cp310*.whl
+        # A venv of its own: .venv holds the package `uv pip install .` built, and has no pip, so
+        # `pip install` there put the wheel elsewhere and the checks below read that build.
+        uv venv .verify
+        . .verify/bin/activate
+        uv pip install dist/*cp310*.whl
         python -c "import krewlyzer; print('Imported:', krewlyzer); print('File:', krewlyzer.__file__)"
         krewlyzer --help
+        # The commit the wheel says it was built from, which a PON built with it records (#99).
+        python -c "from krewlyzer._core import build_info; i = build_info(); assert (i['commit'], i['dirty']) == ('${{ github.sha }}', 'false'), i"
 
     - name: Publish to PyPI
       if: startsWith(github.ref, 'refs/tags/')
@@ -100,9 +114,18 @@ jobs:
         push: true
         tags: ghcr.io/msk-access/krewlyzer:${{ github.ref_name }},ghcr.io/msk-access/krewlyzer:latest
         platforms: linux/amd64
+        build-args: |
+          KREWLYZER_BUILD_COMMIT=${{ github.sha }}
+          KREWLYZER_BUILD_DIRTY=false
         annotations: |
           org.opencontainers.image.title=krewlyzer
           org.opencontainers.image.description=A comprehensive toolkit for ctDNA fragmentomics analysis from GRCh37 aligned BAM files
+
+    - name: Verify the image's commit
+      run: |
+        # The image's entrypoint is `krewlyzer`, which would take `python` for a command.
+        docker run --rm --entrypoint python ghcr.io/msk-access/krewlyzer:${{ github.ref_name }} \
+          -c "from krewlyzer._core import build_info; i = build_info(); assert (i['commit'], i['dirty']) == ('${{ github.sha }}', 'false'), i"
 
     # -----------------------------------------------------------------------
     # Create the GitHub Release.

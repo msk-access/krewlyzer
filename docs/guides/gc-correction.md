@@ -79,7 +79,8 @@ nothing to correct with. The sample's record names each population's table as
 single tool that would correct with a table is refused. run-all rerun into the folder with
 correction on extracts the BED again if it was extracted without it, to fit its tables: reused, it
 had none, and every stage ran uncorrected. A BED that keeps the tables an earlier corrected run
-fitted is reused, and corrects with them.
+fitted is reused, and corrects with them, when that run was this one's code; one made by another
+commit is extracted again, and its tables fitted again.
 
 Every PON's baselines are fitted to GC-corrected donors, so `--no-gc-correct` with a PON is
 refused before any work: uncorrected features z-scored against them would carry the sample's GC

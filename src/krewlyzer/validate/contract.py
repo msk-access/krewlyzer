@@ -330,7 +330,10 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
     "panel_wps": (".WPS.panel.parquet",),
     "tfbs": (".TFBS.parquet", ".TFBS.ontarget.parquet"),
     "atac": (".ATAC.parquet", ".ATAC.ontarget.parquet"),
-    "fsc_ontarget": (".FSC.ontarget.parquet",),
+    # The on-target counts are the core pass's, written only for these two stages and removed
+    # with them when a panel run counts no on-target fragment (#143). FSR on target reads them;
+    # run-all runs FSC and FSR together, so filing them under FSC changes no outcome.
+    "fsc_ontarget": (".FSC.ontarget.parquet", ".fsc_counts.ontarget.parquet"),
     "fsr_ontarget": (".FSR.ontarget.parquet",),
     "fsd_ontarget": (".FSD.ontarget.parquet",),
     "ocf_ontarget": (".OCF.ontarget.parquet", ".OCF.ontarget.sync.parquet"),
@@ -348,6 +351,22 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
 COLUMN_STAGES: Tuple[str, ...] = ("mds_z", "mds_z_ontarget", "region_mds_z")
 
 STAGES: Tuple[str, ...] = (*STAGE_TABLES, *COLUMN_STAGES)
+
+
+def stage_of(table: str) -> Optional[str]:
+    """The stage that writes the table ``{sample}{table}`` (``table`` as `STAGE_TABLES` names it,
+    ``".FSD.ontarget.parquet"``), or None for a table of the core pass, which every run writes.
+
+    A stage's tables are this run's only when its status says it ran: a failed stage leaves an
+    earlier run's copy where it was. A reader that takes a stage's table by its presence alone
+    reads that copy as this run's. The status is the record's ``{stage}_status`` column.
+    """
+    return _STAGE_OF_TABLE.get(table)
+
+
+_STAGE_OF_TABLE: Dict[str, str] = {
+    table: stage for stage, tables in STAGE_TABLES.items() for table in tables
+}
 
 # Counted, not reached: each feature counts only its own fragments (FSC and FSR in their
 # bins, FSD within an arm and in [65, 400) bp), so fragments can reach a target and still
@@ -607,6 +626,25 @@ CONTRACT: Tuple[TableRule, ...] = (
                     "cross-sample check is for"
                 ),
             ),
+            # The code that wrote the sample (`identity.IDENTITY_COLUMNS`). Not required: a folder
+            # written before they were recorded lacks them, and validate-output judges what
+            # downstream reads; build-pon is what requires them of its donors.
+            ColumnRule(
+                "krewlyzer_commit",
+                Kind.STRING,
+                Vary.NEVER,
+                required=False,
+                constant_reason="one commit writes one cohort, as one build does",
+            ),
+            ColumnRule(
+                "krewlyzer_dirty",
+                Kind.NUMERIC,
+                Vary.NEVER,
+                required=False,
+                constant_reason=(
+                    "whether the code had uncommitted changes; one build writes one cohort"
+                ),
+            ),
             ColumnRule(
                 "pon_applied",
                 Kind.NUMERIC,
@@ -753,6 +791,7 @@ NOT_CONSUMED: Tuple[str, ...] = (
     ".mFSD.parquet",
     ".FSC.regions.e1only.parquet",
     ".fsc_counts.parquet",
+    ".fsc_counts.ontarget.parquet",
     ".correction_factors.parquet",
 )
 

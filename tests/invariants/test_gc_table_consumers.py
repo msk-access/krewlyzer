@@ -23,7 +23,7 @@ import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
-from conftest import requires_data
+from conftest import clean_commit, requires_data
 from krewlyzer.cli import app
 
 from .pon_donor import dense_panel, extract, factor_tables
@@ -191,6 +191,7 @@ def test_gc_factors_is_not_an_option(dense, chr1, tmp_path):
     assert _tfbs_tables(out) == []
 
 
+@clean_commit
 def test_run_all_mfsd_does_not_repeat_the_gc_warning(dense, chr1, tmp_path, caplog):
     """With both tables mFSD takes the on-target one (variants sit in captured regions). On a
     rerun over a folder whose on-target table is gone (the BED is reused, so nothing fits it

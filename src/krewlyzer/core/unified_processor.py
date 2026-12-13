@@ -66,6 +66,7 @@ class FeatureOutputs:
     """Container for all feature output paths."""
 
     fsc_counts: Optional[Path] = None  # Raw FSC bin counts
+    fsc_counts_ontarget: Optional[Path] = None  # Raw on-target FSC bin counts (panel)
     fsc: Optional[Path] = None  # Processed FSC
     fsc_ontarget: Optional[Path] = None  # On-target FSC (panel)
     fsc_gene: Optional[Path] = None  # Gene-centric FSC
@@ -580,6 +581,8 @@ def run_features(
     # or absent; outside it, or when this run made no FSC counts, it is not this run's to read.
     fsc_counts_on = output_dir / f"{sample_name}.fsc_counts.ontarget.tsv"
     fsc_counts_on_written = need_fsc_bins and is_panel_mode and fsc_counts_on.exists()
+    if fsc_counts_on_written:
+        outputs.fsc_counts_ontarget = fsc_counts_on
 
     # Process FSC
     if enable_fsc and out_fsc_counts and out_fsc_counts.exists():

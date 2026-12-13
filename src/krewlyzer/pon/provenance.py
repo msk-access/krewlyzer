@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, Optional
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -153,9 +153,18 @@ def build_provenance(
     ``region_mds`` need a BAM, so their absence is legitimate for a fragment-BED
     cohort and a defect for a BAM one. It stayed a warning for both until this
     field existed. Empty for models built before it did.
+
+    The commit of the code that runs the build (`identity.code_identity`) names the code more
+    exactly than the version does: every donor was made by it (`from_outputs.identity_reason`),
+    and Phase 2.8 of the release guide asks whether a release changes what a PON means by the diff
+    from it. build-pon runs only from a commit with no uncommitted changes, so it is the code.
     """
+    from krewlyzer.identity import code_identity
+
+    me = code_identity()
     return {
         "krewlyzer_version": krewlyzer_version,
+        "krewlyzer_commit": me.commit,
         "cohort_digest": cohort_digest(sample_paths),
         "cohort_label": cohort_label or "",
         "input_kind": input_kind,
@@ -185,6 +194,31 @@ def build_provenance(
 #: release behind -- a rule this constant should not be exempt from so much as
 #: outside of.
 MIN_PON_VERSION = (0, 9, 0)
+
+
+def parse_baseline_donors(raw: object) -> Dict[str, Dict[str, Any]]:
+    """``{block: {"used": n, "excluded": {reason: count}}}`` from a PON's metadata cell
+    ``baseline_donors`` (JSON, written by `build-pon`), or empty for a model built before it was
+    recorded: no such column, or nothing in it.
+
+    A value of another shape raises `ValueError`: the build writes it with `json.dumps`, so it is
+    a damaged file, not an old one. Loading the model lets that stop the run; the gate
+    (`validate-pon`) reports it.
+    """
+    import json
+
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    try:
+        counts = json.loads(raw)
+        for block in counts.values():
+            int(block["used"])
+            dict(block["excluded"])
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"baseline_donors is not readable ({type(exc).__name__})"
+        ) from exc
+    return counts
 
 
 def format_version(version: tuple) -> str:

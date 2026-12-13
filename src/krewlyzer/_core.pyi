@@ -27,6 +27,16 @@ def configure_threads(num_threads: int = 0) -> None:
     """
     ...
 
+def build_info() -> dict[str, str]:
+    """What the extension was built from, recorded by ``rust/build.rs``.
+
+    Keys: ``rust_sources_sha256`` (`krewlyzer.identity.rust_sources_sha256` of the crate it was
+    built from); ``commit`` and ``dirty``, ``KREWLYZER_BUILD_COMMIT`` and
+    ``KREWLYZER_BUILD_DIRTY`` as the build was given them, or empty. A build given a commit must
+    give ``dirty`` as ``true`` or ``false``.
+    """
+    ...
+
 def check_bam(path: str) -> None:
     """Refuse a BAM htslib cannot read, before a command writes anything.
 
@@ -367,6 +377,10 @@ class pon_builder:
 
         Returns:
             Dict with GC model parameters.
+
+        Raises:
+            ValueError: A sample without its gc, short, intermediate and long curves, or with no
+                gc values.
         """
         ...
 
@@ -378,6 +392,10 @@ class pon_builder:
 
         Returns:
             Dict with per-arm mean/std baseline values.
+
+        Raises:
+            OSError: A file that cannot be opened or read, named.
+            ValueError: A file that is empty or has no size-bin columns, named.
         """
         ...
 
@@ -389,6 +407,10 @@ class pon_builder:
 
         Returns:
             Dict with per-region mean/std baseline values.
+
+        Raises:
+            OSError: A file that cannot be opened or read, named.
+            ValueError: A file without a text region_id (or group_id) column, named.
         """
         ...
 
@@ -400,6 +422,10 @@ class pon_builder:
 
         Returns:
             Dict with per-gene mean/std baseline values.
+
+        Raises:
+            OSError: A file that cannot be opened or read, named.
+            ValueError: A file that is empty or has no gene or mds_mean column, named.
         """
         ...
 

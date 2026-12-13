@@ -6,13 +6,13 @@ This module defines the unified PON model format using Parquet storage.
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 import logging
 
 import numpy as np
 import pandas as pd
 
-from .provenance import baseline_digest
+from .provenance import baseline_digest, parse_baseline_donors
 
 if TYPE_CHECKING:
     # RegionEntropyBaseline is defined in region_entropy_processor; imported here
@@ -917,6 +917,9 @@ class PonModel:
     reference: str = ""  # e.g., "hg19"
     panel_mode: bool = False  # True if built with --target-regions
     target_regions_file: str = ""  # Original target regions BED file name
+    # The target BED by content (`output_provenance.target_regions_digest`), "" without one: the
+    # BED every donor was run with, and a sample scored against the model should be.
+    target_regions_sha256: str = ""
 
     # Provenance. See pon/provenance.py for why the cohort is a salted digest
     # rather than a list: a PON ships in this repo, in the Docker image and on
@@ -927,6 +930,11 @@ class PonModel:
     # something else. Empty for anything built before this release, which is
     # exactly the signal the version guard refuses on.
     krewlyzer_version: str = ""
+    #: The commit of the code that built it (`identity.code_identity`), which build-pon requires
+    #: to have no uncommitted changes. Every donor was made by the same code (`identity_reason`),
+    #: and the release guide's Phase 2.8 diffs a release against this commit. Empty for a PON
+    #: built before it was recorded.
+    krewlyzer_commit: str = ""
     cohort_digest: str = ""
     #: sha256 of the baseline rows (`provenance.baseline_digest`), computed on load rather than
     #: stored, so every PON has one -- the shipped ones included.
@@ -937,6 +945,12 @@ class PonModel:
     #: to tell a block that was never asked for from one that failed --
     #: `mds_baseline` and `region_mds` need a BAM.
     input_kind: str = ""
+    #: Per block, how many of the `n_samples` donors it was built from, and why it left out any
+    #: of the rest: ``{block: {"used": n, "excluded": {reason: count}}}``
+    #: (`from_outputs.baseline_donors`). `n_samples` alone said nothing of a baseline one stage's
+    #: failure had left a donor short. Stored in the metadata row as JSON; empty for a model built
+    #: before it was recorded.
+    baseline_donors: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
     # Off-target baselines (primary - always present)
     gc_bias: Optional[GcBiasModel] = None
@@ -1453,11 +1467,14 @@ class PonModel:
             reference=str(meta.get("reference", "")),
             panel_mode=bool(meta.get("panel_mode", False)),
             target_regions_file=str(meta.get("target_regions_file", "")),
+            target_regions_sha256=str(meta.get("target_regions_sha256", "") or ""),
             krewlyzer_version=str(meta.get("krewlyzer_version", "")),
+            krewlyzer_commit=str(meta.get("krewlyzer_commit", "") or ""),
             cohort_digest=str(meta.get("cohort_digest", "")),
             pon_digest=baseline_digest(df_all),
             cohort_label=str(meta.get("cohort_label", "")),
             input_kind=str(meta.get("input_kind", "") or ""),
+            baseline_donors=parse_baseline_donors(meta.get("baseline_donors")),
             gc_bias=gc_bias,
             fsd_baseline=fsd_baseline,
             wps_baseline=wps_baseline,
