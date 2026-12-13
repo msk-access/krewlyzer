@@ -242,7 +242,6 @@ def _cut_after_header(bam: Path, cut: Path) -> None:
     shutil.copy(f"{bam}.bai", f"{cut}.bai")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError)
 def test_each_donor_failing_in_a_worker_is_named_and_the_stop_comes_last(
     dense, tmp_path, tmp_path_factory, caplog, own_code
 ):

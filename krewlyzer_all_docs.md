@@ -11907,9 +11907,11 @@ left out of its baseline while the model counted its donor.
 block end in one error line and exit 1, with no traceback. The line names a file
 by its name only, never its path, since sample folders are named for the patient.
 A donor that fails for any other reason is named with the error's class, as in
-`{sample}: failed (OSError)`. `--verbose` adds the traceback, which can hold
-paths: read it before you share it. Any other error is a bug, and keeps its
-traceback.
+`✗ {sample}: failed (OSError)`. A sequential build stops at the first donor that
+fails. A parallel build runs the rest of its queue and names each donor that
+fails, and the line saying why it stopped comes last, naming them all.
+`--verbose` adds the traceback, which can hold paths: read it before you share
+it. Any other error is a bug, and keeps its traceback.
 
 ### Rebuilding without re-reading the BAMs (`--from-outputs`)
 

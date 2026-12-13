@@ -211,28 +211,18 @@ def _donor_input(path: Path, name: str) -> Any:
     return record
 
 
-def _failure(exc: BaseException) -> str:
-    """What a donor's failure is logged as: an expected stop's own message (`TableError`,
-    `PonBuildError`), which names files by their name only, or else the error's class alone
-    (`error_class`), never its message, which can hold the path of a folder named for the
-    patient."""
+def _sample_failed(sample_name: str, exc: BaseException) -> None:
+    """Log that the donor ``sample_name`` failed with ``exc``, on one ERROR line: an expected
+    stop's own message (`TableError`, `PonBuildError`), which names files by their name only, or
+    else the error's class alone (`error_class`), never its message, which can hold the path of a
+    folder named for the patient. The traceback goes to DEBUG (`--verbose`), where it can hold
+    paths. Whether the build stops is decided once the donor loop is done."""
     if isinstance(exc, (TableError, PonBuildError)):
-        return str(exc)
-    return f"failed ({error_class(exc)})"
-
-
-def _sample_failed(
-    sample_name: str, why: str, exc: Optional[BaseException], *, allow_failures: bool
-) -> None:
-    """Log that the donor ``sample_name`` failed, ``why``, on one ERROR line, with ``exc``'s
-    traceback at DEBUG (`--verbose`), where it can hold paths. Without ``allow_failures`` the build
-    stops there, exit 1, and prints no traceback."""
+        why = str(exc)
+    else:
+        why = f"failed ({error_class(exc)})"
     logger.error(f"✗ {sample_name}: {why}")
-    if exc is not None:
-        logger.debug(f"{sample_name}: traceback", exc_info=exc)
-    if not allow_failures:
-        logger.error("Use --allow-failures to continue")
-        raise typer.Exit(1)
+    logger.debug(f"{sample_name}: traceback", exc_info=exc)
 
 
 def _stop_unless_donors_agree(
@@ -977,11 +967,7 @@ def build_pon(
 
     import shutil
     import time
-    from concurrent.futures import (
-        ProcessPoolExecutor,
-        as_completed,
-        TimeoutError as FuturesTimeoutError,
-    )
+    from concurrent.futures import ProcessPoolExecutor, as_completed
     import multiprocessing as mp
 
     # Use 'spawn' context to avoid fork-related deadlocks with Rayon thread pools
@@ -1070,7 +1056,8 @@ def build_pon(
 
     # Process samples
     all_outputs: List[SampleOutputs] = []
-    failed_samples: List[Path] = []
+    # Each donor that failed, by its path, with its name.
+    failed_samples: Dict[Path, str] = {}
     processing_start = time.time()
 
     try:
@@ -1138,20 +1125,11 @@ def build_pon(
                             f"[{completed}/{n_samples}] ✓ {sample_name} ({outputs.fragment_count:,} frags)"
                         )
 
-                    except FuturesTimeoutError:
-                        failed_samples.append(sample_path)
-                        _sample_failed(
-                            sample_name,
-                            f"timed out after {sample_timeout}s",
-                            None,
-                            allow_failures=allow_failures,
-                        )
-
                     except Exception as e:
-                        failed_samples.append(sample_path)
-                        _sample_failed(
-                            sample_name, _failure(e), e, allow_failures=allow_failures
-                        )
+                        # On to the next: the pool runs every donor submitted to it whatever
+                        # fails, so each is named, and whether to stop is decided after.
+                        failed_samples[sample_path] = sample_name
+                        _sample_failed(sample_name, e)
 
             # Implicit barrier: ProcessPoolExecutor.__exit__ waits for all futures
 
@@ -1204,10 +1182,10 @@ def build_pon(
                     all_outputs.append(outputs)
 
                 except Exception as e:
-                    failed_samples.append(sample_path)
-                    _sample_failed(
-                        sample_name, _failure(e), e, allow_failures=allow_failures
-                    )
+                    failed_samples[sample_path] = sample_name
+                    _sample_failed(sample_name, e)
+                    if not allow_failures:
+                        break  # the stop is below, for both loops
 
         # ─────────────────────────────────────────────────────────────────
         # PROCESSING COMPLETE - CHECK RESULTS
@@ -1218,6 +1196,14 @@ def build_pon(
             f"Processing complete: {len(all_outputs)} succeeded, {len(failed_samples)} failed ({processing_elapsed:.1f}s)"
         )
 
+        if failed_samples and not allow_failures:
+            # Here, after the loop, not at the failure: a parallel build runs its whole queue
+            # whatever fails, and the line saying why it stopped must come after every donor's.
+            logger.error(
+                f"Stopped: {len(failed_samples)} donor(s) failed "
+                f"({', '.join(failed_samples.values())}). Use --allow-failures to continue"
+            )
+            raise typer.Exit(1)
         if from_outputs is None and len(all_outputs) < 1:
             logger.error("No samples processed successfully")
             raise typer.Exit(1)
