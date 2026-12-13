@@ -194,15 +194,13 @@ def test_from_outputs_gc_check_accepts_the_donor_the_build_accepted(panel, tmp_p
 def test_from_outputs_gc_check_refuses_the_donor_for_the_build_s_reason(
     panel, tmp_path
 ):
-    """A donor the build refuses on GC: `--from-outputs`' GC check of the cache it leaves refuses
-    it for that reason, not as a build from before the GC-lookup fix."""
+    """A donor without a GC factor table to correct its features with: the GC check both routes
+    hold its folder to (`gc_reason`) refuses it for that reason, not as a build from before the
+    GC-lookup fix."""
     from krewlyzer.pon import from_outputs
 
     cache = tmp_path / SAMPLE
-    with pytest.raises(
-        from_outputs.PonBuildError, match="no off-target GC factor table"
-    ):
-        build_donor(panel.donor, cache, panel.unfittable, arms=panel.arms)
+    build_donor(panel.donor, cache, panel.unfittable, arms=panel.arms)
 
     reason = from_outputs.gc_reason(cache, SAMPLE)
     assert reason is not None and reason.startswith(

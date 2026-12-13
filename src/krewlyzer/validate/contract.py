@@ -378,8 +378,9 @@ STAGE_UNAVAILABLE: Dict[str, str] = {
     # targets and still leave a side of OCF empty.
     "ocf_ontarget": "no on-target fragment of this run overlapped an OCF region",
     "motif_ontarget": _NO_FRAGMENT_ON_TARGET,
-    # A donor's record of it is why `--from-outputs` reads a BED donor's folder, which has no
-    # motif tables, and leaves the donor out of the motif baselines with this reason.
+    # A donor's record of it is why the PON build reads a BED donor's folder, which has no motif
+    # tables, and leaves the donor out of the motif baselines with this reason; and how the PON
+    # records its cohort as read from BEDs (`from_outputs.cohort_kind`).
     "motif": "the input is a fragment BED: motifs are counted while reading a BAM or CRAM",
     "ocf_offtarget": "no off-target fragment of this run overlapped an OCF region",
 }

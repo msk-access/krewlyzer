@@ -102,6 +102,10 @@ All notable changes to this project will be documented in this file.
   option: nothing recorded the subset, and a one-chromosome sample under a completion marker is
   indistinguishable from a whole one downstream. The docs advised it for memory errors; they now
   advise `--threads`.
+- **`input_kind` `outputs` (#110).** `--from-outputs` recorded its cohort as `outputs`, whatever
+  its donors were read from, and the gate took that as read from BAMs. A PON records instead what
+  its donors' records say, by either route: `bam`, `bed` (a donor whose motifs were `unavailable`)
+  or `mixed`. The gate reads `outputs` in a PON built before as not read from BAMs, and names it.
 - **`krewlyzer run-all --chromosomes` and `krewlyzer motif --chromosomes`.** Both were parsed
   and never read, so `--chromosomes chr1` processed the whole genome, and `run-all` wrote that
   whole-genome sample under a `{sample}.metadata.parquet` that looked complete. They are now
@@ -151,9 +155,20 @@ All notable changes to this project will be documented in this file.
   That donor was put into the motif baselines from memory while its kept folder lacked the
   tables; it is now left out of them, with the reason, and the tables the write left are removed. Such a donor's kept folder was refused by `--from-outputs` as
   missing `.EndMotif`, so a PON built with a BED donor could not be rebuilt from its folders; its
-  record now says why the tables are absent, and the rebuild reads the folder. A run-all rerun
+  record now says why the tables are absent, and the rebuild reads the folder. The record also
+  names the build's assay, which the donor's features are made with, not its extraction's: a BED
+  extracted without `--assay` was refused by the rebuild as made for none. A run-all rerun
   that reuses its cached motif tables keeps the status the run that wrote them recorded, as it
   does for `mds_z`. `validate-output`'s message for a failed stage no longer names run-all.
+- **The command that rebuilds a PON from its kept cache rebuilds that PON (#110).** The
+  `--from-outputs` command a build with `--keep-sample-outputs` prints left out `--cohort-label`, so
+  the rebuild recorded none, and it judged the kept folders itself, by checks the build had not
+  applied. It now carries `--cohort-label`, `--allow-failures` when the build left a donor out, and
+  each part quoted for the shell; the rebuild refuses the folders the build refused, by the same
+  function. A build that stops on a donor prints it too, when
+  every donor has a folder; when one has none, as after a sequential build stops at its first
+  failure, the log names those donors and prints no command, since a rebuild would leave them out
+  without saying so.
 - **The Rust floor is 1.88 (was 1.87).** `sha2` 0.11, which `rust/build.rs` uses to hash the
   sources the extension is built from (#99), requires it; `rust/Cargo.toml` declared 1.87.
 - **`AGENTS.md` has testing rules.** One test per behaviour, with input variations parametrized
@@ -537,6 +552,17 @@ All notable changes to this project will be documented in this file.
   order, so a sample folder scored against one build refused a feature tool run with the other,
   and run-all reused nothing cached under it. Those blocks now list their rows in key order: arm,
   anchor, gene.
+- **One cohort gives one PON, by either route and in any order (#110).** The build from BAMs
+  collected its donors' inputs in memory, in the order they finished, by checks of its own, while
+  `--from-outputs` read the kept folders by name and refused a donor by name. A baseline sums over
+  donors in the order they are read, so the same cohort listed in another order, or built in
+  parallel, gave a PON with other values (`short_std`, for one), and so could a rebuild from the
+  kept cache, which read them by name. The two also admitted different donors: a donor with a table without rows, such
+  as an empty Region-MDS gene table, stopped the build from BAMs, `--allow-failures` or not, where
+  `--from-outputs` refused it and went on without it. Both routes now read their donors' folders by
+  one function, in name order. A donor the build cannot use is named with why
+  (`skipping {sample}: {sample}.ATAC.parquet: has no rows`), and the build stops unless
+  `--allow-failures` goes on without it.
 - **build-pon stops on one error line, not a traceback (#110).** A table a baseline could not
   use, a baseline that came out empty, a PON short of a block, and a donor that failed ended in
   a traceback, and a donor's failure was reported with the error's message. An operating

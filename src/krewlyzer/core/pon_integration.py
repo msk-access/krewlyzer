@@ -121,8 +121,8 @@ def load_requested_pon(
 def refuse_uncorrected_scoring(pon, *, gc_correct: bool, skip_pon: bool) -> None:
     """Refuse to z-score GC-weighted features computed without GC correction against a PON.
 
-    Every PON baseline is fitted to GC-corrected donors (`gc_assets.require_gc_for_pon` refuses a
-    donor without its factor tables), so an uncorrected FSC, FSR, FSD, WPS, OCF, TFBS or ATAC
+    Every PON baseline is fitted to GC-corrected donors (`from_outputs.gc_reason` refuses a donor
+    without its factor tables), so an uncorrected FSC, FSR, FSD, WPS, OCF, TFBS or ATAC
     scored against one carries the sample's GC bias as signal, under `pon_applied=True`. Called
     before any work by run-all, `run_features` and `region-entropy`; motif and region-MDS z-score
     tables nothing GC-weights, and do not call it. Raises `ConfigurationMismatch`, which every

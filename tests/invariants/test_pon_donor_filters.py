@@ -17,6 +17,7 @@ build counts, and of its rebuild command, build from the whole synthetic cohort 
 
 from __future__ import annotations
 
+import inspect
 import logging
 import shlex
 import shutil
@@ -27,6 +28,7 @@ import pandas as pd
 import pytest
 
 from conftest import requires_data
+from damaged_tables import header_only
 
 from .buildpon import (
     bed_donor,
@@ -193,37 +195,72 @@ def _pon(path):
     return PonModel.load(path)
 
 
+def _not_a_bam(cohort, tmp_path, monkeypatch):
+    """The four BAMs and a fifth input that is not a BAM, whose processing fails."""
+    broken = tmp_path / "broken.bam"
+    broken.write_text("not a BAM\n")
+    bams = [d.bam for d in cohort.bams]
+    return [*bams, broken], bams
+
+
+def _region_mds_without_rows(cohort, tmp_path, monkeypatch):
+    """The four BAMs, the fourth of whose Region-MDS gene table has no rows once its run wrote
+    it: the in-process build took that table by its existence, and its baseline stopped the build
+    on it, `--allow-failures` or not."""
+    from krewlyzer.pon import build
+
+    run = build._region_mds_for_donor
+
+    def emptied(*args, **kwargs):
+        run(*args, **kwargs)
+        donor = inspect.signature(run).bind(*args, **kwargs).arguments
+        if donor["sample_name"] == "donor4":
+            header_only(Path(donor["output_dir"]) / "donor4.MDS.gene.parquet")
+
+    monkeypatch.setattr(build, "_region_mds_for_donor", emptied)
+    bams = [d.bam for d in cohort.bams]
+    return bams, bams[:3]
+
+
+#: How a donor is left out: the inputs the build is given, and the donors it builds from.
+LEFT_OUT = {
+    "an input that is not a BAM": _not_a_bam,
+    "a Region-MDS table without rows": _region_mds_without_rows,
+}
+
+
 @pytest.mark.parametrize("whole_cohort", ["wgs"], indirect=True)
-def test_a_donor_that_failed_is_counted_neither_in_the_pon_nor_in_any_baseline(
-    cohort_env, tmp_path
+@pytest.mark.parametrize("how", LEFT_OUT)
+def test_a_donor_left_out_is_counted_neither_in_the_pon_nor_in_any_baseline(
+    cohort_env, tmp_path, monkeypatch, how
 ):
-    """In process, with --allow-failures: a donor whose processing failed is not one of the PON's.
-    `n_samples` counted the GC records and the cohort digest every input asked for, so the PON
-    named a donor it was not built from. Every baseline counts the four donors it was.
+    """In process, with --allow-failures: a donor whose processing failed, or one of whose tables
+    cannot be built from, is not one of the PON's, and the build goes on without it. `n_samples`
+    counted the GC records and the cohort digest every input asked for, so the PON named a donor
+    it was not built from. Every baseline counts the donors it was.
     """
     from krewlyzer.pon.provenance import cohort_digest, donor_name
     from krewlyzer.validate.pon_gate import expected_blocks
 
-    bams = [donor.bam for donor in cohort_env.bams]
-    broken = tmp_path / "broken.bam"
-    broken.write_text("not a BAM\n")
+    inputs, built_from = LEFT_OUT[how](cohort_env, tmp_path, monkeypatch)
 
     built = cohort_build_pon(
         cohort_env,
         tmp_path / "build",
         "--allow-failures",
-        inputs=[*bams, broken],
+        inputs=inputs,
         keep=False,
     )
 
     assert built.exit_code == 0, built.output
     pon = _pon(tmp_path / "build" / "pon.parquet")
+    n = len(built_from)
     assert (pon.n_samples, pon.cohort_digest) == (
-        4,
-        cohort_digest([donor_name(bam) for bam in bams]),
+        n,
+        cohort_digest([donor_name(bam) for bam in built_from]),
     )
     assert pon.baseline_donors == {
-        block: {"used": 4, "excluded": {}} for block in expected_blocks(False, "bam")
+        block: {"used": n, "excluded": {}} for block in expected_blocks(False, "bam")
     }
 
 
@@ -359,36 +396,6 @@ def _printed_rebuild(caplog, output) -> List[str]:
     return argv[1:]
 
 
-@pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
-def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
-    cohort_env, tmp_path, caplog
-):
-    """A kept cache's rebuild command named the build's targets and genome, not its read filters:
-    a build with `--require-proper-pair` printed a `--from-outputs` command that refused every
-    donor it had just extracted. Run as printed, it rebuilds the PON from every donor the build
-    kept, refusing none.
-    """
-    from typer.testing import CliRunner
-
-    from krewlyzer.cli import app
-
-    with caplog.at_level(logging.INFO, logger="build-pon"):
-        built = cohort_build_pon(
-            cohort_env, tmp_path / "build", "--require-proper-pair"
-        )
-    assert built.exit_code == 0, built.output
-    argv = _printed_rebuild(caplog, tmp_path / "rebuilt.pon.parquet")
-
-    caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="build-pon"):
-        rebuilt = CliRunner().invoke(app, argv)
-
-    refusals = [r.getMessage() for r in caplog.records if "skipping " in r.getMessage()]
-    assert not refusals, refusals
-    assert rebuilt.exit_code == 0, rebuilt.output
-    assert _pon(tmp_path / "rebuilt.pon.parquet").n_samples == 4
-
-
 def _rebuilt_twice(cohort, tmp_path, caplog, request) -> Tuple[Path, Path]:
     """The cohort built in process, keeping its donors, and then rebuilt twice from that cache
     with the command the build printed."""
@@ -406,50 +413,52 @@ def _rebuilt_twice(cohort, tmp_path, caplog, request) -> Tuple[Path, Path]:
     return pons
 
 
-def _built_in_workers_in_two_orders(cohort, tmp_path, caplog, request):
-    """The cohort built twice in process, by two worker processes, from its sample list in order
-    and then reversed: the two workers' first donor is one of the list's first two, so the order
-    the donors finish in differs between the builds whichever worker is faster."""
-    request.getfixturevalue("own_code")  # no pin reaches a worker
-    bams = [d.bam for d in cohort.bams]
-    pons = []
-    for name, inputs in (("in order", bams), ("reversed", bams[::-1])):
-        built = cohort_build_pon(
-            cohort, tmp_path / name, "--parallel-samples", "2", inputs=inputs
-        )
-        assert built.exit_code == 0, built.output
-        pons.append(tmp_path / name / "pon.parquet")
-    return tuple(pons)
+def _built_in_two_orders(parallel: int):
+    """The cohort built in process twice, from its sample list in order and then reversed, by
+    ``parallel`` processes. The sums run in donor order. With two workers, their first donor is one
+    of the list's first two, so the order the donors finish in differs between the builds whichever
+    worker is faster."""
+
+    def built(cohort, tmp_path, caplog, request) -> Tuple[Path, Path]:
+        if parallel > 1:
+            request.getfixturevalue("own_code")  # no pin reaches a worker
+        bams = [d.bam for d in cohort.bams]
+        pons = []
+        for name, inputs in (("in order", bams), ("reversed", bams[::-1])):
+            done = cohort_build_pon(
+                cohort,
+                tmp_path / name,
+                "--parallel-samples",
+                parallel,
+                inputs=inputs,
+                keep=False,
+            )
+            assert done.exit_code == 0, done.output
+            pons.append(tmp_path / name / "pon.parquet")
+        return pons[0], pons[1]
+
+    return built
 
 
 #: Two builds of one cohort, by one code: the two PONs they write.
 TWO_BUILDS = {
     "rebuilt twice": _rebuilt_twice,
-    "built in workers in two orders": _built_in_workers_in_two_orders,
+    "sample list reversed": _built_in_two_orders(1),
+    "built in workers in two orders": _built_in_two_orders(2),
 }
+
 
 #: Until the in-process build admits its donors in name order (#110): it takes them in the order
 #: they finish, from memory.
-_UNTIL_ONE_COLLECTOR = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="the in-process build takes its donors in the order they finish, from memory",
-)
-
-
 @pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
-@pytest.mark.parametrize(
-    "how",
-    [
-        pytest.param(how, marks=_UNTIL_ONE_COLLECTOR) if "workers" in how else how
-        for how in TWO_BUILDS
-    ],
-)
+@pytest.mark.parametrize("how", TWO_BUILDS)
 def test_one_cohort_builds_one_pon(cohort_env, tmp_path, caplog, request, how):
     """One cohort gives one PON, row for row apart from its build date, with one `pon_digest`.
     Two `--from-outputs` builds of one kept cache wrote six blocks in different row orders: the
     builder filled them from hash maps, and the digest hashes rows in file order, so a sample
-    scored against one PON was refused against a rebuild of it."""
+    scored against one PON was refused against a rebuild of it. The sums run in donor order, and
+    the in-process build took its donors in the order they finished, from memory: a reversed
+    sample list gave other floats in 17 blocks."""
     first, second = TWO_BUILDS[how](cohort_env, tmp_path, caplog, request)
 
     pd.testing.assert_frame_equal(
@@ -486,7 +495,14 @@ def _motif_tables_fail_for(monkeypatch, donor: str) -> None:
 
 @pytest.mark.parametrize(
     ("whole_cohort", "cohort", "parallel"),
-    [pytest.param("panel", "bam", 2, marks=_UNTIL_ONE_COLLECTOR)],
+    [
+        ("panel", "bam", 1),
+        ("wgs", "bam", 1),
+        ("panel", "mixed", 1),
+        ("panel", "bed", 1),
+        ("panel", "motif failed", 1),
+        ("panel", "bam", 2),
+    ],
     indirect=["whole_cohort"],
 )
 def test_a_kept_cache_rebuilds_the_same_pon(
@@ -496,7 +512,11 @@ def test_a_kept_cache_rebuilds_the_same_pon(
     that command, run as printed, rebuilds the same PON: row for row apart from its build date,
     with one digest, one cohort and one count of every baseline's donors. The in-process build
     took its donors from memory, in the order they finished, and the rebuild from their tables,
-    in name order: the motif blocks differed, and so did the cohort's kind."""
+    in name order: the motif blocks differed, and so did the cohort's kind. The command carries
+    the build's read filters too: one that named only its targets and genome refused every donor
+    a build with `--require-proper-pair` had just read, so a cohort of BAMs is read with proper
+    pairs only. (A BED donor's record holds the filters it was extracted with, which are not.)
+    """
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
@@ -506,6 +526,7 @@ def test_a_kept_cache_rebuilds_the_same_pon(
     if cohort == "motif failed":
         _motif_tables_fail_for(monkeypatch, "donor4")
     kept = tmp_path / "kept cache"  # a space, which the printed command must quote
+    bams_only = cohort in ("bam", "motif failed")
     built_pon, rebuilt_pon = (
         tmp_path / "build" / "pon.parquet",
         tmp_path / "rebuilt.pon",
@@ -521,6 +542,7 @@ def test_a_kept_cache_rebuilds_the_same_pon(
             "test",
             "--parallel-samples",
             parallel,
+            *(["--require-proper-pair"] if bams_only else []),
             inputs=COHORT_INPUTS[cohort](cohort_env),
             keep=False,
         )
@@ -556,3 +578,45 @@ def test_a_kept_cache_rebuilds_the_same_pon(
                 "motif failed (OSError)": 1
             }, block
         assert not (kept / "donor4" / "donor4.EndMotif.parquet").exists()
+
+
+@pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
+@pytest.mark.parametrize("sparse_at", ["last", "first", "alone"])
+def test_a_failed_build_prints_a_rebuild_only_for_the_whole_cohort(
+    cohort_env, tmp_path, caplog, sparse_at
+):
+    """A build that stops on a donor it cannot use prints the command that rebuilds its PON from
+    the folders it kept, with `--allow-failures`, only when every donor it was given has one. The
+    command was printed after a success only. A sequential build stops at its first failure, so a
+    command printed then would rebuild from the donors before it, at or above the three-donor floor,
+    and name none it never reached: those are named instead, and no command is printed. Nor is
+    one with no donor to rebuild from.
+    """
+    bams = [d.bam for d in cohort_env.bams]
+    sparse = cohort_env.sparse.bam
+    inputs = {"last": [*bams, sparse], "first": [sparse, *bams], "alone": [sparse]}
+
+    with caplog.at_level(logging.INFO, logger="build-pon"):
+        built = cohort_build_pon(
+            cohort_env, tmp_path / "build", inputs=inputs[sparse_at]
+        )
+
+    assert built.exit_code == 1, built.output
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert any(e.startswith("✗ sparse: ") for e in errors), errors
+    offered = [
+        r.getMessage() for r in caplog.records if "Rebuild from" in r.getMessage()
+    ]
+    if sparse_at == "last":
+        argv = _printed_rebuild(caplog, tmp_path / "rebuilt.pon.parquet")
+        assert "--allow-failures" in argv, argv
+        return
+    assert not offered, offered
+    if sparse_at == "first":
+        unreached = [
+            r.getMessage() for r in caplog.records if "not reached" in r.getMessage()
+        ]
+        assert len(unreached) == 1, caplog.text
+        assert all(d.bam.stem in unreached[0] for d in cohort_env.bams), unreached
+    else:
+        assert "None of its 1 donors can be built from" in caplog.text, caplog.text

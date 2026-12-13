@@ -112,7 +112,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | `krewlyzer_commit` | The commit of the code that built it: from git when built from a checkout, or as the image or wheel was given it (`KREWLYZER_BUILD_COMMIT`). build-pon runs only from a commit with no uncommitted changes, and every donor was made by this commit. `stamp-pon` leaves it alone, and the release guide's Phase 2.8 diffs a release against it. Empty for a model built before it was recorded |
 | `cohort_digest` | A salted, non-reversible fingerprint of the donor set: of the donors' names, sorted, each whole (`sample1.sorted.bam` is the donor `sample1.sorted`). Two builds from the same cohort match, by either route; it reveals nothing about who is in it |
 | `cohort_label` | Optional free-text name |
-| `input_kind` | `bam`, `bed`, `mixed` or `outputs` — what the cohort was made of, so the gate can tell a block that was never asked for from one that failed |
+| `input_kind` | `bam`, `bed` or `mixed` — what the cohort was read from, as its donors' records say (a donor whose motifs were `unavailable` was read from a fragment BED), so the gate can tell a block that was never asked for from one that failed. A PON `--from-outputs` built before it read the records says `outputs`, which the gate does not take as read from BAMs |
 | `n_samples` | The donors the PON was built from: not one it refused, or one that failed under `--allow-failures` |
 | `baseline_donors` | Per baseline, how many of those donors it was built from and why it left out any of the rest, as JSON: `{"fsc_gene_baseline": {"used": 20, "excluded": {"gene_fsc failed (KeyError)": 1}}, ...}`. `validate-pon` holds each baseline to the floor `n_samples` is held to |
 | `build_date`, `assay`, `panel_mode` | As named |
@@ -197,17 +197,18 @@ So does a model its own validation rejects. Both routes, `--from-outputs` and
 from BAMs, exit 1 and write no PON; `--allow-failures` does not change this,
 since it leaves donors out, not blocks.
 
-**A table a baseline is built from is read or refused, never left out.** In a
-build from BAMs, a table of a donor's run that the build cannot read, cannot
-find, that has no rows, or that lacks the columns its baseline is built from
-stops the build, naming the file: `{sample}.FSD.parquet: cannot be read (OSError)`,
-`{sample}.fsc_counts.parquet: lacks the columns the gc input is built from`. A TFBS
-or ATAC table that cannot be read back, or gives no label and entropy, fails
-that donor, as any failure in its processing does. The baseline builders refuse
-such a table too, by name, in both routes: one that is missing, has no rows, or
-lacks what the baseline takes (size-bin columns for FSD, `region_id` for WPS,
-`group_id` for WPS background, `gene` and `mds_mean` for Region-MDS). Each was
-left out of its baseline while the model counted its donor.
+**A table a baseline is built from is read or refused, never left out.** Both
+routes read their donors' tables by one function: `--from-outputs` the folders
+it is given, and a build from BAMs the folders its donors' runs wrote. A donor
+with a table the build cannot read, cannot find, that has no rows, or that lacks
+the columns its baseline is built from is refused, naming the file:
+`skipping {sample}: {sample}.FSD.parquet: cannot be read (OSError)`,
+`{sample}.fsc_counts.parquet: lacks the columns the gc input is built from`. The
+build stops, unless `--allow-failures` goes on without it. The baseline builders
+refuse such a table too, by name: one that is missing, has no rows, or lacks what
+the baseline takes (size-bin columns for FSD, `region_id` for WPS, `group_id` for
+WPS background, `gene` and `mds_mean` for Region-MDS). Each was left out of its
+baseline while the model counted its donor.
 
 **How the build stops.** Each of these stops, a donor that fails, and a missing
 block end in one error line and exit 1, with no traceback. The line names a file
@@ -221,10 +222,9 @@ it. Any other error is a bug, and keeps its traceback.
 
 A table the builders written in Rust refuse (FSD, WPS and Region-MDS tables they
 cannot read, or without the columns above) still ends in a traceback. It names
-the file by its name only, and prints no local variables. `--from-outputs` checks
-those columns before it starts, so there this happens only if a table changes
-during the build. A build from BAMs hands those tables to Rust without checking
-their columns first.
+the file by its name only, and prints no local variables. Both routes check
+those columns before any baseline is built, so this happens only if a table
+changes during the build.
 
 ### Rebuilding without re-reading the BAMs (`--from-outputs`)
 
@@ -295,19 +295,20 @@ as a run that did not finish. The record also says what each optional stage did
 says it ran. A stage that fails or cannot run leaves an earlier run's table where
 it was, and that table is not read: the donor is left out of that stage's
 baselines alone, and the build log and the PON (`baseline_donors`) count it with
-the reason, for example `gene_fsc failed (KeyError)`. The in-process build takes
-its donors' tables the same way, so a rebuild from its kept cache leaves a donor
-out of the same baselines for a stage that did not run. A table that a stage which
-ran should have written, and did not, is still met differently: `--from-outputs`
-refuses that donor whole, and the in-process build does not, so such a rebuild can
-hold fewer donors. A donor given as a BED brings the record its extraction wrote into
-the build's folder, without any stage an earlier run recorded there, and the
-build records its stages as it does a BAM donor's: Region-MDS and the on-target
-motifs, which read alignments, as `unavailable`. A donor neither in a baseline nor
+the reason, for example `gene_fsc failed (KeyError)`. A build from BAMs reads the
+folders its donors' runs wrote by the same function, in the same order, by folder
+name, so a rebuild from its kept cache admits the same donors to the same
+baselines and builds the same PON. Name order also makes the PON independent of
+the order the sample list gives its donors in, and of the order a parallel build
+finishes them in. A donor given as a BED brings the record its extraction wrote into
+the build's folder, without any stage an earlier run recorded there, and with the
+build's assay, which its features are made with there. The build records its
+stages as it does a BAM donor's: Region-MDS and the motifs, which read
+alignments, as `unavailable`. A donor neither in a baseline nor
 left out of it with a reason stops the build. A record with no status for a stage
-the build reads was written before stage outcomes were recorded; its donor is
-refused, and must be rerun. In a build from BAMs, such a record stops the build,
-naming the donor.
+the build reads leaves unknown which of its tables its run wrote, as one written
+before stage outcomes were recorded does; its donor is refused by either route,
+and must be rerun.
 
 Every table a donor's run wrote is required: each core table, and each table of a
 stage it ran. One that is absent, has no rows, or lacks the columns its baseline is

@@ -1358,7 +1358,7 @@ def test_a_wgs_cohort_expects_no_on_target_block(tmp_path):
 
     assert pon.n_samples == N_SAMPLES and not pon.panel_mode
     assert pon.fsd_baseline_ontarget is None and pon.fsc_gene_baseline is None
-    assert set(pon.baseline_donors) == set(expected_blocks(False, "outputs"))
+    assert set(pon.baseline_donors) == set(expected_blocks(False, "bam"))
 
 
 def test_the_band_limited_group_survives_with_no_nrl(corpus, tmp_path):
@@ -1465,8 +1465,8 @@ def _metadata(directory, **columns):
 
 
 def test_a_panel_donor_without_on_target_factors_is_refused_as_in_process(tmp_path):
-    """The in-process PON build refuses a panel donor with no on-target table
-    (`require_gc_for_pon`); `--from-outputs` checked only off-target, so that donor's
+    """The in-process PON build refused a panel donor with no on-target table;
+    `--from-outputs` checked only off-target, so that donor's
     uncorrected gene FSC entered the baseline. One rule for both paths (review of PR #89).
     """
     d = _metadata(
@@ -1839,58 +1839,6 @@ def test_with_allow_failures_a_cohort_refused_whole_is_said_to_leave_no_donor(
     assert "No donors left to build from" in caplog.text, caplog.text
 
 
-# The command a kept cache (`--keep-sample-outputs`) is rebuilt with, judged by what its folders
-# hold, as `--from-outputs` judges them: a donor given as a BED, or one whose motif tables were not
-# written, is refused by that rebuild.
-
-REBUILD = "krewlyzer build-pon --from-outputs CACHE"
-
-
-def _hint(cache, caplog):
-    from krewlyzer.pon.build import _log_rebuild_command
-
-    with caplog.at_level(logging.INFO, logger="build-pon"):
-        _log_rebuild_command(REBUILD, cache)
-    offered = any(REBUILD in r.getMessage() for r in caplog.records)
-    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
-    return offered, warnings
-
-
-def test_the_rebuild_command_counts_and_names_the_donors_it_refuses(corpus, caplog):
-    victim = sorted(corpus.iterdir())[0]
-    for table in victim.glob("*.EndMotif.*"):
-        table.unlink()
-
-    offered, warnings = _hint(corpus, caplog)
-
-    assert offered
-    assert f"{N_SAMPLES - 1} of {N_SAMPLES}" in caplog.text
-    assert any(victim.name in w and "EndMotif" in w for w in warnings), warnings
-
-
-def test_a_complete_cache_is_offered_with_no_warning(corpus, caplog):
-    offered, warnings = _hint(corpus, caplog)
-
-    assert offered and f"{N_SAMPLES} of {N_SAMPLES}" in caplog.text
-    assert not warnings, warnings
-
-
-@pytest.mark.parametrize("contents", ["none", "a donor with no record or motif tables"])
-def test_no_command_is_offered_when_no_donor_can_be_rebuilt(tmp_path, caplog, contents):
-    """A BED cohort's cache (features, but no record and no motif tables), or an empty one."""
-    cache = tmp_path / "kept"
-    cache.mkdir()
-    if contents != "none":
-        donor = cache / "DONOR0-T"
-        donor.mkdir()
-        (donor / "DONOR0-T.FSD.tsv").write_text("arm\n1p\n")
-
-    offered, warnings = _hint(cache, caplog)
-
-    assert not offered
-    assert warnings, "no word on why nothing can be rebuilt"
-
-
 # A kept cache holds only this build's files: `--from-outputs` and the in-process aggregation read
 # every folder and file in it as this build's, so the build refuses a directory an earlier run used.
 
@@ -2017,6 +1965,19 @@ def test_a_stale_table_beside_an_unavailable_stage_is_not_read(corpus):
     collected, _ = from_outputs.collect(donors)
     assert len(collected.fsd_ontarget) == len(collected.fsd_ontarget_paths) == 3
     assert collected.excluded["fsd_ontarget"] == ["fsd_ontarget unavailable"]
+
+
+@pytest.mark.parametrize("kind, beds", [("bam", 0), ("mixed", 1), ("bed", N_SAMPLES)])
+def test_the_cohort_kind_comes_from_the_donors_records(corpus, kind, beds):
+    """What a PON's cohort was read from comes from its donors' records: a donor whose motif stage
+    was unavailable was given as a fragment BED. `--from-outputs` recorded `outputs` whatever its
+    donors were, which the gate took as read from BAMs."""
+    donors = from_outputs.discover_samples(corpus)
+    for donor in donors[:beds]:
+        _set_stage(donor, "motif", "unavailable")
+    collected, skipped = from_outputs.collect(donors)
+    assert not skipped
+    assert from_outputs.cohort_kind(collected) == kind
 
 
 def test_a_donor_with_no_stage_record_is_refused(corpus):

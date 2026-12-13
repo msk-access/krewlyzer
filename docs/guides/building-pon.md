@@ -447,12 +447,17 @@ fabricated baseline shipped for months.
 Per-sample features used to be extracted to a temp directory and deleted on
 success, so every rebuild re-ran extraction over every BAM — hours — and
 leave-one-out calibration would have cost *n* of those. The script keeps them,
-and they survive a failed build. A rerun re-extracts every donor; a successful
-build ends by printing the `--from-outputs` command that rebuilds from the kept
-folders instead, with how many donors it can rebuild from and each it would
-refuse. Each folder holds its donor's tables as Parquet, the format
-`--from-outputs` reads. A donor given as a BED is not extracted, so its folder cannot be rebuilt
-from.
+and they survive a failed build. A rerun re-extracts every donor; the build
+prints instead the `--from-outputs` command that rebuilds from the kept folders,
+with how many of its donors that rebuild takes. The rebuild reads the folders by
+the function the build read them by, in the same order, so it builds the same
+PON; when the build left a donor out, the command carries `--allow-failures`, and
+the rebuild names that donor's folder as it refuses it. A build that stops on a
+donor prints the command only when every donor has a folder: a sequential build
+stops at its first failure, and a rebuild from the donors before it would hold
+fewer than the cohort without saying so. The log names the donors without a
+folder instead. Each folder, a BED donor's too, holds its donor's tables as
+Parquet, the format `--from-outputs` reads.
 
 The directory must be new or empty: `build-pon` refuses one an earlier run used,
 because the rebuild reads every folder and file in it as this build's. Give each

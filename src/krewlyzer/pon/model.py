@@ -940,7 +940,8 @@ class PonModel:
     #: stored, so every PON has one -- the shipped ones included.
     pon_digest: str = ""
     cohort_label: str = ""
-    #: What the cohort was made of: "bam", "bed", "mixed" or "outputs".
+    #: What the cohort was read from, as its donors' records say (`from_outputs.cohort_kind`):
+    #: "bam", "bed" or "mixed"; "outputs" in a PON `--from-outputs` built before it read them.
     #: Empty for models built before the field existed. `validate-pon` uses it
     #: to tell a block that was never asked for from one that failed --
     #: `mds_baseline` and `region_mds` need a BAM.

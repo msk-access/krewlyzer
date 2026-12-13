@@ -477,7 +477,7 @@ def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
 
 
 def _pon(path: Path) -> Path:
-    """A PON that loads: every PON is built from GC-corrected donors (`require_gc_for_pon`)."""
+    """A PON that loads: every PON is built from GC-corrected donors (`from_outputs.gc_reason`)."""
     pd.DataFrame(
         [
             {

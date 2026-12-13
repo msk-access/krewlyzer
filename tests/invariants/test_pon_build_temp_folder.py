@@ -7,8 +7,11 @@ it is worth most, and it stays.
 
 Each failure stops the build where it happens, and names what it could not use: a baseline that
 cannot be built (the Region-MDS one, made to raise), and a table of one donor's that the build
-wrote and cannot read or use, at extraction or as the build collects its inputs. Each of those was
-logged at DEBUG, or not at all, and the donor left out of that input while the PON counted it.
+wrote and cannot read or use, or a record that cannot say which tables are this run's, as the build
+collects its donors' tables (`from_outputs.collect`), as `--from-outputs` does. That donor is
+refused by name and the build stops. Each of those was logged at DEBUG, or not at all, and the
+donor left out of that input while the PON counted it; a table read back at extraction stopped the
+build there, and a record without a stage's status stopped it on a traceback.
 
 A table it cannot use, and a donor that fails, are expected stops: one ERROR line that names the
 file by its name, never its path (sample folders are named for the patient), and exit 1, with no
@@ -28,10 +31,9 @@ import pandas as pd
 import pytest
 
 from conftest import clean_commit
-from damaged_tables import damage
+from damaged_tables import damage, header_only
 
-from krewlyzer.core import region_entropy_processor
-from krewlyzer.pon import build
+from krewlyzer.pon import build, from_outputs
 
 from .buildpon import cohort_build_pon
 
@@ -52,15 +54,16 @@ def _cannot_build(paths):
 
 def _harm_when_collected(monkeypatch, donor: str, harm) -> None:
     """``harm(sample_dir, stem)`` to ``donor``'s tables after its run wrote them, as the build
-    begins to collect them."""
-    collect = build.stage_outcomes
+    begins to collect them (`from_outputs.collect`)."""
+    collect = from_outputs.collect
 
-    def harmed(sample_dir: Path, stem: str):
-        if stem == donor:
-            harm(sample_dir, stem)
-        return collect(sample_dir, stem)
+    def harmed(sample_dirs):
+        for sample_dir in sample_dirs:
+            if sample_dir.name == donor:
+                harm(sample_dir, donor)
+        return collect(sample_dirs)
 
-    monkeypatch.setattr(build, "stage_outcomes", harmed)
+    monkeypatch.setattr(from_outputs, "collect", harmed)
 
 
 def _without_gc(sample_dir: Path, stem: str) -> None:
@@ -77,87 +80,84 @@ def _without_region_mds_status(sample_dir: Path, stem: str) -> None:
     ).to_parquet(record, index=False)
 
 
-def _header_only(path: Path) -> None:
-    """Keep the table's columns and none of its rows."""
-    pd.read_parquet(path).iloc[:0].to_parquet(path, index=False)
-
-
 def _without_entropy(path: Path) -> None:
     """Drop the table's ``entropy`` column, keeping its rows."""
     pd.read_parquet(path).drop(columns="entropy").to_parquet(path, index=False)
 
 
-def _harm_when_read_back(monkeypatch, donor: str, suffix: str, harm=damage) -> None:
-    """``harm`` ``donor``'s ``suffix`` table as its extraction reads it back for the build."""
-    read_back = region_entropy_processor.load_entropy_tsv
+def _collected_with(harm, suffix: str):
+    """Install ``harm`` to a donor's ``suffix`` table as the build collects its tables."""
+    return lambda mp, donor: _harm_when_collected(
+        mp, donor, lambda d, s: harm(d / f"{s}{suffix}")
+    )
 
-    def harmed(path: Path):
-        if path.name == f"{donor}{suffix}":
-            harm(path)
-        return read_back(path)
 
-    monkeypatch.setattr(region_entropy_processor, "load_entropy_tsv", harmed)
+#: The steps a donor refused as the build collects its tables fails in, and must not get past.
+COLLECTING = ("COLLECTING BASELINE DATA", "PHASE 3: Model Building")
 
+#: The line that stops a build when one of its four donors is refused as it collects their tables.
+REFUSED = "1 of 4 donors cannot be built from"
 
 #: How the build fails, given the stem of the one donor it harms; the step it fails in, and the
-#: next, which it must not reach; what it raises, SystemExit for an expected stop; and the start of
-#: that stop's ERROR line, or of what it raises, by that donor's stem.
+#: next, which it must not reach; what it raises, SystemExit for an expected stop; the start of
+#: that stop's ERROR line, or of what it raises; and for a donor refused as the build collects its
+#: tables, the start of the reason it is refused for. Each by that donor's stem.
 FAILURES = {
     "a baseline that cannot be built": (
         lambda mp, _: mp.setattr(build, "_compute_region_mds_baseline", _cannot_build),
         ("PHASE 3: Model Building", "PON model built successfully"),
         _Failed,
         "this baseline could not be built",
+        None,
     ),
     "a table it cannot read": (
-        lambda mp, donor: _harm_when_collected(
-            mp, donor, lambda d, s: damage(d / f"{s}.FSD.parquet")
-        ),
-        ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
+        _collected_with(damage, ".FSD.parquet"),
+        COLLECTING,
         SystemExit,
+        REFUSED,
         "{stem}.FSD.parquet: cannot be read (",
     ),
     "a table without the columns its input is built from": (
         lambda mp, donor: _harm_when_collected(mp, donor, _without_gc),
-        ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
+        COLLECTING,
         SystemExit,
+        REFUSED,
         "{stem}.fsc_counts.parquet: lacks the columns the gc input is built from",
     ),
     "a table without rows": (
-        lambda mp, donor: _harm_when_collected(
-            mp, donor, lambda d, s: _header_only(d / f"{s}.OCF.parquet")
-        ),
-        ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
+        _collected_with(header_only, ".OCF.parquet"),
+        COLLECTING,
         SystemExit,
+        REFUSED,
         "{stem}.OCF.parquet: has no rows",
     ),
     "a record without the status of a stage it reads": (
         lambda mp, donor: _harm_when_collected(mp, donor, _without_region_mds_status),
-        ("COLLECTING BASELINE DATA", "PHASE 3: Model Building"),
-        RuntimeError,
-        "{stem}'s record holds no status for region_mds",
-    ),
-    "an entropy table it cannot read back": (
-        lambda mp, donor: _harm_when_read_back(mp, donor, ".TFBS.parquet"),
-        ("SAMPLE PROCESSING", "COLLECTING BASELINE DATA"),
+        COLLECTING,
         SystemExit,
-        "✗ {stem}: {stem}.TFBS.parquet: cannot be read (",
+        REFUSED,
+        "records no region_mds_status",
+    ),
+    "an entropy table it cannot read": (
+        _collected_with(damage, ".TFBS.parquet"),
+        COLLECTING,
+        SystemExit,
+        REFUSED,
+        "{stem}.TFBS.parquet: cannot be read (",
     ),
     "an entropy table without rows": (
-        lambda mp, donor: _harm_when_read_back(
-            mp, donor, ".ATAC.parquet", _header_only
-        ),
-        ("SAMPLE PROCESSING", "COLLECTING BASELINE DATA"),
+        _collected_with(header_only, ".ATAC.parquet"),
+        COLLECTING,
         SystemExit,
-        "✗ {stem}: {stem}.ATAC.parquet: has no label and entropy to take",
+        REFUSED,
+        "{stem}.ATAC.parquet: has no rows",
     ),
     "an entropy table without its entropy column": (
-        lambda mp, donor: _harm_when_read_back(
-            mp, donor, ".ATAC.parquet", _without_entropy
-        ),
-        ("SAMPLE PROCESSING", "COLLECTING BASELINE DATA"),
+        _collected_with(_without_entropy, ".ATAC.parquet"),
+        COLLECTING,
         SystemExit,
-        "✗ {stem}: {stem}.ATAC.parquet: has no label and entropy to take",
+        REFUSED,
+        "{stem}.ATAC.parquet: has no label and entropy to take",
     ),
 }
 
@@ -171,8 +171,8 @@ def _build_that_fails(
 ):
     """A build of the cohort that fails as ``failure`` says, in its first donor: it exits 1,
     writes no PON, and names the cause, in an expected stop's ERROR line by file names only (no
-    path under ``base``)."""
-    install, (stage, next_stage), error, message = FAILURES[failure]
+    path under ``base``), and a donor it refuses by name, with the reason."""
+    install, (stage, next_stage), error, message, refusal = FAILURES[failure]
     harmed = cohort.bams[0].bam.stem
     install(monkeypatch, harmed)
     with caplog.at_level(logging.INFO, logger="build-pon"):
@@ -187,6 +187,12 @@ def _build_that_fails(
         assert not [e for e in errors if str(base) in e], errors
     else:
         assert str(result.exception).startswith(expected), str(result.exception)
+    if refusal is not None:
+        skipped = f"  skipping {harmed}: {refusal.format(stem=harmed)}"
+        warnings = [
+            r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+        ]
+        assert any(w.startswith(skipped) for w in warnings), warnings
     assert result.exit_code == 1
     assert not (workdir / "pon.parquet").exists()
 
