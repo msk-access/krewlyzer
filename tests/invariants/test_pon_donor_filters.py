@@ -389,7 +389,7 @@ def test_the_rebuild_command_reads_the_kept_donors_with_the_builds_filters(
     assert _pon(tmp_path / "rebuilt.pon.parquet").n_samples == 4
 
 
-def _rebuilt_twice(cohort, tmp_path, caplog) -> Tuple[Path, Path]:
+def _rebuilt_twice(cohort, tmp_path, caplog, request) -> Tuple[Path, Path]:
     """The cohort built in process, keeping its donors, and then rebuilt twice from that cache
     with the command the build printed."""
     from typer.testing import CliRunner
@@ -406,18 +406,51 @@ def _rebuilt_twice(cohort, tmp_path, caplog) -> Tuple[Path, Path]:
     return pons
 
 
+def _built_in_workers_in_two_orders(cohort, tmp_path, caplog, request):
+    """The cohort built twice in process, by two worker processes, from its sample list in order
+    and then reversed: the two workers' first donor is one of the list's first two, so the order
+    the donors finish in differs between the builds whichever worker is faster."""
+    request.getfixturevalue("own_code")  # no pin reaches a worker
+    bams = [d.bam for d in cohort.bams]
+    pons = []
+    for name, inputs in (("in order", bams), ("reversed", bams[::-1])):
+        built = cohort_build_pon(
+            cohort, tmp_path / name, "--parallel-samples", "2", inputs=inputs
+        )
+        assert built.exit_code == 0, built.output
+        pons.append(tmp_path / name / "pon.parquet")
+    return tuple(pons)
+
+
 #: Two builds of one cohort, by one code: the two PONs they write.
-TWO_BUILDS = {"rebuilt twice": _rebuilt_twice}
+TWO_BUILDS = {
+    "rebuilt twice": _rebuilt_twice,
+    "built in workers in two orders": _built_in_workers_in_two_orders,
+}
+
+#: Until the in-process build admits its donors in name order (#110): it takes them in the order
+#: they finish, from memory.
+_UNTIL_ONE_COLLECTOR = pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="the in-process build takes its donors in the order they finish, from memory",
+)
 
 
 @pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
-@pytest.mark.parametrize("how", TWO_BUILDS)
-def test_one_cohort_builds_one_pon(cohort_env, tmp_path, caplog, how):
+@pytest.mark.parametrize(
+    "how",
+    [
+        pytest.param(how, marks=_UNTIL_ONE_COLLECTOR) if "workers" in how else how
+        for how in TWO_BUILDS
+    ],
+)
+def test_one_cohort_builds_one_pon(cohort_env, tmp_path, caplog, request, how):
     """One cohort gives one PON, row for row apart from its build date, with one `pon_digest`.
-    Two `--from-outputs` builds of one kept cache wrote five blocks in different row orders: the
+    Two `--from-outputs` builds of one kept cache wrote six blocks in different row orders: the
     builder filled them from hash maps, and the digest hashes rows in file order, so a sample
     scored against one PON was refused against a rebuild of it."""
-    first, second = TWO_BUILDS[how](cohort_env, tmp_path, caplog)
+    first, second = TWO_BUILDS[how](cohort_env, tmp_path, caplog, request)
 
     pd.testing.assert_frame_equal(
         pd.read_parquet(first).drop(columns="build_date"),
@@ -425,3 +458,99 @@ def test_one_cohort_builds_one_pon(cohort_env, tmp_path, caplog, how):
         check_exact=True,
     )
     assert _pon(first).pon_digest == _pon(second).pon_digest
+
+
+#: The inputs a cohort is given as: its four BAMs; three of them and the fourth donor's own BED;
+#: its four BEDs; or its four BAMs, the fourth of which cannot write its motif tables.
+COHORT_INPUTS = {
+    "bam": lambda cohort: [d.bam for d in cohort.bams],
+    "mixed": lambda cohort: [d.bam for d in cohort.bams[:3]] + [cohort.beds[3]],
+    "bed": lambda cohort: list(cohort.beds),
+    "motif failed": lambda cohort: [d.bam for d in cohort.bams],
+}
+
+
+def _motif_tables_fail_for(monkeypatch, donor: str) -> None:
+    """Make writing ``donor``'s motif tables raise, as a full disk would."""
+    from krewlyzer.core import sample_processor
+
+    write = sample_processor.write_motif_tables
+
+    def fails_for_one(result, output_dir, *args, **kwargs):
+        if Path(output_dir).name == donor:
+            raise OSError("no space left on device")
+        return write(result, output_dir, *args, **kwargs)
+
+    monkeypatch.setattr(sample_processor, "write_motif_tables", fails_for_one)
+
+
+@pytest.mark.parametrize(
+    ("whole_cohort", "cohort", "parallel"),
+    [pytest.param("panel", "bam", 2, marks=_UNTIL_ONE_COLLECTOR)],
+    indirect=["whole_cohort"],
+)
+def test_a_kept_cache_rebuilds_the_same_pon(
+    cohort_env, tmp_path, caplog, monkeypatch, request, cohort, parallel
+):
+    """A build that keeps its donors' folders prints the command that rebuilds it from them, and
+    that command, run as printed, rebuilds the same PON: row for row apart from its build date,
+    with one digest, one cohort and one count of every baseline's donors. The in-process build
+    took its donors from memory, in the order they finished, and the rebuild from their tables,
+    in name order: the motif blocks differed, and so did the cohort's kind."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    if parallel > 1:
+        request.getfixturevalue("own_code")  # no pin reaches a worker
+    if cohort == "motif failed":
+        _motif_tables_fail_for(monkeypatch, "donor4")
+    kept = tmp_path / "kept cache"  # a space, which the printed command must quote
+    built_pon, rebuilt_pon = (
+        tmp_path / "build" / "pon.parquet",
+        tmp_path / "rebuilt.pon",
+    )
+
+    with caplog.at_level(logging.INFO, logger="build-pon"):
+        built = cohort_build_pon(
+            cohort_env,
+            tmp_path / "build",
+            "--keep-sample-outputs",
+            kept,
+            "--cohort-label",
+            "test",
+            "--parallel-samples",
+            parallel,
+            inputs=COHORT_INPUTS[cohort](cohort_env),
+            keep=False,
+        )
+    assert built.exit_code == 0, built.output
+    argv = _printed_rebuild(caplog, rebuilt_pon)
+    assert argv[argv.index("--cohort-label") + 1] == "test", argv
+    rebuilt = CliRunner().invoke(app, argv)
+    assert rebuilt.exit_code == 0, rebuilt.output
+
+    pd.testing.assert_frame_equal(
+        pd.read_parquet(built_pon).drop(columns="build_date"),
+        pd.read_parquet(rebuilt_pon).drop(columns="build_date"),
+        check_exact=True,
+    )
+    fields = (
+        "pon_digest",
+        "cohort_digest",
+        "n_samples",
+        "input_kind",
+        "baseline_donors",
+    )
+    first, second = _pon(built_pon), _pon(rebuilt_pon)
+    assert {f: getattr(first, f) for f in fields} == {
+        f: getattr(second, f) for f in fields
+    }
+    if cohort == "bed":
+        assert first.input_kind == "bed"
+    if cohort == "motif failed":
+        for block in ("mds_baseline", "breakpoint_motif_baseline"):
+            assert first.baseline_donors[block]["excluded"] == {
+                "motif failed (OSError)": 1
+            }, block
+        assert not (kept / "donor4" / "donor4.EndMotif.parquet").exists()
