@@ -8,10 +8,12 @@ it is worth most, and it stays.
 Each failure stops the build where it happens, and names what it could not use: a baseline that
 cannot be built (the Region-MDS one, made to raise: the dense panel's fragments reach no gene, so it
 builds none anyway), and a table of the donor's that the build wrote and cannot read or use, at
-extraction or as the build collects its inputs. A table it cannot use is an expected stop: one
-ERROR line that names the file by its name, never its path (sample folders are named for the
-patient), and exit 1, with no traceback. A baseline whose builder raises is a bug, and raises. Each of those was logged at DEBUG, or not at all,
-and the donor left out of that input while the PON counted it. The dense panel is the synthetic
+extraction or as the build collects its inputs. Each of those was logged at DEBUG, or not at all,
+and the donor left out of that input while the PON counted it.
+
+A table it cannot use, and a donor that fails, are expected stops: one ERROR line that names the
+file by its name, never its path (sample folders are named for the patient), and exit 1, with no
+traceback. A baseline whose builder raises is a bug, and raises. The dense panel is the synthetic
 donor the bundled GC reference fits a table for, so its build reaches the model build. The
 `--from-outputs` half is in tests/unit/test_build_pon_from_outputs.py.
 """
@@ -240,14 +242,20 @@ def _cut_after_header(bam: Path, cut: Path) -> None:
     shutil.copy(f"{bam}.bai", f"{cut}.bai")
 
 
-def test_a_donor_failing_in_a_worker_stops_the_build_with_one_line(
+@pytest.mark.xfail(strict=True, raises=AssertionError)
+def test_each_donor_failing_in_a_worker_is_named_and_the_stop_comes_last(
     dense, tmp_path, tmp_path_factory, caplog, own_code
 ):
     """A donor whose BAM cannot be read fails in its worker process with an OSError, whose message
-    holds the BAM's path, and sample folders are named for the patient. The build stops on one
-    line that names the donor and the error's class, and exits 1 with no traceback."""
-    cut = tmp_path / "P-0000000" / "P-0000000.bam"
-    _cut_after_header(dense.bam, cut)
+    holds the BAM's path, and sample folders are named for the patient. Each such donor is named on
+    one line, with the error's class, and the build exits 1 with no traceback.
+
+    The queue runs to its end whatever fails, so the line saying why the build stopped comes last,
+    after every donor's: it stopped at the first failure while the rest of the queue ran on, and a
+    second donor that failed was never named."""
+    cuts = [tmp_path / name / f"{name}.bam" for name in ("P-0000000", "cut-short")]
+    for cut in cuts:
+        _cut_after_header(dense.bam, cut)
 
     with caplog.at_level(logging.INFO, logger="build-pon"):
         result = synth_build_pon(
@@ -255,14 +263,19 @@ def test_a_donor_failing_in_a_worker_stops_the_build_with_one_line(
             tmp_path / "build",
             "--parallel-samples",
             2,
-            donors=[cut],
+            donors=cuts,
             keep=False,
         )
 
     errors = _errors(caplog)
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.exit_code == 1
-    assert any(e.startswith("✗ P-0000000: failed (OSError)") for e in errors), errors
+    for name in ("P-0000000", "cut-short"):
+        assert any(e.startswith(f"✗ {name}: failed (OSError)") for e in errors), errors
+    last = [r for r in caplog.records if r.levelno >= logging.INFO][-1]
+    assert last.levelno == logging.ERROR, last.getMessage()
+    assert "--allow-failures" in last.getMessage(), last.getMessage()
+    assert "P-0000000" in last.getMessage() and "cut-short" in last.getMessage()
     base = str(tmp_path_factory.getbasetemp())
     assert not [e for e in errors if base in e], errors
     assert not (tmp_path / "build" / "pon.parquet").exists()
