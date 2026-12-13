@@ -509,6 +509,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A crash prints no local variables (#110).** Typer printed every frame's local variables
+  in a traceback by default before 0.23.0, and krewlyzer allows Typer 0.15.0 and later. A local
+  can hold the path of a sample folder, which is named for the patient. The CLI now leaves them
+  out whatever Typer is installed.
 - **A PON that is missing a block is not written (#99).** The Region-MDS (gene and exon) and
   gene and region FSC baselines were dropped with a warning when their builder failed, the WPS
   background baseline returned None on any failure but a refusal, and a baseline that came out
