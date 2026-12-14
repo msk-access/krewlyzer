@@ -250,23 +250,17 @@ def test_an_unreadable_reference_does_not_crash_a_command(
 
 
 FRAGMENT_TOOLS = ["fsc", "fsr", "fsd", "wps", "ocf", "region-entropy"]
-FRAGMENT_REASONS = {
-    # Cut between two blocks, as a write stopped there leaves it: every line it holds decodes.
+BGZF_REASONS = {
+    # Cut between two blocks, as a write stopped there leaves it: every block it holds decodes.
     "cut_short": "is cut short",
     # Whole, end-of-file marker and all, with one block in the middle that cannot be decoded.
     "damaged": "cannot be read past",
 }
 
 
-@pytest.fixture
-def fragment_files(tmp_path):
-    """Broken copies of a fragment file in extract's format, one that spans several BGZF blocks."""
-    text = tmp_path / "fragments.bed"
-    with text.open("w") as fh:
-        for i in range(20_000):
-            start = 1_000_000 + i * 100
-            fh.write(f"chr1\t{start}\t{start + 167}\t0.4{i % 10}00\n")
-    whole = tmp_path / "whole.bed.gz"
+def _broken_bgzf(text: Path, suffix: str) -> dict:
+    """`text` bgzipped, in the two broken copies `BGZF_REASONS` names, beside it."""
+    whole = text.with_suffix(text.suffix + ".gz")
     pysam.tabix_compress(str(text), str(whole))
     data = whole.read_bytes()
     starts = _bgzf_blocks(data)
@@ -279,13 +273,24 @@ def fragment_files(tmp_path):
         "cut_short": data[:middle],
         "damaged": bytes(damaged),
     }.items():
-        paths[name] = tmp_path / f"{name}.bed.gz"
+        paths[name] = text.parent / f"{name}{suffix}"
         paths[name].write_bytes(payload)
     return paths
 
 
+@pytest.fixture
+def fragment_files(tmp_path):
+    """Broken copies of a fragment file in extract's format, one that spans several BGZF blocks."""
+    text = tmp_path / "fragments.bed"
+    with text.open("w") as fh:
+        for i in range(20_000):
+            start = 1_000_000 + i * 100
+            fh.write(f"chr1\t{start}\t{start + 167}\t0.4{i % 10}00\n")
+    return _broken_bgzf(text, ".bed.gz")
+
+
 @requires_data
-@pytest.mark.parametrize("broken", sorted(FRAGMENT_REASONS))
+@pytest.mark.parametrize("broken", sorted(BGZF_REASONS))
 @pytest.mark.parametrize("tool", FRAGMENT_TOOLS)
 def test_a_fragment_file_read_short_fails_a_command_and_writes_no_table(
     tool, broken, fragment_files, tmp_path
@@ -297,7 +302,38 @@ def test_a_fragment_file_read_short_fails_a_command_and_writes_no_table(
 
     assert code > 0, f"{tool} on a {broken} fragment file: exit {code}. {text[-600:]}"
     assert (
-        bed.name in text and FRAGMENT_REASONS[broken] in text
+        bed.name in text and BGZF_REASONS[broken] in text
     ), f"{tool} did not name the fragment file and why: {text[-600:]}"
     written = sorted(p.name for p in out.rglob("*") if p.is_file())
     assert not written, f"{tool} wrote {written} from part of the sample"
+
+
+@pytest.mark.parametrize("broken", sorted(BGZF_REASONS))
+def test_a_variant_file_read_short_fails_mfsd(broken, inputs, tmp_path):
+    """A `.vcf.gz` from bgzip, cut between two blocks or damaged in one: mfsd read the variants
+    before the cut and scored part of the sample's mutations, exit 0, and reported damage further
+    in without naming the file."""
+    text = tmp_path / "variants.vcf"
+    with text.open("w") as fh:
+        fh.write(
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        )
+        for i in range(20_000):
+            fh.write(f"1\t{1_001 + i * 90}\t.\tA\tT\t.\t.\t.\n")
+    vcf = _broken_bgzf(text, ".vcf.gz")[broken]
+    out = tmp_path / "out"
+    cli = [
+        "-m",
+        "krewlyzer.cli",
+        "mfsd",
+        "-i",
+        str(inputs["bam"]["intact"]),
+        "-V",
+        str(vcf),
+    ]
+    code, output = _run(cli + ["-o", str(out)])
+
+    assert code > 0, f"mfsd on a {broken} variant file: exit {code}. {output[-600:]}"
+    assert (
+        vcf.name in output and BGZF_REASONS[broken] in output
+    ), f"mfsd did not name the variant file and why: {output[-600:]}"

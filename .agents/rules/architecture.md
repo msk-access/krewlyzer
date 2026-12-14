@@ -154,9 +154,14 @@ an error through `inputs::undecodable_read`, never a skipped read.
 
 ## Gzip Support
 
-Read a BED through `bed::get_reader()`: noodles for BGZF (known by its header, not
-its name), flate2's `MultiGzDecoder` for other gzip. It refuses an empty `.gz`, and
-a BGZF file without its end-of-file marker: one cut between two blocks decompresses
+Open every text input the Rust core reads (BED, fragment file, GC factor table,
+GC reference regions, variant file) through `bed::get_reader()`, never a decoder of
+your own: four readers once had one each, and none checked the marker below. It
+reads compression from the content, not the name (Nextflow stages an input under
+the name a samplesheet gives it): noodles for BGZF, flate2's `MultiGzDecoder` for
+other gzip. It refuses a `.gz` that is not gzip (empty, or an unfetched Git LFS
+pointer, which would read as a file of no lines), and a BGZF file without its
+end-of-file marker: one cut between two blocks decompresses
 without an error (`bgzip -t` only warns), so the marker is the only sign that the
 rest is missing. Damage further in (a block that cannot be decoded, a gzip stream
 cut short, a line that is not UTF-8) is an error from the reader, and every caller

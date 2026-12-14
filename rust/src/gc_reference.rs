@@ -7,7 +7,7 @@
 //! These assets are generated once per reference genome and shipped with krewlyzer.
 
 use std::path::Path;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, Write};
 use std::fs::File;
 use std::collections::HashMap;
 
@@ -144,38 +144,14 @@ pub struct ValidRegion {
 /// # Returns
 /// * Vector of ValidRegion structs
 pub fn load_valid_regions(bed_path: &Path) -> Result<Vec<ValidRegion>> {
-    use noodles::bgzf;
-    use std::io::BufRead;
-    
     info!("Loading valid regions from {:?}", bed_path);
-    
-    let file = File::open(bed_path)
-        .with_context(|| format!("Failed to open valid regions file: {:?}", bed_path))?;
-    
-    // Check if file is BGZF compressed based on extension
-    let is_bgzf = bed_path.extension()
-        .map(|ext| ext == "gz")
-        .unwrap_or(false);
-    
     let mut regions = Vec::new();
-    
-    // Create appropriate reader based on compression
-    if is_bgzf {
-        let mut reader = bgzf::io::Reader::new(file);
-        let mut line = String::new();
-        while reader.read_line(&mut line)? > 0 {
-            if let Some(region) = parse_bed_line(&line) {
-                regions.push(region);
-            }
-            line.clear();
-        }
-    } else {
-        let reader = BufReader::new(file);
-        for line in reader.lines() {
-            let line = line?;
-            if let Some(region) = parse_bed_line(&line) {
-                regions.push(region);
-            }
+    for line in crate::bed::get_reader(bed_path)?.lines() {
+        let line = line.with_context(|| {
+            format!("{} cannot be read to the end", crate::bed::shown(bed_path))
+        })?;
+        if let Some(region) = parse_bed_line(&line) {
+            regions.push(region);
         }
     }
     
@@ -657,6 +633,34 @@ pub fn generate_ref_genome_gc(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bed::test_beds::{self, N_REGIONS};
+
+    #[test]
+    fn load_valid_regions_reads_every_line_of_a_valid_bed() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in test_beds::valid(dir.path()) {
+            let regions = load_valid_regions(&path).unwrap();
+            assert_eq!(regions.len(), N_REGIONS, "{}", test_beds::name(&path));
+        }
+    }
+
+    /// The GC model is fitted over the regions this returns: a BED read short fits it to part
+    /// of the genome, without a message.
+    #[test]
+    fn load_valid_regions_refuses_a_bed_it_cannot_read_to_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let wrong: Vec<String> = test_beds::damaged(dir.path()).iter().filter_map(|path| {
+            let name = test_beds::name(path);
+            match load_valid_regions(path) {
+                Ok(regions) => Some(format!("{}: read as {} of {} regions, without an error",
+                                            name, regions.len(), N_REGIONS)),
+                Err(e) if !format!("{:#}", e).contains(name) =>
+                    Some(format!("{}: the error does not name the file: {:#}", name, e)),
+                Err(_) => None,
+            }
+        }).collect();
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
     
     #[test]
     fn test_length_bin_index() {

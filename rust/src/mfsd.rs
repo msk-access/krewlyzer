@@ -23,7 +23,7 @@
 use pyo3::prelude::*;
 use std::path::PathBuf;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, Write};
 use rust_htslib::bam::{self, Read};
 use rust_htslib::bam::record::Cigar;
 use rayon::prelude::*;
@@ -1046,21 +1046,6 @@ fn confidence_level(n: usize) -> &'static str {
 // PHASE 6: Main Entry Point
 // ============================================================================
 
-/// Open a VCF or MAF for line reading, decompressing it if it is gzip.
-///
-/// Recognised by gzip's magic bytes rather than the name, which is whatever the
-/// caller staged it as. `MultiGzDecoder`, not `GzDecoder`: bgzip writes
-/// concatenated gzip members, and a single-member decoder stops after the first
-/// block, dropping every later variant without an error.
-fn open_variant_file(path: &std::path::Path) -> std::io::Result<Box<dyn BufRead>> {
-    let mut reader = BufReader::new(File::open(path)?);
-    if reader.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
-        Ok(Box::new(BufReader::new(flate2::read::MultiGzDecoder::new(reader))))
-    } else {
-        Ok(Box::new(reader))
-    }
-}
-
 /// Why a read is not used, or none when it is. The read filters a caller chooses (mapq,
 /// duplicates, proper pairs) and the ones it does not (unmapped, secondary, supplementary).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1196,7 +1181,8 @@ pub fn calculate_mfsd(
     };
     // 1. Parse Variants
     let mut variants = Vec::new();
-    let reader = open_variant_file(&input_file)?;
+    let reader = crate::bed::get_reader(&input_file)
+        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("mfsd: {}", e)))?;
     
     let is_vcf = input_format == "vcf" || 
         (input_format == "auto" && input_file.extension().is_some_and(|e| e == "vcf" || e == "gz"));
@@ -1207,8 +1193,11 @@ pub fn calculate_mfsd(
     let mut maf_cols: Option<MafColumnMap> = None;
     let mut skipped_invalid_alleles: usize = 0;
     
-    for line in reader.lines() {
-        let line = line?;
+    for (n_read, line) in reader.lines().enumerate() {
+        let line = line.map_err(|e| pyo3::exceptions::PyIOError::new_err(format!(
+            "mfsd: {} cannot be read past line {} ({:?}): it is damaged or cut short there, so \
+             its variants cannot all be scored",
+            crate::bed::shown(&input_file), n_read, e.kind())))?;
         if line.starts_with('#') { continue; }
         
         let fields: Vec<&str> = line.split('\t').collect();
@@ -1876,8 +1865,9 @@ mod tests {
         enc.finish().unwrap()
     }
 
+    /// mFSD opens a VCF or MAF with `bed::get_reader`: these tests hold it to what one needs.
     fn lines_of(path: &std::path::Path) -> Vec<String> {
-        open_variant_file(path).unwrap().lines().map(|l| l.unwrap()).collect()
+        crate::bed::get_reader(path).unwrap().lines().map(|l| l.unwrap()).collect()
     }
 
     #[test]

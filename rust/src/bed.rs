@@ -41,75 +41,51 @@ fn require_bgzf_eof(file: &mut File, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Check if a file appears to be BGZF format by examining the header.
-/// 
-/// BGZF files have the gzip magic bytes (0x1f 0x8b) followed by specific
-/// flags indicating extra fields, and a "BC" subfield identifier.
-fn is_bgzf_file(path: &Path) -> bool {
-    if let Ok(mut file) = File::open(path) {
-        let mut header = [0u8; 18];
-        if file.read_exact(&mut header).is_ok() {
-            // Check gzip magic (0x1f 0x8b)
-            if header[0] != 0x1f || header[1] != 0x8b {
-                return false;
-            }
-            // Check FEXTRA flag (bit 2 of FLG byte at position 3)
-            if header[3] & 0x04 == 0 {
-                return false;
-            }
-            // Check for BC subfield at position 12-13
-            if header[12] == b'B' && header[13] == b'C' {
-                return true;
-            }
-        }
-    }
-    false
+/// Whether `head`, a file's first 18 bytes, starts a BGZF file: gzip with the extra field
+/// (FEXTRA) holding the `BC` subfield.
+fn is_bgzf(head: &[u8]) -> bool {
+    head.len() >= 18 && head.starts_with(&[0x1f, 0x8b]) && head[3] & 0x04 != 0 && &head[12..14] == b"BC"
 }
 
-/// Open a file and return a buffered reader, handling compression transparently.
-/// 
-/// For .gz files:
-/// - First checks if the file is BGZF format (via magic bytes)
-/// - Uses noodles::bgzf::io::Reader for BGZF files (optimal for tabix-indexed)
-/// - Falls back to flate2::MultiGzDecoder for standard gzip files
-/// 
-/// This is critical for tabix-indexed BED.gz files which use BGZF compression.
+/// Open a text file, compressed or not, for reading lines: the one opener for every BED,
+/// fragment file, GC table and variant file the Rust core reads.
 ///
-/// A `.gz` file must be whole: an empty one, or a BGZF one without its end-of-file marker, is an
-/// error naming it. Damage further in (a block that cannot be decoded, a gzip stream cut short)
-/// is an error from the reader when it is reached; every caller must pass that error on, never
-/// take it for the end of the file.
+/// Compression is read from the content, never the name: Nextflow stages an input under the name
+/// a samplesheet gives it. BGZF is read with noodles, other gzip with flate2's `MultiGzDecoder`,
+/// which reads every member (bgzip writes many), not just the first; anything else is plain text.
+///
+/// A file named `.gz` must be gzip: one of 0 bytes, or an unfetched Git LFS pointer in place of
+/// a bundled `.bed.gz`, would read as a file of no lines. A compressed file must be whole: a BGZF
+/// file without its end-of-file marker is an error naming it. Damage further in (a block that
+/// cannot be decoded, a gzip stream cut short, a line that is not UTF-8) is an error from the
+/// reader when it is reached; every caller must pass that error on, never take it for the end of
+/// the file.
 pub fn get_reader(path: &Path) -> Result<Box<dyn BufRead>> {
-    let is_gz = path.extension()
-        .map(|ext| ext == "gz")
-        .unwrap_or(false);
-        
-    if is_gz {
-        if is_bgzf_file(path) {
-            // Use noodles::bgzf for proper BGZF reading (supports seeking, multi-block)
-            let mut file = File::open(path)
-                .with_context(|| format!("Failed to open BGZF file: {:?}", path))?;
-            require_bgzf_eof(&mut file, path)?;
-            let bgzf_reader = noodles::bgzf::io::Reader::new(file);
-            Ok(Box::new(BufReader::new(bgzf_reader)))
-        } else {
-            // Fallback to MultiGzDecoder for standard gzip files
-            let file = File::open(path)
-                .with_context(|| format!("Failed to open gzip file: {:?}", path))?;
-            // The decoder reads 0 bytes as a file of no lines, not an error, so a `.gz` of 0 bytes
-            // (a disk that filled, a write that never began) would pass as empty.
-            if file.metadata().with_context(|| format!("{}: cannot be read", shown(path)))?.len() == 0 {
-                bail!("{} is empty (0 bytes): it is not gzip, so it holds no lines", shown(path));
-            }
-            use flate2::read::MultiGzDecoder;
-            Ok(Box::new(BufReader::new(MultiGzDecoder::new(file))))
+    let mut file = File::open(path)
+        .map_err(|e| anyhow::anyhow!("{} cannot be opened ({:?})", shown(path), e.kind()))?;
+    let unreadable = || format!("{} cannot be read", shown(path));
+    let mut head = Vec::with_capacity(18);
+    (&mut file).take(18).read_to_end(&mut head).with_context(unreadable)?;
+    file.seek(SeekFrom::Start(0)).with_context(unreadable)?;
+    if is_bgzf(&head) {
+        require_bgzf_eof(&mut file, path)?;
+        Ok(Box::new(BufReader::new(noodles::bgzf::io::Reader::new(file))))
+    } else if head.starts_with(&[0x1f, 0x8b]) {
+        Ok(Box::new(BufReader::new(flate2::read::MultiGzDecoder::new(file))))
+    } else if path.extension().is_some_and(|ext| ext == "gz") {
+        if head.is_empty() {
+            bail!("{} is empty (0 bytes): it is not gzip, so it holds no lines", shown(path));
         }
+        bail!(
+            "{} is not gzip although its name ends in .gz: an unfetched Git LFS pointer \
+             (git lfs pull), or a damaged or misnamed file",
+            shown(path)
+        );
     } else {
-        let file = File::open(path)
-            .with_context(|| format!("Failed to open file: {:?}", path))?;
         Ok(Box::new(BufReader::new(file)))
     }
 }
+
 /// Count fragments in a region by size category
 #[derive(Debug, Default, Clone)]
 pub struct FragmentCounts {
@@ -239,26 +215,26 @@ pub(crate) mod test_beds {
         path
     }
 
-    /// The same regions as plain text, gzip and BGZF: each must load in full.
+    /// The same regions as plain text, gzip and BGZF, and as gzip under a name without `.gz`:
+    /// each must load in full. Nextflow stages an input under the name a samplesheet gives it, so
+    /// only the content says whether it is compressed.
     pub fn valid(dir: &Path) -> Vec<PathBuf> {
         let text = lines(N_REGIONS);
         vec![
             write(dir, "regions.bed", text.as_bytes()),
             write(dir, "regions.gzip.bed.gz", &gzip(&text)),
             write(dir, "regions.bgzf.bed.gz", &bgzf(&text)),
+            write(dir, "regions.gzip-under-a-plain-name.bed", &gzip(&text)),
         ]
     }
 
-    /// The first whole blocks of a BGZF file, without the rest or its end-of-file marker: what a
-    /// write stopped between two blocks leaves. Every block decompresses, so only the missing
-    /// marker shows that the file was cut.
-    fn bgzf_whole_blocks(bgz: &[u8]) -> &[u8] {
-        let mut end = 0;
-        while end < bgz.len() / 2 {
-            // BSIZE, the block's length less one, is at bytes 16-17 of its header.
-            end += u16::from_le_bytes([bgz[end + 16], bgz[end + 17]]) as usize + 1;
-        }
-        &bgz[..end]
+    /// The first half of `text`'s lines as whole BGZF blocks, without the rest or the end-of-file
+    /// marker: what a write stopped between two blocks leaves, here at the end of a line. Every
+    /// line in it decompresses and parses, so only the missing marker shows that it was cut.
+    pub fn bgzf_cut_between_blocks(text: &str) -> Vec<u8> {
+        let half = text[..text.len() / 2].rfind('\n').unwrap() + 1;
+        let whole = bgzf(&text[..half]);
+        whole[..whole.len() - super::BGZF_EOF.len()].to_vec()
     }
 
     /// Files a reader cannot read to the end, each with a distinct name so an error that names
@@ -281,7 +257,12 @@ pub(crate) mod test_beds {
             // decompresses, but nothing checks that they all arrived.
             write(dir, "gzip-cut-in-trailer.bed.gz", &gz[..gz.len() - 4]),
             write(dir, "bgzf-cut-mid-block.bed.gz", &bgz[..bgz.len() / 2]),
-            write(dir, "bgzf-cut-between-blocks.bed.gz", bgzf_whole_blocks(&bgz)),
+            write(dir, "bgzf-cut-between-blocks.bed.gz", &bgzf_cut_between_blocks(&text)),
+            // What a clone without `git lfs pull` holds in place of a bundled `.bed.gz`: text,
+            // which no line of parses as a region.
+            write(dir, "lfs-pointer.bed.gz", b"version https://git-lfs.github.com/spec/v1\n\
+                oid sha256:0000000000000000000000000000000000000000000000000000000000000000\n\
+                size 4096\n"),
             write(dir, "plain-not-utf8.bed", &not_utf8),
         ]
     }

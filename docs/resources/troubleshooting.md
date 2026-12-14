@@ -49,7 +49,8 @@ empty or cut-short reference used to crash with a segmentation fault (exit 139).
 was cut short, usually by an interrupted copy; one with a block that cannot be decoded was damaged
 there. fsc, fsr, fsd, wps, ocf, region-entropy and run-all (reusing its `.bed.gz`) stop before
 writing a table. They used to count the fragments before the damage and write every table, exit
-0. The same check refuses a bin, region, target or marker `.bed.gz` cut short.
+0. The same check refuses a bin, region, target or marker `.bed.gz`, a GC correction factor table
+and an mfsd variant file (`-V`) cut short.
 
 **Solution**: Run extract again from the BAM, into a new folder or after deleting the sample's
 outputs. `bgzip -t S.bed.gz` fails on a damaged block, but on a file cut between two blocks it

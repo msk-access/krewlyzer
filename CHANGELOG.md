@@ -519,6 +519,14 @@ All notable changes to this project will be documented in this file.
   end-of-file marker ...`, `S.bed.gz is empty (0 bytes) ...`, or `S.bed.gz cannot be read past
   its first N fragments (InvalidData) ...`. The same check refuses a bin, region, target or
   marker `.bed.gz` cut between blocks.
+- **A GC factor table, GC reference regions or an mfsd variant file cut short is an error too.**
+  Each had its own decoder, and none checked the BGZF end-of-file marker: a `bgzip`ped table or
+  `.vcf.gz` cut between two blocks loaded its first rows, and mfsd scored part of the sample's
+  variants, exit 0. All three now open through the fragment file's reader, which reads the
+  compression from the content rather than the name. A damaged variant file's error now names it
+  (`mfsd: v.vcf.gz cannot be read past line N ...`). A gzip file named without `.gz` is now
+  decompressed by every reader, and a file named `.gz` that is not gzip (an unfetched Git LFS
+  pointer, say) is refused with that reason rather than the decoder's.
 - **build-pon stops on one error line, not a traceback (#110).** A table a baseline could not
   use, a baseline that came out empty, a PON short of a block, and a donor that failed ended in
   a traceback, and a donor's failure was reported with the error's message. An operating
