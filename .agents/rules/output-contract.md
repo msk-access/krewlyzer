@@ -38,11 +38,10 @@ declares it, and `krewlyzer validate-output` checks it.
   genome-wide table and its `.sync`, so an absent one is a table the run
   dropped; the on- and off-target `.sync` are written with the summaries kreview
   reads, only when a fragment end of that kind falls in an OCF region, so a run
-  without targets is reported missing them as it is the summaries (#110). Four tables have no rules
-  yet (`NOT_CONSUMED`: mFSD, FSC e1only, `fsc_counts`, `correction_factors`)
-  and are only listed. Five that run-all writes are declared nowhere, so
-  nothing checks them: the TFBS and ATAC `.sync` tables, their on-target
-  copies, and `fsc_counts.ontarget`.
+  without targets is reported missing them as it is the summaries (#110). Nine tables have no
+  rules yet (`NOT_CONSUMED`: mFSD, FSC e1only, `fsc_counts` and its on-target
+  copy, `correction_factors`, and the TFBS and ATAC `.sync` tables and their
+  on-target copies) and are only listed.
 - **Adding a numeric column** requires choosing its `vary` (`ColumnRule.vary`;
   the default is `Vary.CROSS`). If it is legitimately constant, `Vary.NEVER`
   demands a written `constant_reason` — silencing a degeneracy finding should

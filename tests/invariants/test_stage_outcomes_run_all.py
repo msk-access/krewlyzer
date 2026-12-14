@@ -500,19 +500,148 @@ def test_a_recorded_error_never_reaches_validation_json_as_a_path(failed):
         assert "/" not in finding["message"], finding["message"]
 
 
+def _stage_tables(out: Path, stage: str) -> list:
+    """The stage's tables the folder holds, in any format."""
+    from krewlyzer.core.output_utils import TABLE_EXTENSIONS
+    from krewlyzer.validate.contract import STAGE_TABLES
+
+    return [
+        name
+        for suffix in STAGE_TABLES[stage]
+        for ext in TABLE_EXTENSIONS
+        if (out / (name := f"S{suffix.removesuffix('.parquet')}{ext}")).exists()
+    ]
+
+
+def _signatures(out: Path) -> dict:
+    """Each stage table the folder holds, by name, with what tells one copy from another."""
+    from krewlyzer.validate.contract import STAGE_TABLES
+
+    return {
+        name: ((out / name).stat().st_ino, (out / name).stat().st_mtime_ns)
+        for stage in STAGE_TABLES
+        for name in _stage_tables(out, stage)
+    }
+
+
+def _e1_step_fails(*args, **kwargs):
+    raise RuntimeError("the E1 step failed")
+
+
 @clean_commit
-def test_a_table_left_beside_a_failed_rerun_is_an_error(sample, tmp_path):
-    """The rerun failed, so `MDS.gene` is the first run's: downstream would read it as this one."""
+@pytest.mark.parametrize(
+    "rerun, expected",
+    [
+        ("broken_genes_no_variants", {"region_mds": "failed", "mfsd": "no_variants"}),
+        (
+            "no_genes_or_tfbs_regions",
+            {"region_mds": "unavailable", "tfbs": "unavailable"},
+        ),
+        ("gene_fsc_fails_after_writing", {"gene_fsc": "failed"}),
+        (
+            "tfbs_and_variants_turned_off",
+            {"tfbs": "not_requested", "mfsd": "not_requested"},
+        ),
+    ],
+)
+def test_a_rerun_keeps_no_earlier_table_of_a_stage_it_did_not_run(
+    rerun, expected, sample, tmp_path
+):
+    """A rerun that failed region-MDS, found its gene BED or TFBS regions missing, found no
+    variant mFSD could score, or was not asked for TFBS or mFSD left the first run's tables in the
+    folder -- `MDS.gene`, `mFSD`, `TFBS` and its `.sync` -- which downstream and `features.json`
+    read as this run's. What a failed stage wrote in this run before it failed is this run's, and
+    stays for the gate to report."""
+    from krewlyzer.core import fsc_processor
+    from krewlyzer.validate.contract import STAGE_TABLES
+
     out = tmp_path / "out"
-    _run(sample, out, assay="xs1")
-    pointer = lfs_pointer(tmp_path / "genes.bed.gz")
-    patch = ((AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: pointer),)
-    _run(sample, out, patch, assay="xs1")
-    stale = {f["table"] for f in _stage_findings(out, "STAGE.STALE_TABLE")}
-    assert {".MDS.gene.parquet", ".MDS.exon.parquet"} <= stale
-    assert all(
-        f["severity"] == "error" for f in _stage_findings(out, "STAGE.STALE_TABLE")
+    first = _run(
+        sample,
+        out,
+        assay="xs1",
+        variants=write_vcf(tmp_path / "one.vcf"),
+        no_tfbs=False,
     )
+    assert {stage: first[stage][0] for stage in expected} == dict.fromkeys(
+        expected, "ran"
+    )
+    assert all(_stage_tables(out, stage) for stage in expected)
+    before = _signatures(out)
+
+    patches: tuple = ()
+    variants = write_vcf(tmp_path / "again.vcf")
+    no_tfbs = False
+    if rerun == "broken_genes_no_variants":
+        genes = lfs_pointer(tmp_path / "genes.bed.gz")
+        patches = (
+            (AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes),
+        )
+        variants = write_vcf(tmp_path / "none.vcf", n_variants=0)
+    elif rerun == "no_genes_or_tfbs_regions":
+        absent = tmp_path / "absent.bed.gz"
+        patches = (
+            (AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: None),
+            (AssetManager, "tfbs_regions", property(lambda self: absent)),
+        )
+    elif rerun == "gene_fsc_fails_after_writing":
+        patches = ((fsc_processor, "filter_fsc_to_e1", _e1_step_fails),)
+    else:
+        variants, no_tfbs = None, True
+    second = _run(sample, out, patches, assay="xs1", variants=variants, no_tfbs=no_tfbs)
+
+    assert {stage: second[stage][0] for stage in expected} == expected
+    after = _signatures(out)
+    for stage, (status, _) in second.items():
+        if stage in STAGE_TABLES and status != "ran":
+            earlier = [
+                n for n in _stage_tables(out, stage) if after[n] == before.get(n)
+            ]
+            assert not earlier, (stage, status, earlier)
+    if "tfbs" in expected:
+        assert not list(out.glob("S.TFBS.*")), "the .sync tables too"
+    stale = {f["table"] for f in _stage_findings(out, "STAGE.STALE_TABLE")}
+    if rerun == "gene_fsc_fails_after_writing":
+        assert {".FSC.gene.parquet", ".FSC.regions.parquet"} <= stale
+        assert "S.FSC.regions.e1only.parquet" not in after, "the first run's, unchanged"
+    else:
+        assert not stale
+    assert not _stage_findings(out, "STAGE.UNEXPECTED_TABLE")
+
+
+@clean_commit
+def test_a_table_run_all_cannot_remove_stops_it_with_the_whole_record_written(
+    sample, tmp_path, monkeypatch, caplog
+):
+    """An earlier table that could not be removed stopped run-all before the record said why:
+    removed beside the feature pass's record, an unremovable `TFBS` table ended the run with
+    mFSD, which run-all records after, still `ran` from the first run beside its old table.
+    """
+    import pathlib
+
+    out = tmp_path / "out"
+    _run(sample, out, variants=write_vcf(tmp_path / "one.vcf"), no_tfbs=False)
+    absent = tmp_path / "absent.bed.gz"
+    monkeypatch.setattr(AssetManager, "tfbs_regions", property(lambda self: absent))
+    unlink = pathlib.Path.unlink
+
+    def refuse(path, *args, **kwargs):
+        if path.name == "S.TFBS.parquet":
+            raise PermissionError(13, "Permission denied")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "unlink", refuse)
+    with caplog.at_level(logging.ERROR):
+        code = synth_run_all(
+            sample,
+            out,
+            variants=write_vcf(tmp_path / "none.vcf", n_variants=0),
+            no_tfbs=False,
+        )
+    assert code == 1
+    assert "cannot remove S.TFBS.parquet" in caplog.text, caplog.text[-600:]
+    held = outcomes(out)
+    assert (held["tfbs"], held["mfsd"]) == (("unavailable", ""), ("no_variants", ""))
 
 
 def test_no_mds_baseline_is_not_a_missing_z_score(sample, tmp_path):
@@ -568,12 +697,13 @@ def test_a_single_region_entropy_after_a_failed_run_all_records_ran(sample, tmp_
 
 
 @clean_commit
-def test_a_single_tool_in_another_format_leaves_a_stale_parquet_table_flagged(
+def test_a_single_tool_in_another_format_after_a_failed_run_all_leaves_no_stale_table(
     sample, tmp_path
 ):
     """region-entropy at its default `-F tsv` rewrote `.TFBS.tsv`, and the `.TFBS.parquet`
     downstream reads stayed the first run's. It is now refused before writing (the folder's
-    `table_formats`), and the gate must keep saying the Parquet table is stale."""
+    `table_formats`), and the failed run-all before it removed the first run's TFBS tables, so
+    none is left to be read as this run's."""
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
@@ -604,8 +734,8 @@ def test_a_single_tool_in_another_format_leaves_a_stale_parquet_table_flagged(
     assert "table_formats" in result.output
     assert not (out / "S.TFBS.tsv").exists()
     assert outcomes(out)["tfbs"][0] == "failed"
-    stale = [f for f in check_sample("S", out)[0] if f.id == "STAGE.STALE_TABLE"]
-    assert ".TFBS.parquet" in {f.table for f in stale}
+    assert not _stage_tables(out, "tfbs")
+    assert not [f for f in check_sample("S", out)[0] if f.id == "STAGE.STALE_TABLE"]
 
 
 def _mds_pon(path: Path) -> Path:

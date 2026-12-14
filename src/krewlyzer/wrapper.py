@@ -634,7 +634,12 @@ def run_all(
     # run-all carries on past any of them failing, by design, so the record in
     # `{sample}.metadata` is the only place a reader can tell "not requested" from
     # "requested and failed". Written once, after Region-MDS (`record_stage_outcomes`).
-    from .core.output_provenance import Outcome, record_stage_outcomes
+    from .core.output_provenance import (
+        Outcome,
+        earlier_stage_tables,
+        record_stage_outcomes,
+        remove_tables_of_stages_not_run,
+    )
 
     stage_outcomes = {
         "uxm": Outcome("not_requested"),
@@ -686,6 +691,10 @@ def run_all(
             mapq,
             console=console,
         )
+
+    # Before anything is written: the stage tables an earlier run left here, so that a stage this
+    # run does not run keeps none of them (`remove_tables_of_stages_not_run`).
+    earlier_tables = earlier_stage_tables(output, sample)
 
     # Multi-step progress display
     with Progress(
@@ -777,8 +786,8 @@ def run_all(
         # fresh record would leave looking current: then the run is refused, as `extract` is. A
         # BED whose record names a target BED by name only (from before its digest) is extracted
         # again: each stage this run runs writes its split tables or, where no fragment reached
-        # that side, removes them; a split table of a stage it does not run (TFBS under
-        # --no-tfbs) stays, and validate-output reports it as STAGE.UNEXPECTED_TABLE.
+        # that side, removes them; an earlier split table of a stage it does not run (TFBS under
+        # --no-tfbs) goes once the record is written (`remove_tables_of_stages_not_run`).
         from .core.output_provenance import (
             UnrecordedFilters,
             cache_code_reason,
@@ -1277,6 +1286,19 @@ def run_all(
         compress=resolved_compress,
         owns_record=True,  # run-all writes the whole sample
     )
+    # Once the whole record is written, and before the JSON step and the contract check read the
+    # folder: no stage the record says did not run keeps a table an earlier run left.
+    try:
+        remove_tables_of_stages_not_run(
+            output,
+            sample,
+            earlier_tables,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+    except RuntimeError as e:  # a table it could not remove, named
+        logger.error(str(e))
+        raise typer.Exit(1)
 
     # ═══════════════════════════════════════════════════════════════════
     # UNIFIED JSON OUTPUT (if requested)
