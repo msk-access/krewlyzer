@@ -344,6 +344,19 @@ MEANINGS: Dict[str, Meaning] = {
     ".TFBS.ontarget.parquet": Meaning(
         "As TFBS, over captured regions.", "per-factor; z-scores only"
     ),
+    ".TFBS.sync.parquet": Meaning(
+        "The fragment-size distribution at each factor's binding sites that "
+        "its TFBS entropy is computed from: the fragments of each size, and "
+        "their share of the factor's total.",
+        "the shape behind each factor's entropy",
+        caveat=(
+            "With GC correction on, `count` adds each fragment's correction "
+            "factor, so it is weighted, not a whole number."
+        ),
+    ),
+    ".TFBS.ontarget.sync.parquet": Meaning(
+        "As TFBS.sync, over captured regions.", "as TFBS.sync"
+    ),
     ".ATAC.parquet": Meaning(
         "The same size-entropy computation over each of 23 TCGA cancer types' "
         "accessible peaks — a panel-compatible accessibility readout, orthogonal "
@@ -363,6 +376,14 @@ MEANINGS: Dict[str, Meaning] = {
     ),
     ".ATAC.ontarget.parquet": Meaning(
         "As ATAC, over captured regions.", "z-scores only"
+    ),
+    ".ATAC.sync.parquet": Meaning(
+        "As TFBS.sync, at each cancer type's accessible peaks: the "
+        "distribution its ATAC entropy is computed from.",
+        "as TFBS.sync",
+    ),
+    ".ATAC.ontarget.sync.parquet": Meaning(
+        "As ATAC.sync, over captured regions.", "as ATAC.sync"
     ),
     # -- nucleosome positioning ---------------------------------------------
     ".WPS.parquet": Meaning(
@@ -416,7 +437,7 @@ MEANINGS: Dict[str, Meaning] = {
             "Written at extraction, then updated as the run goes on: the PON it was scored against once that is known, and what each optional stage did (`{stage}_status`, `{stage}_error`) once the stage is over. Its presence says extraction finished, not that every later stage succeeded."
         ),
         what=(
-            "`total_fragments` bounds everything else — a table computed from few fragments is noisy regardless of what it says. Its absence means the sample is silently dropped downstream. A `{stage}_status` of `failed` means that stage wrote no table in this run: run-all removes any an earlier run left, though a folder an earlier version wrote can still hold one."
+            "`total_fragments` bounds everything else — a table computed from few fragments is noisy regardless of what it says. Its absence means the sample is silently dropped downstream. A `{stage}_status` of `failed` means any table of that stage is what it wrote in this run before it failed, or, in a folder an earlier version wrote, left from an earlier run."
         ),
     ),
     # -- optional outputs -----------------------------------------------------

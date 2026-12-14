@@ -656,7 +656,11 @@ def run_all(
     # run-all carries on past any of them failing, by design, so the record in
     # `{sample}.metadata` is the only place a reader can tell "not requested" from
     # "requested and failed". Written once, after Region-MDS (`record_stage_outcomes`).
-    from .core.output_provenance import Outcome, record_stage_outcomes
+    from .core.output_provenance import (
+        Outcome,
+        earlier_stage_tables,
+        record_stage_outcomes,
+    )
 
     stage_outcomes = {
         "uxm": Outcome("not_requested"),
@@ -695,6 +699,10 @@ def run_all(
             mapq,
             console=console,
         )
+
+    # Before anything is written: the stage tables an earlier run left here, so that a stage this
+    # run asks for and does not run keeps none of them (`record_stage_outcomes`).
+    earlier_tables = earlier_stage_tables(output, sample)
 
     # Multi-step progress display
     with Progress(
@@ -1015,6 +1023,7 @@ def run_all(
                 output_dir=output,
                 sample_name=sample,
                 owns_sample_record=True,  # run-all writes the whole sample
+                earlier_tables=earlier_tables,
                 genome=genome,
                 enable_fsc=True,
                 enable_fsr=True,
@@ -1278,14 +1287,21 @@ def run_all(
     if not is_panel_mode:
         for stage in ONTARGET_MOTIF_STAGES:
             stage_outcomes.setdefault(stage, Outcome("not_requested"))
-    record_stage_outcomes(
-        output,
-        sample,
-        stage_outcomes,
-        output_format=resolved_output_format,
-        compress=resolved_compress,
-        owns_record=True,  # run-all writes the whole sample
-    )
+    try:
+        record_stage_outcomes(
+            output,
+            sample,
+            stage_outcomes,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+            owns_record=True,  # run-all writes the whole sample
+            earlier_tables=earlier_tables,
+        )
+    # An earlier run's table it could not remove (`remove_earlier_tables`); the record, written
+    # first, already says why its stage did not run.
+    except RuntimeError as e:
+        logger.error(str(e))
+        raise typer.Exit(1)
 
     # ═══════════════════════════════════════════════════════════════════
     # UNIFIED JSON OUTPUT (if requested)

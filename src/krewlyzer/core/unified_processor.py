@@ -28,7 +28,7 @@ Usage:
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Mapping, Optional
 import logging
 import time
 
@@ -40,7 +40,7 @@ from .fsd_processor import process_fsd
 from .wps_processor import post_process_wps
 from .pon_integration import load_requested_pon, refuse_uncorrected_scoring
 from .gene_bed import load_gene_bed
-from .output_provenance import Outcome
+from .output_provenance import Outcome, TableSignature
 
 # Rust backend
 from krewlyzer import _core
@@ -145,6 +145,8 @@ def run_features(
     output_format: str,
     compress: bool,
     owns_sample_record: bool = False,  # run-all and the PON build: rewrite the sample's record
+    # run-all's `earlier_stage_tables`, taken before it wrote anything
+    earlier_tables: Optional[Mapping[str, TableSignature]] = None,
 ) -> FeatureOutputs:
     """
     Run unified feature extraction pipeline.
@@ -1614,6 +1616,9 @@ def run_features(
             ):
                 if enabled:
                     stage_outcomes.setdefault(stage, Outcome("not_requested"))
+    # run-all's snapshot removes the tables an earlier run left of each stage recorded here as not
+    # run (`record_stage_outcomes`); one that cannot be removed raises, after the record is
+    # written, and fails the run.
     record_stage_outcomes(
         output_dir,
         sample_name,
@@ -1621,6 +1626,7 @@ def run_features(
         output_format=resolved_output_format,
         compress=resolved_compress,
         owns_record=owns_sample_record,
+        earlier_tables=earlier_tables,
     )
 
     logger.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")

@@ -509,15 +509,23 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- **A rerun keeps no table of a stage it was asked for and did not run.** When run-all recorded
-  a stage as `failed`, `unavailable` or `no_variants`, the tables an earlier run had written for
-  it stayed in the folder and were read as this run's: `features.json` published an earlier
-  variants file's mFSD rows beside a rerun whose variants file had none, downstream read
+- **A rerun keeps no earlier table of a stage it was asked for and did not run.** When run-all
+  recorded a stage as `failed`, `unavailable` or `no_variants`, the tables an earlier run had
+  written for it stayed in the folder and were read as this run's: `features.json` published an
+  earlier variants file's mFSD rows beside a rerun whose variants file had none, downstream read
   `MDS.gene` beside a region-MDS that failed, and only `validate-output` said otherwise
-  (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`). run-all now removes them, in every format,
-  where it records the stage, and logs a WARNING naming each. A table that cannot be removed
-  stops the run, naming it. A stage nobody asked for keeps its tables, as a single tool may have
-  written them, and `validate-output` still reports them.
+  (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`). run-all now notes the stage tables in the
+  folder before it writes anything and, once it has recorded such a stage, removes those of its
+  tables still unchanged, in every format, with a WARNING naming each. What a stage wrote in this
+  run before it failed (gene FSC's tables, when its z-score or first-exon step fails) is this
+  run's: it stays, and `validate-output` reports it as `STAGE.STALE_TABLE`. A table that cannot
+  be removed stops the run, naming it, after the record says why its stage did not run. A stage
+  nobody asked for keeps its tables, as a single tool may have written them, and
+  `validate-output` still reports them. The TFBS and ATAC `.sync` tables and their on-target
+  copies are now declared under their stages, so this covers them too: `features.json` had
+  published an earlier run's beside a TFBS or ATAC stage that did not run, and nothing reported
+  them. `validate-output` lists them as tables without column rules yet, and so reports a run
+  without targets missing their on-target copies, as it does the on-target tables (#110).
 
 - **One fragment file gives the same tables, bit for bit, on any number of threads (#110).**
   FSC, FSR, FSD, WPS and its Alu background, OCF, gene and exon FSC, and TFBS/ATAC entropy are

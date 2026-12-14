@@ -14,6 +14,7 @@ a gzipped asset should be.
 from __future__ import annotations
 
 import gzip
+import logging
 from pathlib import Path
 
 import pandas as pd
@@ -449,52 +450,143 @@ def _stage_tables(out: Path, stage: str) -> list:
     ]
 
 
+def _signatures(out: Path) -> dict:
+    """Each stage table the folder holds, by name, with what tells one copy from another."""
+    from krewlyzer.validate.contract import STAGE_TABLES
+
+    return {
+        name: ((out / name).stat().st_ino, (out / name).stat().st_mtime_ns)
+        for stage in STAGE_TABLES
+        for name in _stage_tables(out, stage)
+    }
+
+
+def _e1_step_fails(*args, **kwargs):
+    raise RuntimeError("the E1 step failed")
+
+
 @clean_commit
 @pytest.mark.parametrize(
     "rerun, expected",
     [
         ("broken_genes_no_variants", {"region_mds": "failed", "mfsd": "no_variants"}),
         (
-            "no_genes_no_variants_file",
-            {"region_mds": "unavailable", "mfsd": "not_requested"},
+            "no_genes_tfbs_or_variants_file",
+            {
+                "region_mds": "unavailable",
+                "tfbs": "unavailable",
+                "mfsd": "not_requested",
+            },
         ),
+        ("gene_fsc_fails_after_writing", {"gene_fsc": "failed"}),
     ],
 )
-def test_a_rerun_keeps_no_table_of_a_stage_it_was_asked_for_and_did_not_run(
+def test_a_rerun_keeps_no_earlier_table_of_a_stage_it_was_asked_for_and_did_not_run(
     rerun, expected, sample, tmp_path
 ):
-    """A rerun that failed region-MDS, found its gene BED missing, or found no variant mFSD
-    could score left the first run's `MDS.gene` and `mFSD` in the folder, which downstream and
-    `features.json` read as this run's; the gate only flagged them. A stage nobody asked for
-    keeps its tables -- a single tool may have written them -- and the gate still says so.
-    """
+    """A rerun that failed region-MDS, found its gene BED or TFBS regions missing, or found no
+    variant mFSD could score left the first run's tables in the folder -- `MDS.gene`, `mFSD`, the
+    TFBS `.sync` -- which downstream and `features.json` read as this run's. What a failed stage
+    wrote in this run before it failed is this run's, and stays for the gate to report. A stage
+    nobody asked for keeps its tables -- a single tool may have written them -- and the gate
+    still says so."""
+    from krewlyzer.core import fsc_processor
     from krewlyzer.validate.contract import STAGE_TABLES
 
     out = tmp_path / "out"
-    first = _run(sample, out, assay="xs1", variants=write_vcf(tmp_path / "one.vcf"))
+    first = _run(
+        sample,
+        out,
+        assay="xs1",
+        variants=write_vcf(tmp_path / "one.vcf"),
+        no_tfbs=False,
+    )
     assert {stage: first[stage][0] for stage in expected} == dict.fromkeys(
         expected, "ran"
     )
     assert all(_stage_tables(out, stage) for stage in expected)
+    before = _signatures(out)
 
+    patches: tuple = ()
+    variants = write_vcf(tmp_path / "again.vcf")
     if rerun == "broken_genes_no_variants":
         genes = lfs_pointer(tmp_path / "genes.bed.gz")
+        patches = (
+            (AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes),
+        )
         variants = write_vcf(tmp_path / "none.vcf", n_variants=0)
+    elif rerun == "no_genes_tfbs_or_variants_file":
+        absent = tmp_path / "absent.bed.gz"
+        patches = (
+            (AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: None),
+            (AssetManager, "tfbs_regions", property(lambda self: absent)),
+        )
+        variants = None
     else:
-        genes, variants = None, None
-    patch = ((AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes),)
-    second = _run(sample, out, patch, assay="xs1", variants=variants)
+        patches = ((fsc_processor, "filter_fsc_to_e1", _e1_step_fails),)
+    second = _run(sample, out, patches, assay="xs1", variants=variants, no_tfbs=False)
 
     assert {stage: second[stage][0] for stage in expected} == expected
+    after = _signatures(out)
     for stage, (status, _) in second.items():
         if stage in STAGE_TABLES and status in ("failed", "unavailable", "no_variants"):
-            assert not _stage_tables(out, stage), (stage, status)
-    assert not _stage_findings(out, "STAGE.STALE_TABLE")
-    if expected["mfsd"] == "not_requested":
+            earlier = [
+                n for n in _stage_tables(out, stage) if after[n] == before.get(n)
+            ]
+            assert not earlier, (stage, status, earlier)
+    stale = {f["table"] for f in _stage_findings(out, "STAGE.STALE_TABLE")}
+    if rerun == "gene_fsc_fails_after_writing":
+        assert {".FSC.gene.parquet", ".FSC.regions.parquet"} <= stale
+        assert "S.FSC.regions.e1only.parquet" not in after, "the first run's, unchanged"
+    else:
+        assert not stale
+    if rerun == "no_genes_tfbs_or_variants_file":
+        assert not list(out.glob("S.TFBS.*")), "the .sync tables too"
         assert _stage_tables(out, "mfsd") == ["S.mFSD.parquet"]
         assert {f["table"] for f in _stage_findings(out, "STAGE.UNEXPECTED_TABLE")} == {
             ".mFSD.parquet"
         }
+
+
+@clean_commit
+@pytest.mark.parametrize(
+    "stage, table, status",
+    [
+        ("mfsd", "S.mFSD.parquet", "no_variants"),  # recorded by run-all itself
+        ("tfbs", "S.TFBS.parquet", "unavailable"),  # recorded by the feature pass
+    ],
+)
+def test_a_table_run_all_cannot_remove_stops_it_after_recording(
+    stage, table, status, sample, tmp_path, monkeypatch, caplog
+):
+    """Removed before the record was written, an earlier table that could not be removed left the
+    earlier record saying its stage ran, beside it, and from run-all's own record call escaped as
+    a bare traceback."""
+    import pathlib
+
+    out = tmp_path / "out"
+    _run(sample, out, variants=write_vcf(tmp_path / "one.vcf"), no_tfbs=False)
+    if stage == "tfbs":
+        absent = tmp_path / "absent.bed.gz"
+        monkeypatch.setattr(AssetManager, "tfbs_regions", property(lambda self: absent))
+    unlink = pathlib.Path.unlink
+
+    def refuse(path, *args, **kwargs):
+        if path.name == table:
+            raise PermissionError(13, "Permission denied")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "unlink", refuse)
+    with caplog.at_level(logging.ERROR):
+        code = synth_run_all(
+            sample,
+            out,
+            variants=write_vcf(tmp_path / "none.vcf", n_variants=0),
+            no_tfbs=False,
+        )
+    assert code == 1
+    assert f"cannot remove {table}" in caplog.text, caplog.text[-600:]
+    assert outcomes(out)[stage] == (status, "")
 
 
 def test_no_mds_baseline_is_not_a_missing_z_score(sample, tmp_path):
