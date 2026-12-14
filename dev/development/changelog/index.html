@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3769,7 +3769,29 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
-<li><strong>One fragment file gives the same tables, bit for bit, on any number of threads (#110).</strong>
+<li>
+<p><strong>A rerun keeps no earlier table of a stage it did not run.</strong> When run-all recorded a stage as
+  <code>failed</code>, <code>unavailable</code>, <code>no_variants</code> or <code>not_requested</code>, the tables an earlier run had written
+  for it stayed in the folder and were read as this run's: <code>features.json</code> published an earlier
+  variants file's <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> rows beside a rerun whose variants file had none, downstream read
+  <code>MDS.gene</code> beside a region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> that failed and <code>TFBS</code> beside a rerun under <code>--no-tfbs</code>, and
+  only <code>validate-output</code> said otherwise (<code>STAGE.STALE_TABLE</code>, <code>STAGE.UNEXPECTED_TABLE</code>). run-all
+  now notes the stage tables in the folder before it writes anything and, once it has written the
+  whole record, removes, in every format, those of each stage the record says did not run that
+  are still unchanged, with a WARNING naming each. What a stage wrote in this run before it failed
+  (gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>'s tables, when its z-score or first-exon step fails) is this run's: it stays, and
+  <code>validate-output</code> reports it as <code>STAGE.STALE_TABLE</code>. A table a single tool added for a stage
+  run-all then does not run goes too: run-all's record had already replaced the tool's <code>ran</code>. A
+  table that cannot be removed stops the run with exit 1, naming it, the record already written.
+  A rerun without <code>--generate-json</code> writes no <code>features.json</code>, so one an earlier run wrote stays
+  as it was. The <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> <code>.sync</code> tables and their on-target copies are now declared under their
+  stages, so this covers them too: <code>features.json</code> had published an earlier run's beside a <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>
+  or <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> stage that did not run, and nothing reported them. <code>validate-output</code> lists them as
+  tables without column rules yet, and so reports a run without targets missing their on-target
+  copies, as it does the on-target tables (#110).</p>
+</li>
+<li>
+<p><strong>One fragment file gives the same tables, bit for bit, on any number of threads (#110).</strong>
 <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> and its Alu background, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, gene and exon <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, and <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>/<abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> entropy are
   counted by one engine, which reads the fragment file in chunks. It split each chunk among the
   threads as they took work from each other, so a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-weighted count was summed in a different
@@ -3779,7 +3801,8 @@ this release has none, and no later tool adds them: re-extract it before
   passes are also faster on several threads. In a test of 8 million fragments on 8 threads, the
   <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> and <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> pass took 17 s instead of 146-165 s, and <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> with <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> took
   13 s instead of 213 s and 0.7 GB of memory instead of 2.4 GB. On one thread they took as long
-  as before, and up to 0.35 GB more memory.</li>
+  as before, and up to 0.35 GB more memory.</p>
+</li>
 <li><strong>build-pon stops on one error line, not a traceback (#110).</strong> A table a baseline could not
   use, a baseline that came out empty, a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> short of a block, and a donor that failed ended in
   a traceback, and a donor's failure was reported with the error's message. An operating
