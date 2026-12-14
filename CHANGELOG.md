@@ -509,6 +509,16 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A rerun keeps no table of a stage it was asked for and did not run.** When run-all recorded
+  a stage as `failed`, `unavailable` or `no_variants`, the tables an earlier run had written for
+  it stayed in the folder and were read as this run's: `features.json` published an earlier
+  variants file's mFSD rows beside a rerun whose variants file had none, downstream read
+  `MDS.gene` beside a region-MDS that failed, and only `validate-output` said otherwise
+  (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`). run-all now removes them, in every format,
+  where it records the stage, and logs a WARNING naming each. A table that cannot be removed
+  stops the run, naming it. A stage nobody asked for keeps its tables, as a single tool may have
+  written them, and `validate-output` still reports them.
+
 - **One fragment file gives the same tables, bit for bit, on any number of threads (#110).**
   FSC, FSR, FSD, WPS and its Alu background, OCF, gene and exon FSC, and TFBS/ATAC entropy are
   counted by one engine, which reads the fragment file in chunks. It split each chunk among the

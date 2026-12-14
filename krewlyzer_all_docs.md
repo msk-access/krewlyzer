@@ -212,6 +212,13 @@ of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 | `FORMAT.MIXED` | ERROR | A table or record is present in an extension outside the record's `table_formats`: a later run wrote into the folder with another `--output-format` (under Nextflow, published over an earlier `--outdir`), so the Parquet downstream reads may be the earlier run's. Only tables the contract names count, not BED, JSON or logs |
 | `FORMAT.UNJUDGED` | SKIP | A record from before `table_formats` was recorded, with tables in more than one extension: a `both` run and two runs in different formats look the same, so the folder could not be checked |
 
+run-all removes the tables an earlier run left of each stage it records as
+`failed`, `unavailable` or `no_variants`. In a folder it wrote, then,
+`STAGE.STALE_TABLE` means a run by an earlier version, and `STAGE.UNEXPECTED_TABLE`
+that or a stage nobody asked for, whose tables a single tool may have written.
+Under Nextflow, a rerun published over a used `--outdir` can leave either
+([Nextflow](../nextflow/index.md)).
+
 A stage that was not requested gives no finding when kreview reads none of its
 tables (UXM, mFSD); a consumed table such as `MDS.gene` is still reported absent.
 An absent table whose stage the record says was `unavailable` keeps its severity
@@ -11616,6 +11623,14 @@ here, so "not requested" and "requested and failed" no longer look the same.
 | `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for OCF none there overlapped an OCF region); `failed` (it raised; run-all carried on) |
 | `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
 
+A stage run-all records as `failed`, `unavailable` or `no_variants` has no table in the
+folder: run-all removes, in every format, those an earlier run left, and logs a WARNING naming
+each (`mfsd: no_variants in this run, so removed S.mFSD.parquet, which an earlier run left`).
+Before, they stayed and were read as this run's: by `features.json`, and by downstream for a
+table it reads. A table that cannot be removed stops the run, naming it. A stage that was
+`not_requested` keeps its tables, as a single tool may have written them, and `validate-output`
+reports them (`STAGE.UNEXPECTED_TABLE`).
+
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
 `atac` (each writes its own tables); `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
 `ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment
@@ -11986,8 +12001,9 @@ from git each time it runs; the release wheels and the Docker image name theirs.
 A donor folder is one with a record, `{sample}.metadata`; one without is refused
 as a run that did not finish. The record also says what each optional stage did
 (`{stage}_status`), and a stage's tables are read only from a donor whose record
-says it ran. A stage that fails or cannot run leaves an earlier run's table where
-it was, and that table is not read: the donor is left out of that stage's
+says it ran. A stage that fails or cannot run wrote no table of this run, and a
+table of it in the folder is not read (run-all removes one an earlier run left,
+but a folder an earlier version wrote can still hold one): the donor is left out of that stage's
 baselines alone, and the build log and the PON (`baseline_donors`) count it with
 the reason, for example `gene_fsc failed (KeyError)`. The in-process build takes
 its donors' tables the same way, so a rebuild from its kept cache leaves a donor

@@ -997,8 +997,9 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     that writes it.
 
     A stage the record says did not run gives no input, whatever its folder holds: a stage that
-    fails leaves an earlier run's table where it was, and read by its presence that table went
-    into the baseline as this run's (#99). The donor is left out of that stage's inputs alone, with
+    failed left an earlier run's table where it was (run-all now removes it; a folder an earlier
+    version wrote still holds one), and read by its presence that table went into the baseline as
+    this run's (#99). The donor is left out of that stage's inputs alone, with
     the reason (`CollectedInputs.excluded`). A table its run wrote refuses the donor when it cannot
     be read (`UnreadableTableError`), or has no rows or lacks the columns its input is built from
     (`UnusableTableError`), before any of the donor's inputs reach the cohort's.

@@ -1296,6 +1296,14 @@ here, so "not requested" and "requested and failed" no longer look the same.
 | `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for OCF none there overlapped an OCF region); `failed` (it raised; run-all carried on) |
 | `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
 
+A stage run-all records as `failed`, `unavailable` or `no_variants` has no table in the
+folder: run-all removes, in every format, those an earlier run left, and logs a WARNING naming
+each (`mfsd: no_variants in this run, so removed S.mFSD.parquet, which an earlier run left`).
+Before, they stayed and were read as this run's: by `features.json`, and by downstream for a
+table it reads. A table that cannot be removed stops the run, naming it. A stage that was
+`not_requested` keeps its tables, as a single tool may have written them, and `validate-output`
+reports them (`STAGE.UNEXPECTED_TABLE`).
+
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
 `atac` (each writes its own tables); `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
 `ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment

@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from .output_utils import (
     read_exact_table,
+    remove_earlier_tables,
     TABLE_EXTENSIONS,
     resolve_table_path,
     table_extensions,
@@ -1549,6 +1550,41 @@ class Outcome:
         return cls("failed", type(exc).__name__)
 
 
+#: The statuses of a stage the run was asked for and did not run. Not `not_requested`: a stage
+#: nobody asked for may have tables a single tool wrote, which the gate reports instead.
+_NOT_RUN = ("failed", "unavailable", "no_variants")
+
+
+def _remove_tables_of_stages_not_run(
+    output_dir: Path, sample: str, outcomes: Mapping[str, Outcome]
+) -> None:
+    """Remove, in every format, the tables an earlier run left of each stage this run asked for
+    and did not run, so they are not read as this run's: `features.json` took them by their
+    presence, and downstream reads the consumed ones, with only `STAGE.STALE_TABLE` or
+    `STAGE.UNEXPECTED_TABLE` to say otherwise. Logs a WARNING only when it removed one: the stage
+    has already said why it did not run. One that cannot be removed stops the run
+    (`remove_earlier_tables`)."""
+    from krewlyzer.validate.contract import STAGE_TABLES
+
+    for stage, outcome in outcomes.items():
+        if outcome.status not in _NOT_RUN:
+            continue
+        removed = remove_earlier_tables(
+            [
+                output_dir / name
+                for name in _tables_present(
+                    output_dir, sample, STAGE_TABLES.get(stage, ())
+                )
+            ],
+            f"which an earlier run left, and {stage} is {outcome.status} in this run",
+        )
+        if removed:
+            logger.warning(
+                f"{stage}: {outcome.status} in this run, so removed "
+                f"{', '.join(p.name for p in removed)}, which an earlier run left"
+            )
+
+
 def record_stage_outcomes(
     output_dir: Path,
     sample: str,
@@ -1564,7 +1600,10 @@ def record_stage_outcomes(
 
     ``owns_record`` is True for run-all, which records every stage on every run. It reads the
     record its own format writes (`record_path`), exactly, and writes all of its formats, as
-    `stamp_metadata` does.
+    `stamp_metadata` does. Before writing, it removes the tables an earlier run left of each stage
+    it records as failed, unavailable or without variants, in every format, whether or not there
+    is a record to write into: the folder then holds a stage's tables only where this run ran it
+    or nobody asked for it (`_remove_tables_of_stages_not_run`).
 
     A single tool (False) passes only the stages whose outputs it rewrote, and records each as it
     passes it, whatever the status. `krewlyzer fsc` without `--assay` did not run gene FSC, so it
@@ -1591,6 +1630,8 @@ def record_stage_outcomes(
         )
     if not outcomes:
         return False
+    if owns_record:
+        _remove_tables_of_stages_not_run(output_dir, sample, outcomes)
 
     base = output_dir / f"{sample}.metadata"
     if owns_record:

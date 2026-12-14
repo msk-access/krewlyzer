@@ -436,19 +436,65 @@ def test_a_recorded_error_never_reaches_validation_json_as_a_path(failed):
         assert "/" not in finding["message"], finding["message"]
 
 
+def _stage_tables(out: Path, stage: str) -> list:
+    """The stage's tables the folder holds, in any format."""
+    from krewlyzer.core.output_utils import TABLE_EXTENSIONS
+    from krewlyzer.validate.contract import STAGE_TABLES
+
+    return [
+        name
+        for suffix in STAGE_TABLES[stage]
+        for ext in TABLE_EXTENSIONS
+        if (out / (name := f"S{suffix.removesuffix('.parquet')}{ext}")).exists()
+    ]
+
+
 @clean_commit
-def test_a_table_left_beside_a_failed_rerun_is_an_error(sample, tmp_path):
-    """The rerun failed, so `MDS.gene` is the first run's: downstream would read it as this one."""
+@pytest.mark.parametrize(
+    "rerun, expected",
+    [
+        ("broken_genes_no_variants", {"region_mds": "failed", "mfsd": "no_variants"}),
+        (
+            "no_genes_no_variants_file",
+            {"region_mds": "unavailable", "mfsd": "not_requested"},
+        ),
+    ],
+)
+def test_a_rerun_keeps_no_table_of_a_stage_it_was_asked_for_and_did_not_run(
+    rerun, expected, sample, tmp_path
+):
+    """A rerun that failed region-MDS, found its gene BED missing, or found no variant mFSD
+    could score left the first run's `MDS.gene` and `mFSD` in the folder, which downstream and
+    `features.json` read as this run's; the gate only flagged them. A stage nobody asked for
+    keeps its tables -- a single tool may have written them -- and the gate still says so.
+    """
+    from krewlyzer.validate.contract import STAGE_TABLES
+
     out = tmp_path / "out"
-    _run(sample, out, assay="xs1")
-    pointer = lfs_pointer(tmp_path / "genes.bed.gz")
-    patch = ((AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: pointer),)
-    _run(sample, out, patch, assay="xs1")
-    stale = {f["table"] for f in _stage_findings(out, "STAGE.STALE_TABLE")}
-    assert {".MDS.gene.parquet", ".MDS.exon.parquet"} <= stale
-    assert all(
-        f["severity"] == "error" for f in _stage_findings(out, "STAGE.STALE_TABLE")
+    first = _run(sample, out, assay="xs1", variants=write_vcf(tmp_path / "one.vcf"))
+    assert {stage: first[stage][0] for stage in expected} == dict.fromkeys(
+        expected, "ran"
     )
+    assert all(_stage_tables(out, stage) for stage in expected)
+
+    if rerun == "broken_genes_no_variants":
+        genes = lfs_pointer(tmp_path / "genes.bed.gz")
+        variants = write_vcf(tmp_path / "none.vcf", n_variants=0)
+    else:
+        genes, variants = None, None
+    patch = ((AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes),)
+    second = _run(sample, out, patch, assay="xs1", variants=variants)
+
+    assert {stage: second[stage][0] for stage in expected} == expected
+    for stage, (status, _) in second.items():
+        if stage in STAGE_TABLES and status in ("failed", "unavailable", "no_variants"):
+            assert not _stage_tables(out, stage), (stage, status)
+    assert not _stage_findings(out, "STAGE.STALE_TABLE")
+    if expected["mfsd"] == "not_requested":
+        assert _stage_tables(out, "mfsd") == ["S.mFSD.parquet"]
+        assert {f["table"] for f in _stage_findings(out, "STAGE.UNEXPECTED_TABLE")} == {
+            ".mFSD.parquet"
+        }
 
 
 def test_no_mds_baseline_is_not_a_missing_z_score(sample, tmp_path):
@@ -504,12 +550,13 @@ def test_a_single_region_entropy_after_a_failed_run_all_records_ran(sample, tmp_
 
 
 @clean_commit
-def test_a_single_tool_in_another_format_leaves_a_stale_parquet_table_flagged(
+def test_a_single_tool_in_another_format_after_a_failed_run_all_leaves_no_stale_table(
     sample, tmp_path
 ):
     """region-entropy at its default `-F tsv` rewrote `.TFBS.tsv`, and the `.TFBS.parquet`
     downstream reads stayed the first run's. It is now refused before writing (the folder's
-    `table_formats`), and the gate must keep saying the Parquet table is stale."""
+    `table_formats`), and the failed run-all before it removed the first run's TFBS tables, so
+    none is left to be read as this run's."""
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
@@ -540,8 +587,8 @@ def test_a_single_tool_in_another_format_leaves_a_stale_parquet_table_flagged(
     assert "table_formats" in result.output
     assert not (out / "S.TFBS.tsv").exists()
     assert outcomes(out)["tfbs"][0] == "failed"
-    stale = [f for f in check_sample("S", out)[0] if f.id == "STAGE.STALE_TABLE"]
-    assert ".TFBS.parquet" in {f.table for f in stale}
+    assert not _stage_tables(out, "tfbs")
+    assert not [f for f in check_sample("S", out)[0] if f.id == "STAGE.STALE_TABLE"]
 
 
 def _mds_pon(path: Path) -> Path:
