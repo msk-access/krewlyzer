@@ -3769,6 +3769,17 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>One fragment file gives the same tables, bit for bit, on any number of threads (#110).</strong>
+<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> and its Alu background, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, gene and exon <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, and <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>/<abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> entropy are
+  counted by one engine, which reads the fragment file in chunks. It split each chunk among the
+  threads as they took work from each other, so a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-weighted count was summed in a different
+  order in every run and differed in its last digits: two extractions of one <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> wrote different
+  tables. Each chunk is now cut into pieces of a fixed size, each piece is counted on one thread,
+  and the pieces are added in order, so the order of every sum is the input's alone. These
+  passes are also faster on several threads. In a test of 8 million fragments on 8 threads, the
+  <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> and <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> pass took 17 s instead of 146-165 s, and <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> with <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> took
+  13 s instead of 213 s and 0.7 GB of memory instead of 2.4 GB. On one thread they took as long
+  as before, and up to 0.35 GB more memory.</li>
 <li><strong>build-pon stops on one error line, not a traceback (#110).</strong> A table a baseline could not
   use, a baseline that came out empty, a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> short of a block, and a donor that failed ended in
   a traceback, and a donor's failure was reported with the error's message. An operating
