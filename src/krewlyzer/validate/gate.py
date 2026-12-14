@@ -443,8 +443,8 @@ def _stage_findings(
     z-scores, which nothing reported), and a consumed table **present** beside a stage that
     failed (`STAGE.STALE_TABLE`: a previous run's table, or a partial one) or that did not run
     in this run (`STAGE.UNEXPECTED_TABLE`: left by an earlier run). kreview reads a
-    consumed table as this run's either way. For a table kreview does not read (UXM, mFSD, FSC
-    e1only) both are WARN, though `features.json` carries it as this run's.
+    consumed table as this run's either way. For a table kreview does not read (UXM, and those
+    without column rules yet: `NOT_CONSUMED`) both are WARN, though `features.json` carries it as this run's.
     """
     findings: List[Finding] = []
     for stage, (status, error) in outcomes.items():

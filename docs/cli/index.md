@@ -172,12 +172,11 @@ the OCF `.sync` tables are the exception: kreview does not read them, but every
 run with OCF writes the genome-wide table and its `.sync`, and the on- and
 off-target `.sync` come with the on- and off-target summaries kreview reads, so
 an absent one is an ERROR. A run without targets writes no on- or off-target
-table, and is reported missing them all the same. Five tables have no
+table, and is reported missing them all the same. Nine tables have no
 column rules yet and are only listed: `mFSD`, `FSC.regions.e1only`, `fsc_counts`,
-`fsc_counts.ontarget` and `correction_factors`; the on-target counts belong to
-`fsc_ontarget`, so a panel run that counted no on-target fragment is not asked for
-them. Four more that run-all writes are declared nowhere, so `validate-output` does
-not look at them: the TFBS and ATAC `.sync` tables and their on-target copies.
+`fsc_counts.ontarget`, `correction_factors`, and the TFBS and ATAC `.sync` tables
+and their on-target copies. All but `fsc_counts` and `correction_factors` belong to
+a stage, and a run that did not run that stage is not asked for them.
 
 Every name column a table has (`chrom`, `gene`, `tissue` and the rest of
 `LABEL_COLUMNS` in `krewlyzer/core/output_utils.py`), whether the contract declares
@@ -196,6 +195,13 @@ of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 | `STAGE.UNAVAILABLE` | WARN | UXM or mFSD was asked for but its input was missing; replaces the inventory "absent" WARN |
 | `FORMAT.MIXED` | ERROR | A table or record is present in an extension outside the record's `table_formats`: a later run wrote into the folder with another `--output-format` (under Nextflow, published over an earlier `--outdir`), so the Parquet downstream reads may be the earlier run's. Only tables the contract names count, not BED, JSON or logs |
 | `FORMAT.UNJUDGED` | SKIP | A record from before `table_formats` was recorded, with tables in more than one extension: a `both` run and two runs in different formats look the same, so the folder could not be checked |
+
+run-all removes the tables an earlier run left of each stage its record says
+did not run, and keeps what a stage wrote in this run before it failed. In a
+folder it wrote, then, `STAGE.STALE_TABLE` can mean that partial output, and
+either finding a table run-all did not remove: one an earlier version left, or
+one a single tool wrote after it. Under Nextflow, a rerun published over a used
+`--outdir` can leave either ([Nextflow](../nextflow/index.md)).
 
 A stage that was not requested gives no finding when kreview reads none of its
 tables (UXM, mFSD); a consumed table such as `MDS.gene` is still reported absent.
