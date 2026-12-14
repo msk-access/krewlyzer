@@ -18,6 +18,7 @@ import logging
 from pathlib import Path
 
 import pandas as pd
+import pysam
 import pytest
 
 import krewlyzer.core.gene_bed as gene_bed_module
@@ -177,10 +178,72 @@ def test_without_a_pon_neither_mds_z_score_was_requested(ran, not_requested):
         assert result["region_mds_z"] == ("not_requested", "")
 
 
-def test_a_variants_file_with_no_variants_records_no_variants(sample, tmp_path):
+def _maf_of_unusable_rows(path: Path) -> Path:
+    """A MAF whose one row has an allele that is not a nucleotide, which mFSD skips."""
+    path.write_text(
+        "Hugo_Symbol\tChromosome\tStart_Position\tReference_Allele\tTumor_Seq_Allele2\n"
+        "G\tchr1\t1100\tA\tZ\n"
+    )
+    return path
+
+
+#: The pipeline's stand-in when a sample has no MAF (FILTER_MAF, SPLIT_MAF): a header with no
+#: allele columns, and no rows.
+PIPELINE_PLACEHOLDER_MAF = (
+    "Hugo_Symbol\tChromosome\tStart_Position\tTumor_Sample_Barcode\n"
+)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    ["none", "none_usable", "pipeline_placeholder", "placeholder_then_blank_line"],
+)
+def test_a_variants_file_with_no_variants_records_no_variants(
+    rows, sample, tmp_path, caplog
+):
+    """No variant mFSD would score. A MAF of unusable rows was counted by its lines: mFSD ran on
+    it and wrote a table of no rows, recorded `ran`. The pipeline's placeholder, refused by mFSD's
+    parser for the allele columns it lacks, would have recorded `failed` for every sample the
+    pipeline ran without variants, with a warning about columns no row needs; and a blank line
+    after it was read as a row that needed them."""
     out = tmp_path / "out"
-    empty = write_vcf(tmp_path / "empty.vcf", n_variants=0)
-    assert _run(sample, out, variants=empty)["mfsd"] == ("no_variants", "")
+    if rows == "none":
+        variants = write_vcf(tmp_path / "empty.vcf", n_variants=0)
+    elif rows == "none_usable":
+        variants = _maf_of_unusable_rows(tmp_path / "unusable.maf")
+    else:
+        variants = tmp_path / "s.filtered.maf"
+        blank_line = "\n" if rows == "placeholder_then_blank_line" else ""
+        variants.write_text(PIPELINE_PLACEHOLDER_MAF + blank_line)
+    with caplog.at_level(logging.WARNING):
+        outcome = _run(sample, out, variants=variants)["mfsd"]
+    assert "missing required column" not in caplog.text
+    assert outcome == ("no_variants", "")
+    assert not list(out.glob("*.mFSD*"))
+
+
+@pytest.mark.parametrize(
+    "broken, reason",
+    [("empty", "is empty (0 bytes)"), ("cut_after_header", "is cut short")],
+)
+def test_a_variants_file_cut_short_records_mfsd_failed(
+    broken, reason, sample, tmp_path, caplog
+):
+    """run-all counted the variants with Python's gzip reader, which reads a 0-byte `.vcf.gz`, or
+    a bgzip one cut after its header, as holding none: it recorded `no_variants`, which the gate
+    accepts, wrote no mFSD table and said nothing of the file."""
+    vcf = tmp_path / f"{broken}.vcf.gz"
+    if broken == "empty":
+        vcf.write_bytes(b"")
+    else:
+        header = write_vcf(tmp_path / "header.vcf", n_variants=0)
+        pysam.tabix_compress(str(header), str(vcf))
+        vcf.write_bytes(vcf.read_bytes()[:-28])  # without its end-of-file block
+    out = tmp_path / "out"
+    with caplog.at_level(logging.WARNING):
+        assert _run(sample, out, variants=vcf)["mfsd"] == ("failed", "OSError")
+    assert f"{vcf.name} {reason}" in caplog.text, caplog.text[-600:]
+    assert not list(out.glob("*.mFSD*"))
 
 
 def _gzip(path: Path) -> Path:

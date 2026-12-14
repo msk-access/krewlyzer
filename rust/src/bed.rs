@@ -6,67 +6,92 @@
 
 use std::path::Path;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
-use anyhow::{Context, Result};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use anyhow::{bail, Result};
 
-/// Check if a file appears to be BGZF format by examining the header.
-/// 
-/// BGZF files have the gzip magic bytes (0x1f 0x8b) followed by specific
-/// flags indicating extra fields, and a "BC" subfield identifier.
-fn is_bgzf_file(path: &Path) -> bool {
-    if let Ok(mut file) = File::open(path) {
-        let mut header = [0u8; 18];
-        if file.read_exact(&mut header).is_ok() {
-            // Check gzip magic (0x1f 0x8b)
-            if header[0] != 0x1f || header[1] != 0x8b {
-                return false;
-            }
-            // Check FEXTRA flag (bit 2 of FLG byte at position 3)
-            if header[3] & 0x04 == 0 {
-                return false;
-            }
-            // Check for BC subfield at position 12-13
-            if header[12] == b'B' && header[13] == b'C' {
-                return true;
-            }
-        }
-    }
-    false
+/// The 28 bytes every whole BGZF file ends with: an empty block, which bgzip, htslib and noodles
+/// write when they close it. A file cut between two blocks decompresses without an error, so this
+/// marker is the only sign that the rest is missing.
+const BGZF_EOF: [u8; 28] = [
+    0x1f, 0x8b, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x06, 0x00, 0x42, 0x43,
+    0x02, 0x00, 0x1b, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+/// A file as an error names it: its name, without the folders, which are named for the sample.
+pub(crate) fn shown(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
-/// Open a file and return a buffered reader, handling compression transparently.
-/// 
-/// For .gz files:
-/// - First checks if the file is BGZF format (via magic bytes)
-/// - Uses noodles::bgzf::io::Reader for BGZF files (optimal for tabix-indexed)
-/// - Falls back to flate2::MultiGzDecoder for standard gzip files
-/// 
-/// This is critical for tabix-indexed BED.gz files which use BGZF compression.
+/// Refuse a BGZF file without its end-of-file marker, leaving `file` at its start.
+fn require_bgzf_eof(file: &mut File, path: &Path) -> Result<()> {
+    let mut tail = [0u8; BGZF_EOF.len()];
+    let unreadable = |e: std::io::Error| {
+        anyhow::anyhow!("{}: its end cannot be read to check that it is whole ({:?})", shown(path), e.kind())
+    };
+    if file.metadata().map_err(unreadable)?.len() >= tail.len() as u64 {
+        file.seek(SeekFrom::End(-(tail.len() as i64))).map_err(unreadable)?;
+        file.read_exact(&mut tail).map_err(unreadable)?;
+        file.seek(SeekFrom::Start(0)).map_err(unreadable)?;
+    }
+    if tail != BGZF_EOF {
+        bail!(
+            "{} is cut short: it has no BGZF end-of-file marker, so its lines may not all be \
+             there (an interrupted copy or write leaves a file like this)",
+            shown(path)
+        );
+    }
+    Ok(())
+}
+
+/// Whether `head`, a file's first 18 bytes, starts a BGZF file: gzip with the extra field
+/// (FEXTRA) holding the `BC` subfield.
+fn is_bgzf(head: &[u8]) -> bool {
+    head.len() >= 18 && head.starts_with(&[0x1f, 0x8b]) && head[3] & 0x04 != 0 && &head[12..14] == b"BC"
+}
+
+/// Open a text file, compressed or not, for reading lines: the one opener for every BED,
+/// fragment file, GC table and variant file the Rust core reads.
+///
+/// Compression is read from the content, never the name: Nextflow stages an input under the name
+/// a samplesheet gives it. BGZF is read with noodles, other gzip with flate2's `MultiGzDecoder`,
+/// which reads every member (bgzip writes many), not just the first; anything else is plain text.
+///
+/// A file named `.gz` must be gzip: one of 0 bytes, or an unfetched Git LFS pointer in place of
+/// a bundled `.bed.gz`, would read as a file of no lines. A compressed file must be whole: a BGZF
+/// file without its end-of-file marker is an error naming it. Damage further in (a block that
+/// cannot be decoded, a gzip stream cut short, a line that is not UTF-8) is an error from the
+/// reader when it is reached; every caller must pass that error on, never take it for the end of
+/// the file.
+///
+/// The file must be seekable, to read its head and, for BGZF, its end-of-file marker: a pipe or
+/// FIFO is an error, though nothing in krewlyzer or its pipeline passes one.
 pub fn get_reader(path: &Path) -> Result<Box<dyn BufRead>> {
-    let is_gz = path.extension()
-        .map(|ext| ext == "gz")
-        .unwrap_or(false);
-        
-    if is_gz {
-        if is_bgzf_file(path) {
-            // Use noodles::bgzf for proper BGZF reading (supports seeking, multi-block)
-            let file = File::open(path)
-                .with_context(|| format!("Failed to open BGZF file: {:?}", path))?;
-            let bgzf_reader = noodles::bgzf::io::Reader::new(file);
-            Ok(Box::new(BufReader::new(bgzf_reader)))
-        } else {
-            // Fallback to MultiGzDecoder for standard gzip files
-            let file = File::open(path)
-                .with_context(|| format!("Failed to open gzip file: {:?}", path))?;
-            use flate2::read::MultiGzDecoder;
-            Ok(Box::new(BufReader::new(MultiGzDecoder::new(file))))
+    let mut file = File::open(path)
+        .map_err(|e| anyhow::anyhow!("{} cannot be opened ({:?})", shown(path), e.kind()))?;
+    // The reason goes in the message: callers show an error with `{}`, which drops a context's cause.
+    let unreadable = |e: std::io::Error| anyhow::anyhow!("{} cannot be read ({:?})", shown(path), e.kind());
+    let mut head = Vec::with_capacity(18);
+    (&mut file).take(18).read_to_end(&mut head).map_err(unreadable)?;
+    file.seek(SeekFrom::Start(0)).map_err(unreadable)?;
+    if is_bgzf(&head) {
+        require_bgzf_eof(&mut file, path)?;
+        Ok(Box::new(BufReader::new(noodles::bgzf::io::Reader::new(file))))
+    } else if head.starts_with(&[0x1f, 0x8b]) {
+        Ok(Box::new(BufReader::new(flate2::read::MultiGzDecoder::new(file))))
+    } else if path.extension().is_some_and(|ext| ext == "gz") {
+        if head.is_empty() {
+            bail!("{} is empty (0 bytes): it is not gzip, so it holds no lines", shown(path));
         }
+        bail!(
+            "{} is not gzip although its name ends in .gz: an unfetched Git LFS pointer \
+             (git lfs pull), or a damaged or misnamed file",
+            shown(path)
+        );
     } else {
-        let file = File::open(path)
-            .with_context(|| format!("Failed to open file: {:?}", path))?;
         Ok(Box::new(BufReader::new(file)))
     }
 }
+
 /// Count fragments in a region by size category
 #[derive(Debug, Default, Clone)]
 pub struct FragmentCounts {
@@ -159,6 +184,24 @@ impl ChromosomeMap {
 //   - fsr.rs: calc_fsr() - fragment size ratios
 //   - fsd.rs: calculate_fsd() - fragment size distributions
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An error says why as well as which file: callers show it with `{}`, which drops a cause
+    /// attached as context, so the reason is in the message itself.
+    #[test]
+    fn get_reader_says_why_it_cannot_read_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("a-folder.bed.gz");
+        std::fs::create_dir(&folder).unwrap();
+        for (path, why) in [(dir.path().join("absent.bed.gz"), "NotFound"), (folder, "IsADirectory")] {
+            let msg = get_reader(&path).err().expect("refused").to_string();
+            assert!(msg.contains(&shown(&path)) && msg.contains(why), "message was {msg:?}");
+        }
+    }
+}
+
 /// BED files for the region readers' tests: a valid one in each encoding [`get_reader`] accepts,
 /// and damaged ones a reader must refuse rather than read as a shorter region set.
 #[cfg(test)]
@@ -196,14 +239,32 @@ pub(crate) mod test_beds {
         path
     }
 
-    /// The same regions as plain text, gzip and BGZF: each must load in full.
+    /// The same regions as plain text, gzip and BGZF, and as gzip under a name without `.gz`:
+    /// each must load in full. Nextflow stages an input under the name a samplesheet gives it, so
+    /// only the content says whether it is compressed.
     pub fn valid(dir: &Path) -> Vec<PathBuf> {
         let text = lines(N_REGIONS);
         vec![
             write(dir, "regions.bed", text.as_bytes()),
             write(dir, "regions.gzip.bed.gz", &gzip(&text)),
             write(dir, "regions.bgzf.bed.gz", &bgzf(&text)),
+            write(dir, "regions.gzip-under-a-plain-name.bed", &gzip(&text)),
         ]
+    }
+
+    /// What a clone without `git lfs pull` holds in place of a bundled `.gz`: text, which no line
+    /// of parses as a region or a row.
+    pub const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/v1\n\
+        oid sha256:0000000000000000000000000000000000000000000000000000000000000000\n\
+        size 4096\n";
+
+    /// The first half of `text`'s lines as whole BGZF blocks, without the rest or the end-of-file
+    /// marker: what a write stopped between two blocks leaves, here at the end of a line. Every
+    /// line in it decompresses and parses, so only the missing marker shows that it was cut.
+    pub fn bgzf_cut_between_blocks(text: &str) -> Vec<u8> {
+        let half = text[..text.len() / 2].rfind('\n').unwrap() + 1;
+        let whole = bgzf(&text[..half]);
+        whole[..whole.len() - super::BGZF_EOF.len()].to_vec()
     }
 
     /// Files a reader cannot read to the end, each with a distinct name so an error that names
@@ -226,6 +287,8 @@ pub(crate) mod test_beds {
             // decompresses, but nothing checks that they all arrived.
             write(dir, "gzip-cut-in-trailer.bed.gz", &gz[..gz.len() - 4]),
             write(dir, "bgzf-cut-mid-block.bed.gz", &bgz[..bgz.len() / 2]),
+            write(dir, "bgzf-cut-between-blocks.bed.gz", &bgzf_cut_between_blocks(&text)),
+            write(dir, "lfs-pointer.bed.gz", LFS_POINTER),
             write(dir, "plain-not-utf8.bed", &not_utf8),
         ]
     }

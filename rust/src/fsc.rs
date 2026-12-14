@@ -911,7 +911,7 @@ pub fn aggregate_by_gene(
                 // The caller asked for correction with this table; carrying on uncorrected is how
                 // gene FSC ran without correction while logging that it was corrected.
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "GeneFSC: cannot load GC correction factors from {:?}: {:#}", path, e)));
+                    "GeneFSC: cannot load GC correction factors: {:#}", e)));
             }
         }
     } else {

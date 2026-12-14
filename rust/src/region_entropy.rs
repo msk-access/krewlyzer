@@ -428,7 +428,7 @@ pub fn run_region_entropy(
             }
             Err(e) => {
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "RegionEntropy: cannot load off-target GC correction factors from {}: {:#}", p, e)));
+                    "RegionEntropy: cannot load off-target GC correction factors: {:#}", e)));
             }
         }
     } else {
@@ -453,7 +453,7 @@ pub fn run_region_entropy(
                 // A table that exists but cannot be read is an error; a *missing* on-target table
                 // is the documented off-target fallback below.
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "RegionEntropy: cannot load on-target GC correction factors from {}: {:#}", p, e)));
+                    "RegionEntropy: cannot load on-target GC correction factors: {:#}", e)));
             }
         }
     } else if target_regions_path.is_some() {

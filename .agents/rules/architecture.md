@@ -154,7 +154,25 @@ an error through `inputs::undecodable_read`, never a skipped read.
 
 ## Gzip Support
 
-`bed::get_reader()` uses flate2 - works with both standard gzip and BGZF.
+Open every file the Rust core reads from a user or an asset (BED, fragment file,
+GC factor table, GC reference regions, variant file) through `bed::get_reader()`,
+never a decoder of your own: four readers once had one each, and none checked the
+marker below. (The feature tables a run has just written, read back for PON scoring,
+are opened directly.) Pass its errors on unwrapped, or format them with `{:#}`: a
+context such as "Failed to open X: <path>" shown with `{}` hides the reason under it
+and prints the sample's folders, which `get_reader` keeps out by naming the file
+alone. It
+reads compression from the content, not the name (Nextflow stages an input under
+the name a samplesheet gives it): noodles for BGZF, flate2's `MultiGzDecoder` for
+other gzip. It refuses a `.gz` that is not gzip (empty, or an unfetched Git LFS
+pointer, which would read as a file of no lines), and a BGZF file without its
+end-of-file marker: one cut between two blocks decompresses
+without an error (`bgzip -t` only warns), so the marker is the only sign that the
+rest is missing. Damage further in (a block that cannot be decoded, a gzip stream
+cut short, a line that is not UTF-8) is an error from the reader, and every caller
+passes it on, never takes it for the end of the file: `FragmentAnalyzer::process_file`
+did, so the fragment commands counted part of a sample and exited 0. A new reader is
+tested against `bed::test_beds::damaged`.
 
 ---
 

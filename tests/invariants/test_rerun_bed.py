@@ -191,6 +191,26 @@ def test_run_all_with_the_same_filters_reuses_the_bed(sample, tmp_path):
     assert int(record(out)["filters_min_length"]) == 80
 
 
+def test_run_all_stops_on_a_reused_bed_it_cannot_read_to_the_end(
+    sample, tmp_path, caplog
+):
+    """This code's BED, cut short afterwards (an interrupted copy of the folder): run-all reused
+    it, counted the fragments before the cut and wrote every table for part of the sample, exit 0.
+    Without its last block, the end-of-file marker, every line it holds still decodes.
+    """
+    out = tmp_path / "out"
+    assert synth_run_all(sample, out) is None
+    bed = out / f"{SAMPLE}.bed.gz"
+    bed.write_bytes(bed.read_bytes()[:-28])
+    before = _files(out)
+
+    code = synth_run_all(sample, out)
+
+    assert code == 1, "run-all read a BED cut short"
+    assert f"{bed.name} is cut short" in caplog.text
+    assert _files(out) == before, "a run-all that stopped wrote into the folder"
+
+
 def _code(commit, dirty):
     return identity.CodeIdentity(commit, dirty, "checkout")
 

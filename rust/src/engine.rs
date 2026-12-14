@@ -4,7 +4,7 @@
 //! It uses Rayon for Map-Reduce parallelism.
 
 use rayon::prelude::*;
-use anyhow::Result;
+use anyhow::{bail, Result};
 use std::path::Path;
 use std::io::BufRead;
 
@@ -63,6 +63,10 @@ impl<C: FragmentConsumer> FragmentAnalyzer<C> {
     /// * `bed_path` - Path to the input BED.gz file
     /// * `chrom_map` - Chromosome ID mapping
     /// * `silent` - If true, hide progress bar (for use in wrapper/run-all)
+    ///
+    /// # Errors
+    /// A fragment file that cannot be read to the end: counting the fragments before the damage
+    /// would write every table for part of the sample, as if it were all of it.
     pub fn process_file(&self, bed_path: &Path, chrom_map: &mut ChromosomeMap, silent: bool) -> Result<C> {
         let mut reader = crate::bed::get_reader(bed_path)?;
         
@@ -105,7 +109,13 @@ impl<C: FragmentConsumer> FragmentAnalyzer<C> {
                             fragment_buffer.push(frag);
                         }
                     },
-                    Err(_) => break,
+                    Err(e) => bail!(
+                        "{} cannot be read past its first {} fragments ({:?}): it is damaged or \
+                         cut short there, so its fragments cannot all be counted",
+                        crate::bed::shown(bed_path),
+                        total_processed + fragment_buffer.len() as u64,
+                        e.kind()
+                    ),
                 }
             }
             
@@ -171,6 +181,7 @@ fn parse_line(line: &str, chrom_map: &mut ChromosomeMap) -> Option<Fragment> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bed::test_beds::{self, N_REGIONS};
     use std::io::Write;
 
     /// Sums each fragment's GC, and counts the fragments. Floating-point addition is not
@@ -228,5 +239,38 @@ mod tests {
             assert_eq!(summed.fragments, FRAGMENTS, "{threads} threads");
             assert_eq!(summed.sum.to_bits(), one.sum.to_bits(), "{threads} threads");
         }
+    }
+
+    /// The fragments the engine counts in `path`, in chunks smaller than the file.
+    fn count(path: &Path) -> Result<u64> {
+        let analyzer = FragmentAnalyzer::new(GcSum::default(), 1_000);
+        Ok(analyzer.process_file(path, &mut ChromosomeMap::new(), true)?.fragments)
+    }
+
+    #[test]
+    fn every_fragment_of_a_whole_file_is_counted_in_each_encoding() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in test_beds::valid(dir.path()) {
+            assert_eq!(count(&path).unwrap(), N_REGIONS as u64, "{}", test_beds::name(&path));
+        }
+    }
+
+    /// A fragment file read short is counted as a smaller sample: every table is written, and
+    /// nothing says that part of the sample is missing. The error is all a caller passes on
+    /// (`e.to_string()`), so it must name the file itself.
+    #[test]
+    fn a_fragment_file_it_cannot_read_to_the_end_is_an_error_naming_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let wrong: Vec<String> = test_beds::damaged(dir.path()).iter().filter_map(|path| {
+            let name = test_beds::name(path);
+            match count(path) {
+                Ok(n) => Some(format!("{}: counted {} of {} fragments, without an error",
+                                      name, n, N_REGIONS)),
+                Err(e) if !e.to_string().contains(name) =>
+                    Some(format!("{}: the error does not name the file: {}", name, e)),
+                Err(_) => None,
+            }
+        }).collect();
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
 }

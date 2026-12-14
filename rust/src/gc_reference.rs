@@ -7,7 +7,7 @@
 //! These assets are generated once per reference genome and shipped with krewlyzer.
 
 use std::path::Path;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, Write};
 use std::fs::File;
 use std::collections::HashMap;
 
@@ -144,38 +144,14 @@ pub struct ValidRegion {
 /// # Returns
 /// * Vector of ValidRegion structs
 pub fn load_valid_regions(bed_path: &Path) -> Result<Vec<ValidRegion>> {
-    use noodles::bgzf;
-    use std::io::BufRead;
-    
     info!("Loading valid regions from {:?}", bed_path);
-    
-    let file = File::open(bed_path)
-        .with_context(|| format!("Failed to open valid regions file: {:?}", bed_path))?;
-    
-    // Check if file is BGZF compressed based on extension
-    let is_bgzf = bed_path.extension()
-        .map(|ext| ext == "gz")
-        .unwrap_or(false);
-    
     let mut regions = Vec::new();
-    
-    // Create appropriate reader based on compression
-    if is_bgzf {
-        let mut reader = bgzf::io::Reader::new(file);
-        let mut line = String::new();
-        while reader.read_line(&mut line)? > 0 {
-            if let Some(region) = parse_bed_line(&line) {
-                regions.push(region);
-            }
-            line.clear();
-        }
-    } else {
-        let reader = BufReader::new(file);
-        for line in reader.lines() {
-            let line = line?;
-            if let Some(region) = parse_bed_line(&line) {
-                regions.push(region);
-            }
+    for line in crate::bed::get_reader(bed_path)?.lines() {
+        let line = line.with_context(|| {
+            format!("{} cannot be read to the end", crate::bed::shown(bed_path))
+        })?;
+        if let Some(region) = parse_bed_line(&line) {
+            regions.push(region);
         }
     }
     
@@ -235,11 +211,11 @@ pub fn generate_valid_regions_ontarget(
     
     // Load existing valid regions
     let valid_regions = load_valid_regions(std::path::Path::new(valid_regions_path))
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load valid regions: {}", e)))?;
+        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load valid regions: {:#}", e)))?;
     
     // Load target regions  
     let target_regions = load_exclude_regions(std::path::Path::new(target_regions_path))
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load target regions: {}", e)))?;
+        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load target regions: {:#}", e)))?;
     
     // Filter valid regions to those overlapping target regions
     let mut ontarget_regions = Vec::new();
@@ -312,7 +288,7 @@ pub fn generate_valid_regions(
     // Load exclude regions
     let exclude_regions = load_exclude_regions(Path::new(exclude_regions_path))
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(
-            format!("Failed to load exclude regions: {}", e)
+            format!("Failed to load exclude regions: {:#}", e)
         ))?;
     
     // Valid chromosomes (1-22, X, Y) - try with and without chr prefix
@@ -418,14 +394,13 @@ pub fn generate_valid_regions(
 
 /// Load exclude regions from BED file (supports plain and gzipped)
 fn load_exclude_regions(path: &Path) -> Result<HashMap<String, Vec<(u64, u64)>>> {
-    // Use bed::get_reader for transparent BGZF/gzip handling
-    let reader = crate::bed::get_reader(path)
-        .with_context(|| format!("Failed to open exclude regions file: {:?}", path))?;
+    let reader = crate::bed::get_reader(path)?;
     
     let mut exclude_regions: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
     
     for line in reader.lines() {
-        let line = line?;
+        let line = line
+            .with_context(|| format!("{} cannot be read to the end", crate::bed::shown(path)))?;
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
         }
@@ -485,7 +460,7 @@ pub fn generate_ref_genome_gc(
     // Load valid regions
     let regions = load_valid_regions(Path::new(valid_regions_path))
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(
-            format!("Failed to load valid regions: {}", e)
+            format!("Failed to load valid regions: {:#}", e)
         ))?;
     
     // Initialize counts matrix [length_bin][gc_percent]
@@ -657,6 +632,34 @@ pub fn generate_ref_genome_gc(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bed::test_beds::{self, N_REGIONS};
+
+    #[test]
+    fn load_valid_regions_reads_every_line_of_a_valid_bed() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in test_beds::valid(dir.path()) {
+            let regions = load_valid_regions(&path).unwrap();
+            assert_eq!(regions.len(), N_REGIONS, "{}", test_beds::name(&path));
+        }
+    }
+
+    /// The GC model is fitted over the regions this returns: a BED read short fits it to part
+    /// of the genome, without a message.
+    #[test]
+    fn load_valid_regions_refuses_a_bed_it_cannot_read_to_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let wrong: Vec<String> = test_beds::damaged(dir.path()).iter().filter_map(|path| {
+            let name = test_beds::name(path);
+            match load_valid_regions(path) {
+                Ok(regions) => Some(format!("{}: read as {} of {} regions, without an error",
+                                            name, regions.len(), N_REGIONS)),
+                Err(e) if !format!("{:#}", e).contains(name) =>
+                    Some(format!("{}: the error does not name the file: {:#}", name, e)),
+                Err(_) => None,
+            }
+        }).collect();
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
     
     #[test]
     fn test_length_bin_index() {

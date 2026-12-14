@@ -540,6 +540,42 @@ All notable changes to this project will be documented in this file.
   FSC, FSD, WPS and OCF pass took 17 s instead of 146-165 s, and FSC with TFBS and ATAC took
   13 s instead of 213 s and 0.7 GB of memory instead of 2.4 GB. On one thread they took as long
   as before, and up to 0.35 GB more memory.
+- **A fragment file cut short or damaged is an error, not part of a sample.** The commands that
+  read `{sample}.bed.gz` (fsc, fsr, fsd, wps, ocf, region-entropy, and run-all reusing its BED)
+  took any read error for the end of the file: they counted the fragments before the damage,
+  wrote every table and exited 0. A BGZF file cut between two blocks raised no error at all,
+  in any reader: every line it holds decompresses, and only its missing end-of-file marker shows
+  the rest is gone (`bgzip -t` only warns). A `.gz` of 0 bytes read as an empty file. Each now
+  stops before writing a table, naming the file: `S.bed.gz is cut short: it has no BGZF
+  end-of-file marker ...`, `S.bed.gz is empty (0 bytes) ...`, or `S.bed.gz cannot be read past
+  its first N fragments (InvalidData) ...`. The same check refuses a bin, region, target or
+  marker `.bed.gz` cut between blocks.
+- **A GC factor table, GC reference regions or an mfsd variant file cut short is an error too.**
+  Each had its own decoder, and none checked the BGZF end-of-file marker: a `bgzip`ped table or
+  `.vcf.gz` cut between two blocks loaded its first rows, and mfsd scored part of the sample's
+  variants, exit 0. All three now open through the fragment file's reader, which reads the
+  compression from the content rather than the name. A damaged variant file's error now names it
+  (`mfsd: v.vcf.gz cannot be read past line N ...`). A gzip file named without `.gz` is now
+  decompressed by every reader, and by the command line's check of the BEDs it is given, which
+  refused one as not text; a file named `.gz` that is not gzip (an unfetched Git LFS pointer,
+  say) is refused with that reason rather than the decoder's. These readers now need a file they
+  can seek in: a pipe is refused, though nothing in krewlyzer or its pipeline passes one.
+- **A target-regions, exclude-regions or GC factor table error says why, and names the file
+  alone.** `wps -T`, and `build-gc-reference -e` and `--target-regions`, wrapped the reader's
+  error in their own, which printed only "Failed to open ...: <full path>", without the reason;
+  the target-regions error called the file "exclude regions". A GC factor table's errors, and
+  those of mfsd, the fragment commands, region entropy and gene FSC for one they could not load,
+  printed its full path, whose folders are named for the sample. An input the reader cannot read
+  at all (a folder, say) now says why too.
+- **run-all no longer records a damaged variant file as holding no variants.** It counted the
+  variants with Python's own gzip reader before running mFSD, and that reader takes a 0-byte
+  `.vcf.gz`, or a `bgzip`ped one cut after its header, for a file of none: it recorded
+  `mfsd_status = no_variants`, which `validate-output` accepts, and wrote no mFSD table. It now
+  counts them with mFSD's own parser, so such a file records `failed` and the log names it. A MAF
+  whose every row mFSD skips (an allele that is not a nucleotide) now records `no_variants`, where
+  mFSD ran and wrote a table of no rows. mFSD asks a MAF's header for the allele columns only when
+  it has a row to read: a header with no rows is no variants whatever its columns, as in the
+  placeholder the pipeline writes for a sample without a MAF, which `mfsd` refused.
 - **build-pon stops on one error line, not a traceback (#110).** A table a baseline could not
   use, a baseline that came out empty, a PON short of a block, and a donor that failed ended in
   a traceback, and a donor's failure was reported with the error's message. An operating

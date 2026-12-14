@@ -299,52 +299,43 @@ impl CorrectionFactors {
     fn insert_row(data: &mut HashMap<(LengthBin, u8), CorrectionBinStats>, path: &Path, row: usize,
                   len_min: u64, gc: u64, observed: u64, expected: u64, factor: f64) -> Result<()> {
         if !factor.is_finite() || factor < 0.0 {
-            return Err(anyhow!("correction factor table {:?}, row {}: factor {} is not a finite non-negative number", path, row, factor));
+            return Err(anyhow!("correction factor table {}, row {}: factor {} is not a finite non-negative number", crate::bed::shown(path), row, factor));
         }
         if gc > 100 {
-            return Err(anyhow!("correction factor table {:?}, row {}: gc_percent {} is above 100", path, row, gc));
+            return Err(anyhow!("correction factor table {}, row {}: gc_percent {} is above 100", crate::bed::shown(path), row, gc));
         }
         let bin = LengthBin::from_len(len_min)
-            .ok_or_else(|| anyhow!("correction factor table {:?}, row {}: length_bin_min {} is outside 60-999", path, row, len_min))?;
+            .ok_or_else(|| anyhow!("correction factor table {}, row {}: length_bin_min {} is outside 60-999", crate::bed::shown(path), row, len_min))?;
         data.insert((bin, gc as u8), CorrectionBinStats { observed, expected, factor });
         Ok(())
     }
 
     fn require_rows(data: HashMap<(LengthBin, u8), CorrectionBinStats>, path: &Path) -> Result<Self> {
         if data.is_empty() {
-            return Err(anyhow!("correction factor table {:?} has no factor rows", path));
+            return Err(anyhow!("correction factor table {} has no factor rows", crate::bed::shown(path)));
         }
         Ok(Self { data })
     }
 
-    /// Load correction factors from a tab-separated table (gzip when the path ends in `.gz`).
+    /// Load correction factors from a tab-separated table, compressed or not ([`crate::bed::get_reader`]).
     ///
     /// Columns are found by **name** in the header ([`Self::COLUMNS`]); a comma-separated legacy
     /// file is accepted. Any malformed row, a missing column, a non-finite factor or a table with
     /// no rows is an **error**: every consumer used to treat an unreadable table as "no
     /// correction" and carry on, which is how gene FSC ran uncorrected for a year.
     pub fn load_tsv<P: AsRef<Path>>(path: P) -> Result<Self> {
-        use std::io::BufReader;
-        // Every member, not just the first: `write_tsv` writes one, but a table recompressed with
-        // `bgzip` has many, and `GzDecoder` ends quietly after the first (about 64 KiB of rows).
-        use flate2::read::MultiGzDecoder;
         let path = path.as_ref();
-        debug!("gc_correction: loading TSV → {:?}", path);
-        let file = File::open(path)
-            .with_context(|| format!("Failed to open correction factors TSV: {:?}", path))?;
-        let boxed_reader: Box<dyn std::io::Read> = if path.extension().is_some_and(|e| e == "gz") {
-            Box::new(MultiGzDecoder::new(file))
-        } else {
-            Box::new(file)
-        };
-        let mut reader = BufReader::new(boxed_reader);
+        debug!("gc_correction: loading TSV → {}", crate::bed::shown(path));
+        // Every gzip member, not just the first (`write_tsv` writes one, but a table recompressed
+        // with `bgzip` has many), and a BGZF table cut between blocks is refused.
+        let mut reader = crate::bed::get_reader(path)?;
         let mut header = String::new();
-        let unreadable = || format!("cannot read correction factor table {:?}", path);
+        let unreadable = || format!("cannot read correction factor table {}", crate::bed::shown(path));
         reader.read_line(&mut header).with_context(unreadable)?;
         let delim = if header.contains('\t') { '\t' } else { ',' };
         let names: Vec<&str> = header.trim_end().split(delim).map(str::trim).collect();
         let col = |name: &str| names.iter().position(|n| *n == name)
-            .ok_or_else(|| anyhow!("correction factor table {:?} has no `{}` column (header: {:?})", path, name, names));
+            .ok_or_else(|| anyhow!("correction factor table {} has no `{}` column (header: {:?})", crate::bed::shown(path), name, names));
         // Every documented column must be present, `length_bin_max` too, though it is not read:
         // a table without it is not the documented format and must not validate.
         col(Self::COLUMNS[1])?;
@@ -357,12 +348,12 @@ impl CorrectionFactors {
             let row = i + 2; // 1-based, after the header
             let fields: Vec<&str> = line.split(delim).collect();
             if fields.len() < names.len() {
-                return Err(anyhow!("correction factor table {:?}, row {}: {} fields, header has {}", path, row, fields.len(), names.len()));
+                return Err(anyhow!("correction factor table {}, row {}: {} fields, header has {}", crate::bed::shown(path), row, fields.len(), names.len()));
             }
             let u = |k: usize| fields[idx[k]].trim().parse::<u64>()
-                .map_err(|e| anyhow!("correction factor table {:?}, row {}: {:?}: {}", path, row, fields[idx[k]], e));
+                .map_err(|e| anyhow!("correction factor table {}, row {}: {:?}: {}", crate::bed::shown(path), row, fields[idx[k]], e));
             let factor: f64 = fields[idx[4]].trim().parse()
-                .map_err(|e| anyhow!("correction factor table {:?}, row {}: {:?}: {}", path, row, fields[idx[4]], e))?;
+                .map_err(|e| anyhow!("correction factor table {}, row {}: {:?}: {}", crate::bed::shown(path), row, fields[idx[4]], e))?;
             Self::insert_row(&mut data, path, row, u(0)?, u(1)?, u(2)?, u(3)?, factor)?;
         }
         info!("gc_correction: loaded {} correction factors from {:?}", data.len(), path);
@@ -375,26 +366,26 @@ impl CorrectionFactors {
         use parquet::file::reader::{FileReader, SerializedFileReader};
         use parquet::record::RowAccessor;
         let path = path.as_ref();
-        debug!("gc_correction: loading Parquet → {:?}", path);
+        debug!("gc_correction: loading Parquet → {}", crate::bed::shown(path));
         let file = File::open(path)
-            .with_context(|| format!("Failed to open correction factors Parquet: {:?}", path))?;
+            .with_context(|| format!("Failed to open correction factors Parquet: {}", crate::bed::shown(path)))?;
         let reader = SerializedFileReader::new(file)
-            .map_err(|e| anyhow!("correction factor table {:?}: Parquet reader error: {}", path, e))?;
+            .map_err(|e| anyhow!("correction factor table {}: Parquet reader error: {}", crate::bed::shown(path), e))?;
         let fields = reader.metadata().file_metadata().schema_descr().root_schema().get_fields().to_vec();
         let names: Vec<String> = fields.iter().map(|f| f.name().to_string()).collect();
         let col = |name: &str| names.iter().position(|n| n == name)
-            .ok_or_else(|| anyhow!("correction factor table {:?} has no `{}` column (columns: {:?})", path, name, names));
+            .ok_or_else(|| anyhow!("correction factor table {} has no `{}` column (columns: {:?})", crate::bed::shown(path), name, names));
         col(Self::COLUMNS[1])?; // required, though not read (see load_tsv)
         let (i_len, i_gc, i_obs, i_exp, i_fac) =
             (col(Self::COLUMNS[0])?, col(Self::COLUMNS[2])?, col(Self::COLUMNS[3])?, col(Self::COLUMNS[4])?, col(Self::COLUMNS[5])?);
         let mut data = HashMap::new();
         for (i, row) in reader.get_row_iter(None)
-            .map_err(|e| anyhow!("correction factor table {:?}: row iterator error: {}", path, e))?.enumerate()
+            .map_err(|e| anyhow!("correction factor table {}: row iterator error: {}", crate::bed::shown(path), e))?.enumerate()
         {
             let row_n = i + 1;
-            let row = row.map_err(|e| anyhow!("correction factor table {:?}, row {}: {}", path, row_n, e))?;
+            let row = row.map_err(|e| anyhow!("correction factor table {}, row {}: {}", crate::bed::shown(path), row_n, e))?;
             let bad = |what: &str, e: parquet::errors::ParquetError|
-                anyhow!("correction factor table {:?}, row {}: `{}`: {}", path, row_n, what, e);
+                anyhow!("correction factor table {}, row {}: `{}`: {}", crate::bed::shown(path), row_n, what, e);
             let len_min = row.get_ulong(i_len).map_err(|e| bad(Self::COLUMNS[0], e))?;
             let gc = row.get_ubyte(i_gc).map(u64::from)
                 .or_else(|_| row.get_uint(i_gc).map(u64::from))
@@ -415,7 +406,7 @@ impl CorrectionFactors {
     pub fn load<P: AsRef<Path>>(path: P) -> Result<Self> {
         let p = path.as_ref();
         if !p.exists() {
-            return Err(anyhow!("correction factor table not found: {:?}", p));
+            return Err(anyhow!("correction factor table not found: {}", crate::bed::shown(p)));
         }
         if p.extension().is_some_and(|e| e == "parquet") {
             Self::load_parquet(p)
@@ -1001,9 +992,12 @@ mod tests {
         CorrectionFactors { data }
     }
 
+    /// The error says it is about a correction factor table, and names the table by its name
+    /// alone: its folders are named for the sample.
     fn assert_err_names_factors<T: std::fmt::Debug>(r: Result<T>, what: &str) {
         let msg = format!("{:#}", r.expect_err(what));
         assert!(msg.to_lowercase().contains("correction factor"), "{what}: message was {msg:?}");
+        assert!(!msg.contains('/'), "{what}: the message gives a folder: {msg:?}");
     }
 
     #[test]
@@ -1031,32 +1025,48 @@ mod tests {
         (table, text)
     }
 
-    /// A `.tsv.gz` in several gzip members, as `bgzip` writes one, loads every row. `write_tsv`
-    /// writes a single member, but a table recompressed with `bgzip` is still a valid `.gz`, and
-    /// Python's `read_table` reads every member of it. A decoder that stops after the first
-    /// member loaded about 64 KiB of rows, and `get_factor` gives 1.0 for every bin it lost.
+    /// Every row, whatever the compression and the name: a table recompressed with `bgzip` has
+    /// many gzip members, and a single-member decoder loaded about 64 KiB of rows of the first
+    /// (`get_factor` gives 1.0 for every bin it lost); Nextflow stages a table under the name a
+    /// samplesheet gives it, so only the content says it is gzip.
     #[test]
-    fn load_tsv_reads_every_gzip_member() {
+    fn load_tsv_reads_a_compressed_table_in_full_whatever_its_name() {
+        use crate::bed::test_beds;
         let dir = tempfile::tempdir().unwrap();
         let (table, text) = full_table(dir.path());
-        let bgzipped = dir.path().join("s.correction_factors.tsv.gz");
-        std::fs::write(&bgzipped, crate::bed::test_beds::bgzf(&text)).unwrap();
-
-        let back = CorrectionFactors::load_tsv(&bgzipped).unwrap();
-        assert_eq!(back.data.len(), table.data.len(), "rows loaded from a bgzipped table");
-        assert_eq!(back.get_factor(395, 100), table.get_factor(395, 100));
+        for (name, bytes) in [
+            ("s.correction_factors.tsv.gz", test_beds::bgzf(&text)),
+            ("gzip-under-a-plain-name.correction_factors.tsv", test_beds::gzip(&text)),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let back = CorrectionFactors::load_tsv(&path).unwrap();
+            assert_eq!(back.data.len(), table.data.len(), "rows loaded from {name}");
+            assert_eq!(back.get_factor(395, 100), table.get_factor(395, 100), "{name}");
+        }
     }
 
-    /// Cut short (a full disk, a killed copy), a `.tsv.gz` is an error that says which table.
+    /// A `.tsv.gz` it cannot read to the end is an error that names the table by its name alone:
+    /// gzip cut mid-stream (a full disk, a killed copy); a table recompressed with `bgzip` cut
+    /// between two blocks, every row of which decompresses, so that only its missing end-of-file
+    /// marker shows the cut; and an unfetched Git LFS pointer, which read as a table of no rows.
     #[test]
-    fn load_tsv_names_a_truncated_table() {
+    fn load_tsv_names_a_table_it_cannot_read_to_the_end() {
+        use crate::bed::test_beds;
         let dir = tempfile::tempdir().unwrap();
         let (_, text) = full_table(dir.path());
-        let gz = crate::bed::test_beds::gzip(&text);
-        let cut = dir.path().join("cut.correction_factors.tsv.gz");
-        std::fs::write(&cut, &gz[..gz.len() / 2]).unwrap();
-        let msg = format!("{:#}", CorrectionFactors::load_tsv(&cut).expect_err("a truncated table"));
-        assert!(msg.contains("cut.correction_factors.tsv.gz"), "message was {msg:?}");
+        let gz = test_beds::gzip(&text);
+        for (name, bytes) in [
+            ("cut.correction_factors.tsv.gz", gz[..gz.len() / 2].to_vec()),
+            ("cut-between-blocks.correction_factors.tsv.gz", test_beds::bgzf_cut_between_blocks(&text)),
+            ("lfs-pointer.correction_factors.tsv.gz", test_beds::LFS_POINTER.to_vec()),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let msg = format!("{:#}", CorrectionFactors::load_tsv(&path).expect_err(name));
+            assert!(msg.contains(name), "message was {msg:?}");
+            assert!(!msg.contains('/'), "{name}: the message gives a folder: {msg:?}");
+        }
     }
 
     #[test]
