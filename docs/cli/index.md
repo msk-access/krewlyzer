@@ -196,14 +196,12 @@ of `{sample}.metadata` ([Metadata](../reference/output-files.md#metadata-tsv)):
 | `FORMAT.MIXED` | ERROR | A table or record is present in an extension outside the record's `table_formats`: a later run wrote into the folder with another `--output-format` (under Nextflow, published over an earlier `--outdir`), so the Parquet downstream reads may be the earlier run's. Only tables the contract names count, not BED, JSON or logs |
 | `FORMAT.UNJUDGED` | SKIP | A record from before `table_formats` was recorded, with tables in more than one extension: a `both` run and two runs in different formats look the same, so the folder could not be checked |
 
-run-all removes the tables an earlier run left of each stage it records as
-`failed`, `unavailable` or `no_variants`, and keeps what a stage wrote in this
-run before it failed. In a folder it wrote, then, `STAGE.STALE_TABLE` means that
-partial output or a run by an earlier version, and `STAGE.UNEXPECTED_TABLE` a run
-by an earlier version or a stage nobody asked for, whose tables a single tool may
-have written.
-Under Nextflow, a rerun published over a used `--outdir` can leave either
-([Nextflow](../nextflow/index.md)).
+run-all removes the tables an earlier run left of each stage its record says
+did not run, and keeps what a stage wrote in this run before it failed. In a
+folder it wrote, then, `STAGE.STALE_TABLE` can mean that partial output, and
+either finding a table run-all did not remove: one an earlier version left, or
+one a single tool wrote after it. Under Nextflow, a rerun published over a used
+`--outdir` can leave either ([Nextflow](../nextflow/index.md)).
 
 A stage that was not requested gives no finding when kreview reads none of its
 tables (UXM, mFSD); a consumed table such as `MDS.gene` is still reported absent.

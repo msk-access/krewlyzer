@@ -1550,25 +1550,21 @@ class Outcome:
         return cls("failed", type(exc).__name__)
 
 
-#: The statuses of a stage the run was asked for and did not run. Not `not_requested`: a stage
-#: nobody asked for may have tables a single tool wrote, which the gate reports instead.
-_NOT_RUN = ("failed", "unavailable", "no_variants")
-
-#: What tells one copy of a table from one written after it: its inode, modification time and
-#: size. Rewriting a table in place changes its time; replacing it changes its inode.
-TableSignature = Tuple[int, int, int]
+#: What tells one copy of a table from one written after it: its modification time and size. Not
+#: its inode, which some network and FUSE mounts renumber for a file nobody changed.
+TableSignature = Tuple[int, int]
 
 
 def _signature(path: Path) -> TableSignature:
     st = path.stat()
-    return (st.st_ino, st.st_mtime_ns, st.st_size)
+    return (st.st_mtime_ns, st.st_size)
 
 
 def earlier_stage_tables(output_dir: Path, sample: str) -> Dict[str, TableSignature]:
     """The sample's stage tables (`STAGE_TABLES`) that ``output_dir`` holds, in any format, by
     name, each with its `_signature`. run-all takes this before it writes anything, so that
-    `record_stage_outcomes` can tell a table an earlier run left from one this run wrote.
-    """
+    `remove_tables_of_stages_not_run` can tell a table an earlier run left from one this run
+    wrote."""
     from krewlyzer.validate.contract import STAGE_TABLES
 
     return {
@@ -1578,24 +1574,43 @@ def earlier_stage_tables(output_dir: Path, sample: str) -> Dict[str, TableSignat
     }
 
 
-def _remove_tables_of_stages_not_run(
+def remove_tables_of_stages_not_run(
     output_dir: Path,
     sample: str,
-    outcomes: Mapping[str, Outcome],
     earlier: Mapping[str, TableSignature],
+    *,
+    output_format: str,
+    compress: bool,
 ) -> None:
-    """Remove, in every format, the tables an earlier run left of each stage this run asked for
-    and did not run, so they are not read as this run's: `features.json` took them by their
+    """Remove, in every format, the tables an earlier run left of each stage the sample's record
+    says did not run, so that none is read as this run's: `features.json` took them by their
     presence, and downstream reads the consumed ones, with only `STAGE.STALE_TABLE` or
-    `STAGE.UNEXPECTED_TABLE` to say otherwise. An earlier run's table is one ``earlier`` names,
-    unchanged since (`_signature`). What a stage wrote in this run before it failed stays: it is
-    this run's, and the gate reports it as `STAGE.STALE_TABLE`. Logs a WARNING only when it
-    removed one: the stage has already said why it did not run. One that cannot be removed
-    raises (`remove_earlier_tables`)."""
+    `STAGE.UNEXPECTED_TABLE` to say otherwise.
+
+    run-all calls it once, after writing the whole record, which it owns: every stage it did not
+    run is there, whether it failed, could not run, had no variants or was not asked for. A single
+    tool's ``ran`` for a stage run-all was not asked for is no longer there, so that tool's table
+    would be read as this run's too.
+
+    An earlier run's table is one ``earlier`` (`earlier_stage_tables`) names, unchanged since.
+    What a stage wrote in this run before it failed stays: it is this run's, and the gate reports
+    it as `STAGE.STALE_TABLE`. Logs a WARNING naming each table removed, and nothing when there
+    was none: the stage has already said why it did not run. One that cannot be removed raises
+    `RuntimeError` naming it (`remove_earlier_tables`), the record already saying why its stage
+    did not run.
+    """
     from krewlyzer.validate.contract import STAGE_TABLES
 
-    for stage, outcome in outcomes.items():
-        if outcome.status not in _NOT_RUN:
+    record = _read_record(
+        record_path(output_dir, sample, output_format=output_format, compress=compress)
+    )
+    if record is None or record.empty:
+        logger.warning(
+            f"No record of {sample} could be read, so no table an earlier run left was removed."
+        )
+        return
+    for stage, (status, _) in recorded_outcomes(record).items():
+        if status == "ran":
             continue
         left = [
             output_dir / name
@@ -1603,12 +1618,11 @@ def _remove_tables_of_stages_not_run(
             if earlier.get(name) == _signature(output_dir / name)
         ]
         removed = remove_earlier_tables(
-            left,
-            f"which an earlier run left, and {stage} is {outcome.status} in this run",
+            left, f"which an earlier run left, and {stage} is {status} in this run"
         )
         if removed:
             logger.warning(
-                f"{stage}: {outcome.status} in this run, so removed "
+                f"{stage}: {status} in this run, so removed "
                 f"{', '.join(p.name for p in removed)}, which an earlier run left"
             )
 
@@ -1621,7 +1635,6 @@ def record_stage_outcomes(
     output_format: str,
     compress: bool,
     owns_record: bool = True,
-    earlier_tables: Optional[Mapping[str, TableSignature]] = None,
 ) -> bool:
     """Write `{stage}_status` and `{stage}_error` into `{sample}.metadata.*`. True if written.
 
@@ -1630,14 +1643,6 @@ def record_stage_outcomes(
     ``owns_record`` is True for run-all, which records every stage on every run. It reads the
     record its own format writes (`record_path`), exactly, and writes all of its formats, as
     `stamp_metadata` does.
-
-    ``earlier_tables`` is run-all's `earlier_stage_tables`, taken before it wrote anything. After
-    writing, whether or not there was a record to write into, it removes those of each stage it
-    records as failed, unavailable or without variants that this run did not rewrite, in every
-    format (`_remove_tables_of_stages_not_run`): the folder then holds a stage's tables only where
-    this run ran it, wrote them before it failed, or nobody asked for it. After, so that a table
-    that cannot be removed stops the run with the record already saying why its stage did not
-    run. The PON build passes none: every donor folder it writes into is new.
 
     A single tool (False) passes only the stages whose outputs it rewrote, and records each as it
     passes it, whatever the status. `krewlyzer fsc` without `--assay` did not run gene FSC, so it
@@ -1664,30 +1669,7 @@ def record_stage_outcomes(
         )
     if not outcomes:
         return False
-    written = _write_stage_outcomes(
-        output_dir,
-        sample,
-        outcomes,
-        output_format=output_format,
-        compress=compress,
-        owns_record=owns_record,
-    )
-    if earlier_tables is not None:
-        _remove_tables_of_stages_not_run(output_dir, sample, outcomes, earlier_tables)
-    return written
 
-
-def _write_stage_outcomes(
-    output_dir: Path,
-    sample: str,
-    outcomes: Mapping[str, Outcome],
-    *,
-    output_format: str,
-    compress: bool,
-    owns_record: bool,
-) -> bool:
-    """Write ``outcomes`` into the copies of the record `record_stage_outcomes` says it updates.
-    True if any was written."""
     base = output_dir / f"{sample}.metadata"
     if owns_record:
         existing = record_path(

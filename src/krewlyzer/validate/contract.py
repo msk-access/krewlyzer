@@ -352,9 +352,8 @@ def stage_of(table: str) -> Optional[str]:
     ``".FSD.ontarget.parquet"``), or None for a table of the core pass, which every run writes.
 
     A stage's tables are this run's only when its status says it ran. run-all removes an earlier
-    run's copy of a stage it records as not run, but keeps what a failed stage wrote before it
-    failed, and a stage nobody asked for keeps its tables; a folder an earlier version wrote can
-    hold an earlier run's beside a failed stage. A reader that takes
+    run's copy of each stage its record says did not run, but keeps what a failed stage wrote
+    before it failed, and a single tool or an earlier version can leave one beside any status. A reader that takes
     a stage's table by its presence alone reads that copy as this run's. The status is the
     record's ``{stage}_status`` column.
     """

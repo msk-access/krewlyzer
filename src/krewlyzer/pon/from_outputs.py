@@ -996,9 +996,9 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     """One donor's inputs, each table read whole, each through what its record says of the stage
     that writes it.
 
-    A stage the record says did not run gives no input, whatever its folder holds: a stage that
-    failed can hold what it wrote before it failed, or, in a folder an earlier version wrote, an
-    earlier run's table (run-all now removes those), and read by its presence either went into the
+    A stage the record says did not run gives no input, whatever its folder holds: beside a
+    failed stage can be what it wrote before it failed, or an earlier run's table run-all did not
+    remove (a single tool's, an earlier version's), and read by its presence either went into the
     baseline as this run's (#99). The donor is left out of that stage's inputs alone, with
     the reason (`CollectedInputs.excluded`). A table its run wrote refuses the donor when it cannot
     be read (`UnreadableTableError`), or has no rows or lacks the columns its input is built from

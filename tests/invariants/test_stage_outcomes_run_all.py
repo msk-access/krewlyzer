@@ -471,25 +471,24 @@ def _e1_step_fails(*args, **kwargs):
     [
         ("broken_genes_no_variants", {"region_mds": "failed", "mfsd": "no_variants"}),
         (
-            "no_genes_tfbs_or_variants_file",
-            {
-                "region_mds": "unavailable",
-                "tfbs": "unavailable",
-                "mfsd": "not_requested",
-            },
+            "no_genes_or_tfbs_regions",
+            {"region_mds": "unavailable", "tfbs": "unavailable"},
         ),
         ("gene_fsc_fails_after_writing", {"gene_fsc": "failed"}),
+        (
+            "tfbs_and_variants_turned_off",
+            {"tfbs": "not_requested", "mfsd": "not_requested"},
+        ),
     ],
 )
-def test_a_rerun_keeps_no_earlier_table_of_a_stage_it_was_asked_for_and_did_not_run(
+def test_a_rerun_keeps_no_earlier_table_of_a_stage_it_did_not_run(
     rerun, expected, sample, tmp_path
 ):
-    """A rerun that failed region-MDS, found its gene BED or TFBS regions missing, or found no
-    variant mFSD could score left the first run's tables in the folder -- `MDS.gene`, `mFSD`, the
-    TFBS `.sync` -- which downstream and `features.json` read as this run's. What a failed stage
-    wrote in this run before it failed is this run's, and stays for the gate to report. A stage
-    nobody asked for keeps its tables -- a single tool may have written them -- and the gate
-    still says so."""
+    """A rerun that failed region-MDS, found its gene BED or TFBS regions missing, found no
+    variant mFSD could score, or was not asked for TFBS or mFSD left the first run's tables in the
+    folder -- `MDS.gene`, `mFSD`, `TFBS` and its `.sync` -- which downstream and `features.json`
+    read as this run's. What a failed stage wrote in this run before it failed is this run's, and
+    stays for the gate to report."""
     from krewlyzer.core import fsc_processor
     from krewlyzer.validate.contract import STAGE_TABLES
 
@@ -509,70 +508,62 @@ def test_a_rerun_keeps_no_earlier_table_of_a_stage_it_was_asked_for_and_did_not_
 
     patches: tuple = ()
     variants = write_vcf(tmp_path / "again.vcf")
+    no_tfbs = False
     if rerun == "broken_genes_no_variants":
         genes = lfs_pointer(tmp_path / "genes.bed.gz")
         patches = (
             (AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes),
         )
         variants = write_vcf(tmp_path / "none.vcf", n_variants=0)
-    elif rerun == "no_genes_tfbs_or_variants_file":
+    elif rerun == "no_genes_or_tfbs_regions":
         absent = tmp_path / "absent.bed.gz"
         patches = (
             (AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: None),
             (AssetManager, "tfbs_regions", property(lambda self: absent)),
         )
-        variants = None
-    else:
+    elif rerun == "gene_fsc_fails_after_writing":
         patches = ((fsc_processor, "filter_fsc_to_e1", _e1_step_fails),)
-    second = _run(sample, out, patches, assay="xs1", variants=variants, no_tfbs=False)
+    else:
+        variants, no_tfbs = None, True
+    second = _run(sample, out, patches, assay="xs1", variants=variants, no_tfbs=no_tfbs)
 
     assert {stage: second[stage][0] for stage in expected} == expected
     after = _signatures(out)
     for stage, (status, _) in second.items():
-        if stage in STAGE_TABLES and status in ("failed", "unavailable", "no_variants"):
+        if stage in STAGE_TABLES and status != "ran":
             earlier = [
                 n for n in _stage_tables(out, stage) if after[n] == before.get(n)
             ]
             assert not earlier, (stage, status, earlier)
+    if "tfbs" in expected:
+        assert not list(out.glob("S.TFBS.*")), "the .sync tables too"
     stale = {f["table"] for f in _stage_findings(out, "STAGE.STALE_TABLE")}
     if rerun == "gene_fsc_fails_after_writing":
         assert {".FSC.gene.parquet", ".FSC.regions.parquet"} <= stale
         assert "S.FSC.regions.e1only.parquet" not in after, "the first run's, unchanged"
     else:
         assert not stale
-    if rerun == "no_genes_tfbs_or_variants_file":
-        assert not list(out.glob("S.TFBS.*")), "the .sync tables too"
-        assert _stage_tables(out, "mfsd") == ["S.mFSD.parquet"]
-        assert {f["table"] for f in _stage_findings(out, "STAGE.UNEXPECTED_TABLE")} == {
-            ".mFSD.parquet"
-        }
+    assert not _stage_findings(out, "STAGE.UNEXPECTED_TABLE")
 
 
 @clean_commit
-@pytest.mark.parametrize(
-    "stage, table, status",
-    [
-        ("mfsd", "S.mFSD.parquet", "no_variants"),  # recorded by run-all itself
-        ("tfbs", "S.TFBS.parquet", "unavailable"),  # recorded by the feature pass
-    ],
-)
-def test_a_table_run_all_cannot_remove_stops_it_after_recording(
-    stage, table, status, sample, tmp_path, monkeypatch, caplog
+def test_a_table_run_all_cannot_remove_stops_it_with_the_whole_record_written(
+    sample, tmp_path, monkeypatch, caplog
 ):
-    """Removed before the record was written, an earlier table that could not be removed left the
-    earlier record saying its stage ran, beside it, and from run-all's own record call escaped as
-    a bare traceback."""
+    """An earlier table that could not be removed stopped run-all before the record said why:
+    removed beside the feature pass's record, an unremovable `TFBS` table ended the run with
+    mFSD, which run-all records after, still `ran` from the first run beside its old table.
+    """
     import pathlib
 
     out = tmp_path / "out"
     _run(sample, out, variants=write_vcf(tmp_path / "one.vcf"), no_tfbs=False)
-    if stage == "tfbs":
-        absent = tmp_path / "absent.bed.gz"
-        monkeypatch.setattr(AssetManager, "tfbs_regions", property(lambda self: absent))
+    absent = tmp_path / "absent.bed.gz"
+    monkeypatch.setattr(AssetManager, "tfbs_regions", property(lambda self: absent))
     unlink = pathlib.Path.unlink
 
     def refuse(path, *args, **kwargs):
-        if path.name == table:
+        if path.name == "S.TFBS.parquet":
             raise PermissionError(13, "Permission denied")
         return unlink(path, *args, **kwargs)
 
@@ -585,8 +576,9 @@ def test_a_table_run_all_cannot_remove_stops_it_after_recording(
             no_tfbs=False,
         )
     assert code == 1
-    assert f"cannot remove {table}" in caplog.text, caplog.text[-600:]
-    assert outcomes(out)[stage] == (status, "")
+    assert "cannot remove S.TFBS.parquet" in caplog.text, caplog.text[-600:]
+    held = outcomes(out)
+    assert (held["tfbs"], held["mfsd"]) == (("unavailable", ""), ("no_variants", ""))
 
 
 def test_no_mds_baseline_is_not_a_missing_z_score(sample, tmp_path):

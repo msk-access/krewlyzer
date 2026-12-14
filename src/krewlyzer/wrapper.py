@@ -660,6 +660,7 @@ def run_all(
         Outcome,
         earlier_stage_tables,
         record_stage_outcomes,
+        remove_tables_of_stages_not_run,
     )
 
     stage_outcomes = {
@@ -701,7 +702,7 @@ def run_all(
         )
 
     # Before anything is written: the stage tables an earlier run left here, so that a stage this
-    # run asks for and does not run keeps none of them (`record_stage_outcomes`).
+    # run does not run keeps none of them (`remove_tables_of_stages_not_run`).
     earlier_tables = earlier_stage_tables(output, sample)
 
     # Multi-step progress display
@@ -1023,7 +1024,6 @@ def run_all(
                 output_dir=output,
                 sample_name=sample,
                 owns_sample_record=True,  # run-all writes the whole sample
-                earlier_tables=earlier_tables,
                 genome=genome,
                 enable_fsc=True,
                 enable_fsr=True,
@@ -1287,19 +1287,25 @@ def run_all(
     if not is_panel_mode:
         for stage in ONTARGET_MOTIF_STAGES:
             stage_outcomes.setdefault(stage, Outcome("not_requested"))
+    record_stage_outcomes(
+        output,
+        sample,
+        stage_outcomes,
+        output_format=resolved_output_format,
+        compress=resolved_compress,
+        owns_record=True,  # run-all writes the whole sample
+    )
+    # Once the whole record is written, and before the JSON step and the contract check read the
+    # folder: no stage the record says did not run keeps a table an earlier run left.
     try:
-        record_stage_outcomes(
+        remove_tables_of_stages_not_run(
             output,
             sample,
-            stage_outcomes,
+            earlier_tables,
             output_format=resolved_output_format,
             compress=resolved_compress,
-            owns_record=True,  # run-all writes the whole sample
-            earlier_tables=earlier_tables,
         )
-    # An earlier run's table it could not remove (`remove_earlier_tables`); the record, written
-    # first, already says why its stage did not run.
-    except RuntimeError as e:
+    except RuntimeError as e:  # a table it could not remove, named
         logger.error(str(e))
         raise typer.Exit(1)
 

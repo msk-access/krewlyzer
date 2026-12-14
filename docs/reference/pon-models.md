@@ -292,9 +292,9 @@ from git each time it runs; the release wheels and the Docker image name theirs.
 A donor folder is one with a record, `{sample}.metadata`; one without is refused
 as a run that did not finish. The record also says what each optional stage did
 (`{stage}_status`), and a stage's tables are read only from a donor whose record
-says it ran. A table of a stage that failed or could not run is not read, whether
-the stage wrote it before it failed or an earlier version's run left it (run-all
-removes one an earlier run left): the donor is left out of that stage's
+says it ran. A table of a stage that failed or could not run is not read, whoever
+wrote it (run-all removes one an earlier run left, and keeps what the stage wrote
+before it failed): the donor is left out of that stage's
 baselines alone, and the build log and the PON (`baseline_donors`) count it with
 the reason, for example `gene_fsc failed (KeyError)`. The in-process build takes
 its donors' tables the same way, so a rebuild from its kept cache leaves a donor
