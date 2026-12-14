@@ -1905,8 +1905,9 @@ def test_a_new_or_empty_kept_directory_is_not_refused(tmp_path, caplog, state):
 # a donor enters a baseline only through a stage its record says ran
 # ---------------------------------------------------------------------------
 #
-# A stage that fails leaves an earlier run's table where it was, and the route read every table by
-# its presence: a failed stage's stale table went into the baseline as this run's (#99).
+# Beside a stage that failed can be what it wrote before it failed, or an earlier run's table
+# run-all did not remove (a single tool's, an earlier version's), and the route read every table by
+# its presence: either went into the baseline as this run's (#99).
 
 
 def test_a_failed_stage_leaves_its_donor_out_of_that_baseline_only(corpus):

@@ -236,6 +236,11 @@ class mfsd:
         """Compute mutant Fragment Size Distribution statistics from BAM + MAF/VCF."""
         ...
 
+    @staticmethod
+    def count_variants(input_file: str, input_format: str) -> int:
+        """How many variants mFSD would score in a VCF or MAF; raises on a file it cannot read."""
+        ...
+
 # ---------------------------------------------------------------------------
 # krewlyzer._core.fsd
 # ---------------------------------------------------------------------------

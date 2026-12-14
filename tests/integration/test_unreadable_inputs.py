@@ -1,4 +1,4 @@
-"""A BAM or reference that htslib cannot read is refused with an error, never a crash.
+"""A BAM, reference or fragment file that cannot be read is refused with an error, never a crash.
 
 Every case runs in a child process with a deadline, because the defect was a segfault: a
 zero-byte reference FASTA killed `extract_sample` (exit 139), and with it extract, motif and
@@ -17,6 +17,11 @@ cannot be decoded: extract, motif, run-all and region-mds skipped those reads an
 part of the sample. And a reference cut short beside the index made when it was whole, which
 crashed at the first fetch past the cut. The first is now an error when the read is reached; the
 second is refused when the reference opens.
+
+The feature commands read the fragment file extract writes, `{sample}.bed.gz`, through one Rust
+engine that took any read error for the end of the file, and a BGZF file cut between two blocks
+decompresses with no error at all. fsc, fsr, fsd, wps, ocf and region-entropy each counted the
+fragments before the damage and wrote their tables for part of the sample, exit 0.
 """
 
 import os
@@ -242,3 +247,183 @@ def test_an_unreadable_reference_does_not_crash_a_command(
 
     assert code > 0, f"{tool}: exit {code}, expected an error: {text[-600:]}"
     assert ref.name in text and REF_REASONS[broken] in text, text[-600:]
+
+
+FRAGMENT_TOOLS = ["fsc", "fsr", "fsd", "wps", "ocf", "region-entropy"]
+BGZF_REASONS = {
+    # Cut between two blocks, as a write stopped there leaves it: every block it holds decodes.
+    "cut_short": "is cut short",
+    # Whole, end-of-file marker and all, with one block in the middle that cannot be decoded.
+    "damaged": "cannot be read past",
+}
+
+
+def _named_with_why(output: str, path: Path, reason: str) -> bool:
+    """Whether the output says why `path` could not be read, naming it by its name alone: its
+    folders are named for the sample."""
+    return (
+        re.search(rf"(?<!/){re.escape(path.name)} {re.escape(reason)}", output)
+        is not None
+    )
+
+
+def _errors(output: str) -> str:
+    """The ERROR-level messages in a command's output, without its other log lines."""
+    return " ".join(
+        re.findall(r"\bERROR (.*?)(?= (?:DEBUG|INFO|WARNING|ERROR) |$)", output)
+    )
+
+
+def _broken_bgzf(text: Path, suffix: str) -> dict:
+    """`text` bgzipped, in the two broken copies `BGZF_REASONS` names, beside it."""
+    whole = text.with_suffix(text.suffix + ".gz")
+    pysam.tabix_compress(str(text), str(whole))
+    data = whole.read_bytes()
+    starts = _bgzf_blocks(data)
+    assert len(starts) > 3, "too few blocks to damage one in the middle"
+    middle = starts[len(starts) // 2]
+    damaged = bytearray(data)
+    damaged[middle : middle + 4] = bytes(4)
+    paths = {}
+    for name, payload in {
+        "cut_short": data[:middle],
+        "damaged": bytes(damaged),
+    }.items():
+        paths[name] = text.parent / f"{name}{suffix}"
+        paths[name].write_bytes(payload)
+    return paths
+
+
+@pytest.fixture
+def fragment_files(tmp_path):
+    """Broken copies of a fragment file in extract's format, one that spans several BGZF blocks."""
+    text = tmp_path / "fragments.bed"
+    with text.open("w") as fh:
+        for i in range(20_000):
+            start = 1_000_000 + i * 100
+            fh.write(f"chr1\t{start}\t{start + 167}\t0.4{i % 10}00\n")
+    return _broken_bgzf(text, ".bed.gz")
+
+
+@requires_data
+@pytest.mark.parametrize("broken", sorted(BGZF_REASONS))
+@pytest.mark.parametrize("tool", FRAGMENT_TOOLS)
+def test_a_fragment_file_read_short_fails_a_command_and_writes_no_table(
+    tool, broken, fragment_files, tmp_path
+):
+    bed = fragment_files[broken]
+    out = tmp_path / "out"
+    cli = ["-m", "krewlyzer.cli", tool, "-i", str(bed), "-o", str(out), "-s", "S"]
+    code, text = _run(cli)
+
+    assert code > 0, f"{tool} on a {broken} fragment file: exit {code}. {text[-600:]}"
+    assert _named_with_why(
+        text, bed, BGZF_REASONS[broken]
+    ), f"{tool} did not name the fragment file and why: {text[-600:]}"
+    written = sorted(p.name for p in out.rglob("*") if p.is_file())
+    assert not written, f"{tool} wrote {written} from part of the sample"
+
+
+@pytest.mark.parametrize("broken", sorted(BGZF_REASONS))
+def test_a_variant_file_read_short_fails_mfsd(broken, inputs, tmp_path):
+    """A `.vcf.gz` from bgzip, cut between two blocks or damaged in one: mfsd read the variants
+    before the cut and scored part of the sample's mutations, exit 0, and reported damage further
+    in without naming the file."""
+    text = tmp_path / "variants.vcf"
+    with text.open("w") as fh:
+        fh.write(
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        )
+        for i in range(20_000):
+            fh.write(f"1\t{1_001 + i * 90}\t.\tA\tT\t.\t.\t.\n")
+    vcf = _broken_bgzf(text, ".vcf.gz")[broken]
+    out = tmp_path / "out"
+    cli = [
+        "-m",
+        "krewlyzer.cli",
+        "mfsd",
+        "-i",
+        str(inputs["bam"]["intact"]),
+        "-V",
+        str(vcf),
+    ]
+    code, output = _run(cli + ["-o", str(out)])
+
+    assert code > 0, f"mfsd on a {broken} variant file: exit {code}. {output[-600:]}"
+    assert _named_with_why(
+        output, vcf, BGZF_REASONS[broken]
+    ), f"mfsd did not name the variant file and why: {output[-600:]}"
+    written = sorted(p.name for p in (tmp_path / "out").rglob("*") if p.is_file())
+    assert not written, f"mfsd wrote {written} from part of the variants"
+
+
+@requires_data
+@pytest.mark.parametrize(
+    "route",
+    ["wps_targets", "gc_reference_exclude", "gc_reference_targets", "mfsd_factors"],
+)
+def test_a_side_input_cut_short_is_named_with_why(
+    route, inputs, fragment_files, tmp_path
+):
+    """A region file or factor table a command reads beside its main input, cut short. Each of
+    these wrapped the reader's error in its own, which gave the file's full path, whose folders
+    are named for the sample, and dropped why: `wps -T` said only that it failed to open it.
+    """
+    side = tmp_path / "side"
+    side.mkdir()
+    text = side / "regions.txt"
+    with text.open(
+        "w"
+    ) as fh:  # Refused when opened, so the rows' shape does not matter.
+        for i in range(20_000):
+            fh.write(f"1\t{1_000 + i * 90}\t{1_080 + i * 90}\n")
+    suffix = (
+        ".correction_factors.tsv.gz" if route == "mfsd_factors" else ".regions.bed.gz"
+    )
+    cut = _broken_bgzf(text, suffix)["cut_short"]
+    out = tmp_path / "out"
+    ref = str(inputs["ref"])
+    exclude = side / "exclude.bed"
+    exclude.write_text("1\t0\t10\n")
+    cli = (
+        ["-m", "krewlyzer.cli"]
+        + {
+            # The whole fragment file the fixture cut its broken copies from.
+            "wps_targets": [
+                "wps",
+                "-i",
+                str(tmp_path / "fragments.bed.gz"),
+                "-T",
+                str(cut),
+            ],
+            "gc_reference_exclude": ["build-gc-reference", ref, "-e", str(cut)],
+            "gc_reference_targets": [
+                "build-gc-reference",
+                ref,
+                "-e",
+                str(exclude),
+                "--target-regions",
+                str(cut),
+            ],
+            "mfsd_factors": [
+                "mfsd",
+                "-i",
+                str(inputs["bam"]["intact"]),
+                "-V",
+                str(inputs["vcf"]),
+                "-g",
+                ref,
+                "--correction-factors",
+                str(cut),
+            ],
+        }[route]
+        + ["-o", str(out)]
+    )
+    code, output = _run(cli)
+    errors = _errors(output)
+
+    assert code > 0, f"{route}: exit {code}. {output[-600:]}"
+    assert _named_with_why(errors, cut, "is cut short"), errors or output[-800:]
+    assert (
+        str(cut) not in errors
+    ), f"{route}: the error gives the file's folders: {errors}"

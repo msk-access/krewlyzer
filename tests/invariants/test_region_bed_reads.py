@@ -6,7 +6,8 @@ truncated target BED therefore put on-target fragments off-target (and an unopen
 panel mode off); a truncated blacklist left in fragments it should remove. Neither said so.
 
 The Rust tests (`cargo test --lib -- load_regions target_tests`) cover each kind of damage; these
-check that the error reaches Python with the file's name in it.
+check that the error reaches Python with the file's name in it. Region entropy's GC factor tables
+too, named without their folders, which are named for the sample.
 """
 
 import gzip
@@ -78,7 +79,9 @@ def test_extract_refuses_a_region_bed_it_cannot_open(tmp_path, role):
         _extract(sample, **{role: bed})
 
 
-def _region_entropy(tmp_path, sample, regions, targets):
+def _region_entropy(
+    tmp_path, sample, regions, targets, off_target=None, on_target=None
+):
     fragments = tmp_path / "fragments.bed.gz"
     _core.extract_motif.process_bam_parallel(
         str(sample.bam),
@@ -100,8 +103,8 @@ def _region_entropy(tmp_path, sample, regions, targets):
         str(fragments),
         str(regions),
         str(tmp_path / "out.TFBS.tsv"),
-        None,
-        None,
+        str(off_target) if off_target else None,
+        str(on_target) if on_target else None,
         str(targets) if targets else None,
         True,
     )
@@ -127,3 +130,19 @@ def test_region_entropy_names_a_truncated_region_bed(tmp_path):
     regions = _truncated_copy(sample.assets.regions, tmp_path / "regions.bed.gz")
     with pytest.raises(RuntimeError, match=re.escape(regions.name)):
         _region_entropy(tmp_path, sample, regions, None)
+
+
+@pytest.mark.parametrize("role", ["off_target", "on_target"])
+def test_region_entropy_names_a_factor_table_it_cannot_load_by_its_name_alone(
+    tmp_path, role
+):
+    """Its error gave the table's full path."""
+    sample = make_sample(tmp_path / "s")
+    table = tmp_path / "tables" / "s.correction_factors.tsv.gz"
+    table.parent.mkdir()
+    table.write_bytes(b"")
+    with pytest.raises(ValueError) as raised:
+        _region_entropy(tmp_path, sample, sample.assets.regions, None, **{role: table})
+    message = str(raised.value)
+    assert re.search(rf"(?<!/){re.escape(table.name)} is empty", message), message
+    assert str(table.parent) not in message, message

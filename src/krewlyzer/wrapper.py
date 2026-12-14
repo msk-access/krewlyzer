@@ -16,7 +16,6 @@ Key Features:
 Uses shared utilities from core/bam_utils.py for filter compatibility checking.
 """
 
-import gzip
 import typer
 from pathlib import Path
 import logging
@@ -64,27 +63,6 @@ from .core.fsc_processor import default_continue_n
 # Import startup banner logging
 from .core.logging import log_startup_banner, ResolvedAsset
 from . import __version__
-
-
-def _count_variant_records(path: Path) -> int:
-    """Data lines in a VCF or MAF: not comments, the MAF header, or blank.
-
-    Gzip is recognised from the first two bytes, as the Rust reader does, not
-    from the name. A plain-text read of a `.vcf.gz` raised UnicodeDecodeError
-    here and stopped run-all before any stage. Python's gzip reads every
-    member of a bgzip file.
-    """
-    with open(path, "rb") as raw:
-        compressed = raw.read(2) == b"\x1f\x8b"
-    opener = gzip.open if compressed else open
-    with opener(path, "rt") as f:
-        return sum(
-            1
-            for line in f
-            if not line.startswith("#")
-            and not line.startswith("Hugo_Symbol")  # MAF header
-            and line.strip()  # skip blank lines
-        )
 
 
 def run_all(
@@ -656,7 +634,12 @@ def run_all(
     # run-all carries on past any of them failing, by design, so the record in
     # `{sample}.metadata` is the only place a reader can tell "not requested" from
     # "requested and failed". Written once, after Region-MDS (`record_stage_outcomes`).
-    from .core.output_provenance import Outcome, record_stage_outcomes
+    from .core.output_provenance import (
+        Outcome,
+        earlier_stage_tables,
+        record_stage_outcomes,
+        remove_tables_of_stages_not_run,
+    )
 
     stage_outcomes = {
         "uxm": Outcome("not_requested"),
@@ -678,13 +661,26 @@ def run_all(
         )
         stage_outcomes["mfsd"] = Outcome("unavailable")
     if resolved_variants is not None and resolved_variants.exists():
-        variant_count = _count_variant_records(resolved_variants)
-        if variant_count > 0:
-            has_mfsd = True
-            logger.info(f"mFSD: {variant_count} variants in {resolved_variants.name}")
+        # Counted by mFSD's own parser, so a file it cannot read is recorded as mFSD failing (the
+        # gate warns), not as a sample with no variants (the gate says nothing).
+        from .mfsd import count_variants
+
+        try:
+            variant_count = count_variants(resolved_variants)
+        except (OSError, ValueError) as e:
+            logger.warning(f"mFSD not run: {e}")
+            stage_outcomes["mfsd"] = Outcome.failed(e)
         else:
-            logger.info(f"mFSD: 0 variants in {resolved_variants.name} — skipping mFSD")
-            stage_outcomes["mfsd"] = Outcome("no_variants")
+            if variant_count > 0:
+                has_mfsd = True
+                logger.info(
+                    f"mFSD: {variant_count} variants in {resolved_variants.name}"
+                )
+            else:
+                logger.info(
+                    f"mFSD: 0 variants in {resolved_variants.name} — skipping mFSD"
+                )
+                stage_outcomes["mfsd"] = Outcome("no_variants")
     # mFSD reads `--mfsd-bam` with the run's filters too, so it gets the check the main BAM got:
     # a consensus mFSD BAM under the proper-pair filter would count no fragment.
     if has_mfsd and resolved_mfsd_bam is not None and resolved_mfsd_bam.exists():
@@ -695,6 +691,10 @@ def run_all(
             mapq,
             console=console,
         )
+
+    # Before anything is written: the stage tables an earlier run left here, so that a stage this
+    # run does not run keeps none of them (`remove_tables_of_stages_not_run`).
+    earlier_tables = earlier_stage_tables(output, sample)
 
     # Multi-step progress display
     with Progress(
@@ -786,8 +786,8 @@ def run_all(
         # fresh record would leave looking current: then the run is refused, as `extract` is. A
         # BED whose record names a target BED by name only (from before its digest) is extracted
         # again: each stage this run runs writes its split tables or, where no fragment reached
-        # that side, removes them; a split table of a stage it does not run (TFBS under
-        # --no-tfbs) stays, and validate-output reports it as STAGE.UNEXPECTED_TABLE.
+        # that side, removes them; an earlier split table of a stage it does not run (TFBS under
+        # --no-tfbs) goes once the record is written (`remove_tables_of_stages_not_run`).
         from .core.output_provenance import (
             UnrecordedFilters,
             cache_code_reason,
@@ -1286,6 +1286,19 @@ def run_all(
         compress=resolved_compress,
         owns_record=True,  # run-all writes the whole sample
     )
+    # Once the whole record is written, and before the JSON step and the contract check read the
+    # folder: no stage the record says did not run keeps a table an earlier run left.
+    try:
+        remove_tables_of_stages_not_run(
+            output,
+            sample,
+            earlier_tables,
+            output_format=resolved_output_format,
+            compress=resolved_compress,
+        )
+    except RuntimeError as e:  # a table it could not remove, named
+        logger.error(str(e))
+        raise typer.Exit(1)
 
     # ═══════════════════════════════════════════════════════════════════
     # UNIFIED JSON OUTPUT (if requested)

@@ -5,6 +5,9 @@ no writer has produced for a long time, and it opened every file as text -- so t
 `region-entropy` and `validate` commands rejected the six-column `.parquet` tables run-all
 writes, and accepted the three-column shape the Rust loader skipped row by row. Validation now
 asks the Rust loader itself, so "valid" means "loadable", in every format.
+
+The other files `validate_file` checks are read as the Rust reader reads them: gzip by its content
+as well as its name.
 """
 
 import gzip
@@ -77,3 +80,13 @@ def test_the_old_three_column_shape_is_refused(tmp_path):
     path.write_text("length_bin\tgc_pct\tfactor\n22\t50\t2.0\n")
     with pytest.raises(ValueError, match="(?i)correction factor"):
         validate_file(path, FileSchema.GC_FACTORS_TSV)
+
+
+@pytest.mark.unit
+def test_a_gzip_bed_under_a_plain_name_validates(tmp_path):
+    """Nextflow stages an input under the name a samplesheet gives it, so only the content says
+    a BED is gzip. A gzip `.bed` was refused as not text, though every Rust reader reads it.
+    """
+    path = tmp_path / "targets.bed"
+    path.write_bytes(gzip.compress(b"chr1\t100\t200\nchr1\t300\t400\n"))
+    assert validate_file(path, FileSchema.BED3) == 2

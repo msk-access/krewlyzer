@@ -41,6 +41,20 @@ def _sample_name(bam_input: Path, sample_name: Optional[str]) -> str:
     return sample_name or bam_input.stem.replace(".bam", "")
 
 
+def _input_type(input_file: Path) -> str:
+    """`vcf` for a `.vcf` or `.vcf.gz`, otherwise `maf`."""
+    return "vcf" if str(input_file).endswith((".vcf", ".vcf.gz")) else "maf"
+
+
+def count_variants(input_file: Path) -> int:
+    """How many variants mFSD would score in a VCF or MAF.
+
+    Read by mFSD's own parser, so a file it cannot read to the end raises (OSError) rather than
+    counting as none, and rows it would skip are not counted.
+    """
+    return _core.mfsd.count_variants(str(input_file), _input_type(input_file))
+
+
 def mfsd_stage(
     bam_input: Path,
     input_file: Path,
@@ -116,12 +130,7 @@ def mfsd_stage(
 
     logger.info(f"Processing {bam_input.name}")
 
-    # Detect input type
-    input_type = (
-        "vcf"
-        if str(input_file).endswith(".vcf") or str(input_file).endswith(".vcf.gz")
-        else "maf"
-    )
+    input_type = _input_type(input_file)
     logger.info(f"Detected input type: {input_type}")
 
     # Log GC correction status

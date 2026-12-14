@@ -154,7 +154,25 @@ an error through `inputs::undecodable_read`, never a skipped read.
 
 ## Gzip Support
 
-`bed::get_reader()` uses flate2 - works with both standard gzip and BGZF.
+Open every file the Rust core reads from a user or an asset (BED, fragment file,
+GC factor table, GC reference regions, variant file) through `bed::get_reader()`,
+never a decoder of your own: four readers once had one each, and none checked the
+marker below. (The feature tables a run has just written, read back for PON scoring,
+are opened directly.) Pass its errors on unwrapped, or format them with `{:#}`: a
+context such as "Failed to open X: <path>" shown with `{}` hides the reason under it
+and prints the sample's folders, which `get_reader` keeps out by naming the file
+alone. It
+reads compression from the content, not the name (Nextflow stages an input under
+the name a samplesheet gives it): noodles for BGZF, flate2's `MultiGzDecoder` for
+other gzip. It refuses a `.gz` that is not gzip (empty, or an unfetched Git LFS
+pointer, which would read as a file of no lines), and a BGZF file without its
+end-of-file marker: one cut between two blocks decompresses
+without an error (`bgzip -t` only warns), so the marker is the only sign that the
+rest is missing. Damage further in (a block that cannot be decoded, a gzip stream
+cut short, a line that is not UTF-8) is an error from the reader, and every caller
+passes it on, never takes it for the end of the file: `FragmentAnalyzer::process_file`
+did, so the fragment commands counted part of a sample and exited 0. A new reader is
+tested against `bed::test_beds::damaged`.
 
 ---
 
@@ -187,6 +205,21 @@ regions.par_iter().for_each(|region| {
     // Process each region independently
 });
 ```
+
+### Fragment-Level Parallelization (`engine.rs`)
+
+FSC, FSR, FSD, WPS and its Alu background, OCF, gene and exon FSC, and TFBS/ATAC entropy are
+counted by `FragmentAnalyzer::process_file`, which reads the fragment BED in chunks. Each chunk is cut
+into pieces of a fixed size (`PIECE_LEN`); each piece is counted into its own clone of the
+consumer on one thread, and the pieces are merged in order. A GC-weighted count is a
+floating-point sum, so its value depends on how it was grouped: grouped by the input alone, a
+table is the same bits on any number of threads.
+
+Never count fragments with rayon's `fold`/`reduce`, or derive the chunk or the piece size from
+the thread count:
+rayon splits work as its threads steal it, so each sum was grouped differently in every run,
+and two extractions of one BAM wrote different tables. The guard is
+`engine::tests::the_result_is_the_same_bits_on_any_number_of_threads`.
 
 ### Thread Configuration
 

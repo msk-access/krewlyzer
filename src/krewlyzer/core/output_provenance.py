@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from .output_utils import (
     read_exact_table,
+    remove_earlier_tables,
     TABLE_EXTENSIONS,
     resolve_table_path,
     table_extensions,
@@ -1557,6 +1558,83 @@ class Outcome:
     @classmethod
     def failed(cls, exc: BaseException) -> "Outcome":
         return cls("failed", type(exc).__name__)
+
+
+#: What tells one copy of a table from one written after it: its modification time and size. Not
+#: its inode, which some network and FUSE mounts renumber for a file nobody changed.
+TableSignature = Tuple[int, int]
+
+
+def _signature(path: Path) -> TableSignature:
+    st = path.stat()
+    return (st.st_mtime_ns, st.st_size)
+
+
+def earlier_stage_tables(output_dir: Path, sample: str) -> Dict[str, TableSignature]:
+    """The sample's stage tables (`STAGE_TABLES`) that ``output_dir`` holds, in any format, by
+    name, each with its `_signature`. run-all takes this before it writes anything, so that
+    `remove_tables_of_stages_not_run` can tell a table an earlier run left from one this run
+    wrote."""
+    from krewlyzer.validate.contract import STAGE_TABLES
+
+    return {
+        name: _signature(output_dir / name)
+        for tables in STAGE_TABLES.values()
+        for name in _tables_present(output_dir, sample, tables)
+    }
+
+
+def remove_tables_of_stages_not_run(
+    output_dir: Path,
+    sample: str,
+    earlier: Mapping[str, TableSignature],
+    *,
+    output_format: str,
+    compress: bool,
+) -> None:
+    """Remove, in every format, the tables an earlier run left of each stage the sample's record
+    says did not run, so that none is read as this run's: `features.json` took them by their
+    presence, and downstream reads the consumed ones, with only `STAGE.STALE_TABLE` or
+    `STAGE.UNEXPECTED_TABLE` to say otherwise.
+
+    run-all calls it once, after writing the whole record, which it owns: every stage it did not
+    run is there, whether it failed, could not run, had no variants or was not asked for. A single
+    tool's ``ran`` for a stage run-all was not asked for is no longer there, so that tool's table
+    would be read as this run's too.
+
+    An earlier run's table is one ``earlier`` (`earlier_stage_tables`) names, unchanged since.
+    What a stage wrote in this run before it failed stays: it is this run's, and the gate reports
+    it as `STAGE.STALE_TABLE`. Logs a WARNING naming each table removed, and nothing when there
+    was none: the stage has already said why it did not run. One that cannot be removed raises
+    `RuntimeError` naming it (`remove_earlier_tables`), the record already saying why its stage
+    did not run.
+    """
+    from krewlyzer.validate.contract import STAGE_TABLES
+
+    record = _read_record(
+        record_path(output_dir, sample, output_format=output_format, compress=compress)
+    )
+    if record is None or record.empty:
+        logger.warning(
+            f"No record of {sample} could be read, so no table an earlier run left was removed."
+        )
+        return
+    for stage, (status, _) in recorded_outcomes(record).items():
+        if status == "ran":
+            continue
+        left = [
+            output_dir / name
+            for name in _tables_present(output_dir, sample, STAGE_TABLES.get(stage, ()))
+            if earlier.get(name) == _signature(output_dir / name)
+        ]
+        removed = remove_earlier_tables(
+            left, f"which an earlier run left, and {stage} is {status} in this run"
+        )
+        if removed:
+            logger.warning(
+                f"{stage}: {status} in this run, so removed "
+                f"{', '.join(p.name for p in removed)}, which an earlier run left"
+            )
 
 
 def record_stage_outcomes(

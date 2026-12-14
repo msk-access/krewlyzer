@@ -41,6 +41,24 @@ empty or cut-short reference used to crash with a segmentation fault (exit 139).
 
 ---
 
+### Fragment file (`.bed.gz`) is cut short or damaged
+**Error**: `S.bed.gz is cut short: it has no BGZF end-of-file marker ...`, `S.bed.gz is empty
+(0 bytes) ...`, or `S.bed.gz cannot be read past its first N fragments (InvalidData) ...`
+
+**Cause**: The fragment file extract writes ends with the BGZF end-of-file marker. One without it
+was cut short, usually by an interrupted copy; one with a block that cannot be decoded was damaged
+there. fsc, fsr, fsd, wps, ocf, region-entropy and run-all (reusing its `.bed.gz`) stop before
+writing a table. They used to count the fragments before the damage and write every table, exit
+0. The same check refuses a bin, region, target or marker `.bed.gz`, a GC correction factor table
+and an mfsd variant file (`-V`) cut short.
+
+**Solution**: Run extract again from the BAM, into a new folder or after deleting the sample's
+outputs. `bgzip -t S.bed.gz` fails on a damaged block, but on a file cut between two blocks it
+exits 0 with only the warning `EOF marker is absent`. Tables an earlier version wrote from such a
+file hold only part of the sample.
+
+---
+
 ### Permission Error
 **Error**: `PermissionError: [Errno 13] Permission denied`
 

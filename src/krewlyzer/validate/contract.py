@@ -315,8 +315,18 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
         ".FSC.regions.e1only.parquet",
     ),
     "panel_wps": (".WPS.panel.parquet",),
-    "tfbs": (".TFBS.parquet", ".TFBS.ontarget.parquet"),
-    "atac": (".ATAC.parquet", ".ATAC.ontarget.parquet"),
+    "tfbs": (
+        ".TFBS.parquet",
+        ".TFBS.ontarget.parquet",
+        ".TFBS.sync.parquet",
+        ".TFBS.ontarget.sync.parquet",
+    ),
+    "atac": (
+        ".ATAC.parquet",
+        ".ATAC.ontarget.parquet",
+        ".ATAC.sync.parquet",
+        ".ATAC.ontarget.sync.parquet",
+    ),
     # The on-target counts are the core pass's, written only for these two stages and removed
     # with them when a panel run counts no on-target fragment (#143). FSR on target reads them;
     # run-all runs FSC and FSR together, so filing them under FSC changes no outcome.
@@ -350,9 +360,11 @@ def stage_of(table: str) -> Optional[str]:
     """The stage that writes the table ``{sample}{table}`` (``table`` as `STAGE_TABLES` names it,
     ``".FSD.ontarget.parquet"``), or None for a table of the core pass, which every run writes.
 
-    A stage's tables are this run's only when its status says it ran: a failed stage leaves an
-    earlier run's copy where it was. A reader that takes a stage's table by its presence alone
-    reads that copy as this run's. The status is the record's ``{stage}_status`` column.
+    A stage's tables are this run's only when its status says it ran. run-all removes an earlier
+    run's copy of each stage its record says did not run, but keeps what a failed stage wrote
+    before it failed, and a single tool or an earlier version can leave one beside any status. A reader that takes
+    a stage's table by its presence alone reads that copy as this run's. The status is the
+    record's ``{stage}_status`` column.
     """
     return _STAGE_OF_TABLE.get(table)
 
@@ -386,8 +398,9 @@ STAGE_UNAVAILABLE: Dict[str, str] = {
 }
 
 #: ``ran``; ``not_requested`` (no input for it, e.g. no `--variants`); ``no_variants`` (a
-#: variants file with none in it); ``unavailable`` (asked for, but an input or asset it needs is
-#: missing); ``failed`` (it raised, recorded with the exception's class name only).
+#: variants file with no variant mFSD would score); ``unavailable`` (asked for, but an input or
+#: asset it needs is missing); ``failed`` (it raised, recorded with the exception's class name
+#: only).
 STAGE_STATUSES: Tuple[str, ...] = (
     "ran",
     "not_requested",
@@ -790,6 +803,10 @@ NOT_CONSUMED: Tuple[str, ...] = (
     ".fsc_counts.parquet",
     ".fsc_counts.ontarget.parquet",
     ".correction_factors.parquet",
+    ".TFBS.sync.parquet",
+    ".TFBS.ontarget.sync.parquet",
+    ".ATAC.sync.parquet",
+    ".ATAC.ontarget.sync.parquet",
 )
 
 #: What extraction itself writes beside the BED: the sample's record and its GC factor table.

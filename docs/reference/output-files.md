@@ -1293,8 +1293,17 @@ here, so "not requested" and "requested and failed" no longer look the same.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for OCF none there overlapped an OCF region); `failed` (it raised, and the run carried on: run-all past an optional stage, and `build-pon` past a donor's motif tables, leaving that donor out of the motif baselines) |
+| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with no variant mFSD would score; one it cannot read to the end is `failed`); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for OCF none there overlapped an OCF region); `failed` (it raised, and the run carried on: run-all past an optional stage, and `build-pon` past a donor's motif tables, leaving that donor out of the motif baselines) |
 | `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
+
+A stage run-all's record says did not run (`failed`, `unavailable`, `no_variants` or
+`not_requested`) keeps no table an earlier run left: run-all notes the stage tables in the folder
+before it writes anything and, once the record is written, removes, in every format, those still
+unchanged, with a WARNING naming each (`mfsd: no_variants in this run, so removed S.mFSD.parquet,
+which an earlier run left`). Before, they stayed and were read as this run's: by `features.json`,
+and by downstream for a table it reads. What a stage wrote in this run before it failed stays,
+and `validate-output` reports it (`STAGE.STALE_TABLE`). A table that cannot be removed stops the
+run, naming it.
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
 `atac` (each writes its own tables); `motif` (the genome-wide motif tables `EndMotif`,
