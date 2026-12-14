@@ -29,6 +29,9 @@ import pytest
 
 from conftest import requires_data
 from damaged_tables import header_only
+from krewlyzer.core.output_utils import strip_table_extension
+from krewlyzer.pon import from_outputs
+from krewlyzer.validate.contract import STAGE_TABLES
 
 from .buildpon import (
     bed_donor,
@@ -448,8 +451,6 @@ TWO_BUILDS = {
 }
 
 
-#: Until the in-process build admits its donors in name order (#110): it takes them in the order
-#: they finish, from memory.
 @pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
 @pytest.mark.parametrize("how", TWO_BUILDS)
 def test_one_cohort_builds_one_pon(cohort_env, tmp_path, caplog, request, how):
@@ -480,15 +481,18 @@ COHORT_INPUTS = {
 
 
 def _motif_tables_fail_for(monkeypatch, donor: str) -> None:
-    """Make writing ``donor``'s motif tables raise, as a full disk would."""
+    """Make writing ``donor``'s motif tables raise once they are written, as a disk that fills
+    before the write returns would: what the write left must not be read as this run's.
+    """
     from krewlyzer.core import sample_processor
 
     write = sample_processor.write_motif_tables
 
     def fails_for_one(result, output_dir, *args, **kwargs):
+        written = write(result, output_dir, *args, **kwargs)
         if Path(output_dir).name == donor:
             raise OSError("no space left on device")
-        return write(result, output_dir, *args, **kwargs)
+        return written
 
     monkeypatch.setattr(sample_processor, "write_motif_tables", fails_for_one)
 
@@ -572,12 +576,44 @@ def test_a_kept_cache_rebuilds_the_same_pon(
     }
     if cohort == "bed":
         assert first.input_kind == "bed"
-    if cohort == "motif failed":
-        for block in ("mds_baseline", "breakpoint_motif_baseline"):
-            assert first.baseline_donors[block]["excluded"] == {
-                "motif failed (OSError)": 1
-            }, block
-        assert not (kept / "donor4" / "donor4.EndMotif.parquet").exists()
+    # By either route, a BED donor's motif and region-MDS gaps are its input's, not failures: no
+    # WARNING per input (the blocks count them). A failed write's are WARNINGs.
+    gaps = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno >= logging.WARNING and ": left out of " in r.getMessage()
+    ]
+    of_a_bed = [
+        g
+        for g in gaps
+        for stage in from_outputs.READ_FROM_ALIGNMENTS
+        if g.endswith(f": {stage} unavailable")
+    ]
+    assert of_a_bed == [], of_a_bed
+    if cohort != "motif failed":
+        return
+    failed = [g for g in gaps if g.endswith("failed (OSError)")]
+    assert failed and all("donor4: left out of " in g for g in failed), gaps
+    for block in ("mds_baseline", "breakpoint_motif_baseline"):
+        assert first.baseline_donors[block]["excluded"] == {
+            "motif failed (OSError)": 1
+        }, block
+    # The tables the failed write left are removed, and the log says so, not as an earlier run's.
+    motif = {
+        strip_table_extension(table.lstrip("."))
+        for stage in ("motif", "motif_ontarget")
+        for table in STAGE_TABLES[stage]
+    }
+    left = [
+        p.name
+        for p in (kept / "donor4").iterdir()
+        if strip_table_extension(p.name.removeprefix("donor4.")) in motif
+    ]
+    assert left == [], left
+    assert (
+        f"not written for donor4: writing them failed (OSError); removed {len(motif)} "
+        "table(s) left in the folder: "
+    ) in caplog.text, caplog.text
 
 
 @pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
@@ -610,6 +646,7 @@ def test_a_failed_build_prints_a_rebuild_only_for_the_whole_cohort(
     if sparse_at == "last":
         argv = _printed_rebuild(caplog, tmp_path / "rebuilt.pon.parquet")
         assert "--allow-failures" in argv, argv
+        assert "(4 of 5 donors)" in offered[0], offered
         return
     assert not offered, offered
     if sparse_at == "first":

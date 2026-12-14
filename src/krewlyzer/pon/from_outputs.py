@@ -202,6 +202,11 @@ SCREENED_SUFFIXES = (
 #: (`_written`): a table of the core pass always, and a stage's table when the record says it ran.
 OPTIONAL_SUFFIXES = (".MDS", ".MDS.ontarget", ".TFBS.ontarget", ".ATAC.ontarget")
 
+#: The stages a donor given as a fragment BED cannot run: each reads alignment records. Its record
+#: says each is ``unavailable``, which is the input it was given, not a failure, so its gaps there
+#: are logged at DEBUG; each block counts the donors it left out (`baseline_donors`).
+READ_FROM_ALIGNMENTS = ("motif", "motif_ontarget", "region_mds")
+
 #: The stages that write a table this route reads. A donor's record must say what each did
 #: (`{stage}_status`), or nothing tells this run's tables from an earlier run's.
 _STAGES_READ = tuple(
@@ -1014,9 +1019,11 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     """
     outcomes = stage_outcomes(sample_dir, stem)
     left_out = stage_exclusions(outcomes)
+    # A record whose motifs were unavailable is a fragment BED's: only a BED leaves them so.
+    kind = "bed" if outcomes["motif"][0] == "unavailable" else "bam"
     donor = CollectedInputs(
         sample_ids=[stem],
-        input_kinds=["bed" if outcomes["motif"][0] == "unavailable" else "bam"],
+        input_kinds=[kind],
     )
 
     def path(name: str) -> Path:
@@ -1039,10 +1046,14 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
         assert stage is not None  # a reason comes only from a stage's status
         left = _table_path(path(inputs[0]))
         message = f"  {stem}: left out of {', '.join(inputs)}: {reason}"
+        status = outcomes[stage][0]
         if left is not None:
             logger.warning(f"{message}; {left.name} is another run's and was not read")
-        elif outcomes[stage][0] == "not_requested":
-            # A configuration, not a failure: a WGS run asks for no on-target table.
+        elif status == "not_requested" or (
+            kind == "bed" and status == "unavailable" and stage in READ_FROM_ALIGNMENTS
+        ):
+            # A configuration, not a failure: a WGS run asks for no on-target table, and a fragment
+            # BED has no alignment records. Each block counts the donors it left out.
             logger.debug(message)
         else:
             logger.warning(message)

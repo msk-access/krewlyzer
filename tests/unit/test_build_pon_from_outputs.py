@@ -515,7 +515,7 @@ def test_a_donor_without_region_mds_tables_is_not_refused_as_unfinished(corpus):
 
 
 def test_the_motif_record_comes_back_off_disk(corpus):
-    """The one input the in-process path keeps only in memory."""
+    """The motif tables, which both routes read from a donor's folder."""
     collected, _ = from_outputs.collect(from_outputs.discover_samples(corpus))
     record = collected.mds[0]
     assert len(record["kmers"]) == 256

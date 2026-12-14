@@ -1398,14 +1398,11 @@ def process_sample(
         # This has to live here: `write_motif_tables` takes an
         # `ExtractionResult`, which is live at this point and never returned,
         # so no caller can do it afterwards. `run-all` calls it itself and
-        # `build-pon` did not, which is why a `--keep-sample-outputs` cache has
-        # no `EndMotif` or `MDS` table even though the same k-mer counts reach
-        # the model through memory two lines above.
+        # `build-pon` did not, which is why a `--keep-sample-outputs` cache had
+        # no `EndMotif` or `MDS` table.
         #
-        # That gap made the cache unreadable by `--from-outputs`: today's
-        # builds are correct, but re-aggregating one after an aggregation fix
-        # -- the whole point of that route -- was impossible without re-reading
-        # every BAM.
+        # That gap made the cache unreadable by `--from-outputs`. Both routes
+        # now read a donor's motif tables from its folder (`from_outputs.collect`).
         #
         # Default False so `run-all` keeps writing them at its own call site
         # and nothing is written twice.

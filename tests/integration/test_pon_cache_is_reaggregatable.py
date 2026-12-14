@@ -16,10 +16,9 @@ Measured against the real 0.9.0 cluster cache before the fix: all 47 xs1 duplex
 directories were refused, each with ``missing .EndMotif``.
 
 The resume story is deliberately "re-aggregate the cache", not "skip finished
-samples in the extraction loop". The in-process path collects from live
-`SampleOutputs` objects rather than from the directory, so skipping extraction
-would skip collection too and drop the sample from every baseline without
-saying so -- the exact class of failure this release exists to remove.
+samples in the extraction loop": a kept cache holds one build's files only, and
+a build refuses one that is not new or empty, since it reads every donor folder
+there as its own.
 """
 
 from __future__ import annotations

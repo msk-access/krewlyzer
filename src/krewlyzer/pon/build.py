@@ -437,13 +437,9 @@ def _process_sample_subprocess(
         pon_mode=True,  # Skip PON normalization (we're building it)
         output_format=CACHE_FORMAT,
         compress=False,
-        # Makes the kept cache readable by --from-outputs.
-        #
-        # The k-mer counts already reach the model through memory, so this
-        # changes nothing about the PON being built. It changes what the cache
-        # is worth afterwards: without these two tables the directory is short
-        # of the one input --from-outputs cannot reconstruct, so re-aggregating
-        # after an aggregation fix meant re-reading every BAM.
+        # The motif tables, and the record of the motif stages, that both routes build the
+        # motif baselines from: the build reads its donors' folders as --from-outputs does
+        # (`from_outputs.collect`), which refuses a record that holds no motif stage.
         write_motif_files=True,
     )
 
@@ -1208,8 +1204,8 @@ def build_pon(
                         pon_mode=True,  # Skip PON normalization (we're building it)
                         output_format=CACHE_FORMAT,  # as in the subprocess path above
                         compress=False,
-                        # As in the subprocess path above: the cache is only
-                        # re-aggregatable if it carries the motif tables.
+                        # As in the subprocess path above: the build reads them from
+                        # the donor's folder.
                         write_motif_files=True,
                     )
 
@@ -1828,13 +1824,14 @@ def _log_rebuild_command(
             logger.warning(
                 f"  {len(unreached)} of {len(given)} donors were not reached, or failed before "
                 f"writing one, so have no folder in the kept cache: {', '.join(unreached)}. A "
-                "rebuild from it would leave them out; build again from the sample list."
+                "rebuild from it would leave them out; build again from the sample list, with a "
+                "new --keep-sample-outputs."
             )
             return
         if not admitted:
             logger.warning(
                 f"  None of its {len(given)} donors can be built from: build again from the "
-                "sample list."
+                "sample list, with a new --keep-sample-outputs."
             )
             return
     command = [*argv, *(["--allow-failures"] if len(admitted) < len(given) else [])]

@@ -153,21 +153,17 @@ def test_a_failed_step_is_recorded_and_logged_by_its_class_alone(
     with caplog.at_level(logging.WARNING):
         built = cohort_build_pon(cohort_env, tmp_path / "build")
 
-    if stop is None:
-        assert built.exit_code == 0, built.output
-    else:
-        assert built.exit_code == 1, built.output
-        assert stop in caplog.text, caplog.text
-    if stage is not None:
-        for donor in cohort_env.bams:
-            stem = donor.bam.stem
-            row = pd.read_parquet(
-                tmp_path / "build" / "kept" / stem / f"{stem}.metadata.parquet"
-            ).iloc[0]
-            assert (row[f"{stage}_status"], row[f"{stage}_error"]) == (
-                "failed",
-                "OSError",
-            ), stem
+    assert built.exit_code == 1, built.output
+    assert stop in caplog.text, caplog.text
+    for donor in cohort_env.bams:
+        stem = donor.bam.stem
+        row = pd.read_parquet(
+            tmp_path / "build" / "kept" / stem / f"{stem}.metadata.parquet"
+        ).iloc[0]
+        assert (row[f"{stage}_status"], row[f"{stage}_error"]) == (
+            "failed",
+            "OSError",
+        ), stem
     assert logged in caplog.text, caplog.text
     assert "P-0000000" not in caplog.text, caplog.text
 

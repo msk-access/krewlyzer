@@ -587,11 +587,13 @@ def remove_earlier_tables(paths: Sequence[Path], left: str) -> List[Path]:
 def drop_tables(
     output_dir: Path, sample: str, stems: Sequence[str], reason: str
 ) -> List[Path]:
-    """Say that this run wrote none of ``stems``, and remove each in every format an earlier run left.
+    """Say that this run wrote none of ``stems``, and remove each in every format left in the
+    folder.
 
     For a writer that skips a table (a panel run whose fragments reached no target writes no
     on-target table): without this an earlier run's copy stayed in the folder and was read as this
-    run's (#143). Called once the run has decided, after the pass that would have written them,
+    run's (#143). What a stage wrote before it failed goes the same way: no stage of this run
+    completed it. Called once the run has decided, after the pass that would have written them,
     never before it starts, so a run that fails earlier leaves the folder as the record describes
     it. Logs one WARNING with ``reason``, whether or not anything was removed: a table absent for
     a reason is not the same as a table that was not asked for. Returns the paths removed; one
@@ -603,12 +605,12 @@ def drop_tables(
             for stem in stems
             for ext in TABLE_EXTENSIONS
         ],
-        "which an earlier run left and this run did not write",
+        "which no completed stage of this run wrote",
     )
     message = f"{', '.join(stems)} not written for {sample}: {reason}"
     if removed:
         message += (
-            f"; removed {len(removed)} table(s) an earlier run left: "
+            f"; removed {len(removed)} table(s) left in the folder: "
             + ", ".join(p.name for p in removed)
         )
     logger.warning(message)
