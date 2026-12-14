@@ -206,6 +206,21 @@ regions.par_iter().for_each(|region| {
 });
 ```
 
+### Fragment-Level Parallelization (`engine.rs`)
+
+FSC, FSR, FSD, WPS and its Alu background, OCF, gene and exon FSC, and TFBS/ATAC entropy are
+counted by `FragmentAnalyzer::process_file`, which reads the fragment BED in chunks. Each chunk is cut
+into pieces of a fixed size (`PIECE_LEN`); each piece is counted into its own clone of the
+consumer on one thread, and the pieces are merged in order. A GC-weighted count is a
+floating-point sum, so its value depends on how it was grouped: grouped by the input alone, a
+table is the same bits on any number of threads.
+
+Never count fragments with rayon's `fold`/`reduce`, or derive the chunk or the piece size from
+the thread count:
+rayon splits work as its threads steal it, so each sum was grouped differently in every run,
+and two extractions of one BAM wrote different tables. The guard is
+`engine::tests::the_result_is_the_same_bits_on_any_number_of_threads`.
+
 ### Thread Configuration
 
 ```python

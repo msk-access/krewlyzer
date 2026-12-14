@@ -16,8 +16,8 @@ use crate::bed::{Fragment, ChromosomeMap};
 /// Trait for any consumer that wants to process fragments
 /// 
 /// Consumers must be thread-safe (Send + Sync + Clone).
-/// Each thread gets a clone of the consumer to maintain thread-local state.
-/// At the end, thread-local consumers are merged.
+/// Each piece of a chunk (`PIECE_LEN`) is folded into a clone of the consumer, on one thread,
+/// and the pieces are merged into the result in order.
 pub trait FragmentConsumer: Send + Sync + Clone {
     /// Name of the consumer (for logging)
     fn name(&self) -> &str;
@@ -27,10 +27,21 @@ pub trait FragmentConsumer: Send + Sync + Clone {
     /// The consumer should update its internal state (counters, histograms, etc).
     fn consume(&mut self, fragment: &Fragment);
 
-    /// Merge results from another consumer (thread-local reduction).
-    /// `other` is the partial result from another thread.
+    /// Merge results from another consumer.
+    /// `other` is the partial result of the next piece of fragments, in input order.
     fn merge(&mut self, other: Self);
 }
+
+/// How many fragments each piece of a chunk holds, for the threads to fold. Fixed, not derived
+/// from the thread count: each piece is folded in input order on one thread, and the pieces are
+/// merged in order, so every floating-point sum a consumer keeps (a GC-weighted count) is taken
+/// in an order the input alone decides. A table is then the same bits in every run, on any number
+/// of threads. Rayon's own split of a chunk followed work stealing, so those sums were grouped
+/// differently in each run and differed in the last bits: two extractions of one BAM wrote
+/// different tables.
+/// Each piece costs a clone of the consumer and a merge: at 8,192, 8 and 12 threads counted 8
+/// million fragments fastest of 4,096, 8,192 and 16,384, and one thread was no slower than before.
+const PIECE_LEN: usize = 8_192;
 
 /// The Main Engine
 pub struct FragmentAnalyzer<C: FragmentConsumer> {
@@ -114,27 +125,20 @@ impl<C: FragmentConsumer> FragmentAnalyzer<C> {
             
             let chunk_len = fragment_buffer.len() as u64;
 
-            // Process chunk in parallel using Rayon's `fold` + `reduce` pattern
-            let chunk_consumer = fragment_buffer.par_iter()
-                .fold(
-                    || self.consumer_template.clone(), // Init thread-local consumer from template
-                    |mut c, frag| {
-                        c.consume(frag);
-                        c
+            // Each piece folded in parallel, and merged in input order (`PIECE_LEN`).
+            let pieces: Vec<C> = fragment_buffer
+                .par_chunks(PIECE_LEN)
+                .map(|piece| {
+                    let mut consumer = self.consumer_template.clone();
+                    for fragment in piece {
+                        consumer.consume(fragment);
                     }
-                )
-                .reduce(
-                    || self.consumer_template.clone(), // Identity?
-                    // Actually reduce expects (A, A) -> A.
-                    // If we use reduce, we need a way to combine.
-                    |mut a, b| {
-                        a.merge(b);
-                        a
-                    }
-                );
-            
-            // Merge chunk result into final result
-            final_consumer.merge(chunk_consumer);
+                    consumer
+                })
+                .collect();
+            for piece in pieces {
+                final_consumer.merge(piece);
+            }
             
             // Update Progress
             total_processed += chunk_len;
@@ -178,21 +182,69 @@ fn parse_line(line: &str, chrom_map: &mut ChromosomeMap) -> Option<Fragment> {
 mod tests {
     use super::*;
     use crate::bed::test_beds::{self, N_REGIONS};
+    use std::io::Write;
 
-    /// Counts the fragments it is given.
+    /// Sums each fragment's GC, and counts the fragments. Floating-point addition is not
+    /// associative, so the sum's bits say how the fragments were grouped into partial sums; the
+    /// count says each fragment was counted once.
     #[derive(Clone, Default)]
-    struct Count(u64);
+    struct GcSum {
+        sum: f64,
+        fragments: u64,
+    }
 
-    impl FragmentConsumer for Count {
-        fn name(&self) -> &str { "count" }
-        fn consume(&mut self, _fragment: &Fragment) { self.0 += 1; }
-        fn merge(&mut self, other: Self) { self.0 += other.0; }
+    impl FragmentConsumer for GcSum {
+        fn name(&self) -> &str {
+            "gc_sum"
+        }
+        fn consume(&mut self, fragment: &Fragment) {
+            self.sum += fragment.gc;
+            self.fragments += 1;
+        }
+        fn merge(&mut self, other: Self) {
+            self.sum += other.sum;
+            self.fragments += other.fragments;
+        }
+    }
+
+    fn summed_on(threads: usize, bed: &Path) -> GcSum {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| {
+                FragmentAnalyzer::new(GcSum::default(), 100_000)
+                    .process_file(bed, &mut ChromosomeMap::new(), true)
+                    .unwrap()
+            })
+    }
+
+    /// A GC-weighted table was not the same bits from one run to the next: each chunk was split
+    /// among the threads as they stole work, so its sums were grouped differently every time, and
+    /// two extractions of one BAM wrote different tables.
+    #[test]
+    fn the_result_is_the_same_bits_on_any_number_of_threads() {
+        // More fragments than one chunk holds, with GC values spread over [0, 1). Every chunk
+        // ends in a partial piece.
+        const FRAGMENTS: u64 = 250_000;
+        let mut bed = tempfile::NamedTempFile::new().unwrap();
+        for i in 0..FRAGMENTS {
+            let gc = ((i * 2_654_435_761) % 1_000_003) as f64 / 1_000_003.0;
+            writeln!(bed, "chr1\t{}\t{}\t{}", i * 10, i * 10 + 167, gc).unwrap();
+        }
+        bed.flush().unwrap();
+        let one = summed_on(1, bed.path());
+        for threads in [1, 2, 3, 8] {
+            let summed = summed_on(threads, bed.path());
+            assert_eq!(summed.fragments, FRAGMENTS, "{threads} threads");
+            assert_eq!(summed.sum.to_bits(), one.sum.to_bits(), "{threads} threads");
+        }
     }
 
     /// The fragments the engine counts in `path`, in chunks smaller than the file.
     fn count(path: &Path) -> Result<u64> {
-        let analyzer = FragmentAnalyzer::new(Count::default(), 1_000);
-        Ok(analyzer.process_file(path, &mut ChromosomeMap::new(), true)?.0)
+        let analyzer = FragmentAnalyzer::new(GcSum::default(), 1_000);
+        Ok(analyzer.process_file(path, &mut ChromosomeMap::new(), true)?.fragments)
     }
 
     #[test]
