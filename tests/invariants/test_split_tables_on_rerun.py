@@ -192,6 +192,7 @@ def _whole_contigs(sample, directory: Path) -> Path:
     return path
 
 
+@clean_commit
 @pytest.mark.parametrize("targets", ["own", "own_and_ocf", "whole_contigs"])
 def test_split_tables_are_written_when_fragments_reach_their_side(
     sample, tmp_path, caplog, targets
@@ -204,7 +205,8 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
     them, deterministically), it is written too. With targets covering whole contigs no fragment
     is off target, so OCF's off-target split is the one left empty, and an earlier run's copy of
     it is removed. The motif tables are not planted: run-all reuses whatever completes its cached
-    set, by design.
+    set, by design, and keeps them, unchanged since before the run, as the tables of a stage that
+    ran.
     """
     bed = {
         "own": lambda: sample.assets.targets,

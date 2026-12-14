@@ -522,7 +522,8 @@ All notable changes to this project will be documented in this file.
   `validate-output` reports it as `STAGE.STALE_TABLE`. A table a single tool added for a stage
   run-all then does not run goes too: run-all's record had already replaced the tool's `ran`. A
   table that cannot be removed stops the run with exit 1, naming it, the record already written.
-  The TFBS and ATAC `.sync` tables and their on-target copies are now declared under their
+  A rerun without `--generate-json` writes no `features.json`, so one an earlier run wrote stays
+  as it was. The TFBS and ATAC `.sync` tables and their on-target copies are now declared under their
   stages, so this covers them too: `features.json` had published an earlier run's beside a TFBS
   or ATAC stage that did not run, and nothing reported them. `validate-output` lists them as
   tables without column rules yet, and so reports a run without targets missing their on-target
