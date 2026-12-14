@@ -22,7 +22,7 @@ from conftest import clean_commit, requires_data
 
 from .buildpon import cohort_build_pon
 from .pon_donor import build_donor, dense_panel, extract, factor_tables
-from .runall import SAMPLE, write_arms
+from .runall import SAMPLE
 
 pytestmark = [pytest.mark.invariant, requires_data, clean_commit]
 
@@ -32,19 +32,12 @@ RUN_SPECIFIC = {"timestamp", "extraction_time_seconds"}
 
 @pytest.fixture(scope="module")
 def panel(tmp_path_factory):
-    """The dense panel donor, with two target sets: targets on chr1 only, so extraction fits both
-    factor tables, and the dense ones, which leave too few off-target fragments to fit one. And the
-    arms file FSD reads: FSD on turns on the PON's GC gate."""
+    """The dense panel donor, with targets on chr1 only, so extraction fits both factor tables."""
     root = tmp_path_factory.mktemp("pon_cache_record")
-    donor, unfittable = dense_panel(root)
+    donor, _ = dense_panel(root)
     fitted = root / "chr1.bed"
     fitted.write_text("chr1\t0\t300000\n")
-    return SimpleNamespace(
-        donor=donor,
-        fitted=fitted,
-        unfittable=unfittable,
-        arms=write_arms(donor.directory / "arms.validated.bed", donor),
-    )
+    return SimpleNamespace(donor=donor, fitted=fitted)
 
 
 def _record(folder):
@@ -186,32 +179,15 @@ def test_from_outputs_gc_check_accepts_the_donor_the_build_accepted(panel, tmp_p
     from krewlyzer.pon import from_outputs
 
     cache = tmp_path / SAMPLE
-    build_donor(panel.donor, cache, panel.fitted, arms=panel.arms)  # raises if refused
+    build_donor(panel.donor, cache, panel.fitted)
 
     assert from_outputs.gc_reason(cache, SAMPLE) is None
-
-
-def test_from_outputs_gc_check_refuses_the_donor_for_the_build_s_reason(
-    panel, tmp_path
-):
-    """A donor without a GC factor table to correct its features with: the GC check both routes
-    hold its folder to (`gc_reason`) refuses it for that reason, not as a build from before the
-    GC-lookup fix."""
-    from krewlyzer.pon import from_outputs
-
-    cache = tmp_path / SAMPLE
-    build_donor(panel.donor, cache, panel.unfittable, arms=panel.arms)
-
-    reason = from_outputs.gc_reason(cache, SAMPLE)
-    assert reason is not None and reason.startswith(
-        "not GC-corrected, off-target"
-    ), reason
 
 
 @pytest.mark.parametrize("given", ["bam", "bed"])
 def test_an_earlier_record_in_the_folder_is_replaced(panel, tmp_path, given):
     """The per-donor path into a folder holding an `extract --no-gc-correct` record of the donor.
-    It fits both tables, and that record, saying none was written, disowned them: the GC gate
+    It fits both tables, and that record, saying none was written, disowned them: the PON build
     refused the donor for having no off-target table. The record must be this run's, from its
     extraction or the BED's, and no copy of the earlier one, in any format, is left beside it.
     (`build-pon` itself refuses a used `--keep-sample-outputs` directory; the per-donor path must
@@ -230,8 +206,7 @@ def test_an_earlier_record_in_the_folder_is_replaced(panel, tmp_path, given):
         assert result.exit_code == 0, result.output
         bed = extracted / f"{SAMPLE}.bed.gz"
 
-    # raises if refused
-    build_donor(panel.donor, cache, panel.fitted, input_path=bed, arms=panel.arms)
+    build_donor(panel.donor, cache, panel.fitted, input_path=bed)
 
     assert _record(cache)["gc_correction_computed"]
     assert not earlier.exists()

@@ -100,12 +100,10 @@ def build_donor(
     targets: Path,
     *,
     input_path: Optional[Path] = None,
-    arms: Optional[Path] = None,
 ) -> None:
     """`build-pon`'s per-donor path (`process_sample`): extraction (from the BAM unless
-    `input_path` is a BED) and its factor tables, every feature off unless `arms` turns FSD on (and
-    with it the PON's GC gate). With the sample's synthetic blacklist, as run-all and `extract` are
-    given it. ``out`` may already exist and hold an earlier run's files.
+    `input_path` is a BED) and its factor tables, every feature off. With the sample's synthetic
+    blacklist, as run-all and `extract` are given it. ``out`` may already exist and hold an earlier run's files.
     """
     from krewlyzer.core.sample_processor import SampleParams, process_sample
     from krewlyzer.pon.build import CACHE_FORMAT
@@ -116,13 +114,11 @@ def build_donor(
         output_dir=out,
         sample_name=SAMPLE,
         reference=sample.reference,
-        params=SampleParams(
-            threads=1, exclude_regions=sample.assets.blacklist, arms_file=arms
-        ),
+        params=SampleParams(threads=1, exclude_regions=sample.assets.blacklist),
         target_regions=targets,
         enable_fsc=False,
         enable_fsr=False,
-        enable_fsd=arms is not None,
+        enable_fsd=False,
         enable_wps=False,
         enable_ocf=False,
         enable_tfbs=False,

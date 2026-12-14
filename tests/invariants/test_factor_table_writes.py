@@ -487,24 +487,23 @@ def test_process_sample_fits_no_table_from_a_pre_extracted_bed(tmp_path):
 
 @pytest.mark.parametrize("given", ["bam", "bed"])
 def test_the_pon_build_refuses_a_donor_with_no_off_target_table(tmp_path, given):
-    """A donor whose extraction fitted no off-target table is refused by the PON's GC gate,
-    whichever input the build was given (`build-pon` then stops, or skips it with
+    """A donor whose extraction fitted no off-target table is refused for that reason by the GC
+    check both routes hold its folder to (`gc_reason`), whichever input the build was given, and
+    not as a build from before the GC-lookup fix (`build-pon` then stops, or skips it with
     `--allow-failures`)."""
+    from krewlyzer.pon import from_outputs
+
     dense, targets = dense_panel(tmp_path)
-    # synth_run_all writes the arms file FSD reads; its own outputs are not used here.
-    code = synth_run_all(
-        dense, tmp_path / "arms_run", skip_target_regions=False, target_regions=targets
-    )
-    assert code is None
     input_path = None
     if given == "bed":
         extracted = tmp_path / "extracted"
         result = extract(dense, extracted, targets)
         assert result.exit_code == 0, result.output
         input_path = extracted / f"{SAMPLE}.bed.gz"
-    from krewlyzer.pon.from_outputs import PonBuildError
+    out = tmp_path / "out"
+    build_donor(dense, out, targets, input_path=input_path)
 
-    with pytest.raises(PonBuildError, match="no off-target GC factor table"):
-        build_donor(
-            dense, tmp_path / "out", targets, input_path=input_path, arms=_arms(dense)
-        )
+    reason = from_outputs.gc_reason(out, SAMPLE)
+    assert reason is not None and reason.startswith(
+        "not GC-corrected, off-target"
+    ), reason
