@@ -124,6 +124,7 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // mFSD submodule
     let mfsd_mod = PyModule::new(m.py(), "mfsd")?;
     mfsd_mod.add_function(wrap_pyfunction!(mfsd::calculate_mfsd, &mfsd_mod)?)?;
+    mfsd_mod.add_function(wrap_pyfunction!(mfsd::count_variants, &mfsd_mod)?)?;
     m.add_submodule(&mfsd_mod)?;
     
     // UXM submodule

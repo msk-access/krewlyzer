@@ -1293,7 +1293,7 @@ here, so "not requested" and "requested and failed" no longer look the same.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with none in it); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for OCF none there overlapped an OCF region); `failed` (it raised; run-all carried on) |
+| `{stage}_status` | str | `ran`; `not_requested` (nothing asked for it, e.g. no `--variants`); `no_variants` (mFSD: a variants file with no variant mFSD would score; one it cannot read to the end is `failed`); `unavailable` (asked for, but an input or asset it needs is missing, e.g. a `--bisulfite-bam` path that does not exist; for a target-split stage, no fragment on that side of the targets was counted, or for OCF none there overlapped an OCF region); `failed` (it raised; run-all carried on) |
 | `{stage}_error` | str | For `failed`, the exception's **class name** (`FileNotFoundError`), never its message: messages carry input paths, and sample directories are named for the patient. The full message is in the log. Empty otherwise |
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,

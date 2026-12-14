@@ -373,8 +373,9 @@ STAGE_UNAVAILABLE: Dict[str, str] = {
 }
 
 #: ``ran``; ``not_requested`` (no input for it, e.g. no `--variants`); ``no_variants`` (a
-#: variants file with none in it); ``unavailable`` (asked for, but an input or asset it needs is
-#: missing); ``failed`` (it raised, recorded with the exception's class name only).
+#: variants file with no variant mFSD would score); ``unavailable`` (asked for, but an input or
+#: asset it needs is missing); ``failed`` (it raised, recorded with the exception's class name
+#: only).
 STAGE_STATUSES: Tuple[str, ...] = (
     "ran",
     "not_requested",

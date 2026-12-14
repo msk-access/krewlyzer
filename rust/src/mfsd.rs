@@ -1046,6 +1046,116 @@ fn confidence_level(n: usize) -> &'static str {
 // PHASE 6: Main Entry Point
 // ============================================================================
 
+/// The variants of a VCF or MAF that mFSD scores. A MAF row whose allele is not a nucleotide is
+/// skipped, with a warning.
+///
+/// [`count_variants`] reads a file through this too, so run-all's choice between running mFSD and
+/// recording `no_variants` comes from the same reading of the file as mFSD's own.
+fn read_variants(input_file: &std::path::Path, input_format: &str) -> PyResult<Vec<Variant>> {
+    let mut variants = Vec::new();
+    let reader = crate::bed::get_reader(input_file)
+        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("mfsd: {}", e)))?;
+    
+    let is_vcf = input_format == "vcf" || 
+        (input_format == "auto" && input_file.extension().is_some_and(|e| e == "vcf" || e == "gz"));
+    
+    info!("Parsing variants from {:?}...", input_file);
+    
+    // MAF header-based column resolution (parsed from first non-comment data line)
+    let mut maf_cols: Option<MafColumnMap> = None;
+    let mut skipped_invalid_alleles: usize = 0;
+    
+    for (n_read, line) in reader.lines().enumerate() {
+        let line = line.map_err(|e| pyo3::exceptions::PyIOError::new_err(format!(
+            "mfsd: {} cannot be read past line {} ({:?}): it is damaged or cut short there, so \
+             its variants cannot all be scored",
+            crate::bed::shown(input_file), n_read, e.kind())))?;
+        if line.starts_with('#') { continue; }
+        
+        let fields: Vec<&str> = line.split('\t').collect();
+        
+        let (chrom, pos, ref_allele, alt_allele) = if is_vcf {
+            if fields.len() < 5 { continue; }
+            let pos: i64 = fields[1].parse().unwrap_or(0) - 1;
+            (fields[0].to_string(), pos, fields[3].to_string(), fields[4].to_string())
+        } else {
+            // MAF Parsing: header-based column lookup
+            
+            // Detect and parse MAF header line
+            if maf_cols.is_none() {
+                if fields[0] == "Hugo_Symbol" || fields[0].starts_with("Hugo_Symbol") {
+                    maf_cols = parse_maf_header(&line);
+                    if maf_cols.is_none() {
+                        return Err(pyo3::exceptions::PyValueError::new_err(
+                            "Failed to parse MAF header: missing required columns (Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2)"
+                        ));
+                    }
+                    info!("MAF header parsed: {} columns detected", fields.len());
+                    continue; // Header line, not a data row
+                } else {
+                    // No header found — fall back to error
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "MAF file missing header line (expected first non-comment line to start with Hugo_Symbol)"
+                    ));
+                }
+            }
+            
+            let cols = maf_cols.as_ref().unwrap();
+            
+            // Bounds check using resolved max index
+            if fields.len() <= cols.max_idx { continue; }
+            
+            let pos: i64 = fields[cols.pos].parse().unwrap_or(0) - 1;
+            let ref_allele = fields[cols.ref_allele].to_string();
+            let alt_allele = fields[cols.alt_allele].to_string();
+            
+            // Allele validation — catch column mapping errors early
+            if !is_valid_allele(&ref_allele) || !is_valid_allele(&alt_allele) {
+                if skipped_invalid_alleles == 0 {
+                    // Log first occurrence with details for debugging
+                    warn!("Invalid allele at {}:{}: REF='{}' ALT='{}' — skipping (possible MAF column mismatch)",
+                        fields[cols.chrom], fields[cols.pos], ref_allele, alt_allele);
+                }
+                skipped_invalid_alleles += 1;
+                continue;
+            }
+            
+            // Handle MAF dash convention: '-' represents empty allele for indels
+            // Convert to VCF-style representation for downstream processing
+            let ref_allele = if ref_allele == "-" { String::new() } else { ref_allele };
+            let alt_allele = if alt_allele == "-" { String::new() } else { alt_allele };
+            
+            (fields[cols.chrom].to_string(), pos, ref_allele, alt_allele)
+        };
+        
+        let var_type = classify_variant(&ref_allele, &alt_allele);
+        
+        variants.push(Variant {
+            chrom,
+            pos,
+            ref_allele,
+            alt_allele,
+            var_type,
+        });
+    }
+    
+    // Log invalid allele summary
+    if skipped_invalid_alleles > 0 {
+        warn!("Skipped {} variants with invalid alleles (non-nucleotide characters in REF/ALT)", 
+            skipped_invalid_alleles);
+    }
+    
+    Ok(variants)
+}
+
+/// How many variants mFSD would score in a VCF or MAF. A file mFSD cannot read to the end is an
+/// error naming it, never a count of the variants before the damage.
+#[pyfunction]
+#[pyo3(signature = (input_file, input_format))]
+pub fn count_variants(input_file: PathBuf, input_format: &str) -> PyResult<usize> {
+    Ok(read_variants(&input_file, input_format)?.len())
+}
+
 /// Why a read is not used, or none when it is. The read filters a caller chooses (mapq,
 /// duplicates, proper pairs) and the ones it does not (unmapped, secondary, supplementary).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1180,99 +1290,7 @@ pub fn calculate_mfsd(
         }
     };
     // 1. Parse Variants
-    let mut variants = Vec::new();
-    let reader = crate::bed::get_reader(&input_file)
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("mfsd: {}", e)))?;
-    
-    let is_vcf = input_format == "vcf" || 
-        (input_format == "auto" && input_file.extension().is_some_and(|e| e == "vcf" || e == "gz"));
-    
-    info!("Parsing variants from {:?}...", input_file);
-    
-    // MAF header-based column resolution (parsed from first non-comment data line)
-    let mut maf_cols: Option<MafColumnMap> = None;
-    let mut skipped_invalid_alleles: usize = 0;
-    
-    for (n_read, line) in reader.lines().enumerate() {
-        let line = line.map_err(|e| pyo3::exceptions::PyIOError::new_err(format!(
-            "mfsd: {} cannot be read past line {} ({:?}): it is damaged or cut short there, so \
-             its variants cannot all be scored",
-            crate::bed::shown(&input_file), n_read, e.kind())))?;
-        if line.starts_with('#') { continue; }
-        
-        let fields: Vec<&str> = line.split('\t').collect();
-        
-        let (chrom, pos, ref_allele, alt_allele) = if is_vcf {
-            if fields.len() < 5 { continue; }
-            let pos: i64 = fields[1].parse().unwrap_or(0) - 1;
-            (fields[0].to_string(), pos, fields[3].to_string(), fields[4].to_string())
-        } else {
-            // MAF Parsing: header-based column lookup
-            
-            // Detect and parse MAF header line
-            if maf_cols.is_none() {
-                if fields[0] == "Hugo_Symbol" || fields[0].starts_with("Hugo_Symbol") {
-                    maf_cols = parse_maf_header(&line);
-                    if maf_cols.is_none() {
-                        return Err(pyo3::exceptions::PyValueError::new_err(
-                            "Failed to parse MAF header: missing required columns (Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2)"
-                        ));
-                    }
-                    info!("MAF header parsed: {} columns detected", fields.len());
-                    continue; // Header line, not a data row
-                } else {
-                    // No header found — fall back to error
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "MAF file missing header line (expected first non-comment line to start with Hugo_Symbol)"
-                    ));
-                }
-            }
-            
-            let cols = maf_cols.as_ref().unwrap();
-            
-            // Bounds check using resolved max index
-            if fields.len() <= cols.max_idx { continue; }
-            
-            let pos: i64 = fields[cols.pos].parse().unwrap_or(0) - 1;
-            let ref_allele = fields[cols.ref_allele].to_string();
-            let alt_allele = fields[cols.alt_allele].to_string();
-            
-            // Allele validation — catch column mapping errors early
-            if !is_valid_allele(&ref_allele) || !is_valid_allele(&alt_allele) {
-                if skipped_invalid_alleles == 0 {
-                    // Log first occurrence with details for debugging
-                    warn!("Invalid allele at {}:{}: REF='{}' ALT='{}' — skipping (possible MAF column mismatch)",
-                        fields[cols.chrom], fields[cols.pos], ref_allele, alt_allele);
-                }
-                skipped_invalid_alleles += 1;
-                continue;
-            }
-            
-            // Handle MAF dash convention: '-' represents empty allele for indels
-            // Convert to VCF-style representation for downstream processing
-            let ref_allele = if ref_allele == "-" { String::new() } else { ref_allele };
-            let alt_allele = if alt_allele == "-" { String::new() } else { alt_allele };
-            
-            (fields[cols.chrom].to_string(), pos, ref_allele, alt_allele)
-        };
-        
-        let var_type = classify_variant(&ref_allele, &alt_allele);
-        
-        variants.push(Variant {
-            chrom,
-            pos,
-            ref_allele,
-            alt_allele,
-            var_type,
-        });
-    }
-    
-    // Log invalid allele summary
-    if skipped_invalid_alleles > 0 {
-        warn!("Skipped {} variants with invalid alleles (non-nucleotide characters in REF/ALT)", 
-            skipped_invalid_alleles);
-    }
-    
+    let variants = read_variants(&input_file, &input_format)?;
     let total_vars = variants.len();
 
     // Early exit: 0 variants → write header-only output, skip BAM access entirely

@@ -527,6 +527,13 @@ All notable changes to this project will be documented in this file.
   (`mfsd: v.vcf.gz cannot be read past line N ...`). A gzip file named without `.gz` is now
   decompressed by every reader, and a file named `.gz` that is not gzip (an unfetched Git LFS
   pointer, say) is refused with that reason rather than the decoder's.
+- **run-all no longer records a damaged variant file as holding no variants.** It counted the
+  variants with Python's own gzip reader before running mFSD, and that reader takes a 0-byte
+  `.vcf.gz`, or a `bgzip`ped one cut after its header, for a file of none: it recorded
+  `mfsd_status = no_variants`, which `validate-output` accepts, and wrote no mFSD table. It now
+  counts them with mFSD's own parser, so such a file records `failed` and the log names it. A MAF
+  whose every row mFSD skips (an allele that is not a nucleotide) now records `no_variants`, where
+  mFSD ran and wrote a table of no rows.
 - **build-pon stops on one error line, not a traceback (#110).** A table a baseline could not
   use, a baseline that came out empty, a PON short of a block, and a donor that failed ended in
   a traceback, and a donor's failure was reported with the error's message. An operating
