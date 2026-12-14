@@ -1,4 +1,4 @@
-"""A BAM or reference that htslib cannot read is refused with an error, never a crash.
+"""A BAM, reference or fragment file that cannot be read is refused with an error, never a crash.
 
 Every case runs in a child process with a deadline, because the defect was a segfault: a
 zero-byte reference FASTA killed `extract_sample` (exit 139), and with it extract, motif and
@@ -17,6 +17,11 @@ cannot be decoded: extract, motif, run-all and region-mds skipped those reads an
 part of the sample. And a reference cut short beside the index made when it was whole, which
 crashed at the first fetch past the cut. The first is now an error when the read is reached; the
 second is refused when the reference opens.
+
+The feature commands read the fragment file extract writes, `{sample}.bed.gz`, through one Rust
+engine that took any read error for the end of the file, and a BGZF file cut between two blocks
+decompresses with no error at all. fsc, fsr, fsd, wps, ocf and region-entropy each counted the
+fragments before the damage and wrote their tables for part of the sample, exit 0.
 """
 
 import os
@@ -242,3 +247,57 @@ def test_an_unreadable_reference_does_not_crash_a_command(
 
     assert code > 0, f"{tool}: exit {code}, expected an error: {text[-600:]}"
     assert ref.name in text and REF_REASONS[broken] in text, text[-600:]
+
+
+FRAGMENT_TOOLS = ["fsc", "fsr", "fsd", "wps", "ocf", "region-entropy"]
+FRAGMENT_REASONS = {
+    # Cut between two blocks, as a write stopped there leaves it: every line it holds decodes.
+    "cut_short": "is cut short",
+    # Whole, end-of-file marker and all, with one block in the middle that cannot be decoded.
+    "damaged": "cannot be read past",
+}
+
+
+@pytest.fixture
+def fragment_files(tmp_path):
+    """Broken copies of a fragment file in extract's format, one that spans several BGZF blocks."""
+    text = tmp_path / "fragments.bed"
+    with text.open("w") as fh:
+        for i in range(20_000):
+            start = 1_000_000 + i * 100
+            fh.write(f"chr1\t{start}\t{start + 167}\t0.4{i % 10}00\n")
+    whole = tmp_path / "whole.bed.gz"
+    pysam.tabix_compress(str(text), str(whole))
+    data = whole.read_bytes()
+    starts = _bgzf_blocks(data)
+    assert len(starts) > 3, "too few blocks to damage one in the middle"
+    middle = starts[len(starts) // 2]
+    damaged = bytearray(data)
+    damaged[middle : middle + 4] = bytes(4)
+    paths = {}
+    for name, payload in {
+        "cut_short": data[:middle],
+        "damaged": bytes(damaged),
+    }.items():
+        paths[name] = tmp_path / f"{name}.bed.gz"
+        paths[name].write_bytes(payload)
+    return paths
+
+
+@requires_data
+@pytest.mark.parametrize("broken", sorted(FRAGMENT_REASONS))
+@pytest.mark.parametrize("tool", FRAGMENT_TOOLS)
+def test_a_fragment_file_read_short_fails_a_command_and_writes_no_table(
+    tool, broken, fragment_files, tmp_path
+):
+    bed = fragment_files[broken]
+    out = tmp_path / "out"
+    cli = ["-m", "krewlyzer.cli", tool, "-i", str(bed), "-o", str(out), "-s", "S"]
+    code, text = _run(cli)
+
+    assert code > 0, f"{tool} on a {broken} fragment file: exit {code}. {text[-600:]}"
+    assert (
+        bed.name in text and FRAGMENT_REASONS[broken] in text
+    ), f"{tool} did not name the fragment file and why: {text[-600:]}"
+    written = sorted(p.name for p in out.rglob("*") if p.is_file())
+    assert not written, f"{tool} wrote {written} from part of the sample"

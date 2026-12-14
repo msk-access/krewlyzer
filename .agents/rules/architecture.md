@@ -154,7 +154,15 @@ an error through `inputs::undecodable_read`, never a skipped read.
 
 ## Gzip Support
 
-`bed::get_reader()` uses flate2 - works with both standard gzip and BGZF.
+Read a BED through `bed::get_reader()`: noodles for BGZF (known by its header, not
+its name), flate2's `MultiGzDecoder` for other gzip. It refuses an empty `.gz`, and
+a BGZF file without its end-of-file marker: one cut between two blocks decompresses
+without an error (`bgzip -t` only warns), so the marker is the only sign that the
+rest is missing. Damage further in (a block that cannot be decoded, a gzip stream
+cut short, a line that is not UTF-8) is an error from the reader, and every caller
+passes it on, never takes it for the end of the file: `FragmentAnalyzer::process_file`
+did, so the fragment commands counted part of a sample and exited 0. A new reader is
+tested against `bed::test_beds::damaged`.
 
 ---
 

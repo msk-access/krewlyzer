@@ -6,8 +6,40 @@
 
 use std::path::Path;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
-use anyhow::{Context, Result};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use anyhow::{bail, Context, Result};
+
+/// The 28 bytes every whole BGZF file ends with: an empty block, which bgzip, htslib and noodles
+/// write when they close it. A file cut between two blocks decompresses without an error, so this
+/// marker is the only sign that the rest is missing.
+const BGZF_EOF: [u8; 28] = [
+    0x1f, 0x8b, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x06, 0x00, 0x42, 0x43,
+    0x02, 0x00, 0x1b, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+/// A file as an error names it: its name, without the folders, which are named for the sample.
+pub(crate) fn shown(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}
+
+/// Refuse a BGZF file without its end-of-file marker, leaving `file` at its start.
+fn require_bgzf_eof(file: &mut File, path: &Path) -> Result<()> {
+    let mut tail = [0u8; BGZF_EOF.len()];
+    let unreadable = || format!("{}: its end cannot be read to check that it is whole", shown(path));
+    if file.metadata().with_context(unreadable)?.len() >= tail.len() as u64 {
+        file.seek(SeekFrom::End(-(tail.len() as i64))).with_context(unreadable)?;
+        file.read_exact(&mut tail).with_context(unreadable)?;
+        file.seek(SeekFrom::Start(0)).with_context(unreadable)?;
+    }
+    if tail != BGZF_EOF {
+        bail!(
+            "{} is cut short: it has no BGZF end-of-file marker, so its lines may not all be \
+             there (an interrupted copy or write leaves a file like this)",
+            shown(path)
+        );
+    }
+    Ok(())
+}
 
 /// Check if a file appears to be BGZF format by examining the header.
 /// 
@@ -42,6 +74,11 @@ fn is_bgzf_file(path: &Path) -> bool {
 /// - Falls back to flate2::MultiGzDecoder for standard gzip files
 /// 
 /// This is critical for tabix-indexed BED.gz files which use BGZF compression.
+///
+/// A `.gz` file must be whole: an empty one, or a BGZF one without its end-of-file marker, is an
+/// error naming it. Damage further in (a block that cannot be decoded, a gzip stream cut short)
+/// is an error from the reader when it is reached; every caller must pass that error on, never
+/// take it for the end of the file.
 pub fn get_reader(path: &Path) -> Result<Box<dyn BufRead>> {
     let is_gz = path.extension()
         .map(|ext| ext == "gz")
@@ -50,14 +87,20 @@ pub fn get_reader(path: &Path) -> Result<Box<dyn BufRead>> {
     if is_gz {
         if is_bgzf_file(path) {
             // Use noodles::bgzf for proper BGZF reading (supports seeking, multi-block)
-            let file = File::open(path)
+            let mut file = File::open(path)
                 .with_context(|| format!("Failed to open BGZF file: {:?}", path))?;
+            require_bgzf_eof(&mut file, path)?;
             let bgzf_reader = noodles::bgzf::io::Reader::new(file);
             Ok(Box::new(BufReader::new(bgzf_reader)))
         } else {
             // Fallback to MultiGzDecoder for standard gzip files
             let file = File::open(path)
                 .with_context(|| format!("Failed to open gzip file: {:?}", path))?;
+            // The decoder reads 0 bytes as a file of no lines, not an error, so a `.gz` of 0 bytes
+            // (a disk that filled, a write that never began) would pass as empty.
+            if file.metadata().with_context(|| format!("{}: cannot be read", shown(path)))?.len() == 0 {
+                bail!("{} is empty (0 bytes): it is not gzip, so it holds no lines", shown(path));
+            }
             use flate2::read::MultiGzDecoder;
             Ok(Box::new(BufReader::new(MultiGzDecoder::new(file))))
         }
@@ -206,6 +249,18 @@ pub(crate) mod test_beds {
         ]
     }
 
+    /// The first whole blocks of a BGZF file, without the rest or its end-of-file marker: what a
+    /// write stopped between two blocks leaves. Every block decompresses, so only the missing
+    /// marker shows that the file was cut.
+    fn bgzf_whole_blocks(bgz: &[u8]) -> &[u8] {
+        let mut end = 0;
+        while end < bgz.len() / 2 {
+            // BSIZE, the block's length less one, is at bytes 16-17 of its header.
+            end += u16::from_le_bytes([bgz[end + 16], bgz[end + 17]]) as usize + 1;
+        }
+        &bgz[..end]
+    }
+
     /// Files a reader cannot read to the end, each with a distinct name so an error that names
     /// the file can be checked. Every one but the missing and the zero-byte file holds the first
     /// regions intact, which is what a reader that stops at the first error returns.
@@ -226,6 +281,7 @@ pub(crate) mod test_beds {
             // decompresses, but nothing checks that they all arrived.
             write(dir, "gzip-cut-in-trailer.bed.gz", &gz[..gz.len() - 4]),
             write(dir, "bgzf-cut-mid-block.bed.gz", &bgz[..bgz.len() / 2]),
+            write(dir, "bgzf-cut-between-blocks.bed.gz", bgzf_whole_blocks(&bgz)),
             write(dir, "plain-not-utf8.bed", &not_utf8),
         ]
     }

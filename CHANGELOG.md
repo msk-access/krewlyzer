@@ -509,6 +509,16 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A fragment file cut short or damaged is an error, not part of a sample.** The commands that
+  read `{sample}.bed.gz` (fsc, fsr, fsd, wps, ocf, region-entropy, and run-all reusing its BED)
+  took any read error for the end of the file: they counted the fragments before the damage,
+  wrote every table and exited 0. A BGZF file cut between two blocks raised no error at all,
+  in any reader: every line it holds decompresses, and only its missing end-of-file marker shows
+  the rest is gone (`bgzip -t` only warns). A `.gz` of 0 bytes read as an empty file. Each now
+  stops before writing a table, naming the file: `S.bed.gz is cut short: it has no BGZF
+  end-of-file marker ...`, `S.bed.gz is empty (0 bytes) ...`, or `S.bed.gz cannot be read past
+  its first N fragments (InvalidData) ...`. The same check refuses a bin, region, target or
+  marker `.bed.gz` cut between blocks.
 - **build-pon stops on one error line, not a traceback (#110).** A table a baseline could not
   use, a baseline that came out empty, a PON short of a block, and a donor that failed ended in
   a traceback, and a donor's failure was reported with the error's message. An operating
