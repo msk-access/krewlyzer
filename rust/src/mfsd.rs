@@ -1073,7 +1073,7 @@ fn read_variants(input_file: &std::path::Path, input_format: &str) -> PyResult<V
             "mfsd: {} cannot be read past line {} ({:?}): it is damaged or cut short there, so \
              its variants cannot all be scored",
             crate::bed::shown(input_file), n_read, e.kind())))?;
-        if line.starts_with('#') { continue; }
+        if line.starts_with('#') || line.trim().is_empty() { continue; } // a blank line is no row
         
         let fields: Vec<&str> = line.split('\t').collect();
         

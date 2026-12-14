@@ -194,14 +194,18 @@ PIPELINE_PLACEHOLDER_MAF = (
 )
 
 
-@pytest.mark.parametrize("rows", ["none", "none_usable", "pipeline_placeholder"])
+@pytest.mark.parametrize(
+    "rows",
+    ["none", "none_usable", "pipeline_placeholder", "placeholder_then_blank_line"],
+)
 def test_a_variants_file_with_no_variants_records_no_variants(
     rows, sample, tmp_path, caplog
 ):
     """No variant mFSD would score. A MAF of unusable rows was counted by its lines: mFSD ran on
     it and wrote a table of no rows, recorded `ran`. The pipeline's placeholder, refused by mFSD's
     parser for the allele columns it lacks, would have recorded `failed` for every sample the
-    pipeline ran without variants, with a warning about columns no row needs."""
+    pipeline ran without variants, with a warning about columns no row needs; and a blank line
+    after it was read as a row that needed them."""
     out = tmp_path / "out"
     if rows == "none":
         variants = write_vcf(tmp_path / "empty.vcf", n_variants=0)
@@ -209,7 +213,8 @@ def test_a_variants_file_with_no_variants_records_no_variants(
         variants = _maf_of_unusable_rows(tmp_path / "unusable.maf")
     else:
         variants = tmp_path / "s.filtered.maf"
-        variants.write_text(PIPELINE_PLACEHOLDER_MAF)
+        blank_line = "\n" if rows == "placeholder_then_blank_line" else ""
+        variants.write_text(PIPELINE_PLACEHOLDER_MAF + blank_line)
     with caplog.at_level(logging.WARNING):
         outcome = _run(sample, out, variants=variants)["mfsd"]
     assert "missing required column" not in caplog.text
