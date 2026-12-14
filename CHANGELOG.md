@@ -525,8 +525,16 @@ All notable changes to this project will be documented in this file.
   variants, exit 0. All three now open through the fragment file's reader, which reads the
   compression from the content rather than the name. A damaged variant file's error now names it
   (`mfsd: v.vcf.gz cannot be read past line N ...`). A gzip file named without `.gz` is now
-  decompressed by every reader, and a file named `.gz` that is not gzip (an unfetched Git LFS
-  pointer, say) is refused with that reason rather than the decoder's.
+  decompressed by every reader, and by the command line's check of the BEDs it is given, which
+  refused one as not text; a file named `.gz` that is not gzip (an unfetched Git LFS pointer,
+  say) is refused with that reason rather than the decoder's. These readers now need a file they
+  can seek in: a pipe is refused, though nothing in krewlyzer or its pipeline passes one.
+- **A target-regions, exclude-regions or GC factor table error says why, and names the file
+  alone.** `wps -T`, WPS in run-all, and `build-gc-reference -e` and `--target-regions` wrapped
+  the reader's error in their own, which printed only "Failed to open ...: <full path>", without
+  the reason; the target-regions error called the file "exclude regions". A GC factor table's
+  errors, and mfsd's, the fragment commands' and gene FSC's for one they could not load, printed its full
+  path, whose folders are named for the sample.
 - **run-all no longer records a damaged variant file as holding no variants.** It counted the
   variants with Python's own gzip reader before running mFSD, and that reader takes a 0-byte
   `.vcf.gz`, or a `bgzip`ped one cut after its header, for a file of none: it recorded

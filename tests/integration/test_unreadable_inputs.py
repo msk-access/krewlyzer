@@ -258,6 +258,22 @@ BGZF_REASONS = {
 }
 
 
+def _named_with_why(output: str, path: Path, reason: str) -> bool:
+    """Whether the output says why `path` could not be read, naming it by its name alone: its
+    folders are named for the sample."""
+    return (
+        re.search(rf"(?<!/){re.escape(path.name)} {re.escape(reason)}", output)
+        is not None
+    )
+
+
+def _errors(output: str) -> str:
+    """The ERROR-level messages in a command's output, without its other log lines."""
+    return " ".join(
+        re.findall(r"\bERROR (.*?)(?= (?:DEBUG|INFO|WARNING|ERROR) |$)", output)
+    )
+
+
 def _broken_bgzf(text: Path, suffix: str) -> dict:
     """`text` bgzipped, in the two broken copies `BGZF_REASONS` names, beside it."""
     whole = text.with_suffix(text.suffix + ".gz")
@@ -301,8 +317,8 @@ def test_a_fragment_file_read_short_fails_a_command_and_writes_no_table(
     code, text = _run(cli)
 
     assert code > 0, f"{tool} on a {broken} fragment file: exit {code}. {text[-600:]}"
-    assert (
-        bed.name in text and BGZF_REASONS[broken] in text
+    assert _named_with_why(
+        text, bed, BGZF_REASONS[broken]
     ), f"{tool} did not name the fragment file and why: {text[-600:]}"
     written = sorted(p.name for p in out.rglob("*") if p.is_file())
     assert not written, f"{tool} wrote {written} from part of the sample"
@@ -334,6 +350,80 @@ def test_a_variant_file_read_short_fails_mfsd(broken, inputs, tmp_path):
     code, output = _run(cli + ["-o", str(out)])
 
     assert code > 0, f"mfsd on a {broken} variant file: exit {code}. {output[-600:]}"
-    assert (
-        vcf.name in output and BGZF_REASONS[broken] in output
+    assert _named_with_why(
+        output, vcf, BGZF_REASONS[broken]
     ), f"mfsd did not name the variant file and why: {output[-600:]}"
+    written = sorted(p.name for p in (tmp_path / "out").rglob("*") if p.is_file())
+    assert not written, f"mfsd wrote {written} from part of the variants"
+
+
+@requires_data
+@pytest.mark.parametrize(
+    "route",
+    ["wps_targets", "gc_reference_exclude", "gc_reference_targets", "mfsd_factors"],
+)
+def test_a_side_input_cut_short_is_named_with_why(
+    route, inputs, fragment_files, tmp_path
+):
+    """A region file or factor table a command reads beside its main input, cut short. Each of
+    these wrapped the reader's error in its own, which gave the file's full path, whose folders
+    are named for the sample, and dropped why: `wps -T` said only that it failed to open it.
+    """
+    side = tmp_path / "side"
+    side.mkdir()
+    text = side / "regions.txt"
+    with text.open(
+        "w"
+    ) as fh:  # Refused when opened, so the rows' shape does not matter.
+        for i in range(20_000):
+            fh.write(f"1\t{1_000 + i * 90}\t{1_080 + i * 90}\n")
+    suffix = (
+        ".correction_factors.tsv.gz" if route == "mfsd_factors" else ".regions.bed.gz"
+    )
+    cut = _broken_bgzf(text, suffix)["cut_short"]
+    out = tmp_path / "out"
+    ref = str(inputs["ref"])
+    exclude = side / "exclude.bed"
+    exclude.write_text("1\t0\t10\n")
+    cli = (
+        ["-m", "krewlyzer.cli"]
+        + {
+            # The whole fragment file the fixture cut its broken copies from.
+            "wps_targets": [
+                "wps",
+                "-i",
+                str(tmp_path / "fragments.bed.gz"),
+                "-T",
+                str(cut),
+            ],
+            "gc_reference_exclude": ["build-gc-reference", ref, "-e", str(cut)],
+            "gc_reference_targets": [
+                "build-gc-reference",
+                ref,
+                "-e",
+                str(exclude),
+                "--target-regions",
+                str(cut),
+            ],
+            "mfsd_factors": [
+                "mfsd",
+                "-i",
+                str(inputs["bam"]["intact"]),
+                "-V",
+                str(inputs["vcf"]),
+                "-g",
+                ref,
+                "--correction-factors",
+                str(cut),
+            ],
+        }[route]
+        + ["-o", str(out)]
+    )
+    code, output = _run(cli)
+    errors = _errors(output)
+
+    assert code > 0, f"{route}: exit {code}. {output[-600:]}"
+    assert _named_with_why(errors, cut, "is cut short"), errors or output[-800:]
+    assert (
+        str(cut) not in errors
+    ), f"{route}: the error gives the file's folders: {errors}"

@@ -1254,7 +1254,7 @@ pub fn calculate_mfsd(
             },
             Err(e) => {
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "mfsd: cannot load GC correction factors from {:?}: {:#}", factors_path, e)));
+                    "mfsd: cannot load GC correction factors: {:#}", e)));
             }
         }
     } else {

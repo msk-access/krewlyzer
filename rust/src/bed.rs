@@ -60,6 +60,9 @@ fn is_bgzf(head: &[u8]) -> bool {
 /// cannot be decoded, a gzip stream cut short, a line that is not UTF-8) is an error from the
 /// reader when it is reached; every caller must pass that error on, never take it for the end of
 /// the file.
+///
+/// The file must be seekable, to read its head and, for BGZF, its end-of-file marker: a pipe or
+/// FIFO is an error, though nothing in krewlyzer or its pipeline passes one.
 pub fn get_reader(path: &Path) -> Result<Box<dyn BufRead>> {
     let mut file = File::open(path)
         .map_err(|e| anyhow::anyhow!("{} cannot be opened ({:?})", shown(path), e.kind()))?;
@@ -228,6 +231,12 @@ pub(crate) mod test_beds {
         ]
     }
 
+    /// What a clone without `git lfs pull` holds in place of a bundled `.gz`: text, which no line
+    /// of parses as a region or a row.
+    pub const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/v1\n\
+        oid sha256:0000000000000000000000000000000000000000000000000000000000000000\n\
+        size 4096\n";
+
     /// The first half of `text`'s lines as whole BGZF blocks, without the rest or the end-of-file
     /// marker: what a write stopped between two blocks leaves, here at the end of a line. Every
     /// line in it decompresses and parses, so only the missing marker shows that it was cut.
@@ -258,11 +267,7 @@ pub(crate) mod test_beds {
             write(dir, "gzip-cut-in-trailer.bed.gz", &gz[..gz.len() - 4]),
             write(dir, "bgzf-cut-mid-block.bed.gz", &bgz[..bgz.len() / 2]),
             write(dir, "bgzf-cut-between-blocks.bed.gz", &bgzf_cut_between_blocks(&text)),
-            // What a clone without `git lfs pull` holds in place of a bundled `.bed.gz`: text,
-            // which no line of parses as a region.
-            write(dir, "lfs-pointer.bed.gz", b"version https://git-lfs.github.com/spec/v1\n\
-                oid sha256:0000000000000000000000000000000000000000000000000000000000000000\n\
-                size 4096\n"),
+            write(dir, "lfs-pointer.bed.gz", LFS_POINTER),
             write(dir, "plain-not-utf8.bed", &not_utf8),
         ]
     }

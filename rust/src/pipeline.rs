@@ -205,7 +205,7 @@ pub fn run_unified_pipeline(
                 // A table beside the BED that cannot be read must not become "no correction":
                 // that silently uncorrected run is what PON donors and samples were then compared on.
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "pipeline: cannot load GC correction factors from {:?}: {:#}", input_path, e)));
+                    "pipeline: cannot load GC correction factors: {:#}", e)));
             }
         }
     } else {
@@ -256,7 +256,7 @@ pub fn run_unified_pipeline(
         // Load BaitMask if target regions provided (for panel edge detection)
         if let Some(ref target_path) = target_regions_path {
             let bait_mask = crate::wps::BaitMask::from_bed(target_path, bait_padding)
-                .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load target regions for WPS: {}", e)))?;
+                .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load target regions for WPS: {:#}", e)))?;
             consumer = consumer.with_bait_mask(bait_mask);
             info!("WPS: BaitMask enabled, padding={}bp (adaptive safety applies)", bait_padding);
         }

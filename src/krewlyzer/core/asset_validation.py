@@ -165,8 +165,11 @@ def validate_file(path: Path, schema: FileSchema, max_lines: int = 10) -> int:
         except ValueError as e:
             _raise_validation_error(path, schema, 0, str(e))
 
-    # Determine reader based on file extension
-    open_fn = gzip.open if str(path).endswith(".gz") else open
+    # Gzip by its content as well as its name, as the Rust reader reads it: Nextflow stages an
+    # input under the name a samplesheet gives it. A `.gz` that is not gzip still fails below.
+    with open(path, "rb") as raw:
+        gzipped = raw.read(2) == b"\x1f\x8b"
+    open_fn = gzip.open if gzipped or str(path).endswith(".gz") else open
 
     valid_lines = 0
     checked_lines = 0

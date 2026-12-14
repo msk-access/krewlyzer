@@ -357,15 +357,15 @@ impl BaitMask {
     pub fn from_bed(bed_path: &Path, trim_bp: u64) -> Result<Self> {
         use std::io::BufRead;
         
-        // Use bed::get_reader to handle both plain and gzipped BED files
-        let reader = crate::bed::get_reader(bed_path)
-            .with_context(|| format!("Failed to open target regions: {:?}", bed_path))?;
+        let reader = crate::bed::get_reader(bed_path)?;
         let mut nodes_by_chrom: HashMap<String, Vec<IntervalNode<(u64, u64), u32>>> = HashMap::new();
         
         let valid_chroms: Vec<String> = (1..=22).map(|i| i.to_string()).chain(vec!["X".to_string(), "Y".to_string()]).collect();
         
         for line in reader.lines() {
-            let line = line?;
+            let line = line.with_context(|| {
+                format!("{} cannot be read to the end", crate::bed::shown(bed_path))
+            })?;
             if line.trim().is_empty() || line.starts_with('#') { continue; }
             
             let fields: Vec<&str> = line.split('\t').collect();

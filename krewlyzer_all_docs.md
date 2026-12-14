@@ -9325,24 +9325,38 @@ The performance-critical functions are implemented in Rust and exposed to Python
 | `pon_builder.rs` | 15KB | PON model construction |
 | `uxm.rs` | 12KB | Fragment-level methylation (UXM) |
 
-### BGZF-First File Reader (`bed.rs`)
+### One Reader for Every Input File (`bed.rs`)
 
-The `get_reader()` function provides smart compressed file handling:
+`get_reader()` opens every BED, fragment file, GC correction factor table, GC reference regions
+file and mFSD variant file the Rust core reads:
 
 ```mermaid
 flowchart LR
-    A[".bed.gz file"] --> B{Is BGZF?}
-    B -->|Yes| C["noodles::bgzf::Reader"]
-    B -->|No| D["flate2::MultiGzDecoder"]
-    C --> E["BufReader"]
-    D --> E
+    A["input file"] --> B{"First bytes"}
+    B -->|"BGZF"| C{"End-of-file marker?"}
+    C -->|Yes| D["noodles::bgzf::Reader"]
+    C -->|No| X["Error: cut short"]
+    B -->|"other gzip"| E["flate2::MultiGzDecoder"]
+    B -->|"not gzip, named .gz"| Y["Error: not gzip"]
+    B -->|"not gzip"| F["plain text"]
+    D --> G["BufReader"]
+    E --> G
+    F --> G
 ```
 
-- **BGZF detection**: Examines file header for BGZF magic bytes (`0x1f 0x8b` + `BC` subfield)
-- **Primary**: Uses `noodles::bgzf::io::Reader` for BGZF files (tabix-indexed)
-- **Fallback**: Uses `flate2::MultiGzDecoder` for standard gzip files
+- **Compression from the content, not the name**: Nextflow stages an input under the name a
+  samplesheet gives it.
+- **BGZF must be whole**: a file cut between two blocks decompresses without an error, so its
+  missing end-of-file marker is the only sign the rest is gone (`bgzip -t` only warns).
+- **Every gzip member**: `MultiGzDecoder`, not `GzDecoder`, which stops after the first member and
+  would drop the rest of a bgzip file.
+- **A `.gz` that is not gzip** (0 bytes, or an unfetched Git LFS pointer) is an error, not a file
+  of no lines.
+- **Errors name the file by its name alone**: its folders are named for the sample.
+- **Damage further in** (a block that cannot be decoded, a line that is not UTF-8) is an error
+  from the reader when it is reached; every caller passes it on.
 
-This is critical because fragment BED files with `.tbi` indexes use BGZF compression, which contains multiple gzip blocks. Standard `GzDecoder` only reads the first block.
+The file must be seekable: a pipe or FIFO is an error.
 
 ### Shared Utilities: `motif_utils.rs`
 

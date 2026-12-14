@@ -211,11 +211,11 @@ pub fn generate_valid_regions_ontarget(
     
     // Load existing valid regions
     let valid_regions = load_valid_regions(std::path::Path::new(valid_regions_path))
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load valid regions: {}", e)))?;
+        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load valid regions: {:#}", e)))?;
     
     // Load target regions  
     let target_regions = load_exclude_regions(std::path::Path::new(target_regions_path))
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load target regions: {}", e)))?;
+        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load target regions: {:#}", e)))?;
     
     // Filter valid regions to those overlapping target regions
     let mut ontarget_regions = Vec::new();
@@ -288,7 +288,7 @@ pub fn generate_valid_regions(
     // Load exclude regions
     let exclude_regions = load_exclude_regions(Path::new(exclude_regions_path))
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(
-            format!("Failed to load exclude regions: {}", e)
+            format!("Failed to load exclude regions: {:#}", e)
         ))?;
     
     // Valid chromosomes (1-22, X, Y) - try with and without chr prefix
@@ -394,14 +394,13 @@ pub fn generate_valid_regions(
 
 /// Load exclude regions from BED file (supports plain and gzipped)
 fn load_exclude_regions(path: &Path) -> Result<HashMap<String, Vec<(u64, u64)>>> {
-    // Use bed::get_reader for transparent BGZF/gzip handling
-    let reader = crate::bed::get_reader(path)
-        .with_context(|| format!("Failed to open exclude regions file: {:?}", path))?;
+    let reader = crate::bed::get_reader(path)?;
     
     let mut exclude_regions: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
     
     for line in reader.lines() {
-        let line = line?;
+        let line = line
+            .with_context(|| format!("{} cannot be read to the end", crate::bed::shown(path)))?;
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
         }
@@ -461,7 +460,7 @@ pub fn generate_ref_genome_gc(
     // Load valid regions
     let regions = load_valid_regions(Path::new(valid_regions_path))
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(
-            format!("Failed to load valid regions: {}", e)
+            format!("Failed to load valid regions: {:#}", e)
         ))?;
     
     // Initialize counts matrix [length_bin][gc_percent]
