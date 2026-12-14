@@ -3803,6 +3803,42 @@ this release has none, and no later tool adds them: re-extract it before
   13 s instead of 213 s and 0.7 GB of memory instead of 2.4 GB. On one thread they took as long
   as before, and up to 0.35 GB more memory.</p>
 </li>
+<li><strong>A fragment file cut short or damaged is an error, not part of a sample.</strong> The commands that
+  read <code>{sample}.bed.gz</code> (fsc, fsr, fsd, wps, ocf, region-entropy, and run-all reusing its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>)
+  took any read error for the end of the file: they counted the fragments before the damage,
+  wrote every table and exited 0. A BGZF file cut between two blocks raised no error at all,
+  in any reader: every line it holds decompresses, and only its missing end-of-file marker shows
+  the rest is gone (<code>bgzip -t</code> only warns). A <code>.gz</code> of 0 bytes read as an empty file. Each now
+  stops before writing a table, naming the file: <code>S.bed.gz is cut short: it has no BGZF
+  end-of-file marker ...</code>, <code>S.bed.gz is empty (0 bytes) ...</code>, or <code>S.bed.gz cannot be read past
+  its first N fragments (InvalidData) ...</code>. The same check refuses a bin, region, target or
+  marker <code>.bed.gz</code> cut between blocks.</li>
+<li><strong>A <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference regions or an mfsd variant file cut short is an error too.</strong>
+  Each had its own decoder, and none checked the BGZF end-of-file marker: a <code>bgzip</code>ped table or
+  <code>.vcf.gz</code> cut between two blocks loaded its first rows, and mfsd scored part of the sample's
+  variants, exit 0. All three now open through the fragment file's reader, which reads the
+  compression from the content rather than the name. A damaged variant file's error now names it
+  (<code>mfsd: v.vcf.gz cannot be read past line N ...</code>). A gzip file named without <code>.gz</code> is now
+  decompressed by every reader, and by the command line's check of the BEDs it is given, which
+  refused one as not text; a file named <code>.gz</code> that is not gzip (an unfetched Git LFS pointer,
+  say) is refused with that reason rather than the decoder's. These readers now need a file they
+  can seek in: a pipe is refused, though nothing in krewlyzer or its pipeline passes one.</li>
+<li><strong>A target-regions, exclude-regions or <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table error says why, and names the file
+  alone.</strong> <code>wps -T</code>, and <code>build-gc-reference -e</code> and <code>--target-regions</code>, wrapped the reader's
+  error in their own, which printed only "Failed to open ...: <full path="">", without the reason;
+  the target-regions error called the file "exclude regions". A <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table's errors, and
+  those of mfsd, the fragment commands, region entropy and gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> for one they could not load,
+  printed its full path, whose folders are named for the sample. An input the reader cannot read
+  at all (a folder, say) now says why too.</full></li>
+<li><strong>run-all no longer records a damaged variant file as holding no variants.</strong> It counted the
+  variants with Python's own gzip reader before running <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>, and that reader takes a 0-byte
+  <code>.vcf.gz</code>, or a <code>bgzip</code>ped one cut after its header, for a file of none: it recorded
+  <code>mfsd_status = no_variants</code>, which <code>validate-output</code> accepts, and wrote no <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> table. It now
+  counts them with <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>'s own parser, so such a file records <code>failed</code> and the log names it. A MAF
+  whose every row <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> skips (an allele that is not a nucleotide) now records <code>no_variants</code>, where
+  <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> ran and wrote a table of no rows. <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> asks a MAF's header for the allele columns only when
+  it has a row to read: a header with no rows is no variants whatever its columns, as in the
+  placeholder the pipeline writes for a sample without a MAF, which <code>mfsd</code> refused.</li>
 <li><strong>build-pon stops on one error line, not a traceback (#110).</strong> A table a baseline could not
   use, a baseline that came out empty, a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> short of a block, and a donor that failed ended in
   a traceback, and a donor's failure was reported with the error's message. An operating
