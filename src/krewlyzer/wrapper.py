@@ -656,8 +656,8 @@ def run_all(
         )
         stage_outcomes["mfsd"] = Outcome("unavailable")
     if resolved_variants is not None and resolved_variants.exists():
-        # Counted by mFSD's own parser: a file cut short or damaged is mFSD failing, not a sample
-        # with no variants, which the gate would accept.
+        # Counted by mFSD's own parser, so a file it cannot read is recorded as mFSD failing (the
+        # gate warns), not as a sample with no variants (the gate says nothing).
         from .mfsd import count_variants
 
         try:

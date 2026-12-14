@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 
 /// The 28 bytes every whole BGZF file ends with: an empty block, which bgzip, htslib and noodles
 /// write when they close it. A file cut between two blocks decompresses without an error, so this
@@ -25,11 +25,13 @@ pub(crate) fn shown(path: &Path) -> String {
 /// Refuse a BGZF file without its end-of-file marker, leaving `file` at its start.
 fn require_bgzf_eof(file: &mut File, path: &Path) -> Result<()> {
     let mut tail = [0u8; BGZF_EOF.len()];
-    let unreadable = || format!("{}: its end cannot be read to check that it is whole", shown(path));
-    if file.metadata().with_context(unreadable)?.len() >= tail.len() as u64 {
-        file.seek(SeekFrom::End(-(tail.len() as i64))).with_context(unreadable)?;
-        file.read_exact(&mut tail).with_context(unreadable)?;
-        file.seek(SeekFrom::Start(0)).with_context(unreadable)?;
+    let unreadable = |e: std::io::Error| {
+        anyhow::anyhow!("{}: its end cannot be read to check that it is whole ({:?})", shown(path), e.kind())
+    };
+    if file.metadata().map_err(unreadable)?.len() >= tail.len() as u64 {
+        file.seek(SeekFrom::End(-(tail.len() as i64))).map_err(unreadable)?;
+        file.read_exact(&mut tail).map_err(unreadable)?;
+        file.seek(SeekFrom::Start(0)).map_err(unreadable)?;
     }
     if tail != BGZF_EOF {
         bail!(
@@ -66,10 +68,11 @@ fn is_bgzf(head: &[u8]) -> bool {
 pub fn get_reader(path: &Path) -> Result<Box<dyn BufRead>> {
     let mut file = File::open(path)
         .map_err(|e| anyhow::anyhow!("{} cannot be opened ({:?})", shown(path), e.kind()))?;
-    let unreadable = || format!("{} cannot be read", shown(path));
+    // The reason goes in the message: callers show an error with `{}`, which drops a context's cause.
+    let unreadable = |e: std::io::Error| anyhow::anyhow!("{} cannot be read ({:?})", shown(path), e.kind());
     let mut head = Vec::with_capacity(18);
-    (&mut file).take(18).read_to_end(&mut head).with_context(unreadable)?;
-    file.seek(SeekFrom::Start(0)).with_context(unreadable)?;
+    (&mut file).take(18).read_to_end(&mut head).map_err(unreadable)?;
+    file.seek(SeekFrom::Start(0)).map_err(unreadable)?;
     if is_bgzf(&head) {
         require_bgzf_eof(&mut file, path)?;
         Ok(Box::new(BufReader::new(noodles::bgzf::io::Reader::new(file))))
@@ -180,6 +183,24 @@ impl ChromosomeMap {
 //   - fsc.rs: calc_fsc() - fragment size coverage with GC correction
 //   - fsr.rs: calc_fsr() - fragment size ratios
 //   - fsd.rs: calculate_fsd() - fragment size distributions
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An error says why as well as which file: callers show it with `{}`, which drops a cause
+    /// attached as context, so the reason is in the message itself.
+    #[test]
+    fn get_reader_says_why_it_cannot_read_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("a-folder.bed.gz");
+        std::fs::create_dir(&folder).unwrap();
+        for (path, why) in [(dir.path().join("absent.bed.gz"), "NotFound"), (folder, "IsADirectory")] {
+            let msg = get_reader(&path).err().expect("refused").to_string();
+            assert!(msg.contains(&shown(&path)) && msg.contains(why), "message was {msg:?}");
+        }
+    }
+}
 
 /// BED files for the region readers' tests: a valid one in each encoding [`get_reader`] accepts,
 /// and damaged ones a reader must refuse rather than read as a shorter region set.

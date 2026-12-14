@@ -530,18 +530,21 @@ All notable changes to this project will be documented in this file.
   say) is refused with that reason rather than the decoder's. These readers now need a file they
   can seek in: a pipe is refused, though nothing in krewlyzer or its pipeline passes one.
 - **A target-regions, exclude-regions or GC factor table error says why, and names the file
-  alone.** `wps -T`, WPS in run-all, and `build-gc-reference -e` and `--target-regions` wrapped
-  the reader's error in their own, which printed only "Failed to open ...: <full path>", without
-  the reason; the target-regions error called the file "exclude regions". A GC factor table's
-  errors, and mfsd's, the fragment commands' and gene FSC's for one they could not load, printed its full
-  path, whose folders are named for the sample.
+  alone.** `wps -T`, and `build-gc-reference -e` and `--target-regions`, wrapped the reader's
+  error in their own, which printed only "Failed to open ...: <full path>", without the reason;
+  the target-regions error called the file "exclude regions". A GC factor table's errors, and
+  those of mfsd, the fragment commands, region entropy and gene FSC for one they could not load,
+  printed its full path, whose folders are named for the sample. An input the reader cannot read
+  at all (a folder, say) now says why too.
 - **run-all no longer records a damaged variant file as holding no variants.** It counted the
   variants with Python's own gzip reader before running mFSD, and that reader takes a 0-byte
   `.vcf.gz`, or a `bgzip`ped one cut after its header, for a file of none: it recorded
   `mfsd_status = no_variants`, which `validate-output` accepts, and wrote no mFSD table. It now
   counts them with mFSD's own parser, so such a file records `failed` and the log names it. A MAF
   whose every row mFSD skips (an allele that is not a nucleotide) now records `no_variants`, where
-  mFSD ran and wrote a table of no rows.
+  mFSD ran and wrote a table of no rows. mFSD asks a MAF's header for the allele columns only when
+  it has a row to read: a header with no rows is no variants whatever its columns, as in the
+  placeholder the pipeline writes for a sample without a MAF, which `mfsd` refused.
 - **build-pon stops on one error line, not a traceback (#110).** A table a baseline could not
   use, a baseline that came out empty, a PON short of a block, and a donor that failed ended in
   a traceback, and a donor's failure was reported with the error's message. An operating

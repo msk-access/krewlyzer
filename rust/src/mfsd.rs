@@ -1061,7 +1061,10 @@ fn read_variants(input_file: &std::path::Path, input_format: &str) -> PyResult<V
     
     info!("Parsing variants from {:?}...", input_file);
     
-    // MAF header-based column resolution (parsed from first non-comment data line)
+    // A MAF's columns come from its header, read for them at the first row: a MAF with a header
+    // and no rows has no variants whatever its columns (the pipeline's placeholder has no allele
+    // columns), so it is neither refused nor warned about.
+    let mut maf_header: Option<String> = None;
     let mut maf_cols: Option<MafColumnMap> = None;
     let mut skipped_invalid_alleles: usize = 0;
     
@@ -1080,26 +1083,24 @@ fn read_variants(input_file: &std::path::Path, input_format: &str) -> PyResult<V
             (fields[0].to_string(), pos, fields[3].to_string(), fields[4].to_string())
         } else {
             // MAF Parsing: header-based column lookup
-            
-            // Detect and parse MAF header line
-            if maf_cols.is_none() {
-                if fields[0] == "Hugo_Symbol" || fields[0].starts_with("Hugo_Symbol") {
-                    maf_cols = parse_maf_header(&line);
-                    if maf_cols.is_none() {
-                        return Err(pyo3::exceptions::PyValueError::new_err(
-                            "Failed to parse MAF header: missing required columns (Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2)"
-                        ));
-                    }
-                    info!("MAF header parsed: {} columns detected", fields.len());
+            let Some(header) = maf_header.as_deref() else {
+                if fields[0].starts_with("Hugo_Symbol") {
+                    maf_header = Some(line.clone());
                     continue; // Header line, not a data row
-                } else {
-                    // No header found — fall back to error
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "MAF file missing header line (expected first non-comment line to start with Hugo_Symbol)"
-                    ));
                 }
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "MAF file missing header line (expected first non-comment line to start with Hugo_Symbol)"
+                ));
+            };
+            if maf_cols.is_none() {
+                maf_cols = Some(parse_maf_header(header).ok_or_else(|| {
+                    pyo3::exceptions::PyValueError::new_err(format!(
+                        "mfsd: {} has variant rows, but its MAF header lacks a required column \
+                         (Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2)",
+                        crate::bed::shown(input_file)))
+                })?);
+                info!("MAF header parsed: {} columns detected", header.split('\t').count());
             }
-            
             let cols = maf_cols.as_ref().unwrap();
             
             // Bounds check using resolved max index
