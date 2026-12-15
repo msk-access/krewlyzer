@@ -3346,6 +3346,11 @@
   option: nothing recorded the subset, and a one-chromosome sample under a completion marker is
   indistinguishable from a whole one downstream. The docs advised it for memory errors; they now
   advise <code>--threads</code>.</li>
+<li><strong><code>input_kind</code> <code>outputs</code> (#110).</strong> <code>--from-outputs</code> recorded its cohort as <code>outputs</code>, which said
+  read from BAMs while it refused a donor without motif tables, which only a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> gives. It now
+  takes a fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s folder too, so a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> records instead what its donors' records say, by
+  either route: <code>bam</code>, <code>bed</code> (a donor whose motifs were <code>unavailable</code>) or <code>mixed</code>. The gate still
+  reads <code>outputs</code>, in a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built before, as read from BAMs.</li>
 <li><strong><code>krewlyzer run-all --chromosomes</code> and <code>krewlyzer motif --chromosomes</code>.</strong> Both were parsed
   and never read, so <code>--chromosomes chr1</code> processed the whole genome, and <code>run-all</code> wrote that
   whole-genome sample under a <code>{sample}.metadata.parquet</code> that looked complete. They are now
@@ -3387,6 +3392,35 @@
   sufficient.</p>
 <h3 id="changed">Changed</h3>
 <ul>
+<li><strong>Every record gains <code>motif_status</code> and <code>motif_error</code> (#110).</strong> The <code>motif</code> stage is the
+  genome-wide motif tables (<code>EndMotif</code>, <code>EndMotif1mer</code>, <code>BreakPointMotif</code>, <code>MDS</code>): <code>ran</code> when they
+  are written, <code>unavailable</code> for a <code>build-pon</code> donor given as a fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, which has no reads to
+  count motifs from, and <code>failed</code> for a <code>build-pon</code> donor whose motif tables could not be written.
+  That donor was put into the motif baselines from memory while its kept folder lacked the
+  tables; it is now left out of them, with the reason, and the tables the write left are removed. Such a donor's kept folder was refused by <code>--from-outputs</code> as
+  missing <code>.EndMotif</code>, so a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built with a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor could not be rebuilt from its folders; its
+  record now says why the tables are absent, and the rebuild reads the folder. The record also
+  names the build's assay, which the donor's features are made with, not its extraction's: a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
+  extracted without <code>--assay</code> was refused by the rebuild as made for none. A run-all rerun
+  that reuses its cached motif tables keeps the status the run that wrote them recorded, as it
+  does for <code>mds_z</code>. <code>validate-output</code>'s message for a failed stage no longer names run-all.</li>
+<li><strong>The command that rebuilds a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> from its kept cache rebuilds that <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> (#110).</strong> The
+  <code>--from-outputs</code> command a build with <code>--keep-sample-outputs</code> prints left out <code>--cohort-label</code>, so
+  the rebuild recorded none, and it judged the kept folders itself, by checks the build had not
+  applied. It now carries <code>--cohort-label</code>, <code>--allow-failures</code> when the build left a donor out
+  (an input that did not exist among them), and each part quoted for the shell, and counts the
+  donors it rebuilds from against every donor the sample list gave; the rebuild refuses the
+  folders the build refused, by the same function. A donor whose run raised once its folder was
+  complete, as a worker does that dies handing back its result, was left out of the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> and
+  built from by the rebuild; the build now builds from it too, with a WARNING naming the error.
+  A parallel build judges such a donor once every worker has exited: a broken pool fails each
+  donor's future before it stops the workers, so a folder judged at once could still be written.
+  A build that stops on a donor prints it too, when every donor has a folder; when one has none,
+  as after a sequential build stops at its first failure, the log names those donors and prints
+  no command, since a rebuild would leave them out without saying so. Printed after a stop, the
+  command writes beside the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> the build was to write, named for its donors
+  (<code>pon.4-of-5-donors.parquet</code>), never over it: the stopped build wrote nothing there, and run as
+  printed the command replaced the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> already there with one built from fewer donors than asked.</li>
 <li><strong>The Rust floor is 1.88 (was 1.87).</strong> <code>sha2</code> 0.11, which <code>rust/build.rs</code> uses to hash the
   sources the extension is built from (#99), requires it; <code>rust/Cargo.toml</code> declared 1.87.</li>
 <li>
@@ -3769,6 +3803,45 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>A log written to a file keeps each line whole (#110).</strong> Every command logs through Rich, which
+  in a file (a SLURM or Nextflow log) laid each record out at 80 columns: it wrapped every longer
+  line, padded each line to the width and left the time blank where it repeated. The
+  <code>--from-outputs</code> command <code>build-pon</code> prints could not be pasted, the banner's <code>COMMAND</code> line was
+  split, and a grep found only the first piece of a warning. Where stderr is not a terminal, a record is
+  now its time, level and message on one line (<code>2026-12-14 19:05:38 INFO     ...</code>), each further
+  line of the message as logged; a terminal keeps Rich's layout. The fourteen command modules
+  that each set up the handler now call one function, <code>configure_logging</code>, so which of them is
+  imported first no longer decides the format.</li>
+<li><strong><code>build-pon</code> names each donor one way, and checks the sample list before it extracts any
+  (#110).</strong> A donor's name was its file name with <code>.bed</code>, <code>.bam</code> and <code>.cram</code> replaced anywhere in
+  it, so <code>S1.bammy.bam</code> was the donor <code>S1my</code>. It is now the file name without one input extension,
+  from the end only. The cohort digest cut each name at its first dot, so two cohorts whose donors
+  differed after it had one digest; it is now of the names whole. A donor given twice (the same
+  <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> twice, two files of one name in two folders, or a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> and a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> of one donor) was built from
+  twice and counted twice in <code>n_samples</code>, with no warning: the build now stops before extracting
+  any donor, naming the donor and its count, <code>--allow-failures</code> or not. <code>--from-outputs</code> stops the
+  same way on two folders of one donor. An input that does not exist failed only in its turn,
+  after the donors before it were extracted: it is now named, by its donor's name, before any
+  extraction, and the build stops, or with <code>--allow-failures</code> goes on without it.</li>
+<li><strong>A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> rebuilt from the same kept donors has the same <code>pon_digest</code> (#110).</strong> Two
+  <code>build-pon --from-outputs</code> builds of one cache, by one code, wrote six blocks in a different
+  row order each time: <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> and <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, on and off target, the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> shape block and the Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>
+  gene block. Their builder filled them from hash maps. <code>pon_digest</code> hashes the rows in file
+  order, so a sample folder scored against one build refused a feature tool run with the other,
+  and run-all reused nothing cached under it. Those blocks now list their rows in key order: arm,
+  anchor, gene.</li>
+<li><strong>One cohort gives one <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>, by either route and in any order (#110).</strong> The build from BAMs
+  collected its donors' inputs in memory, in the order they finished, by checks of its own, while
+  <code>--from-outputs</code> read the kept folders by name and refused a donor by name. A baseline sums over
+  donors in the order they are read, so the same cohort listed in another order, or built in
+  parallel, gave a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> with other values (<code>short_std</code>, for one), and so could a rebuild from the
+  kept cache, which read them by name. The two also admitted different donors: a donor with a table without rows, such
+  as an empty Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> gene table, stopped the build from BAMs, <code>--allow-failures</code> or not, where
+  <code>--from-outputs</code> refused it and went on without it. Both routes now read their donors' folders by
+  one function, in the order of their donors' names as each folder's record gives it, so a cache
+  copied under other folder names builds the same <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> too. A donor the build cannot use is named with why
+  (<code>skipping {sample}: {sample}.ATAC.parquet: has no rows</code>), and the build stops unless
+  <code>--allow-failures</code> goes on without it.</li>
 <li>
 <p><strong>A rerun keeps no earlier table of a stage it did not run.</strong> When run-all recorded a stage as
   <code>failed</code>, <code>unavailable</code>, <code>no_variants</code> or <code>not_requested</code>, the tables an earlier run had written
