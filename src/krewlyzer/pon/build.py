@@ -1115,8 +1115,6 @@ def build_pon(
                 *(["--require-proper-pair"] if require_proper_pair else []),
                 "-r",
                 str(reference),
-                "-o",
-                str(output),
                 *(["--cohort-label", cohort_label] if cohort_label else []),
             ]
     else:
@@ -1282,7 +1280,12 @@ def build_pon(
             # whatever fails, and the line saying why it stopped must come after every donor's.
             if rebuild_argv is not None:
                 _log_rebuild_command(
-                    rebuild_argv, Path(temp_output_dir), given, made, stopped=True
+                    rebuild_argv,
+                    Path(temp_output_dir),
+                    given,
+                    made,
+                    output=output,
+                    stopped=True,
                 )
             logger.error(
                 f"Stopped: {len(failed_samples)} donor(s) failed "
@@ -1315,6 +1318,7 @@ def build_pon(
                     Path(temp_output_dir),
                     given,
                     list(collected.sample_ids),
+                    output=output,
                     stopped=True,
                 )
             _refuse_or_stop(refused, len(made), allow_failures=allow_failures)
@@ -1822,7 +1826,12 @@ def build_pon(
         logger.info(f"Kept per-sample outputs in {temp_output_dir}")
         if rebuild_argv is not None:
             _log_rebuild_command(
-                rebuild_argv, Path(temp_output_dir), given, donor_names, stopped=False
+                rebuild_argv,
+                Path(temp_output_dir),
+                given,
+                donor_names,
+                output=output,
+                stopped=False,
             )
     elif temp_output_dir and Path(temp_output_dir).exists():
         shutil.rmtree(temp_output_dir)
@@ -1835,12 +1844,14 @@ def _log_rebuild_command(
     given: Sequence[str],
     admitted: Sequence[str],
     *,
+    output: Path,
     stopped: bool,
 ) -> None:
     """Print the command that rebuilds this PON from the kept ``cache`` without re-reading a BAM:
-    ``argv``, each part quoted for the shell, with --allow-failures when fewer donors were
-    ``admitted`` than the sample list gave (``given``, by name). An input that did not exist, or a
-    BED donor the build refused, has no folder for the rebuild to see; it is counted all the same.
+    ``argv``, each part quoted for the shell, writing ``output``, with --allow-failures when fewer
+    donors were ``admitted`` than the sample list gave (``given``, by name). An input that did not
+    exist, or a BED donor the build refused, has no folder for the rebuild to see; it is counted
+    all the same.
 
     The rebuild holds the folders to the checks the build held them to, by the same function, in
     the same order (`from_outputs.collect`): after a success it builds the same PON, refusing by
@@ -1851,6 +1862,9 @@ def _log_rebuild_command(
     instead, and with none to rebuild from, no command is offered. A donor that failed has a folder
     the rebuild refuses: the record in it is incomplete (`incomplete_reason`). One whose run raised
     once its folder was complete was built from, as the rebuild builds from it (`_made_despite`).
+    Printed after a stop, the command writes beside ``output``, named for its donors, never over
+    it: the build wrote nothing there, and a PON there, an earlier build's, would be replaced by
+    one built from fewer donors than this build was asked for.
     """
     if stopped:
         unreached = [name for name in given if not (cache / name).is_dir()]
@@ -1868,11 +1882,24 @@ def _log_rebuild_command(
                 "sample list, with a new --keep-sample-outputs."
             )
             return
-    command = [*argv, *(["--allow-failures"] if len(admitted) < len(given) else [])]
+        output = output.with_name(
+            f"{output.stem}.{len(admitted)}-of-{len(given)}-donors{output.suffix}"
+        )
+    command = [
+        *argv,
+        "-o",
+        str(output),
+        *(["--allow-failures"] if len(admitted) < len(given) else []),
+    ]
     logger.info(
         "  Rebuild from them without re-reading a BAM "
         f"({len(admitted)} of {len(given)} donors):\n    {shlex.join(command)}"
     )
+    if stopped:
+        logger.info(
+            f"  It writes {output.name}, beside the PON this build was to write: check it with "
+            "`krewlyzer validate-pon`, then move it into place."
+        )
 
 
 def _compute_gc_bias_model(all_gc_data: List[dict]) -> GcBiasModel:

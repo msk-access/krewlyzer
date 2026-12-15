@@ -7481,7 +7481,10 @@ every worker has exited, when no folder can still change. A build that stops on 
 donor prints the command only when every donor has a folder: a sequential build
 stops at its first failure, and a rebuild from the donors before it would hold
 fewer than the cohort without saying so. The log names the donors without a
-folder instead. Each folder, a BED donor's too, holds its donor's tables as
+folder instead. After a stop the command writes beside `--output`, named for its
+donors (`pon.4-of-5-donors.parquet`), never over it: the PON already there stays
+as it was until you check the new one with `krewlyzer validate-pon` and move it
+into place. Each folder, a BED donor's too, holds its donor's tables as
 Parquet, the format `--from-outputs` reads.
 
 The directory must be new or empty: `build-pon` refuses one an earlier run used,

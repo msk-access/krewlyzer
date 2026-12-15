@@ -171,10 +171,13 @@ All notable changes to this project will be documented in this file.
   complete, as a worker does that dies handing back its result, was left out of the PON and
   built from by the rebuild; the build now builds from it too, with a WARNING naming the error.
   A parallel build judges such a donor once every worker has exited: a broken pool fails each
-  donor's future before it stops the workers, so a folder judged at once could still be written. A build that stops on a donor prints it too, when
-  every donor has a folder; when one has none, as after a sequential build stops at its first
-  failure, the log names those donors and prints no command, since a rebuild would leave them out
-  without saying so.
+  donor's future before it stops the workers, so a folder judged at once could still be written.
+  A build that stops on a donor prints it too, when every donor has a folder; when one has none,
+  as after a sequential build stops at its first failure, the log names those donors and prints
+  no command, since a rebuild would leave them out without saying so. Printed after a stop, the
+  command writes beside the PON the build was to write, named for its donors
+  (`pon.4-of-5-donors.parquet`), never over it: the stopped build wrote nothing there, and run as
+  printed the command replaced the PON already there with one built from fewer donors than asked.
 - **The Rust floor is 1.88 (was 1.87).** `sha2` 0.11, which `rust/build.rs` uses to hash the
   sources the extension is built from (#99), requires it; `rust/Cargo.toml` declared 1.87.
 - **`AGENTS.md` has testing rules.** One test per behaviour, with input variations parametrized

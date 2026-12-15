@@ -800,16 +800,24 @@ def test_a_failed_build_prints_a_rebuild_only_for_the_whole_cohort(
     command was printed after a success only. A sequential build stops at its first failure, so a
     command printed then would rebuild from the donors before it, at or above the three-donor floor,
     and name none it never reached: those are named instead, and no command is printed. Nor is
-    one with no donor to rebuild from.
+    one with no donor to rebuild from. The command writes beside the PON the build was to write,
+    named for its donors: run as printed, it replaced the PON there, which the stopped build left
+    as it was, with one built from fewer donors than asked for.
     """
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
     bams = [d.bam for d in cohort_env.bams]
     sparse = cohort_env.sparse.bam
     inputs = {"last": [*bams, sparse], "first": [sparse, *bams], "alone": [sparse]}
+    work = tmp_path / "build"
+    work.mkdir()
+    there = b"the PON this build was to replace"
+    (work / "pon.parquet").write_bytes(there)
 
     with caplog.at_level(logging.INFO, logger="build-pon"):
-        built = cohort_build_pon(
-            cohort_env, tmp_path / "build", inputs=inputs[sparse_at]
-        )
+        built = cohort_build_pon(cohort_env, work, inputs=inputs[sparse_at])
 
     assert built.exit_code == 1, built.output
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
@@ -818,9 +826,15 @@ def test_a_failed_build_prints_a_rebuild_only_for_the_whole_cohort(
         r.getMessage() for r in caplog.records if "Rebuild from" in r.getMessage()
     ]
     if sparse_at == "last":
-        argv = _printed_rebuild(caplog, tmp_path / "rebuilt.pon.parquet")
-        assert "--allow-failures" in argv, argv
         assert "(4 of 5 donors)" in offered[0], offered
+        argv = shlex.split(offered[0].split("\n", 1)[1])
+        assert "--allow-failures" in argv, argv
+        beside = work / "pon.4-of-5-donors.parquet"
+        assert argv[argv.index("-o") + 1] == str(beside), argv
+        rebuilt = CliRunner().invoke(app, argv[1:])
+        assert rebuilt.exit_code == 0, rebuilt.output
+        assert (work / "pon.parquet").read_bytes() == there
+        assert _pon(beside).n_samples == 4
         return
     assert not offered, offered
     if sparse_at == "first":
