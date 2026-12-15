@@ -17,7 +17,7 @@ import tempfile
 import numpy as np
 import pandas as pd
 from rich.console import Console
-from rich.logging import RichHandler
+from krewlyzer.core.logging import configure_logging
 
 from .provenance import build_provenance, donor_name
 from .model import (
@@ -39,11 +39,7 @@ from .model import (
 )
 
 console = Console(stderr=True)
-logging.basicConfig(
-    level="INFO",
-    handlers=[RichHandler(console=console, show_time=True, show_path=False)],
-    format="%(message)s",
-)
+configure_logging()
 logger = logging.getLogger("build-pon")
 
 #: Minimum samples behind a per-key baseline entry.

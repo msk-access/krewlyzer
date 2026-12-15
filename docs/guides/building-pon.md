@@ -449,7 +449,8 @@ success, so every rebuild re-ran extraction over every BAM — hours — and
 leave-one-out calibration would have cost *n* of those. The script keeps them,
 and they survive a failed build. A rerun re-extracts every donor; the build
 prints instead the `--from-outputs` command that rebuilds from the kept folders,
-with how many of its donors that rebuild takes. The rebuild reads the folders by
+with how many of its donors that rebuild takes. In a log file the command is one
+line, to paste as it is. The rebuild reads the folders by
 the function the build read them by, in the same order, so it builds the same
 PON; when the build left a donor out, the command carries `--allow-failures`, and
 the rebuild names that donor's folder as it refuses it. A build that stops on a

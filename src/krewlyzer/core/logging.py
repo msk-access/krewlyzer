@@ -8,6 +8,52 @@ import logging
 from rich.console import Console
 from rich.logging import RichHandler
 
+#: One line per record where stderr is not a terminal (`CliLogHandler`).
+_PLAIN = logging.Formatter(
+    "%(asctime)s %(levelname)-8s %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
+)
+
+
+class CliLogHandler(RichHandler):
+    """Rich's layout on a terminal, and each record as it was logged anywhere else.
+
+    In a file, such as a SLURM or Nextflow log, Rich lays a record out at 80 columns: it wraps
+    every line longer than its message column, pads each line to the width, and leaves the time
+    blank where it repeats. The command `build-pon` prints to rebuild a PON then cannot be
+    pasted, and a grep finds only the first piece of a warning. So where stderr is not a
+    terminal a record is its time, level and message, each line of the message as logged.
+    Checked per record, since the console writes to whatever `sys.stderr` is then; and by the
+    stream itself, not `console.is_terminal`, which FORCE_COLOR turns on: color is not layout.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        stream = self.console.file
+        if stream.isatty():
+            super().emit(record)
+            return
+        try:
+            stream.write(_PLAIN.format(record) + "\n")
+            stream.flush()
+        except Exception:
+            self.handleError(record)
+
+
+def configure_logging() -> None:
+    """Log at INFO to stderr through `CliLogHandler`, unless the root logger has a handler.
+
+    Every command module calls this when it is imported. Whichever is imported first sets the
+    handler (a `build-pon` worker process imports its modules afresh), so each sets the same one.
+    """
+    if logging.root.handlers:
+        return
+    logging.basicConfig(
+        level="INFO",
+        handlers=[
+            CliLogHandler(console=Console(stderr=True), show_time=True, show_path=False)
+        ],
+        format="%(message)s",
+    )
+
 
 def get_logger(name: str, level: str = "INFO") -> logging.Logger:
     """

@@ -534,6 +534,15 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A log written to a file keeps each line whole (#110).** Every command logs through Rich, which
+  in a file (a SLURM or Nextflow log) laid each record out at 80 columns: it wrapped every longer
+  line, padded each line to the width and left the time blank where it repeated. The
+  `--from-outputs` command `build-pon` prints could not be pasted, the banner's `COMMAND` line was
+  split, and a grep found only the first piece of a warning. Where stderr is not a terminal, a record is
+  now its time, level and message on one line (`2026-12-14 19:05:38 INFO     ...`), each further
+  line of the message as logged; a terminal keeps Rich's layout. The fourteen command modules
+  that each set up the handler now call one function, `configure_logging`, so which of them is
+  imported first no longer decides the format.
 - **`build-pon` names each donor one way, and checks the sample list before it extracts any
   (#110).** A donor's name was its file name with `.bed`, `.bam` and `.cram` replaced anywhere in
   it, so `S1.bammy.bam` was the donor `S1my`. It is now the file name without one input extension,

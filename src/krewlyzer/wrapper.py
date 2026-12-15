@@ -22,7 +22,7 @@ import logging
 from typing import Optional
 
 from rich.console import Console
-from rich.logging import RichHandler
+from .core.logging import configure_logging
 from rich.progress import (
     Progress,
     SpinnerColumn,
@@ -39,11 +39,7 @@ from krewlyzer import _core
 
 # Initialize logging globally, but level will be set in run_all
 console = Console(stderr=True)
-logging.basicConfig(
-    level="INFO",
-    handlers=[RichHandler(console=console, show_time=True, show_path=False)],
-    format="%(message)s",
-)
+configure_logging()
 logger = logging.getLogger("krewlyzer")
 
 # Import shared resolver functions (typer OptionInfo handling)
