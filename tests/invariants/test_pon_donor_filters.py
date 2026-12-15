@@ -425,6 +425,34 @@ def _rebuilt_twice(cohort, tmp_path, caplog, request) -> Tuple[Path, Path]:
     return pons
 
 
+def _rebuilt_from_folders_named_otherwise(
+    cohort, tmp_path, caplog, request
+) -> Tuple[Path, Path]:
+    """The cohort built in process, keeping its donors, and rebuilt with the command the build
+    printed twice: from its cache, and from a copy whose folders are named in the reverse order
+    of their donors. `--from-outputs` takes a folder of any name; its record names the donor.
+    """
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    with caplog.at_level(logging.INFO, logger="build-pon"):
+        built = cohort_build_pon(cohort, tmp_path / "build")
+    assert built.exit_code == 0, built.output
+    kept = tmp_path / "build" / "kept"
+    renamed = tmp_path / "renamed"
+    folders = sorted(d for d in kept.iterdir() if d.is_dir())
+    for i, folder in enumerate(reversed(folders)):
+        shutil.copytree(folder, renamed / f"{i}-{folder.name}")
+    pons = (tmp_path / "first.pon.parquet", tmp_path / "second.pon.parquet")
+    for cache, pon in zip((kept, renamed), pons):
+        argv = _printed_rebuild(caplog, pon)
+        argv[argv.index("--from-outputs") + 1] = str(cache)
+        rebuilt = CliRunner().invoke(app, argv)
+        assert rebuilt.exit_code == 0, rebuilt.output
+    return pons
+
+
 def _built_in_two_orders(parallel: int):
     """The cohort built in process twice, from its sample list in order and then reversed, by
     ``parallel`` processes. The sums run in donor order. With two workers, their first donor is one
@@ -457,6 +485,7 @@ TWO_BUILDS = {
     "rebuilt twice": _rebuilt_twice,
     "sample list reversed": _built_in_two_orders(1),
     "built in workers in two orders": _built_in_two_orders(2),
+    "folders named otherwise": _rebuilt_from_folders_named_otherwise,
 }
 
 
@@ -468,7 +497,9 @@ def test_one_cohort_builds_one_pon(cohort_env, tmp_path, caplog, request, how):
     builder filled them from hash maps, and the digest hashes rows in file order, so a sample
     scored against one PON was refused against a rebuild of it. The sums run in donor order, and
     the in-process build took its donors in the order they finished, from memory: a reversed
-    sample list gave other floats in 17 blocks."""
+    sample list gave other floats in 17 blocks. Both routes then read the folders in the order of
+    their names, which `--from-outputs` does not require to be their donors': a cache copied under
+    other names gave other floats too."""
     first, second = TWO_BUILDS[how](cohort_env, tmp_path, caplog, request)
 
     pd.testing.assert_frame_equal(

@@ -571,7 +571,8 @@ All notable changes to this project will be documented in this file.
   kept cache, which read them by name. The two also admitted different donors: a donor with a table without rows, such
   as an empty Region-MDS gene table, stopped the build from BAMs, `--allow-failures` or not, where
   `--from-outputs` refused it and went on without it. Both routes now read their donors' folders by
-  one function, in name order. A donor the build cannot use is named with why
+  one function, in the order of their donors' names as each folder's record gives it, so a cache
+  copied under other folder names builds the same PON too. A donor the build cannot use is named with why
   (`skipping {sample}: {sample}.ATAC.parquet: has no rows`), and the build stops unless
   `--allow-failures` goes on without it.
 - **A rerun keeps no earlier table of a stage it did not run.** When run-all recorded a stage as

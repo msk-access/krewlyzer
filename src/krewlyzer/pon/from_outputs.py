@@ -406,8 +406,8 @@ def discover_samples(directory: Path) -> List[Path]:
     """Per-sample subdirectories of ``directory``, sorted.
 
     A ``run-all`` cohort is one directory per sample; so is the
-    ``--keep-sample-outputs`` cache the in-process path writes. Sorted so a
-    rebuild aggregates in the same order and the cohort digest is stable.
+    ``--keep-sample-outputs`` cache the in-process path writes. Sorted, so they are
+    listed in one order; `collect` reads them in the order of their donors' names.
     """
     if not directory.is_dir():
         raise NotADirectoryError(f"not a directory: {directory}")
@@ -960,10 +960,11 @@ def lacks_columns(name: str) -> str:
 
 def collect(sample_dirs: List[Path]) -> Tuple[CollectedInputs, List[Tuple[Path, str]]]:
     """Read every baseline input from a list of per-sample directories, in the order of their
-    names. Both routes read their donors here, `--from-outputs` the folders it is given and the
+    donors' names, as each folder's record names its donor (`sample_stem`), whatever the folder is
+    called. Both routes read their donors here, `--from-outputs` the folders it is given and the
     in-process build those it made. The baselines sum over donors in the order they are read, so
-    in name order one cohort gives one PON, whatever order it was listed in or its donors finished
-    in.
+    in that order one cohort gives one PON, whatever order it was listed in, its donors finished
+    in, or its folders are named in.
 
     Returns the collected inputs and the directories that were refused, each
     with the reason. Callers decide whether a refusal is fatal; nothing is
@@ -982,7 +983,7 @@ def collect(sample_dirs: List[Path]) -> Tuple[CollectedInputs, List[Tuple[Path, 
     collected = CollectedInputs()
     skipped: List[Tuple[Path, str]] = []
 
-    for sample_dir in sorted(sample_dirs, key=lambda d: d.name):
+    for sample_dir in sorted(sample_dirs, key=lambda d: (sample_stem(d) or "", d.name)):
         reason = incomplete_reason(sample_dir)
         if reason:
             skipped.append((sample_dir, reason))
