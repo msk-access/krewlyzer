@@ -970,7 +970,13 @@ def record_file(base: Path) -> Optional[Path]:
 
 
 def adopt_extraction_record(
-    bed: Path, output_dir: Path, sample: str, *, output_format: str, compress: bool
+    bed: Path,
+    output_dir: Path,
+    sample: str,
+    *,
+    assay: Optional[str],
+    output_format: str,
+    compress: bool,
 ) -> None:
     """Make the record of the extraction that wrote ``bed`` (`record_beside_bed`) ``sample``'s
     record in ``output_dir``, in this run's format, for a run that reads a BED it did not extract.
@@ -979,7 +985,10 @@ def adopt_extraction_record(
     `stamp_metadata` and `record_stage_outcomes`, both no-ops without a record, left the folder
     saying nothing of what its run did, and the PON build took every stage of such a donor as run.
     Without the stages the extraction's record holds: they say what an earlier run (run-all) did
-    beside that BED, not what this run does here, which records its own. An earlier record in the
+    beside that BED, not what this run does here, which records its own. With this run's
+    ``assay``, not extraction's: the assay decides which feature tables the folder holds (gene
+    FSC, panel WPS, on-target entropy), this run makes them, and `--from-outputs` holds the folder
+    to the PON's assay by it. An earlier record in the
     folder, in any format, goes first, as an extraction's does (`_move_extraction_in`).
 
     Raises FileNotFoundError when no record is beside the BED, and ValueError when it has no row.
@@ -996,6 +1005,7 @@ def adopt_extraction_record(
         raise ValueError(f"{source.name}: has no rows")
     stage_columns = [f"{s}_{f}" for s in STAGES for f in ("status", "error")]
     frame = frame.drop(columns=[c for c in stage_columns if c in frame.columns])
+    frame["assay"] = assay or ""
     for ext in TABLE_EXTENSIONS:
         (output_dir / f"{sample}.metadata{ext}").unlink(missing_ok=True)
     write_table(

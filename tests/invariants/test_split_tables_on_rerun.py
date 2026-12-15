@@ -521,7 +521,9 @@ def test_runall_twice_with_no_fragment_on_target(sample, far_targets, tmp_path, 
         for stem in r.getMessage().split(" not written for ")[0].split(", ")
     }
     assert {*PLANTED, *MOTIF_SPLITS} <= said_why, said_why
-    assert "an earlier run left" not in caplog.text, "removed from a fresh folder"
+    assert (
+        "table(s) left in the folder" not in caplog.text
+    ), "removed from a fresh folder"
     end_motif = out / f"{SAMPLE}.EndMotif.parquet"
     written = end_motif.stat().st_mtime_ns
     _run_all(sample, out, far_targets)

@@ -22,14 +22,10 @@ from typing import Optional
 import logging
 
 from rich.console import Console
-from rich.logging import RichHandler
+from .core.logging import configure_logging
 
 console = Console(stderr=True)
-logging.basicConfig(
-    level="INFO",
-    handlers=[RichHandler(console=console, show_time=True, show_path=False)],
-    format="%(message)s",
-)
+configure_logging()
 logger = logging.getLogger("ocf")
 
 # Import asset resolution and startup banner

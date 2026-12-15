@@ -160,6 +160,19 @@ krewlyzer build-pon healthy_samples.txt \
 /path/to/sample3.bed.gz
 ```
 
+Each input is one donor, named by its file name without its folder and one input extension
+(`.bam`, `.cram`, `.bed.gz` or `.bed`), from the end only: `sample1.sorted.bam` is the donor
+`sample1.sorted`. Its folder of tables, its record and the cohort digest all use that name.
+
+The list is checked before any donor is extracted:
+
+- **A donor given twice** stops the build, naming the donor and how often it is given: the same
+  file twice, two files of one name in two folders, or a BAM and a BED.gz of one donor.
+  `--allow-failures` does not choose one. `--from-outputs` stops the same way on two folders
+  whose records hold one donor's name.
+- **An input that does not exist** is named by its donor's name. The build stops, or with
+  `--allow-failures` builds without it and counts it as failed.
+
 Both BAM/CRAM and BED.gz inputs are supported:
 
 | Input Type | Extraction | MDS Baseline | Speed |
@@ -434,12 +447,25 @@ fabricated baseline shipped for months.
 Per-sample features used to be extracted to a temp directory and deleted on
 success, so every rebuild re-ran extraction over every BAM — hours — and
 leave-one-out calibration would have cost *n* of those. The script keeps them,
-and they survive a failed build. A rerun re-extracts every donor; a successful
-build ends by printing the `--from-outputs` command that rebuilds from the kept
-folders instead, with how many donors it can rebuild from and each it would
-refuse. Each folder holds its donor's tables as Parquet, the format
-`--from-outputs` reads. A donor given as a BED is not extracted, so its folder cannot be rebuilt
-from.
+and they survive a failed build. A rerun re-extracts every donor; the build
+prints instead the `--from-outputs` command that rebuilds from the kept folders,
+with how many of the donors the sample list gave that rebuild takes. In a log
+file the command is one line, to paste as it is. The rebuild reads the folders by
+the function the build read them by, in the same order, so it builds the same
+PON; when the build left a donor out, the command carries `--allow-failures`, and
+the rebuild names that donor's folder as it refuses it. An input that did not exist
+has no folder, and is counted all the same. A donor whose run raised once its folder
+was complete, as a worker does that dies handing back its result, is built from, as
+the rebuild would, with a WARNING naming the error; a parallel build judges it once
+every worker has exited, when no folder can still change. A build that stops on a
+donor prints the command only when every donor has a folder: a sequential build
+stops at its first failure, and a rebuild from the donors before it would hold
+fewer than the cohort without saying so. The log names the donors without a
+folder instead. After a stop the command writes beside `--output`, named for its
+donors (`pon.4-of-5-donors.parquet`), never over it: the PON already there stays
+as it was until you check the new one with `krewlyzer validate-pon` and move it
+into place. Each folder, a BED donor's too, holds its donor's tables as
+Parquet, the format `--from-outputs` reads.
 
 The directory must be new or empty: `build-pon` refuses one an earlier run used,
 because the rebuild reads every folder and file in it as this build's. Give each

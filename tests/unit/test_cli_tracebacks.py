@@ -1,10 +1,15 @@
-"""What a crash of the CLI prints (#110).
+"""What the CLI writes to a stderr that is not a terminal (#110): a crash, and its log.
 
 Sample folders are named for the patient (invariant #4), and a traceback that prints a frame's
 local variables prints the paths they hold. Typer leaves them out by default only from 0.23.0, and
 pyproject allows older releases, so the app leaves them out itself.
+
+Each test runs the CLI in a process of its own: inside pytest the root logger already has pytest's
+handlers, so the CLI's own is never installed.
 """
 
+import json
+import shlex
 import subprocess
 import sys
 import textwrap
@@ -32,3 +37,51 @@ def test_a_crash_prints_no_local_variables(tmp_path):
     assert proc.returncode == 1, out
     assert "ValueError" in out, out
     assert "SENTINEL-LOCAL" not in out, out
+
+
+def test_a_log_written_to_a_file_keeps_each_line_whole(tmp_path):
+    """In a file, a SLURM or Nextflow log, each line of a record is written whole: the command
+    `build-pon` prints to rebuild a PON can be pasted, and a grep finds a whole warning. Rich laid
+    each record out at 80 columns, splitting both over several lines."""
+    command = [
+        "krewlyzer",
+        "build-pon",
+        "--from-outputs",
+        str(tmp_path / "kept cache"),
+        "-o",
+        str(tmp_path / "rebuilt.pon.parquet"),
+        "--cohort-label",
+        "a-cohort",
+        "--allow-failures",
+    ]
+    warning = (
+        "  donor4: left out of breakpoint_motif_baseline: motif failed (OSError); "
+        "donor4.BreakPointMotif.parquet is another run's and was not read"
+    )
+    script = tmp_path / "log.py"
+    script.write_text(textwrap.dedent("""
+            import json, logging, shlex, sys
+            from krewlyzer.cli import app
+
+            command, warning = json.loads(sys.argv[1]), sys.argv[2]
+
+            @app.command("log-for-test")
+            def log_for_test():
+                log = logging.getLogger("build-pon")
+                log.info("  Rebuild from them (4 of 5 donors):\\n    " + shlex.join(command))
+                log.warning(warning)
+
+            app(["log-for-test"])
+            """))
+
+    proc = subprocess.run(
+        [sys.executable, str(script), json.dumps(command), warning],
+        capture_output=True,
+        text=True,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    lines = proc.stderr.splitlines()
+    header = next(i for i, line in enumerate(lines) if "Rebuild from them" in line)
+    assert shlex.split(lines[header + 1]) == command, proc.stderr
+    assert [line for line in lines if line.endswith(warning)], proc.stderr

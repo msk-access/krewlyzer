@@ -102,6 +102,11 @@ All notable changes to this project will be documented in this file.
   option: nothing recorded the subset, and a one-chromosome sample under a completion marker is
   indistinguishable from a whole one downstream. The docs advised it for memory errors; they now
   advise `--threads`.
+- **`input_kind` `outputs` (#110).** `--from-outputs` recorded its cohort as `outputs`, which said
+  read from BAMs while it refused a donor without motif tables, which only a BAM gives. It now
+  takes a fragment BED's folder too, so a PON records instead what its donors' records say, by
+  either route: `bam`, `bed` (a donor whose motifs were `unavailable`) or `mixed`. The gate still
+  reads `outputs`, in a PON built before, as read from BAMs.
 - **`krewlyzer run-all --chromosomes` and `krewlyzer motif --chromosomes`.** Both were parsed
   and never read, so `--chromosomes chr1` processed the whole genome, and `run-all` wrote that
   whole-genome sample under a `{sample}.metadata.parquet` that looked complete. They are now
@@ -144,6 +149,35 @@ All notable changes to this project will be documented in this file.
   sufficient.
 ### Changed
 
+- **Every record gains `motif_status` and `motif_error` (#110).** The `motif` stage is the
+  genome-wide motif tables (`EndMotif`, `EndMotif1mer`, `BreakPointMotif`, `MDS`): `ran` when they
+  are written, `unavailable` for a `build-pon` donor given as a fragment BED, which has no reads to
+  count motifs from, and `failed` for a `build-pon` donor whose motif tables could not be written.
+  That donor was put into the motif baselines from memory while its kept folder lacked the
+  tables; it is now left out of them, with the reason, and the tables the write left are removed. Such a donor's kept folder was refused by `--from-outputs` as
+  missing `.EndMotif`, so a PON built with a BED donor could not be rebuilt from its folders; its
+  record now says why the tables are absent, and the rebuild reads the folder. The record also
+  names the build's assay, which the donor's features are made with, not its extraction's: a BED
+  extracted without `--assay` was refused by the rebuild as made for none. A run-all rerun
+  that reuses its cached motif tables keeps the status the run that wrote them recorded, as it
+  does for `mds_z`. `validate-output`'s message for a failed stage no longer names run-all.
+- **The command that rebuilds a PON from its kept cache rebuilds that PON (#110).** The
+  `--from-outputs` command a build with `--keep-sample-outputs` prints left out `--cohort-label`, so
+  the rebuild recorded none, and it judged the kept folders itself, by checks the build had not
+  applied. It now carries `--cohort-label`, `--allow-failures` when the build left a donor out
+  (an input that did not exist among them), and each part quoted for the shell, and counts the
+  donors it rebuilds from against every donor the sample list gave; the rebuild refuses the
+  folders the build refused, by the same function. A donor whose run raised once its folder was
+  complete, as a worker does that dies handing back its result, was left out of the PON and
+  built from by the rebuild; the build now builds from it too, with a WARNING naming the error.
+  A parallel build judges such a donor once every worker has exited: a broken pool fails each
+  donor's future before it stops the workers, so a folder judged at once could still be written.
+  A build that stops on a donor prints it too, when every donor has a folder; when one has none,
+  as after a sequential build stops at its first failure, the log names those donors and prints
+  no command, since a rebuild would leave them out without saying so. Printed after a stop, the
+  command writes beside the PON the build was to write, named for its donors
+  (`pon.4-of-5-donors.parquet`), never over it: the stopped build wrote nothing there, and run as
+  printed the command replaced the PON already there with one built from fewer donors than asked.
 - **The Rust floor is 1.88 (was 1.87).** `sha2` 0.11, which `rust/build.rs` uses to hash the
   sources the extension is built from (#99), requires it; `rust/Cargo.toml` declared 1.87.
 - **`AGENTS.md` has testing rules.** One test per behaviour, with input variations parametrized
@@ -509,6 +543,45 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A log written to a file keeps each line whole (#110).** Every command logs through Rich, which
+  in a file (a SLURM or Nextflow log) laid each record out at 80 columns: it wrapped every longer
+  line, padded each line to the width and left the time blank where it repeated. The
+  `--from-outputs` command `build-pon` prints could not be pasted, the banner's `COMMAND` line was
+  split, and a grep found only the first piece of a warning. Where stderr is not a terminal, a record is
+  now its time, level and message on one line (`2026-12-14 19:05:38 INFO     ...`), each further
+  line of the message as logged; a terminal keeps Rich's layout. The fourteen command modules
+  that each set up the handler now call one function, `configure_logging`, so which of them is
+  imported first no longer decides the format.
+- **`build-pon` names each donor one way, and checks the sample list before it extracts any
+  (#110).** A donor's name was its file name with `.bed`, `.bam` and `.cram` replaced anywhere in
+  it, so `S1.bammy.bam` was the donor `S1my`. It is now the file name without one input extension,
+  from the end only. The cohort digest cut each name at its first dot, so two cohorts whose donors
+  differed after it had one digest; it is now of the names whole. A donor given twice (the same
+  BAM twice, two files of one name in two folders, or a BAM and a BED of one donor) was built from
+  twice and counted twice in `n_samples`, with no warning: the build now stops before extracting
+  any donor, naming the donor and its count, `--allow-failures` or not. `--from-outputs` stops the
+  same way on two folders of one donor. An input that does not exist failed only in its turn,
+  after the donors before it were extracted: it is now named, by its donor's name, before any
+  extraction, and the build stops, or with `--allow-failures` goes on without it.
+- **A PON rebuilt from the same kept donors has the same `pon_digest` (#110).** Two
+  `build-pon --from-outputs` builds of one cache, by one code, wrote six blocks in a different
+  row order each time: FSD and WPS, on and off target, the WPS shape block and the Region-MDS
+  gene block. Their builder filled them from hash maps. `pon_digest` hashes the rows in file
+  order, so a sample folder scored against one build refused a feature tool run with the other,
+  and run-all reused nothing cached under it. Those blocks now list their rows in key order: arm,
+  anchor, gene.
+- **One cohort gives one PON, by either route and in any order (#110).** The build from BAMs
+  collected its donors' inputs in memory, in the order they finished, by checks of its own, while
+  `--from-outputs` read the kept folders by name and refused a donor by name. A baseline sums over
+  donors in the order they are read, so the same cohort listed in another order, or built in
+  parallel, gave a PON with other values (`short_std`, for one), and so could a rebuild from the
+  kept cache, which read them by name. The two also admitted different donors: a donor with a table without rows, such
+  as an empty Region-MDS gene table, stopped the build from BAMs, `--allow-failures` or not, where
+  `--from-outputs` refused it and went on without it. Both routes now read their donors' folders by
+  one function, in the order of their donors' names as each folder's record gives it, so a cache
+  copied under other folder names builds the same PON too. A donor the build cannot use is named with why
+  (`skipping {sample}: {sample}.ATAC.parquet: has no rows`), and the build stops unless
+  `--allow-failures` goes on without it.
 - **A rerun keeps no earlier table of a stage it did not run.** When run-all recorded a stage as
   `failed`, `unavailable`, `no_variants` or `not_requested`, the tables an earlier run had written
   for it stayed in the folder and were read as this run's: `features.json` published an earlier

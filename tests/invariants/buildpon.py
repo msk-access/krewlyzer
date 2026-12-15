@@ -1,10 +1,14 @@
-"""Drive the real `build-pon` CLI over a synthetic sample, extracting from its BAM.
+"""Drive the real `build-pon` CLI over a synthetic sample, or over the whole synthetic cohort.
 
-No GC factor can be fitted for the synthetic genome, so a build stops at the first donor's missing
-GC factor table -- after extraction has written the donor's BED into `--keep-sample-outputs`.
-Extraction starts only once the bundled GC reference is found, so a test that reads that BED is
-`requires_data`. Tests here are about what extraction applied, so they read that BED and not the
-exit code, unless the build is refused before extraction.
+`synth_build_pon` builds from one synthetic sample. No GC factor can be fitted for its genome, so a
+build stops at the first donor's missing GC factor table -- after extraction has written the
+donor's BED into `--keep-sample-outputs`. Extraction starts only once the bundled GC reference is
+found, so a test that reads that BED is `requires_data`. Tests of it are about what extraction
+applied, so they read that BED and not the exit code, unless the build is refused before
+extraction.
+
+`cohort_build_pon` builds from the whole cohort (`pon_donor.make_cohort`), with nothing stubbed: a
+PON with every block, from the cohort's own data directory and no Git LFS asset.
 """
 
 from __future__ import annotations
@@ -18,7 +22,33 @@ from typer.testing import CliRunner
 
 from krewlyzer.cli import app
 
+from .pon_donor import Cohort
 from .synth import SynthSample
+
+
+def _build_pon(
+    workdir: Path, inputs: Sequence[Path], settings: Sequence, extra, keep: bool
+):
+    """`build-pon` on ``inputs`` with ``settings`` and then ``extra``, writing ``workdir /
+    "pon.parquet"`` and keeping the sample outputs in ``workdir / "kept"`` unless ``keep`` is
+    False. Returns the CLI result."""
+    workdir.mkdir(parents=True, exist_ok=True)
+    sample_list = workdir / "samples.txt"
+    sample_list.write_text("".join(f"{d}\n" for d in inputs))
+    args = [
+        "build-pon",
+        sample_list,
+        "--assay",
+        "xs2",
+        "--output",
+        workdir / "pon.parquet",
+        *settings,
+        *(["--keep-sample-outputs", workdir / "kept"] if keep else []),
+        "--threads",
+        1,
+        *extra,
+    ]
+    return CliRunner().invoke(app, [str(a) for a in args])
 
 
 def synth_build_pon(
@@ -33,19 +63,10 @@ def synth_build_pon(
     """`build-pon` on the sample's BAM unless ``bam`` is False, and any further ``donors``, on
     ``targets`` (None for WGS), with the synthetic bins and anchors, keeping the sample outputs in
     ``workdir / "kept"`` unless ``keep`` is False."""
-    workdir.mkdir(parents=True, exist_ok=True)
-    sample_list = workdir / "samples.txt"
     inputs = ((sample.bam,) if bam else ()) + tuple(donors)
-    sample_list.write_text("".join(f"{d}\n" for d in inputs))
-    args = [
-        "build-pon",
-        sample_list,
-        "--assay",
-        "xs2",
+    settings = [
         "--reference",
         sample.reference,
-        "--output",
-        workdir / "pon.parquet",
         *(
             ["--target-regions", targets]
             if targets is not None
@@ -55,34 +76,39 @@ def synth_build_pon(
         sample.assets.bins,
         "--wps-anchors",
         sample.assets.anchors,
-        *(["--keep-sample-outputs", workdir / "kept"] if keep else []),
-        "--threads",
-        1,
-        *extra,
     ]
-    return CliRunner().invoke(app, [str(a) for a in args])
+    return _build_pon(workdir, inputs, settings, extra, keep)
 
 
-def past_the_model(monkeypatch) -> List:
-    """Let an in-process build of synthetic donors go past its model, and return the models it
-    would have written.
-
-    No PON of synthetic donors is whole: their fragments reach no gene of the assay, so a donor's
-    Region-MDS table has no rows and that baseline cannot be built, and one donor backs no entry of
-    a block that needs three (`IncompletePonError`). A test of what the build does with its donors
-    gets past both: the Region-MDS baseline is not built, and the model is kept here instead of
-    being checked and written. `monkeypatch.undo()` restores both.
-    """
-    from krewlyzer.pon import build
-
-    models: List = []
-    monkeypatch.setattr(build, "_compute_region_mds_baseline", lambda paths: None)
-    monkeypatch.setattr(
-        build,
-        "_save_pon_model",
-        lambda model, output, expected=(): models.append(model),
-    )
-    return models
+def cohort_build_pon(
+    cohort: Cohort,
+    workdir: Path,
+    *extra,
+    inputs: Optional[Sequence[Path]] = None,
+    keep: bool = True,
+):
+    """`build-pon` on ``inputs``, the cohort's four BAMs unless given, with the cohort's reference,
+    targets (none in WGS), bins, anchors and blacklist, keeping the sample outputs in ``workdir /
+    "kept"`` unless ``keep`` is False. Run it under `cohort_env`, which points the build at the
+    cohort's data directory."""
+    if inputs is None:
+        inputs = [donor.bam for donor in cohort.bams]
+    settings = [
+        "--reference",
+        cohort.reference,
+        *(
+            ["--target-regions", cohort.targets]
+            if cohort.targets is not None
+            else ["--skip-target-regions"]
+        ),
+        "--bin-file",
+        cohort.bins,
+        "--wps-anchors",
+        cohort.anchors,
+        "--exclude-regions",
+        cohort.blacklist,
+    ]
+    return _build_pon(workdir, inputs, settings, extra, keep)
 
 
 def kept_bed(sample: SynthSample, workdir: Path) -> Path:

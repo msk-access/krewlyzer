@@ -372,26 +372,38 @@ def test_a_complete_model_is_not_accused_of_missing_anything(tmp_path):
     assert exit_code(check_pon(path)) == 0
 
 
-def test_bam_only_blocks_warn_for_a_bed_cohort_and_fail_for_a_bam_one(tmp_path):
+@pytest.mark.parametrize(
+    "input_kind, severity, says",
+    [
+        ("bam", Severity.ERROR, "The cohort was 'bam'"),
+        ("mixed", Severity.ERROR, "The cohort was 'mixed'"),
+        ("bed", Severity.WARN, "records its cohort as 'bed'"),
+        ("outputs", Severity.ERROR, "The cohort was 'outputs'"),
+        ("", Severity.WARN, "built before `input_kind`"),
+    ],
+)
+def test_bam_only_blocks_missing_are_judged_by_what_the_cohort_was_read_from(
+    tmp_path, input_kind, severity, says
+):
     """`input_kind` is what makes this decidable.
 
     `mds_baseline` and `region_mds` need a BAM, so a fragment-BED cohort lacks
     them legitimately. Without the field the gate could only warn either way --
-    which is how `region_mds` vanishing from a BAM build stayed a warning.
+    which is how `region_mds` vanishing from a BAM build stayed a warning. A
+    kind not read from BAMs is named as recorded: `bed` was said to be built
+    before the field existed. `outputs`, which `--from-outputs` recorded before it
+    recorded its donors' kind, is read from BAMs: that route then refused a donor
+    without motif tables, which only a BAM gives.
     """
     from . import pon_fixtures
 
-    for name in ("a", "b"):
-        (tmp_path / name).mkdir(parents=True, exist_ok=True)
-    bed = pon_fixtures.complete(tmp_path / "a", _background(_FITTED), input_kind="bed")
-    bam = pon_fixtures.complete(tmp_path / "b", _background(_FITTED), input_kind="bam")
+    pon = pon_fixtures.complete(tmp_path, _background(_FITTED), input_kind=input_kind)
 
-    bed_finding = [f for f in check_pon(bed) if f.id == "PON.BLOCK_MISSING_BAM_ONLY"]
-    bam_finding = [f for f in check_pon(bam) if f.id == "PON.BLOCK_MISSING_BAM_ONLY"]
-    assert bed_finding and bed_finding[0].severity is Severity.WARN
-    assert bam_finding and bam_finding[0].severity is Severity.ERROR
-    assert exit_code(check_pon(bed)) == 0, "a BED cohort must not be failed for this"
-    assert exit_code(check_pon(bam)) == 1
+    findings = [f for f in check_pon(pon) if f.id == "PON.BLOCK_MISSING_BAM_ONLY"]
+    assert len(findings) == 1, findings
+    assert findings[0].severity is severity
+    assert says in findings[0].message, findings[0].message
+    assert exit_code(check_pon(pon)) == (1 if severity is Severity.ERROR else 0)
 
 
 def test_panel_mode_requires_the_on_target_blocks(tmp_path):

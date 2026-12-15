@@ -40,7 +40,6 @@ from .output_utils import (
     table_extensions,
     table_formats,
     write_table,
-    written_table,
 )  # Unified TSV/Parquet reader + writer for metadata
 
 from krewlyzer import _core
@@ -64,7 +63,6 @@ from .gc_assets import (
     factor_table_base,
     factor_table_path,
     remove_factor_tables,
-    require_gc_for_pon,
     require_gc_reference,
     resolve_feature_gc_tables,
 )
@@ -251,10 +249,9 @@ class SampleParams:
 @dataclass
 class SampleOutputs:
     """
-    All outputs from processing a single sample.
-
-    Contains both file paths (from feature extraction) and in-memory
-    data (for PON building). This is the return type of process_sample().
+    What processing a single sample wrote: the fragment BED and the feature tables, by path. This
+    is the return type of process_sample(). The PON build reads the tables back, as a rebuild from
+    its kept cache does (`from_outputs.collect`).
 
     Note: For extraction-only use cases, use ExtractionResult directly.
     """
@@ -265,32 +262,6 @@ class SampleOutputs:
 
     # Feature outputs (paths from run_features)
     feature_outputs: Optional[FeatureOutputs] = None
-
-    # Motif data (in-memory for PON building).
-    # em_counts / bpm_counts: Dict[kmer_str, count] — e.g. {"ACGT": 1234, ...}
-    # gc_observations: Dict[gc_pct_bin, obs_count] — e.g. {0.45: 982, ...}
-    # These match the Dict types returned by the Rust ExtractionResult PyO3 object.
-    mds_counts: Dict[str, float] = field(default_factory=dict)
-    mds_score: float = 0.0
-    em_counts: Dict[str, int] = field(default_factory=dict)
-    bpm_counts: Dict[str, int] = field(default_factory=dict)
-    gc_observations: Dict[Any, Any] = field(default_factory=dict)
-
-    # On-target motif data (panel mode) — same structure as off-target
-    em_counts_ontarget: Dict[str, int] = field(default_factory=dict)
-    bpm_counts_ontarget: Dict[str, int] = field(default_factory=dict)
-    gc_observations_ontarget: Dict[Any, Any] = field(default_factory=dict)
-
-    # Region Entropy data (in-memory for PON building)
-    # Dict[label, (count, mean_size, entropy)]
-    tfbs_data: Optional[Dict[str, Any]] = None  # Genome-wide (.TFBS.tsv)
-    tfbs_data_ontarget: Optional[Dict[str, Any]] = (
-        None  # Panel-specific regions (.TFBS.ontarget.tsv)
-    )
-    atac_data: Optional[Dict[str, Any]] = None  # Genome-wide (.ATAC.tsv)
-    atac_data_ontarget: Optional[Dict[str, Any]] = (
-        None  # Panel-specific regions (.ATAC.ontarget.tsv)
-    )
 
 
 # =============================================================================
@@ -605,8 +576,9 @@ def write_motif_tables(
 
     Returns:
         ``(paths, outcomes)``: the dict mapping output type to file path
-        ({'edm': Path, 'bpm': Path, 'mds': Path, ...}), and what the MDS z-scores and the
-        on-target tables did, for `record_stage_outcomes` (stage ``mds_z``, and in a panel run
+        ({'edm': Path, 'bpm': Path, 'mds': Path, ...}), and what the motif stage, the MDS
+        z-scores and the on-target tables did, for `record_stage_outcomes` (stages ``motif``,
+        ``ran`` once its tables are written, and ``mds_z``, and in a panel run
         ``mds_z_ontarget`` and ``motif_ontarget``: without targets the caller says whether they
         were requested, which only run-all does). A z-score that fails
         is logged and the tables are still written, so the outcome is the only place a caller
@@ -662,7 +634,10 @@ def write_motif_tables(
     logger.debug(f"  Off-target: {total_em:,} EM, {total_bpm:,} BPM, MDS={mds:.4f}")
 
     # Compute MDS z-score if PON provided
-    outcomes: Dict[str, Outcome] = {"mds_z": Outcome("not_requested")}
+    outcomes: Dict[str, Outcome] = {
+        "motif": Outcome("ran"),
+        "mds_z": Outcome("not_requested"),
+    }
     # The on-target z-score is a column of `MDS.ontarget`, which only a panel run writes: without
     # targets this records nothing for it, as for `motif_ontarget` below.
     if result.is_panel_mode:
@@ -1417,28 +1392,17 @@ def process_sample(
         ), "Rust did not return bed_path despite write_bed=True"
         outputs.bed_path = result.bed_path
         outputs.fragment_count = result.fragment_count
-        outputs.em_counts = result.em_counts
-        outputs.bpm_counts = result.bpm_counts
-        outputs.gc_observations = result.gc_observations
-        outputs.em_counts_ontarget = result.em_counts_ontarget
-        outputs.bpm_counts_ontarget = result.bpm_counts_ontarget
-        outputs.gc_observations_ontarget = result.gc_observations_ontarget
-        outputs.mds_counts = result.kmer_frequencies
-        outputs.mds_score = result.mds_score
 
         # Write the motif tables, when asked.
         #
         # This has to live here: `write_motif_tables` takes an
         # `ExtractionResult`, which is live at this point and never returned,
         # so no caller can do it afterwards. `run-all` calls it itself and
-        # `build-pon` did not, which is why a `--keep-sample-outputs` cache has
-        # no `EndMotif` or `MDS` table even though the same k-mer counts reach
-        # the model through memory two lines above.
+        # `build-pon` did not, which is why a `--keep-sample-outputs` cache had
+        # no `EndMotif` or `MDS` table.
         #
-        # That gap made the cache unreadable by `--from-outputs`: today's
-        # builds are correct, but re-aggregating one after an aggregation fix
-        # -- the whole point of that route -- was impossible without re-reading
-        # every BAM.
+        # That gap made the cache unreadable by `--from-outputs`. Both routes
+        # now read a donor's motif tables from its folder (`from_outputs.collect`).
         #
         # Default False so `run-all` keeps writing them at its own call site
         # and nothing is written twice.
@@ -1458,21 +1422,32 @@ def process_sample(
                     f"[{short_id}] wrote motif tables: " f"{', '.join(sorted(written))}"
                 )
             except Exception as exc:
-                # Loud. A cache silently short of these files is exactly the
-                # condition this flag exists to remove, and it would only
-                # surface much later as `--from-outputs` refusing the sample.
-                # By the error's class: its message can hold the path of a
-                # folder named for the patient (--verbose shows it).
+                # Loud, and recorded: the donor's record says its motif stages failed, so the
+                # PON leaves it out of the motif baselines with that reason, by either route,
+                # and the tables the write left are removed rather than read as this run's.
+                # By the error's class: its message can hold the path of a folder named for
+                # the patient (--verbose shows it).
                 from krewlyzer.pon.from_outputs import error_class
+                from krewlyzer.validate.contract import STAGE_TABLES
 
                 logger.error(
                     f"[{short_id}] failed to write motif tables "
-                    f"({error_class(exc)}). This sample's cache will be "
-                    "rejected by build-pon --from-outputs."
+                    f"({error_class(exc)}). The donor is left out of the motif baselines."
                 )
                 logger.debug(f"[{short_id}] motif tables: traceback", exc_info=exc)
+                motif_outcomes = {"motif": Outcome.failed(exc)}
                 if result.is_panel_mode:
-                    motif_outcomes = {"motif_ontarget": Outcome.failed(exc)}
+                    motif_outcomes["motif_ontarget"] = Outcome.failed(exc)
+                drop_tables(
+                    output_dir,
+                    sample_name,
+                    [
+                        strip_table_extension(suffix.lstrip("."))
+                        for stage in motif_outcomes
+                        for suffix in STAGE_TABLES[stage]
+                    ],
+                    f"writing them failed ({error_class(exc)})",
+                )
             if not result.is_panel_mode:
                 for stage in ONTARGET_MOTIF_STAGES:
                     motif_outcomes.setdefault(stage, Outcome("not_requested"))
@@ -1492,13 +1467,18 @@ def process_sample(
             input_path,
             output_dir,
             sample_name,
+            assay=assay,
             output_format=output_format,
             compress=compress,
         )
-        # No extraction result, so no on-target motif table can be written from a BED.
+        # No extraction result, so no motif table can be written from a BED, and the record says
+        # why (`STAGE_UNAVAILABLE["motif"]`): `--from-outputs` reads the donor's folder by it.
         if write_motif_files:
             unwritten = Outcome("unavailable" if target_regions else "not_requested")
-            motif_outcomes = {stage: unwritten for stage in ONTARGET_MOTIF_STAGES}
+            motif_outcomes = {
+                "motif": Outcome("unavailable"),
+                **{stage: unwritten for stage in ONTARGET_MOTIF_STAGES},
+            }
         logger.info("Using pre-extracted BED.gz")
 
     # === Phase 2: Run feature extraction ===
@@ -1543,62 +1523,6 @@ def process_sample(
         output_format=output_format,
         compress=compress,
     )
-
-    # A donor whose GC factors were not found would enter the baseline uncorrected, and corrected
-    # samples would be scored against it. Refuse it here, before any of its features are kept.
-    gc_weighted = any(
-        (
-            enable_fsc,
-            enable_fsr,
-            enable_fsd,
-            enable_wps,
-            enable_ocf,
-            enable_tfbs,
-            enable_atac,
-        )
-    )
-    if pon_mode and gc_weighted and feature_outputs.gc_factors_choice is not None:
-        require_gc_for_pon(
-            feature_outputs.gc_factors_choice, panel_mode=feature_outputs.panel_mode
-        )
-
-    # === Phase 3: Extract TFBS/ATAC entropy data for PON building ===
-    # The tables this run just wrote, read back from the files written in this run's format
-    # (`written_table`: `FeatureOutputs` names each by its `.tsv`). One that cannot be read, or
-    # gives no label and entropy, fails the sample by the file's name: it was logged (on target,
-    # not even that) and left out of its baseline while the PON counted the donor (#99). One this
-    # run did not write is the build's to account for (`from_outputs.unwritten_reason`).
-    if pon_mode:
-        from .region_entropy_processor import load_entropy_tsv, extract_entropy_data
-        from krewlyzer.pon.from_outputs import (
-            NO_ENTROPY,
-            UnreadableTableError,
-            UnusableTableError,
-        )
-
-        for named, field in (
-            (feature_outputs.tfbs, "tfbs_data"),
-            (feature_outputs.tfbs_ontarget, "tfbs_data_ontarget"),
-            (feature_outputs.atac, "atac_data"),
-            (feature_outputs.atac_ontarget, "atac_data_ontarget"),
-        ):
-            if named is None:
-                continue
-            table = written_table(named, output_format=output_format, compress=compress)
-            if not table.exists():
-                continue
-            try:
-                frame = load_entropy_tsv(table)
-            except Exception as exc:
-                raise UnreadableTableError(table, exc) from exc
-            try:
-                data = extract_entropy_data(frame)
-            except KeyError as exc:  # no label or entropy column
-                raise UnusableTableError(table, NO_ENTROPY) from exc
-            if not data:
-                raise UnusableTableError(table, NO_ENTROPY)
-            setattr(outputs, field, data)
-            logger.debug(f"  Extracted {len(data)} labels from {table.name}")
 
     # Final checkpoint
     total_elapsed = time.time() - phase_start

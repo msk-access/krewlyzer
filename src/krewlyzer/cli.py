@@ -3,16 +3,12 @@
 import typer
 from pathlib import Path
 from rich.console import Console
-from rich.logging import RichHandler
+from krewlyzer.core.logging import configure_logging
 from rich.markup import escape
 import logging
 
 console = Console(stderr=True)
-logging.basicConfig(
-    level="INFO",
-    handlers=[RichHandler(console=console, show_time=True, show_path=False)],
-    format="%(message)s",
-)
+configure_logging()
 logger = logging.getLogger("krewlyzer-cli")
 
 

@@ -26,14 +26,13 @@ That buys three things the previous plan needed separate machinery for:
 The in-process path stays. It is the only way to build a PON without a
 cluster, and `scripts/build_pon.sh` still uses it.
 
-One difference is unavoidable and worth stating plainly. ``.EndMotif.tsv``
-stores ``Frequency`` rounded to six decimals, while the in-process path passes
-unrounded ``kmer_frequencies`` through memory. Any file-based route inherits
-that rounding. At a typical k-mer frequency of 0.0039 and a cross-donor sigma
-of 2.7e-4, one rounding step is 0.37% of sigma: the two routes agree on sigma
-to within 0.08% and on z to within about 0.002. Pinned by
-``test_the_two_routes_agree``. Since Parquet is the product and the product is
-what rounds, this is the precision that actually exists.
+Both routes read their donors here (`collect`): the in-process path from the
+folders it writes, as this route from the folders it is given. So both take
+``.EndMotif``'s ``Frequency`` as written, rounded to six decimals
+(`MOTIF_DECIMALS`). At a typical k-mer frequency of 0.0039 and a cross-donor
+sigma of 2.7e-4, one rounding step is 0.37% of sigma. Since Parquet is the
+product and the product is what rounds, this is the precision that actually
+exists.
 """
 
 from __future__ import annotations
@@ -179,7 +178,8 @@ SCREENED_SUFFIXES = (
     ".OCF",
     ".OCF.ontarget",
     ".OCF.offtarget",
-    # Motifs, and the MDS score recomputed from them when its table is absent.
+    # Motifs, and the MDS score recomputed from them when its table is absent: the `motif`
+    # stage's, which a BED donor's record says were unavailable.
     ".EndMotif",
     ".EndMotif.ontarget",
     ".BreakPointMotif",
@@ -201,6 +201,11 @@ SCREENED_SUFFIXES = (
 #: regions of its own. Every other table above is required of a donor whose run wrote it
 #: (`_written`): a table of the core pass always, and a stage's table when the record says it ran.
 OPTIONAL_SUFFIXES = (".MDS", ".MDS.ontarget", ".TFBS.ontarget", ".ATAC.ontarget")
+
+#: The stages a donor given as a fragment BED cannot run: each reads alignment records. Its record
+#: says each is ``unavailable``, which is the input it was given, not a failure, so its gaps there
+#: are logged at DEBUG; each block counts the donors it left out (`baseline_donors`).
+READ_FROM_ALIGNMENTS = ("motif", "motif_ontarget", "region_mds")
 
 #: The stages that write a table this route reads. A donor's record must say what each did
 #: (`{stage}_status`), or nothing tells this run's tables from an earlier run's.
@@ -254,9 +259,14 @@ class CollectedInputs:
     fsc_gene: List[dict] = field(default_factory=list)
     fsc_region: List[dict] = field(default_factory=list)
 
-    #: Sample stems, in directory order. Feeds the cohort digest, so it must
+    #: Sample stems, in name order (`collect`). Feeds the cohort digest, so it must
     #: hold what was actually aggregated rather than what was asked for.
     sample_ids: List[str] = field(default_factory=list)
+
+    #: What each donor was read from, in the order of `sample_ids`: ``"bed"`` for a donor whose
+    #: record says its motifs were unavailable, which only a fragment BED leaves them, and
+    #: ``"bam"`` otherwise (`cohort_kind`).
+    input_kinds: List[str] = field(default_factory=list)
 
     #: Per input above, one reason for each donor left out of it because its record says the stage
     #: that writes the input did not run: ``"gene_fsc failed (KeyError)"``. Reasons only, never
@@ -396,8 +406,8 @@ def discover_samples(directory: Path) -> List[Path]:
     """Per-sample subdirectories of ``directory``, sorted.
 
     A ``run-all`` cohort is one directory per sample; so is the
-    ``--keep-sample-outputs`` cache the in-process path writes. Sorted so a
-    rebuild aggregates in the same order and the cohort digest is stable.
+    ``--keep-sample-outputs`` cache the in-process path writes. Sorted, so they are
+    listed in one order; `collect` reads them in the order of their donors' names.
     """
     if not directory.is_dir():
         raise NotADirectoryError(f"not a directory: {directory}")
@@ -451,7 +461,7 @@ def incomplete_reason(sample_dir: Path) -> Optional[str]:
         unrecorded = unrecorded_stages(outcomes)
         if unrecorded:
             named = ", ".join(f"{stage}_status" for stage in unrecorded)
-            return f"records no {named}: written before stage outcomes were recorded; rerun it"
+            return f"records no {named}, so which of its tables this run wrote is unknown; rerun it"
         missing = [
             suffix
             for suffix in SCREENED_SUFFIXES
@@ -530,8 +540,8 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
             "panel WPS, TFBS, ATAC and gene FSC may not be GC-corrected; re-run run-all on it "
             "(a BED donor: re-extract it)"
         )
-    # The same rule as the in-process build (`require_gc_for_pon`): a panel donor needs both
-    # tables, since its on-target features (gene FSC, panel WPS) use the on-target one.
+    # A panel donor needs both tables, since its on-target features (gene FSC, panel WPS) use the
+    # on-target one.
     panel = "panel_mode" in meta.columns and bool(meta["panel_mode"].iloc[0])
     for population in gc_populations_needed(panel):
         column = f"gc_factors_{population.replace('_', '')}"
@@ -778,11 +788,11 @@ def _motif_record(
     suffix: str = "",
     table: str = "EndMotif",
 ) -> dict:
-    """K-mer frequencies and the MDS score, from the files rather than memory.
+    """K-mer frequencies and the MDS score, from the files.
 
-    The one input the in-process path takes from memory: it writes these
-    tables into a ``--keep-sample-outputs`` cache (``write_motif_files``) only
-    for this route to read. A ``run-all`` directory has them too.
+    The in-process path writes these tables into each donor's folder
+    (``write_motif_files``) for both routes to read here. A ``run-all``
+    directory has them too.
 
     The MDS score is read when present and recomputed otherwise. Recomputing is
     exact, not an approximation: ``compute_mds`` normalises its input, so
@@ -816,8 +826,8 @@ def _motif_record(
     return {"kmers": kmers, "mds": score}
 
 
-#: Why an entropy table is refused that reads and gives no ``{label: entropy}``: in both routes,
-#: this one (`_entropy_record`) and the in-process build's read-back (`process_sample`).
+#: Why an entropy table is refused that reads and gives no ``{label: entropy}`` (`_entropy_record`),
+#: by either route.
 NO_ENTROPY = "has no label and entropy to take"
 
 
@@ -884,9 +894,8 @@ def _depth_record(frame: pd.DataFrame, key: str) -> Optional[Dict[str, float]]:
 
 
 #: How each input read from a table is built from the table's frame, where it is not the frame
-#: itself. Both routes shape them here, this one (`collect`) and the in-process build's
-#: (`build._donor_input`), so the two cannot drift. Each gives None for a table without the
-#: columns its input is built from (`lacks_columns`).
+#: itself (`collect`, by which both routes read their donors). Each gives None for a table without
+#: the columns its input is built from (`lacks_columns`).
 SHAPES: Dict[str, Callable[[pd.DataFrame], Any]] = {
     "gc": _gc_record,
     "gc_ontarget": _gc_record,
@@ -950,7 +959,12 @@ def lacks_columns(name: str) -> str:
 
 
 def collect(sample_dirs: List[Path]) -> Tuple[CollectedInputs, List[Tuple[Path, str]]]:
-    """Read every baseline input from a list of per-sample directories.
+    """Read every baseline input from a list of per-sample directories, in the order of their
+    donors' names, as each folder's record names its donor (`sample_stem`), whatever the folder is
+    called. Both routes read their donors here, `--from-outputs` the folders it is given and the
+    in-process build those it made. The baselines sum over donors in the order they are read, so
+    in that order one cohort gives one PON, whatever order it was listed in, its donors finished
+    in, or its folders are named in.
 
     Returns the collected inputs and the directories that were refused, each
     with the reason. Callers decide whether a refusal is fatal; nothing is
@@ -969,7 +983,7 @@ def collect(sample_dirs: List[Path]) -> Tuple[CollectedInputs, List[Tuple[Path, 
     collected = CollectedInputs()
     skipped: List[Tuple[Path, str]] = []
 
-    for sample_dir in sample_dirs:
+    for sample_dir in sorted(sample_dirs, key=lambda d: (sample_stem(d) or "", d.name)):
         reason = incomplete_reason(sample_dir)
         if reason:
             skipped.append((sample_dir, reason))
@@ -1004,9 +1018,14 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     be read (`UnreadableTableError`), or has no rows or lacks the columns its input is built from
     (`UnusableTableError`), before any of the donor's inputs reach the cohort's.
     """
-    donor = CollectedInputs(sample_ids=[stem])
     outcomes = stage_outcomes(sample_dir, stem)
     left_out = stage_exclusions(outcomes)
+    # A record whose motifs were unavailable is a fragment BED's: only a BED leaves them so.
+    kind = "bed" if outcomes["motif"][0] == "unavailable" else "bam"
+    donor = CollectedInputs(
+        sample_ids=[stem],
+        input_kinds=[kind],
+    )
 
     def path(name: str) -> Path:
         """The donor's table the input ``name`` (a field of `CollectedInputs`) is read from."""
@@ -1028,10 +1047,14 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
         assert stage is not None  # a reason comes only from a stage's status
         left = _table_path(path(inputs[0]))
         message = f"  {stem}: left out of {', '.join(inputs)}: {reason}"
+        status = outcomes[stage][0]
         if left is not None:
             logger.warning(f"{message}; {left.name} is another run's and was not read")
-        elif outcomes[stage][0] == "not_requested":
-            # A configuration, not a failure: a WGS run asks for no on-target table.
+        elif status == "not_requested" or (
+            kind == "bed" and status == "unavailable" and stage in READ_FROM_ALIGNMENTS
+        ):
+            # A configuration, not a failure: a WGS run asks for no on-target table, and a fragment
+            # BED has no alignment records. Each block counts the donors it left out.
             logger.debug(message)
         else:
             logger.warning(message)
@@ -1108,6 +1131,15 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
             logger.debug(f"  {stem}: left out of {name}: {reason}")
 
     return donor
+
+
+def cohort_kind(collected: CollectedInputs) -> str:
+    """What the cohort was read from, as its donors' records say (`CollectedInputs.input_kinds`):
+    ``"bam"``, ``"bed"``, or ``"mixed"``. Recorded in the PON, where the gate reads whether its
+    BAM-only blocks were to be expected (`pon_gate.FROM_BAMS`)."""
+    kinds = set(collected.input_kinds)
+    assert kinds, "no donor was collected"
+    return kinds.pop() if len(kinds) == 1 else "mixed"
 
 
 def describe(collected: CollectedInputs) -> str:

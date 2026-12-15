@@ -14,7 +14,7 @@ from typing import Optional
 import logging
 
 from rich.console import Console
-from rich.logging import RichHandler
+from .core.logging import configure_logging
 
 from .core.output_utils import (
     convert_rust_tsv,
@@ -22,14 +22,7 @@ from .core.output_utils import (
 )  # Unified I/O for Parquet support
 
 console = Console(stderr=True)
-# Guard: only configure root logging if not already configured (e.g. by pytest or parent app).
-# This prevents double-logging when mfsd is imported as a library rather than called as a CLI.
-if not logging.root.handlers:
-    logging.basicConfig(
-        level="INFO",
-        handlers=[RichHandler(console=console, show_time=True, show_path=False)],
-        format="%(message)s",
-    )
+configure_logging()
 logger = logging.getLogger("mfsd")
 
 # Rust backend is required

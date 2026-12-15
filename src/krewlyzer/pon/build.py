@@ -5,10 +5,11 @@ This module provides the CLI and logic for building unified PON models.
 """
 
 import json
+import shlex
 import typer
 from collections import Counter
 from pathlib import Path
-from typing import Any, Callable, Optional, List, Dict, Sequence, Tuple
+from typing import Callable, Optional, List, Dict, Iterable, Sequence, Tuple
 from datetime import datetime
 import logging
 import tempfile
@@ -16,9 +17,9 @@ import tempfile
 import numpy as np
 import pandas as pd
 from rich.console import Console
-from rich.logging import RichHandler
+from krewlyzer.core.logging import configure_logging
 
-from .provenance import build_provenance
+from .provenance import build_provenance, donor_name
 from .model import (
     PonModel,
     GcBiasModel,
@@ -38,11 +39,7 @@ from .model import (
 )
 
 console = Console(stderr=True)
-logging.basicConfig(
-    level="INFO",
-    handlers=[RichHandler(console=console, show_time=True, show_path=False)],
-    format="%(message)s",
-)
+configure_logging()
 logger = logging.getLogger("build-pon")
 
 #: Minimum samples behind a per-key baseline entry.
@@ -120,14 +117,14 @@ from krewlyzer.core.output_provenance import (
     record_stage_outcomes,
     target_regions_digest,
 )
-from krewlyzer.core.output_utils import convert_rust_tsv, drop_tables, written_table
+from krewlyzer.core.output_utils import convert_rust_tsv, drop_tables
 
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
 
+from krewlyzer.pon import from_outputs as _from_outputs
 from krewlyzer.pon.from_outputs import (
     MDS_EXON_COLUMNS,
-    SHAPES,
     WPS_BACKGROUND_COLUMNS,
     CollectedInputs,
     PonBuildError,
@@ -137,11 +134,6 @@ from krewlyzer.pon.from_outputs import (
     baseline_donors,
     donors_text,
     error_class,
-    lacks_columns,
-    stage_exclusions,
-    stage_outcomes,
-    unrecorded_stages,
-    unwritten_reason,
 )
 from krewlyzer.validate.pon_gate import expected_blocks
 
@@ -177,40 +169,6 @@ class IncompletePonError(PonBuildError):
 CACHE_FORMAT = "parquet"
 
 
-def _kept(path: Path) -> Path:
-    """The file the build wrote for a donor's table ``path``, which names its `.tsv`: Rust and
-    `FeatureOutputs` name every table so, whatever the format it was written in."""
-    return written_table(path, output_format=CACHE_FORMAT, compress=False)
-
-
-def _donor_input(path: Path, name: str) -> Any:
-    """The donor's table at ``path``, exactly this file, as its ``name`` input (a field of
-    `CollectedInputs`): shaped as `--from-outputs` shapes it (`from_outputs.SHAPES`), or the frame.
-
-    The build wrote the table in this run, so one it cannot read, or that is gone, raises
-    `UnreadableTableError`, and one without rows, or without the columns its input is built from,
-    `UnusableTableError`, each naming the file: `--from-outputs` refuses such a donor (`_usable`),
-    and one taken here gave its input nothing while counted as used.
-    """
-    from krewlyzer.core.output_utils import read_exact_table
-
-    try:
-        frame = read_exact_table(path)
-    except Exception as exc:
-        raise UnreadableTableError(path, exc) from exc
-    if frame is None:
-        raise UnreadableTableError(path, FileNotFoundError())
-    if frame.empty:
-        raise UnusableTableError(path, "has no rows")
-    shape = SHAPES.get(name)
-    if shape is None:
-        return frame
-    record = shape(frame)
-    if record is None:
-        raise UnusableTableError(path, lacks_columns(name))
-    return record
-
-
 def _sample_failed(sample_name: str, exc: BaseException) -> None:
     """Log that the donor ``sample_name`` failed with ``exc``, on one ERROR line: an expected
     stop's own message (`TableError`, `PonBuildError`), which names files by their name only, or
@@ -223,6 +181,97 @@ def _sample_failed(sample_name: str, exc: BaseException) -> None:
         why = f"failed ({error_class(exc)})"
     logger.error(f"✗ {sample_name}: {why}")
     logger.debug(f"{sample_name}: traceback", exc_info=exc)
+
+
+def _check_made_donor(folder: Path) -> None:
+    """Raise `PonBuildError` naming why the ``folder`` a donor's run just wrote cannot be built
+    from, as `--from-outputs` refuses such a folder (`incomplete_reason`): a donor without a GC
+    factor table to correct its features with, say, or without a table its record says a stage
+    wrote. Asked as each donor finishes, so a sequential build stops at that donor."""
+    reason = _from_outputs.incomplete_reason(folder)
+    if reason is not None:
+        raise PonBuildError(f"cannot be built from: {reason}")
+
+
+def _made_despite(folder: Path, sample_name: str, exc: BaseException) -> bool:
+    """Whether the donor ``sample_name``, whose run raised ``exc``, is built from all the same:
+    its ``folder`` holds what `--from-outputs` builds from (`incomplete_reason`), so the run raised
+    once its tables and record were written, as a worker does that dies handing back its result
+    when another worker's death breaks the pool. A rebuild from the kept cache judges the folder
+    alone and builds from it, so the build does too, or the two would build two PONs. Says so on
+    one WARNING line, by the error's class (`error_class`); the traceback goes to DEBUG.
+    """
+    if not folder.is_dir() or _from_outputs.incomplete_reason(folder) is not None:
+        return False
+    logger.warning(
+        f"  {sample_name}: its run raised {error_class(exc)} after its folder was complete; "
+        "built from the folder, as a rebuild from it would be"
+    )
+    logger.debug(f"{sample_name}: traceback", exc_info=exc)
+    return True
+
+
+def _refuse_or_stop(
+    refused: Sequence[Tuple[Path, str]], total: int, *, allow_failures: bool
+) -> None:
+    """Name each donor folder in ``refused`` with why it cannot be built from, and stop the build
+    unless --allow-failures goes on without them, or none of the ``total`` is left. Both routes
+    refuse a folder by the same checks (`from_outputs.collect`): `--from-outputs` the folders it is
+    given, the in-process build those it made. By folder name only."""
+    for directory, reason in refused:
+        logger.warning(f"  skipping {directory.name}: {reason}")
+    if refused and not allow_failures:
+        logger.error(
+            f"{len(refused)} of {total} donors cannot be built from (listed above): incomplete, "
+            "holding a table that cannot be read or used, or not made as this PON's donors are. "
+            "Use --allow-failures to build without them."
+        )
+        raise typer.Exit(1)
+    if refused and len(refused) == total:
+        logger.error("No donors left to build from")
+        raise typer.Exit(1)
+
+
+def _stop_on_repeated_donors(names: Iterable[str], source: str) -> None:
+    """Stop the build when ``source`` gives one donor more than once: the same input twice, two
+    files of one name in two folders, a BAM and a BED of one donor, or two folders of one donor's
+    tables. Each would be built from, and counted in `n_samples` and in every baseline, as two
+    donors. Which of them is the donor is not the build's to guess, so --allow-failures does not
+    choose one. Names each by its name and count, never by a path."""
+    repeated = sorted((name, n) for name, n in Counter(names).items() if n > 1)
+    if repeated:
+        logger.error(
+            f"The {source} gives a donor more than once: "
+            + ", ".join(f"{name} ({n})" for name, n in repeated)
+            + ". Give each donor once."
+        )
+        raise typer.Exit(1)
+
+
+def _check_sample_list(
+    samples: Sequence[Path], *, allow_failures: bool
+) -> Dict[Path, str]:
+    """The inputs of the sample list that do not exist, by their donor's name, checked before any
+    donor is extracted, as a repeated donor is (`_stop_on_repeated_donors`).
+
+    A missing input used to fail only in its turn, after the donors before it were extracted. It
+    is named here on one ERROR line, by its donor's name, never its path. The build stops, or with
+    --allow-failures goes on without it, and counts it with the donors that failed."""
+    _stop_on_repeated_donors((donor_name(s) for s in samples), "sample list")
+    missing = {s: donor_name(s) for s in samples if not s.exists()}
+    if missing:
+        logger.error(
+            f"{len(missing)} of {len(samples)} inputs in the sample list do not exist: "
+            + ", ".join(missing.values())
+            + (
+                ". Building without them (--allow-failures)."
+                if allow_failures
+                else ". Use --allow-failures to build without them."
+            )
+        )
+        if not allow_failures:
+            raise typer.Exit(1)
+    return missing
 
 
 def _stop_unless_donors_agree(
@@ -339,8 +388,8 @@ def _process_sample_subprocess(
     This wrapper configures the rayon thread pool for this subprocess,
     then calls process_sample. It's designed to be called via ProcessPoolExecutor.
 
-    The donor's tables are written in `CACHE_FORMAT`, the format `--from-outputs` reads, and
-    collected from the files written (`_kept`): `FeatureOutputs` names each by its `.tsv`.
+    The donor's tables are written in `CACHE_FORMAT`, the format `--from-outputs` reads, and the
+    build reads them as it does (`from_outputs.collect`).
 
     Args:
         sample_path: Path to BAM/CRAM or BED.gz file.
@@ -402,13 +451,9 @@ def _process_sample_subprocess(
         pon_mode=True,  # Skip PON normalization (we're building it)
         output_format=CACHE_FORMAT,
         compress=False,
-        # Makes the kept cache readable by --from-outputs.
-        #
-        # The k-mer counts already reach the model through memory, so this
-        # changes nothing about the PON being built. It changes what the cache
-        # is worth afterwards: without these two tables the directory is short
-        # of the one input --from-outputs cannot reconstruct, so re-aggregating
-        # after an aggregation fix meant re-reading every BAM.
+        # The motif tables, and the record of the motif stages, that both routes build the
+        # motif baselines from: the build reads its donors' folders as --from-outputs does
+        # (`from_outputs.collect`), which refuses a record that holds no motif stage.
         write_motif_files=True,
     )
 
@@ -692,7 +737,8 @@ def build_pon(
     # to the blacklist. A donor read at another mapq or length range, on another genome, or split
     # by another target BED holds fragments, or GC factors, the others do not. The assay too for a
     # --from-outputs donor, whose tables the build reads: it decides which ones there are. A BED
-    # donor's features are made here, with the build's.
+    # donor's features are made here, with the build's, which the record in its folder names
+    # (`adopt_extraction_record`), so a rebuild from that folder holds it to the PON's.
     mapq, minlen, maxlen, skip_duplicates = 20, 65, 1000, True
     # The target BED by content, as the PON records it: "" for none (WGS).
     target_digest = target_regions_digest(resolved_target_path)
@@ -715,9 +761,17 @@ def build_pon(
     from_output_dirs: List[Path] = []
     collected: Optional[CollectedInputs] = None
     if from_outputs is not None:
-        from krewlyzer.pon import from_outputs as _from_outputs
-
         candidates = _from_outputs.discover_samples(from_outputs)
+        # By the name each folder's record holds, which its tables are named for: a folder copied
+        # under a second name is the same donor.
+        _stop_on_repeated_donors(
+            (
+                stem
+                for stem in map(_from_outputs.sample_stem, candidates)
+                if stem is not None
+            ),
+            "output directory",
+        )
         reasons = {d: _from_outputs.incomplete_reason(d) for d in candidates}
         # The blacklist the donors were extracted with, as run-all scores samples with one: `-x`
         # names it, and a donor extracted with another is refused. Without `-x` they must agree,
@@ -779,20 +833,11 @@ def build_pon(
             "Their gene FSC tables were made two ways: rerun the donors whose setting the PON is not for.",
         )
         from_output_dirs = [d for d, reason in reasons.items() if reason is None]
-        refused = [(d, reason) for d, reason in reasons.items() if reason is not None]
-        for directory, reason in refused:
-            logger.warning(f"  skipping {directory.name}: {reason}")
-        if refused and not allow_failures:
-            logger.error(
-                f"{len(refused)} of {len(candidates)} sample directories cannot be "
-                "built from (listed above): incomplete, holding a table that cannot be "
-                "read, or not made as this PON's donors are. Use --allow-failures to "
-                "build without them."
-            )
-            raise typer.Exit(1)
-        if refused and not from_output_dirs:
-            logger.error("No donors left to build from")
-            raise typer.Exit(1)
+        _refuse_or_stop(
+            [(d, reason) for d, reason in reasons.items() if reason is not None],
+            len(candidates),
+            allow_failures=allow_failures,
+        )
         samples = [Path(d) for d in from_output_dirs]
     else:
         assert sample_list is not None  # guarded above
@@ -808,6 +853,18 @@ def build_pon(
         source = "output directory" if from_outputs is not None else "sample list"
         logger.error(f"No samples found in {source}")
         raise typer.Exit(1)
+
+    # The sample list, checked before any donor is extracted: a donor given twice stops the build,
+    # and an input that does not exist stops it, or with --allow-failures is counted as failed.
+    missing_inputs: Dict[Path, str] = {}
+    # Every donor the sample list gives, by name, for the rebuild command (`_log_rebuild_command`):
+    # those --allow-failures goes on without below, missing or refused, are among them.
+    given: List[str] = []
+    if from_outputs is None:
+        missing_inputs = _check_sample_list(samples, allow_failures=allow_failures)
+        given = [donor_name(s) for s in samples]
+        samples = [s for s in samples if s not in missing_inputs]
+        n_samples = len(samples)
 
     # The blacklist, by run-all's rule: a PON fitted on donors with blacklisted fragments kept is a
     # baseline for a population no scored sample belongs to, since run-all drops them. Only
@@ -834,8 +891,6 @@ def build_pon(
     # a donor of another code. Its GC record is judged too, as a donor folder's is: its features
     # are corrected with the table beside it, which must be one its extraction says it fitted.
     if from_outputs is None:
-        from krewlyzer.pon import from_outputs as _from_outputs
-
         assert (
             resolved_exclude_path is not None
         )  # resolve_exclude_regions returns or raises
@@ -880,18 +935,6 @@ def build_pon(
         if n_samples < 1:
             logger.error("No donors left to build from")
             raise typer.Exit(1)
-
-    # What the cohort was made of, recorded in the model.
-    #
-    # Derived here, before `samples` is rewritten to the aggregated sample ids
-    # further down. The gate uses it to decide whether a missing `mds_baseline`
-    # or `region_mds` is legitimate: those need a BAM, so their absence is
-    # expected for a fragment-BED cohort and a defect for a BAM one.
-    if from_outputs is not None:
-        input_kind = "outputs"
-    else:
-        n_bam = sum(1 for s in samples if str(s).endswith((".bam", ".cram")))
-        input_kind = "bam" if n_bam == n_samples else ("bed" if n_bam == 0 else "mixed")
 
     # Panel mode detection (based on resolved targets)
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
@@ -1045,31 +1088,51 @@ def build_pon(
     # Where each sample's features land. Kept when asked for: extraction is
     # the expensive half of a build, and discarding it means a rebuild costs a
     # full pass over every BAM and leave-one-out costs n of them.
+    # The command that rebuilds this PON from the folders it keeps (`_log_rebuild_command`), with
+    # the targets, the genome and the read filters this build used: without them the rebuild
+    # resolves its own, a named assay's bundled set or an error, and hg19, and refuses every donor
+    # this build read with proper pairs only.
+    rebuild_argv: Optional[List[str]] = None
     if keep_sample_outputs is not None:
         keep_sample_outputs.mkdir(parents=True, exist_ok=True)
         temp_output_dir = str(keep_sample_outputs)
         logger.info(f"Sample outputs (kept): {temp_output_dir}")
+        if from_outputs is None:
+            rebuild_argv = [
+                "krewlyzer",
+                "build-pon",
+                "--from-outputs",
+                temp_output_dir,
+                "--assay",
+                assay,
+                "-G",
+                genome,
+                *(
+                    ["-T", str(resolved_target_path)]
+                    if target_source == "explicit"
+                    else ["--skip-target-regions"] if target_source == "skipped" else []
+                ),
+                *(["--require-proper-pair"] if require_proper_pair else []),
+                "-r",
+                str(reference),
+                *(["--cohort-label", cohort_label] if cohort_label else []),
+            ]
     else:
         temp_base = str(temp_dir) if temp_dir else None
         temp_output_dir = tempfile.mkdtemp(prefix="pon_build_", dir=temp_base)
         logger.info(f"Temporary output directory: {temp_output_dir}")
 
-    # Process samples
-    all_outputs: List[SampleOutputs] = []
-    # Each donor that failed, by its path, with its name.
-    failed_samples: Dict[Path, str] = {}
+    # Process samples. The donors made, by name: each whose folder the build can build from,
+    # whose run finished or raised once that folder was complete (`_made_despite`).
+    made: List[str] = []
+    # Each donor that failed, by its path, with its name: an input that does not exist, then each
+    # whose processing failed.
+    failed_samples: Dict[Path, str] = dict(missing_inputs)
     processing_start = time.time()
 
     try:
         # Resolve gene BED once for all samples
         gene_bed = assets.get_gene_bed_for_mode(assay)
-
-        # Helper to extract sample name from path
-        def get_sample_name(sample_path: Path) -> str:
-            name = sample_path.stem
-            for suffix in [".bed", ".bam", ".cram"]:
-                name = name.replace(suffix, "")
-            return name
 
         # Build sample info list
         # Extraction is skipped entirely for --from-outputs: the features
@@ -1079,9 +1142,7 @@ def build_pon(
         sample_infos = (
             []
             if from_outputs is not None
-            else [
-                (sample_path, get_sample_name(sample_path)) for sample_path in samples
-            ]
+            else [(sample_path, donor_name(sample_path)) for sample_path in samples]
         )
 
         if actual_parallel > 1:
@@ -1092,6 +1153,8 @@ def build_pon(
                 f"Starting parallel processing with {actual_parallel} workers..."
             )
 
+            # Each donor whose run raised, judged once the pool has shut down (below).
+            raised: List[Tuple[Path, str, Exception]] = []
             with ProcessPoolExecutor(
                 max_workers=actual_parallel, mp_context=mp_context
             ) as executor:
@@ -1120,18 +1183,29 @@ def build_pon(
                     try:
                         timeout_val = sample_timeout if sample_timeout > 0 else None
                         outputs = future.result(timeout=timeout_val)
-                        all_outputs.append(outputs)
+                        _check_made_donor(Path(temp_output_dir) / sample_name)
+                        made.append(sample_name)
                         logger.info(
                             f"[{completed}/{n_samples}] ✓ {sample_name} ({outputs.fragment_count:,} frags)"
                         )
 
                     except Exception as e:
                         # On to the next: the pool runs every donor submitted to it whatever
-                        # fails, so each is named, and whether to stop is decided after.
-                        failed_samples[sample_path] = sample_name
-                        _sample_failed(sample_name, e)
+                        # fails, and whether to stop is decided after.
+                        raised.append((sample_path, sample_name, e))
 
-            # Implicit barrier: ProcessPoolExecutor.__exit__ waits for all futures
+            # ProcessPoolExecutor.__exit__ waits for every worker to exit, so no folder changes
+            # from here: each holds what a rebuild from the kept cache reads. A broken pool fails
+            # each donor's future before it stops the workers, so a folder judged in the loop
+            # could still be written to, and a donor the rebuild builds from left out here.
+            for sample_path, sample_name, error in raised:
+                if _made_despite(
+                    Path(temp_output_dir) / sample_name, sample_name, error
+                ):
+                    made.append(sample_name)
+                else:
+                    failed_samples[sample_path] = sample_name
+                    _sample_failed(sample_name, error)
 
         else:
             # ─────────────────────────────────────────────────────────────────
@@ -1158,8 +1232,8 @@ def build_pon(
                         pon_mode=True,  # Skip PON normalization (we're building it)
                         output_format=CACHE_FORMAT,  # as in the subprocess path above
                         compress=False,
-                        # As in the subprocess path above: the cache is only
-                        # re-aggregatable if it carries the motif tables.
+                        # As in the subprocess path above: the build reads them from
+                        # the donor's folder.
                         write_motif_files=True,
                     )
 
@@ -1177,11 +1251,17 @@ def build_pon(
                         sample_name,
                         sample_params,
                     )
+                    _check_made_donor(Path(temp_output_dir) / sample_name)
                     # Last, as in the subprocess path, where region-MDS runs in the worker: a
                     # donor is either built from or failed, never both.
-                    all_outputs.append(outputs)
+                    made.append(sample_name)
 
                 except Exception as e:
+                    if _made_despite(
+                        Path(temp_output_dir) / sample_name, sample_name, e
+                    ):
+                        made.append(sample_name)
+                        continue
                     failed_samples[sample_path] = sample_name
                     _sample_failed(sample_name, e)
                     if not allow_failures:
@@ -1193,37 +1273,58 @@ def build_pon(
         processing_elapsed = time.time() - processing_start
         logger.info("-" * 60)
         logger.info(
-            f"Processing complete: {len(all_outputs)} succeeded, {len(failed_samples)} failed ({processing_elapsed:.1f}s)"
+            f"Processing complete: {len(made)} succeeded, {len(failed_samples)} failed ({processing_elapsed:.1f}s)"
         )
-
         if failed_samples and not allow_failures:
             # Here, after the loop, not at the failure: a parallel build runs its whole queue
             # whatever fails, and the line saying why it stopped must come after every donor's.
+            if rebuild_argv is not None:
+                _log_rebuild_command(
+                    rebuild_argv,
+                    Path(temp_output_dir),
+                    given,
+                    made,
+                    output=output,
+                    stopped=True,
+                )
             logger.error(
                 f"Stopped: {len(failed_samples)} donor(s) failed "
                 f"({', '.join(failed_samples.values())}). Use --allow-failures to continue"
             )
             raise typer.Exit(1)
-        if from_outputs is None and len(all_outputs) < 1:
+        if from_outputs is None and not made:
             logger.error("No samples processed successfully")
             raise typer.Exit(1)
-        # The donors the PON is built from: the cohort digest and `n_samples` count these, not
-        # the ones --allow-failures went on without.
-        samples = [s for s in samples if s not in failed_samples]
 
         # ═══════════════════════════════════════════════════════════════════════════
         # COLLECT DATA FOR BASELINE AGGREGATION
         # ═══════════════════════════════════════════════════════════════════════════
+        #
+        # Both routes read their donors' tables by one function (`from_outputs.collect`), in name
+        # order: --from-outputs before setup, from the folders it was given, and this route here,
+        # from the folders it made. One cohort gives one PON, whichever route built it, whatever
+        # order its donors were listed or finished in, and a rebuild from a kept cache gives the
+        # PON the build did. A table the build cannot read or use refuses its donor by name.
+        if from_outputs is None:
+            logger.info("=" * 60)
+            logger.info(f"COLLECTING BASELINE DATA ({len(made)} donors)")
+            logger.info("=" * 60)
+            collected, refused = _from_outputs.collect(
+                [Path(temp_output_dir) / name for name in made]
+            )
+            if refused and not allow_failures and rebuild_argv is not None:
+                _log_rebuild_command(
+                    rebuild_argv,
+                    Path(temp_output_dir),
+                    given,
+                    list(collected.sample_ids),
+                    output=output,
+                    stopped=True,
+                )
+            _refuse_or_stop(refused, len(made), allow_failures=allow_failures)
+        assert collected is not None
+        logger.info(f"  {_from_outputs.describe(collected)}")
 
-        logger.info("=" * 60)
-        logger.info(f"COLLECTING BASELINE DATA ({len(all_outputs)} samples)")
-        logger.info("=" * 60)
-
-        # One set of inputs for both routes: --from-outputs read its donors' tables before setup
-        # (`from_outputs.collect`), and this route fills an empty one below. The names here are its
-        # fields, so Phase 3 builds and counts both routes' donors from the same lists.
-        if collected is None:
-            collected = CollectedInputs()
         all_gc_data = collected.gc
         all_gc_data_ontarget = collected.gc_ontarget
         all_fsd_data = collected.fsd
@@ -1256,236 +1357,18 @@ def build_pon(
         wps_background_paths = collected.wps_background_paths
         mds_gene_paths = collected.mds_gene_paths
         mds_exon_paths = collected.mds_exon_paths
-        # The input path of each donor, by name: whether motifs were counted depends on it.
-        input_paths = {name: path for path, name in sample_infos}
 
-        for outputs in all_outputs:
-            sample_name = outputs.sample_id
-            feat = outputs.feature_outputs
-
-            # A stage the donor's record says did not run gives no input, whatever is in its
-            # folder, and leaves the donor out of the inputs built from it, with the reason: as
-            # --from-outputs takes the same donor from the same folder (`stage_exclusions`), so a
-            # rebuild from a kept cache leaves it out of the same baselines. Every donor's folder
-            # holds a record of this run, a BED donor's too (`adopt_extraction_record`); one
-            # without a stage's status would have that stage taken as run.
-            outcomes = stage_outcomes(Path(temp_output_dir) / sample_name, sample_name)
-            unrecorded = unrecorded_stages(outcomes)
-            if unrecorded:
-                raise RuntimeError(
-                    f"{sample_name}'s record holds no status for "
-                    f"{', '.join(unrecorded)}: the build cannot tell which of its tables this "
-                    "run wrote"
-                )
-            left_out = stage_exclusions(outcomes)
-            for name, reason in left_out.items():
-                collected.excluded.setdefault(name, []).append(reason)
-            from_bam = str(input_paths[sample_name]).lower().endswith((".bam", ".cram"))
-
-            def ran(name: str) -> bool:
-                """Whether the stage that writes ``name``'s table ran, as the donor's record says:
-                a table of the core pass, which no stage writes, is always this run's.
-                """
-                return name not in left_out
-
-            def counted_none(name: str, what: str) -> None:
-                """The donor gave no ``name`` k-mers: say why, unless its record already has."""
-                if ran(name):
-                    collected.excluded.setdefault(name, []).append(
-                        f"counted no {what}" if from_bam else "input is a fragment BED"
-                    )
-
-            # The tables of this donor's run its inputs are read from, each read whole and shaped
-            # as --from-outputs shapes it (`_donor_input`). One the build cannot read, or without
-            # the columns its input is built from, stops the build by its name: each was logged
-            # at DEBUG and left out of its input, while the PON counted the donor (#99).
-            tables: Tuple[Tuple[str, Optional[Path], Optional[List[str]]], ...] = (
-                (
-                    ("gc", feat.fsc_counts, None),
-                    ("gc_ontarget", feat.fsc_counts_ontarget, None),
-                    ("fsd", feat.fsd, fsd_paths),
-                    ("fsd_ontarget", feat.fsd_ontarget, fsd_ontarget_paths),
-                    ("ocf", feat.ocf, None),
-                    ("ocf_ontarget", feat.ocf_ontarget, None),
-                    ("ocf_offtarget", feat.ocf_offtarget, None),
-                    ("fsc_gene", feat.fsc_gene, None),
-                    ("fsc_region", feat.fsc_region, None),
-                )
-                if feat
-                else ()
-            )
-            for name, table, paths in tables:
-                if ran(name) and table is not None:
-                    table = _kept(table)
-                    getattr(collected, name).append(_donor_input(table, name))
-                    if paths is not None:  # the baselines Rust reads by path
-                        paths.append(str(table))
-
-            # Collect WPS paths for Rust v2.0 vector baseline
-            if feat and feat.wps and feat.wps.exists():
-                wps_paths.append(str(feat.wps))
-
-            # Collect WPS background (Alu stacking) data
-            if feat and feat.wps_background and feat.wps_background.exists():
-                wps_background_paths.append(str(feat.wps_background))
-
-            # Collect WPS panel parquets (panel mode only)
-            if (
-                ran("wps_panel_paths")
-                and feat
-                and feat.wps_panel
-                and feat.wps_panel.exists()
-            ):
-                wps_panel_paths.append(str(feat.wps_panel))
-
-            # Collect region MDS gene paths (generated during processing)
-            sample_mds_gene = _kept(
-                Path(temp_output_dir) / sample_name / f"{sample_name}.MDS.gene.tsv"
-            )
-            if ran("mds_gene_paths") and sample_mds_gene.exists():
-                mds_gene_paths.append(str(sample_mds_gene))
-
-            # The exon table is written by the same run_region_mds call, so it
-            # costs nothing extra to baseline -- and it is the finest
-            # localisation krewlyzer produces, which had no baseline at all.
-            sample_mds_exon = _kept(
-                Path(temp_output_dir) / sample_name / f"{sample_name}.MDS.exon.tsv"
-            )
-            if ran("mds_exon_paths") and sample_mds_exon.exists():
-                mds_exon_paths.append(str(sample_mds_exon))
-
-            # Collect MDS data (from extraction)
-            if outputs.mds_counts:
-                all_mds_data.append(
-                    {"kmers": outputs.mds_counts, "mds": outputs.mds_score}
-                )
-            else:
-                counted_none("mds", "end motifs")
-
-            # Breakpoint motifs, genome-wide and on-target. `mds` is None: MDS
-            # is defined on end motifs, and a number here would be a different
-            # statistic wearing the same name.
-            for counts, bucket, name, what in (
-                (
-                    outputs.bpm_counts,
-                    all_bpm_data,
-                    "breakpoint_motif",
-                    "breakpoint motifs",
-                ),
-                (
-                    outputs.bpm_counts_ontarget,
-                    all_bpm_data_ontarget,
-                    "breakpoint_motif_ontarget",
-                    "on-target breakpoint motifs",
-                ),
-            ):
-                total = sum(counts.values()) if counts else 0
-                if ran(name) and counts and total > 0:
-                    bucket.append(
-                        {
-                            "kmers": {k: v / total for k, v in counts.items()},
-                            "mds": None,
-                        }
-                    )
-                else:
-                    counted_none(name, what)
-
-            # Collect on-target MDS data (panel mode)
-            # Uses on-target k-mer frequencies for separate panel-mode baseline
-            if (
-                ran("mds_ontarget")
-                and outputs.em_counts_ontarget
-                and sum(outputs.em_counts_ontarget.values()) > 0
-            ):
-                from krewlyzer.core.motif_processor import (
-                    compute_mds as _compute_mds_from_em,
-                )
-
-                mds_on_val = _compute_mds_from_em(outputs.em_counts_ontarget)
-                total_on = sum(outputs.em_counts_ontarget.values())
-                kmer_freqs_on = {
-                    k: v / total_on for k, v in outputs.em_counts_ontarget.items()
-                }
-                all_mds_data_ontarget.append(
-                    {"kmers": kmer_freqs_on, "mds": mds_on_val}
-                )
-                logger.debug(
-                    f"  Collected on-target MDS data from {sample_name}: MDS={mds_on_val:.4f}"
-                )
-            else:
-                counted_none("mds_ontarget", "on-target end motifs")
-
-            # Region entropy, which process_sample read back from the tables it wrote: genome-wide
-            # (off-target / WGS-like), and on target from the panel's own regions (pre-intersected
-            # with the targets, for higher signal), written only for an assay that has them.
-            for name, data, bucket in (
-                ("tfbs", outputs.tfbs_data, all_tfbs_data),
-                ("atac", outputs.atac_data, all_atac_data),
-                ("tfbs_ontarget", outputs.tfbs_data_ontarget, all_tfbs_data_ontarget),
-                ("atac_ontarget", outputs.atac_data_ontarget, all_atac_data_ontarget),
-            ):
-                if not ran(name):
-                    continue
-                if data:
-                    bucket.append(data)
-                else:
-                    collected.excluded.setdefault(name, []).append(
-                        unwritten_reason(name)
-                    )
-
-        logger.info(f"  GC samples: {len(all_gc_data)}")
-        logger.info(f"  FSD samples: {len(all_fsd_data)}")
-        logger.info(f"  WPS sample parquets: {len(wps_paths)}")
-        logger.info(f"  OCF samples: {len(all_ocf_data)}")
-        if is_panel_mode:
-            logger.info(f"  OCF on-target samples: {len(all_ocf_data_ontarget)}")
-            logger.info(f"  OCF off-target samples: {len(all_ocf_data_offtarget)}")
-        logger.info(f"  MDS samples: {len(all_mds_data)}")
-        if is_panel_mode:
-            logger.info(f"  MDS on-target samples: {len(all_mds_data_ontarget)}")
-        logger.info(f"  TFBS samples: {len(all_tfbs_data)}")
-        logger.info(f"  ATAC samples: {len(all_atac_data)}")
-        if is_panel_mode:
-            logger.info(f"  FSD on-target samples: {len(all_fsd_data_ontarget)}")
-            logger.info(f"  FSC gene samples: {len(all_fsc_gene_data)}")
-            logger.info(f"  FSC region samples: {len(all_fsc_region_data)}")
-
-        # ═══════════════════════════════════════════════════════════════════════
-        # --from-outputs: what was read
-        # ═══════════════════════════════════════════════════════════════════════
-        #
-        # Everything below this point is shared. The two routes differ only in how
-        # `collected` got filled -- one extracts features from BAMs, the other
-        # reads features someone already extracted -- and they converge here so
-        # neither can drift into producing a model the other cannot.
-        if from_outputs is not None:
-            from krewlyzer.pon import from_outputs as _from_outputs
-
-            logger.info("=" * 60)
-            logger.info(
-                f"AGGREGATING {len(from_output_dirs)} run-all output directories"
-            )
-            logger.info("=" * 60)
-            # Read before any setup, with every donor it refused refused with the rest: what it
-            # holds is exactly the donors in `from_output_dirs`.
-            assert collected is not None
-            logger.info(f"  {_from_outputs.describe(collected)}")
-
-            # The digest must record what was aggregated, not what was asked for.
-            samples = [Path(stem) for stem in collected.sample_ids]
-
-        if len(all_gc_data) < 1:
-            source = (
-                "aggregated from the output directories"
-                if from_outputs is not None
-                else "processed successfully"
-            )
-            logger.error(f"No samples {source}")
-            raise typer.Exit(1)
+        # The donors the PON is built from: the cohort digest and `n_samples` count these, not
+        # the ones --allow-failures went on without.
+        donor_names = list(collected.sample_ids)
+        # What the cohort was read from, as its donors' records say, recorded in the model: the
+        # gate reads it to tell a BAM-only block a fragment-BED cohort could not give from one
+        # that failed (`pon_gate.FROM_BAMS`).
+        input_kind = _from_outputs.cohort_kind(collected)
 
         # Every donor in each baseline the model holds is counted, and every one left out of a
         # baseline is counted by its reason; one in neither raises, by block (`baseline_donors`).
-        n_samples = len(samples)
+        n_samples = len(donor_names)
         blocks = expected_blocks(is_panel_mode, input_kind)
         donor_counts = baseline_donors(collected, n_samples, blocks)
         for block, tally in donor_counts.items():
@@ -1682,13 +1565,13 @@ def build_pon(
                 else ""
             ),
             target_regions_sha256=target_digest if is_panel_mode else "",
-            # Provenance, from the sample list actually read at the top of this
-            # function. The four models already in the repo record only n_samples,
+            # Provenance, from the names of the donors the PON is built from
+            # (`donor_names`). The four models already in the repo record only n_samples,
             # so none of them can be reproduced or checked against a rebuild.
             # `input_kind` lets the gate tell "not asked for" from "went wrong":
             # mds_baseline and region_mds need a BAM, so their absence is
             # legitimate for a fragment-BED cohort and a defect for a BAM one.
-            **build_provenance(samples, __version__, cohort_label, input_kind),
+            **build_provenance(donor_names, __version__, cohort_label, input_kind),
             baseline_donors=donor_counts,
             gc_bias=gc_bias,
             fsd_baseline=fsd_baseline,
@@ -1941,61 +1824,81 @@ def build_pon(
         # cache could not in fact be reused until it started carrying the
         # motif tables. Re-aggregating is minutes; re-extracting is hours.
         logger.info(f"Kept per-sample outputs in {temp_output_dir}")
-        # With the targets, the genome and the read filters this build used: without them the
-        # rebuild resolves its own, a named assay's bundled set or an error, and hg19, and refuses
-        # every donor this build read with proper pairs only.
-        if target_source == "explicit":
-            target_arg = f" -T {resolved_target_path}"
-        elif target_source == "skipped":
-            target_arg = " --skip-target-regions"
-        else:
-            target_arg = ""
-        pair_arg = " --require-proper-pair" if require_proper_pair else ""
-        _log_rebuild_command(
-            f"krewlyzer build-pon --from-outputs {temp_output_dir} "
-            f"--assay {assay} -G {genome}{target_arg}{pair_arg} -r {reference} "
-            f"-o {output}",
-            Path(temp_output_dir),
-        )
+        if rebuild_argv is not None:
+            _log_rebuild_command(
+                rebuild_argv,
+                Path(temp_output_dir),
+                given,
+                donor_names,
+                output=output,
+                stopped=False,
+            )
     elif temp_output_dir and Path(temp_output_dir).exists():
         shutil.rmtree(temp_output_dir)
         logger.debug(f"Cleaned up temp directory: {temp_output_dir}")
 
 
-def _log_rebuild_command(command: str, cache: Path) -> None:
-    """Name the command that rebuilds this PON from the kept cache, and the donors it would refuse.
+def _log_rebuild_command(
+    argv: Sequence[str],
+    cache: Path,
+    given: Sequence[str],
+    admitted: Sequence[str],
+    *,
+    output: Path,
+    stopped: bool,
+) -> None:
+    """Print the command that rebuilds this PON from the kept ``cache`` without re-reading a BAM:
+    ``argv``, each part quoted for the shell, writing ``output``, with --allow-failures when fewer
+    donors were ``admitted`` than the sample list gave (``given``, by name). An input that did not
+    exist, or a BED donor the build refused, has no folder for the rebuild to see; it is counted
+    all the same.
 
-    Judged by what the folders hold, as `--from-outputs` judges whether they are complete
-    (`incomplete_reason`), not by what the build was given. Their read filters and blacklist are
-    this build's, and the command carries its proper-pair setting, so the rebuild's filter and
-    blacklist checks pass them. A donor given as a BED is not extracted, so its folder holds no
-    motif tables (its record is its extraction's, adopted from beside the BED), and a BAM donor
-    whose motif tables were not written lacks them too. (One whose Region-MDS did not run is not refused: its record says so, and the rebuild
-    leaves it out of those two baselines.) Each refused folder is named with its reason, and with
-    none to rebuild from, no command is offered.
+    The rebuild holds the folders to the checks the build held them to, by the same function, in
+    the same order (`from_outputs.collect`): after a success it builds the same PON, refusing by
+    name the folders of the donors this build failed or refused. After the build ``stopped`` on a
+    donor, it is printed only when every donor given has a folder: a sequential build stops at its
+    first failure, and a command printed then would rebuild from the donors before it, at or above
+    the three-donor floor, and name none it never reached. The donors without a folder are named
+    instead, and with none to rebuild from, no command is offered. A donor that failed has a folder
+    the rebuild refuses: the record in it is incomplete (`incomplete_reason`). One whose run raised
+    once its folder was complete was built from, as the rebuild builds from it (`_made_despite`).
+    Printed after a stop, the command writes beside ``output``, named for its donors, never over
+    it: the build wrote nothing there, and a PON there, an earlier build's, would be replaced by
+    one built from fewer donors than this build was asked for.
     """
-    from krewlyzer.pon import from_outputs as _from_outputs
-
-    folders = _from_outputs.discover_samples(cache)
-    reasons = {d: _from_outputs.incomplete_reason(d) for d in folders}
-    refused = {d: r for d, r in reasons.items() if r is not None}
-    for directory, reason in refused.items():
-        logger.warning(f"  {directory.name} cannot be rebuilt from: {reason}")
-    rebuildable = len(folders) - len(refused)
-    if rebuildable == 0:
-        logger.warning(
-            f"  None of its {len(folders)} donor folders can be rebuilt from with "
-            "--from-outputs; rebuild from the sample list."
+    if stopped:
+        unreached = [name for name in given if not (cache / name).is_dir()]
+        if unreached:
+            logger.warning(
+                f"  {len(unreached)} of {len(given)} donors were not reached, or failed before "
+                f"writing one, so have no folder in the kept cache: {', '.join(unreached)}. A "
+                "rebuild from it would leave them out; build again from the sample list, with a "
+                "new --keep-sample-outputs."
+            )
+            return
+        if not admitted:
+            logger.warning(
+                f"  None of its {len(given)} donors can be built from: build again from the "
+                "sample list, with a new --keep-sample-outputs."
+            )
+            return
+        output = output.with_name(
+            f"{output.stem}.{len(admitted)}-of-{len(given)}-donors{output.suffix}"
         )
-        return
+    command = [
+        *argv,
+        "-o",
+        str(output),
+        *(["--allow-failures"] if len(admitted) < len(given) else []),
+    ]
     logger.info(
         "  Rebuild from them without re-reading a BAM "
-        f"({rebuildable} of {len(folders)} donors):\n    {command}"
+        f"({len(admitted)} of {len(given)} donors):\n    {shlex.join(command)}"
     )
-    if refused:
-        logger.warning(
-            f"  That rebuild refuses the {len(refused)} donors named above, and with "
-            f"--allow-failures builds from the other {rebuildable}."
+    if stopped:
+        logger.info(
+            f"  It writes {output.name}, beside the PON this build was to write: check it with "
+            "`krewlyzer validate-pon`, then move it into place."
         )
 
 

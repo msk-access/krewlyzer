@@ -20,9 +20,9 @@ import pytest
 
 from conftest import clean_commit, requires_data
 
-from .buildpon import past_the_model, synth_build_pon
+from .buildpon import cohort_build_pon
 from .pon_donor import build_donor, dense_panel, extract, factor_tables
-from .runall import SAMPLE, write_arms
+from .runall import SAMPLE
 
 pytestmark = [pytest.mark.invariant, requires_data, clean_commit]
 
@@ -32,19 +32,12 @@ RUN_SPECIFIC = {"timestamp", "extraction_time_seconds"}
 
 @pytest.fixture(scope="module")
 def panel(tmp_path_factory):
-    """The dense panel donor, with two target sets: targets on chr1 only, so extraction fits both
-    factor tables, and the dense ones, which leave too few off-target fragments to fit one. And the
-    arms file FSD reads: FSD on turns on the PON's GC gate."""
+    """The dense panel donor, with targets on chr1 only, so extraction fits both factor tables."""
     root = tmp_path_factory.mktemp("pon_cache_record")
-    donor, unfittable = dense_panel(root)
+    donor, _ = dense_panel(root)
     fitted = root / "chr1.bed"
     fitted.write_text("chr1\t0\t300000\n")
-    return SimpleNamespace(
-        donor=donor,
-        fitted=fitted,
-        unfittable=unfittable,
-        arms=write_arms(donor.directory / "arms.validated.bed", donor),
-    )
+    return SimpleNamespace(donor=donor, fitted=fitted)
 
 
 def _record(folder):
@@ -122,41 +115,55 @@ def _motif_tables(monkeypatch, fails):
     monkeypatch.setattr(sample_processor, "write_motif_tables", fails)
 
 
-#: A step of the build's per-donor path made to fail: how; the stage its donor's record names
-#: the failure under (none for the genome-wide motif tables, which no stage records yet); and the
-#: line that logs it.
+#: A step of the build's per-donor path made to fail, in every donor: how; the stage its donors'
+#: records name the failure under; the line that logs it; and what that does to the build.
+#: Without a Region-MDS or a motif table from any donor, those baselines cannot be built, so the
+#: build stops naming one.
 FAILED_STEPS = {
-    "region-mds": (_region_mds, "region_mds", "region-mds failed (OSError)"),
-    "motif tables": (_motif_tables, None, "failed to write motif tables (OSError)"),
+    "region-mds": (
+        _region_mds,
+        "region_mds",
+        "region-mds failed (OSError)",
+        "the PON was not written: no region_mds block",
+    ),
+    "motif tables": (
+        _motif_tables,
+        "motif",
+        "failed to write motif tables (OSError)",
+        "the PON was not written: no mds_baseline block",
+    ),
 }
 
 
+@pytest.mark.parametrize("whole_cohort", ["wgs"], indirect=True)
 @pytest.mark.parametrize("step", FAILED_STEPS)
 def test_a_failed_step_is_recorded_and_logged_by_its_class_alone(
-    panel, tmp_path, caplog, monkeypatch, step
+    cohort_env, tmp_path, caplog, monkeypatch, step
 ):
     """The build's region-mds step, and its motif tables' write, logged a failure with its
     message, which can carry the BAM's path, and sample folders are named for the patient
-    (invariant #4). The donor's record and the log name the exception's class. (The dense donor's
-    build goes past its model: `past_the_model`.)"""
-    make_fail, stage, logged = FAILED_STEPS[step]
+    (invariant #4). The donors' records and the log name the exception's class."""
+    make_fail, stage, logged, stop = FAILED_STEPS[step]
     where = f"{tmp_path}/P-0000000/sample.bam"
 
     def fails(*args, **kwargs):
         raise OSError(f"cannot open {where}")
 
     make_fail(monkeypatch, fails)
-    past_the_model(monkeypatch)
     with caplog.at_level(logging.WARNING):
-        built = synth_build_pon(panel.donor, tmp_path / "build")
+        built = cohort_build_pon(cohort_env, tmp_path / "build")
 
-    assert built.exit_code == 0, built.output
-    if stage is not None:
-        stem = panel.donor.bam.stem
+    assert built.exit_code == 1, built.output
+    assert stop in caplog.text, caplog.text
+    for donor in cohort_env.bams:
+        stem = donor.bam.stem
         row = pd.read_parquet(
             tmp_path / "build" / "kept" / stem / f"{stem}.metadata.parquet"
         ).iloc[0]
-        assert (row[f"{stage}_status"], row[f"{stage}_error"]) == ("failed", "OSError")
+        assert (row[f"{stage}_status"], row[f"{stage}_error"]) == (
+            "failed",
+            "OSError",
+        ), stem
     assert logged in caplog.text, caplog.text
     assert "P-0000000" not in caplog.text, caplog.text
 
@@ -168,34 +175,15 @@ def test_from_outputs_gc_check_accepts_the_donor_the_build_accepted(panel, tmp_p
     from krewlyzer.pon import from_outputs
 
     cache = tmp_path / SAMPLE
-    build_donor(panel.donor, cache, panel.fitted, arms=panel.arms)  # raises if refused
+    build_donor(panel.donor, cache, panel.fitted)
 
     assert from_outputs.gc_reason(cache, SAMPLE) is None
-
-
-def test_from_outputs_gc_check_refuses_the_donor_for_the_build_s_reason(
-    panel, tmp_path
-):
-    """A donor the build refuses on GC: `--from-outputs`' GC check of the cache it leaves refuses
-    it for that reason, not as a build from before the GC-lookup fix."""
-    from krewlyzer.pon import from_outputs
-
-    cache = tmp_path / SAMPLE
-    with pytest.raises(
-        from_outputs.PonBuildError, match="no off-target GC factor table"
-    ):
-        build_donor(panel.donor, cache, panel.unfittable, arms=panel.arms)
-
-    reason = from_outputs.gc_reason(cache, SAMPLE)
-    assert reason is not None and reason.startswith(
-        "not GC-corrected, off-target"
-    ), reason
 
 
 @pytest.mark.parametrize("given", ["bam", "bed"])
 def test_an_earlier_record_in_the_folder_is_replaced(panel, tmp_path, given):
     """The per-donor path into a folder holding an `extract --no-gc-correct` record of the donor.
-    It fits both tables, and that record, saying none was written, disowned them: the GC gate
+    It fits both tables, and that record, saying none was written, disowned them: the PON build
     refused the donor for having no off-target table. The record must be this run's, from its
     extraction or the BED's, and no copy of the earlier one, in any format, is left beside it.
     (`build-pon` itself refuses a used `--keep-sample-outputs` directory; the per-donor path must
@@ -214,8 +202,7 @@ def test_an_earlier_record_in_the_folder_is_replaced(panel, tmp_path, given):
         assert result.exit_code == 0, result.output
         bed = extracted / f"{SAMPLE}.bed.gz"
 
-    # raises if refused
-    build_donor(panel.donor, cache, panel.fitted, input_path=bed, arms=panel.arms)
+    build_donor(panel.donor, cache, panel.fitted, input_path=bed)
 
     assert _record(cache)["gc_correction_computed"]
     assert not earlier.exists()

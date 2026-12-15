@@ -287,10 +287,13 @@ MOTIF_TABLES: Tuple[str, ...] = (
 )
 
 
-#: The stages whose tables a run may not write, and the tables each one writes. Two kinds:
+#: The stages whose tables a run may not write, and the tables each one writes. Three kinds:
 #:
 #: - The optional stages run-all carries on past. run-all keeps going when one of these fails,
 #:   by design, so that one stage cannot cost a sample its other features.
+#: - The genome-wide motif tables (`motif`), written only from a BAM or CRAM: motifs are counted
+#:   while reading one, so a `build-pon` donor given as a fragment BED has none, and its record
+#:   says why. run-all reads a BAM and stops if they cannot be written.
 #: - The target-split tables (`*_ontarget`, `ocf_offtarget`). A panel run writes one only when
 #:   it counted some fragment on that side of the targets (for OCF, one that overlapped an OCF
 #:   region there), and removes an earlier run's copy when none did (#143), so each is this
@@ -332,6 +335,12 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
     "fsd_ontarget": (".FSD.ontarget.parquet",),
     "ocf_ontarget": (".OCF.ontarget.parquet", ".OCF.ontarget.sync.parquet"),
     "ocf_offtarget": (".OCF.offtarget.parquet", ".OCF.offtarget.sync.parquet"),
+    "motif": (
+        ".EndMotif.parquet",
+        ".EndMotif1mer.parquet",
+        ".BreakPointMotif.parquet",
+        ".MDS.parquet",
+    ),
     "motif_ontarget": (
         ".EndMotif.ontarget.parquet",
         ".BreakPointMotif.ontarget.parquet",
@@ -381,6 +390,10 @@ STAGE_UNAVAILABLE: Dict[str, str] = {
     # targets and still leave a side of OCF empty.
     "ocf_ontarget": "no on-target fragment of this run overlapped an OCF region",
     "motif_ontarget": _NO_FRAGMENT_ON_TARGET,
+    # A donor's record of it is why the PON build reads a BED donor's folder, which has no motif
+    # tables, and leaves the donor out of the motif baselines with this reason; and how the PON
+    # records its cohort as read from BEDs (`from_outputs.cohort_kind`).
+    "motif": "the input is a fragment BED: motifs are counted while reading a BAM or CRAM",
     "ocf_offtarget": "no off-target fragment of this run overlapped an OCF region",
 }
 

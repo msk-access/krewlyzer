@@ -404,9 +404,9 @@ def test_a_pon_without_an_mds_baseline_gives_mds_z_unavailable(sample, tmp_path)
 
 
 @clean_commit
-def test_a_cached_motif_step_leaves_the_mds_z_record_alone(sample, tmp_path):
-    """A rerun that reuses the motif tables (same PON) did not z-score them; their record
-    stands, failures included.
+def test_a_cached_motif_step_leaves_the_motif_records_alone(sample, tmp_path):
+    """A rerun that reuses the motif tables (same PON) neither wrote nor z-scored them; their
+    record stands, failures included: `motif` says the run that wrote them counted motifs.
 
     TSV, because the motif cache check looks for `.tsv` names only (noted in the plan, not
     fixed here). The earlier failure is written into the record by hand: it is what a rewrite
@@ -423,6 +423,7 @@ def test_a_cached_motif_step_leaves_the_mds_z_record_alone(sample, tmp_path):
     row.to_csv(path, sep="\t", index=False)
     _run_tsv(sample, out, pon_model=pon, skip_pon=False)
     assert _outcomes_tsv(out)["mds_z"] == ("failed", "OSError")
+    assert _outcomes_tsv(out)["motif"] == ("ran", "")
     assert _outcomes_tsv(out)["uxm"] == ("not_requested", ""), "the rest is rewritten"
 
 

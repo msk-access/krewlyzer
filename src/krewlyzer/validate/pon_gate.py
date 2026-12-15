@@ -124,7 +124,9 @@ PANEL_BAM_ONLY_BLOCKS = (
     "breakpoint_motif_baseline_ontarget",
 )
 
-#: The cohorts whose donors were read from BAM/CRAM, so had what the BAM-only blocks need.
+#: The cohorts whose donors were read from BAM/CRAM, so had what the BAM-only blocks need
+#: (`from_outputs.cohort_kind`). `outputs` is a PON `--from-outputs` built before it recorded its
+#: donors' kind: that route then refused a donor without motif tables, which only a BAM gives.
 FROM_BAMS = ("bam", "mixed", "outputs")
 
 
@@ -255,7 +257,8 @@ def _check_required_blocks(table: pd.DataFrame) -> List[Finding]:
         # failure that let `region_mds` disappear behind one warning line.
         #
         # Models built before the field exists record nothing, and stay a
-        # warning -- guessing either way would be worse than saying so.
+        # warning -- guessing either way would be worse than saying so. So
+        # does a kind not read from BAMs, which the message names.
         kind = ""
         if not meta.empty:
             kind = str(meta.iloc[0].get("input_kind", "") or "").strip().lower()
@@ -272,10 +275,17 @@ def _check_required_blocks(table: pd.DataFrame) -> List[Finding]:
                         f"The cohort was {kind!r}, which should have produced "
                         "them -- check the build log for region-mds warnings."
                         if from_bams
-                        else "These need BAM/CRAM input. This model does not "
-                        "record what its cohort was made of (built before "
-                        "`input_kind`), so a fragment-BED cohort and a failed "
-                        "build look the same here."
+                        else (
+                            (
+                                f"These need BAM/CRAM input, and the model records its cohort "
+                                f"as {kind!r}, not as read from BAM/CRAM."
+                            )
+                            if kind
+                            else "These need BAM/CRAM input. This model does not "
+                            "record what its cohort was made of (built before "
+                            "`input_kind`), so a fragment-BED cohort and a failed "
+                            "build look the same here."
+                        )
                     )
                 ),
                 evidence={"missing": missing_bam, "input_kind": kind},
