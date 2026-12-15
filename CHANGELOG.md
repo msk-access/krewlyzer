@@ -663,10 +663,10 @@ All notable changes to this project will be documented in this file.
   that failed was never named. A worker's own timeout error is reported with its class, not as
   `--sample-timeout` expiring. A table the builders written in Rust refuse (FSD, WPS and
   Region-MDS) still ends in a traceback, which names the file by its name only.
-- **A crash prints no local variables (#110).** Typer printed every frame's local variables
-  in a traceback by default before 0.23.0, and krewlyzer allows Typer 0.15.0 and later. A local
+- **A crash prints no local variables (#110).** Typer printed local variables in a traceback
+  by default before 0.23.0, and krewlyzer allows Typer 0.15.0 and later. A local
   can hold the path of a sample folder, which is named for the patient. The CLI now leaves them
-  out whatever Typer is installed.
+  out whatever Typer is installed, and its test fails without that setting on any Typer.
 - **A PON that is missing a block is not written (#99).** The Region-MDS (gene and exon) and
   gene and region FSC baselines were dropped with a warning when their builder failed, the WPS
   background baseline returned None on any failure but a refusal, and a baseline that came out

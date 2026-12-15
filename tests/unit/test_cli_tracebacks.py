@@ -18,8 +18,22 @@ from conftest import plain
 
 
 def test_a_crash_prints_no_local_variables(tmp_path):
+    """Typer is first made to show local variables by default, as every release before 0.23.0
+    does, so only the app's own setting leaves them out: the test fails without it on any Typer.
+    With the Typer CI installs it passed with the setting deleted, which leaves an environment
+    with an older Typer, one not reinstalled since, printing them."""
     script = tmp_path / "crash.py"
     script.write_text(textwrap.dedent("""
+            import typer
+
+            _init = typer.Typer.__init__
+
+            def _showing_locals_by_default(self, *args, **kwargs):
+                kwargs.setdefault("pretty_exceptions_show_locals", True)
+                _init(self, *args, **kwargs)
+
+            typer.Typer.__init__ = _showing_locals_by_default
+
             from krewlyzer.cli import app
 
             @app.command("crash-for-test")
