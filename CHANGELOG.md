@@ -163,9 +163,10 @@ All notable changes to this project will be documented in this file.
 - **The command that rebuilds a PON from its kept cache rebuilds that PON (#110).** The
   `--from-outputs` command a build with `--keep-sample-outputs` prints left out `--cohort-label`, so
   the rebuild recorded none, and it judged the kept folders itself, by checks the build had not
-  applied. It now carries `--cohort-label`, `--allow-failures` when the build left a donor out, and
-  each part quoted for the shell; the rebuild refuses the folders the build refused, by the same
-  function. A build that stops on a donor prints it too, when
+  applied. It now carries `--cohort-label`, `--allow-failures` when the build left a donor out
+  (an input that did not exist among them), and each part quoted for the shell, and counts the
+  donors it rebuilds from against every donor the sample list gave; the rebuild refuses the
+  folders the build refused, by the same function. A build that stops on a donor prints it too, when
   every donor has a folder; when one has none, as after a sequential build stops at its first
   failure, the log names those donors and prints no command, since a rebuild would leave them out
   without saying so.

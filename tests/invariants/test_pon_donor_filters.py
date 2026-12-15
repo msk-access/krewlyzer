@@ -359,6 +359,8 @@ def test_a_sample_list_is_checked_before_extraction(
     that does not exist failed only in its turn, after the donors before it were extracted. The
     list is checked first, and each fault named by the donor's name, never its path: the build
     stops before it extracts a donor, or with `--allow-failures` goes on without a missing input.
+    The rebuild it then prints counted only the donors that existed (`4 of 4 donors`) and left out
+    `--allow-failures`: it counts every donor the list gave, as the build's summary does.
     """
     add, named, overridable = LIST_FAULTS[fault]
     inputs = [d.bam for d in cohort_env.bams] + [add(cohort_env, tmp_path)]
@@ -381,6 +383,13 @@ def test_a_sample_list_is_checked_before_extraction(
             assert result.exit_code == 0, result.output
             assert _pon(workdir / "pon.parquet").n_samples == 4
             assert "4 succeeded, 1 failed" in caplog.text, caplog.text
+            offered = [
+                r.getMessage()
+                for r in caplog.records
+                if "Rebuild from" in r.getMessage()
+            ]
+            assert offered and "(4 of 5 donors)" in offered[0], offered
+            assert "--allow-failures" in shlex.split(offered[0].split("\n", 1)[1])
         else:
             assert result.exit_code == 1, result.output
             assert not (workdir / "kept").exists()

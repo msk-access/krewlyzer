@@ -839,8 +839,12 @@ def build_pon(
     # The sample list, checked before any donor is extracted: a donor given twice stops the build,
     # and an input that does not exist stops it, or with --allow-failures is counted as failed.
     missing_inputs: Dict[Path, str] = {}
+    # Every donor the sample list gives, by name, for the rebuild command (`_log_rebuild_command`):
+    # those --allow-failures goes on without below, missing or refused, are among them.
+    given: List[str] = []
     if from_outputs is None:
         missing_inputs = _check_sample_list(samples, allow_failures=allow_failures)
+        given = [donor_name(s) for s in samples]
         samples = [s for s in samples if s not in missing_inputs]
         n_samples = len(samples)
 
@@ -1238,9 +1242,6 @@ def build_pon(
         logger.info(
             f"Processing complete: {len(made)} succeeded, {len(failed_samples)} failed ({processing_elapsed:.1f}s)"
         )
-        # The names of the donors this build set out to make, for the rebuild command.
-        given = [name for _, name in sample_infos]
-
         if failed_samples and not allow_failures:
             # Here, after the loop, not at the failure: a parallel build runs its whole queue
             # whatever fails, and the line saying why it stopped must come after every donor's.
@@ -1803,7 +1804,8 @@ def _log_rebuild_command(
 ) -> None:
     """Print the command that rebuilds this PON from the kept ``cache`` without re-reading a BAM:
     ``argv``, each part quoted for the shell, with --allow-failures when fewer donors were
-    ``admitted`` than the build was ``given`` (by name).
+    ``admitted`` than the sample list gave (``given``, by name). An input that did not exist, or a
+    BED donor the build refused, has no folder for the rebuild to see; it is counted all the same.
 
     The rebuild holds the folders to the checks the build held them to, by the same function, in
     the same order (`from_outputs.collect`): after a success it builds the same PON, refusing by
