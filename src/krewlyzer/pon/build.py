@@ -193,6 +193,24 @@ def _check_made_donor(folder: Path) -> None:
         raise PonBuildError(f"cannot be built from: {reason}")
 
 
+def _made_despite(folder: Path, sample_name: str, exc: BaseException) -> bool:
+    """Whether the donor ``sample_name``, whose run raised ``exc``, is built from all the same:
+    its ``folder`` holds what `--from-outputs` builds from (`incomplete_reason`), so the run raised
+    once its tables and record were written, as a worker does that dies handing back its result
+    when another worker's death breaks the pool. A rebuild from the kept cache judges the folder
+    alone and builds from it, so the build does too, or the two would build two PONs. Says so on
+    one WARNING line, by the error's class (`error_class`); the traceback goes to DEBUG.
+    """
+    if not folder.is_dir() or _from_outputs.incomplete_reason(folder) is not None:
+        return False
+    logger.warning(
+        f"  {sample_name}: its run raised {error_class(exc)} after its folder was complete; "
+        "built from the folder, as a rebuild from it would be"
+    )
+    logger.debug(f"{sample_name}: traceback", exc_info=exc)
+    return True
+
+
 def _refuse_or_stop(
     refused: Sequence[Tuple[Path, str]], total: int, *, allow_failures: bool
 ) -> None:
@@ -1106,8 +1124,8 @@ def build_pon(
         temp_output_dir = tempfile.mkdtemp(prefix="pon_build_", dir=temp_base)
         logger.info(f"Temporary output directory: {temp_output_dir}")
 
-    # Process samples. The donors made, by name: each whose run finished and whose folder the
-    # build can build from.
+    # Process samples. The donors made, by name: each whose folder the build can build from,
+    # whose run finished or raised once that folder was complete (`_made_despite`).
     made: List[str] = []
     # Each donor that failed, by its path, with its name: an input that does not exist, then each
     # whose processing failed.
@@ -1174,6 +1192,11 @@ def build_pon(
                     except Exception as e:
                         # On to the next: the pool runs every donor submitted to it whatever
                         # fails, so each is named, and whether to stop is decided after.
+                        if _made_despite(
+                            Path(temp_output_dir) / sample_name, sample_name, e
+                        ):
+                            made.append(sample_name)
+                            continue
                         failed_samples[sample_path] = sample_name
                         _sample_failed(sample_name, e)
 
@@ -1229,6 +1252,11 @@ def build_pon(
                     made.append(sample_name)
 
                 except Exception as e:
+                    if _made_despite(
+                        Path(temp_output_dir) / sample_name, sample_name, e
+                    ):
+                        made.append(sample_name)
+                        continue
                     failed_samples[sample_path] = sample_name
                     _sample_failed(sample_name, e)
                     if not allow_failures:
@@ -1814,7 +1842,8 @@ def _log_rebuild_command(
     first failure, and a command printed then would rebuild from the donors before it, at or above
     the three-donor floor, and name none it never reached. The donors without a folder are named
     instead, and with none to rebuild from, no command is offered. A donor that failed has a folder
-    the rebuild refuses: the record in it is incomplete (`incomplete_reason`).
+    the rebuild refuses: the record in it is incomplete (`incomplete_reason`). One whose run raised
+    once its folder was complete was built from, as the rebuild builds from it (`_made_despite`).
     """
     if stopped:
         unreached = [name for name in given if not (cache / name).is_dir()]

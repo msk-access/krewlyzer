@@ -453,6 +453,44 @@ def _rebuilt_from_folders_named_otherwise(
     return pons
 
 
+def _raised_after_its_folder_was_complete(
+    cohort, tmp_path, caplog, request
+) -> Tuple[Path, Path]:
+    """The cohort built in process with `--allow-failures`, one donor's run raising once its
+    folder is complete, as a worker does that dies handing back its result; and rebuilt from the
+    kept cache with the command the build printed. The build left the donor out, and the rebuild,
+    which judges its folder alone, built from it."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+    from krewlyzer.pon import build
+
+    finish = build._region_mds_for_donor
+
+    def raises_for_one(*args, **kwargs):
+        finish(*args, **kwargs)
+        if args[4].name == "donor2":
+            raise RuntimeError("the pool broke")
+
+    request.getfixturevalue("monkeypatch").setattr(
+        build, "_region_mds_for_donor", raises_for_one
+    )
+    with caplog.at_level(logging.INFO, logger="build-pon"):
+        built = cohort_build_pon(
+            cohort, tmp_path / "build", "--parallel-samples", 1, "--allow-failures"
+        )
+    assert built.exit_code == 0, built.output
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(
+        "donor2: its run raised RuntimeError after its folder was complete" in w
+        for w in warned
+    ), warned
+    rebuilt_pon = tmp_path / "rebuilt.pon.parquet"
+    rebuilt = CliRunner().invoke(app, _printed_rebuild(caplog, rebuilt_pon))
+    assert rebuilt.exit_code == 0, rebuilt.output
+    return tmp_path / "build" / "pon.parquet", rebuilt_pon
+
+
 def _built_in_two_orders(parallel: int):
     """The cohort built in process twice, from its sample list in order and then reversed, by
     ``parallel`` processes. The sums run in donor order. With two workers, their first donor is one
@@ -486,6 +524,7 @@ TWO_BUILDS = {
     "sample list reversed": _built_in_two_orders(1),
     "built in workers in two orders": _built_in_two_orders(2),
     "folders named otherwise": _rebuilt_from_folders_named_otherwise,
+    "a donor raised after its folder was complete": _raised_after_its_folder_was_complete,
 }
 
 

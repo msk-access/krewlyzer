@@ -167,7 +167,9 @@ All notable changes to this project will be documented in this file.
   applied. It now carries `--cohort-label`, `--allow-failures` when the build left a donor out
   (an input that did not exist among them), and each part quoted for the shell, and counts the
   donors it rebuilds from against every donor the sample list gave; the rebuild refuses the
-  folders the build refused, by the same function. A build that stops on a donor prints it too, when
+  folders the build refused, by the same function. A donor whose run raised once its folder was
+  complete, as a worker does that dies handing back its result, was left out of the PON and
+  built from by the rebuild; the build now builds from it too, with a WARNING naming the error. A build that stops on a donor prints it too, when
   every donor has a folder; when one has none, as after a sequential build stops at its first
   failure, the log names those donors and prints no command, since a rebuild would leave them out
   without saying so.

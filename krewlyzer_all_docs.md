@@ -7474,7 +7474,9 @@ file the command is one line, to paste as it is. The rebuild reads the folders b
 the function the build read them by, in the same order, so it builds the same
 PON; when the build left a donor out, the command carries `--allow-failures`, and
 the rebuild names that donor's folder as it refuses it. An input that did not exist
-has no folder, and is counted all the same. A build that stops on a
+has no folder, and is counted all the same. A donor whose run raised once its folder
+was complete, as a worker does that dies handing back its result, is built from, as
+the rebuild would, with a WARNING naming the error. A build that stops on a
 donor prints the command only when every donor has a folder: a sequential build
 stops at its first failure, and a rebuild from the donors before it would hold
 fewer than the cohort without saying so. The log names the donors without a
