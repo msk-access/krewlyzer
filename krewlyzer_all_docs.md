@@ -7469,11 +7469,12 @@ success, so every rebuild re-ran extraction over every BAM — hours — and
 leave-one-out calibration would have cost *n* of those. The script keeps them,
 and they survive a failed build. A rerun re-extracts every donor; the build
 prints instead the `--from-outputs` command that rebuilds from the kept folders,
-with how many of its donors that rebuild takes. In a log file the command is one
-line, to paste as it is. The rebuild reads the folders by
+with how many of the donors the sample list gave that rebuild takes. In a log
+file the command is one line, to paste as it is. The rebuild reads the folders by
 the function the build read them by, in the same order, so it builds the same
 PON; when the build left a donor out, the command carries `--allow-failures`, and
-the rebuild names that donor's folder as it refuses it. A build that stops on a
+the rebuild names that donor's folder as it refuses it. An input that did not exist
+has no folder, and is counted all the same. A build that stops on a
 donor prints the command only when every donor has a folder: a sequential build
 stops at its first failure, and a rebuild from the donors before it would hold
 fewer than the cohort without saying so. The log names the donors without a
@@ -11858,7 +11859,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | `krewlyzer_commit` | The commit of the code that built it: from git when built from a checkout, or as the image or wheel was given it (`KREWLYZER_BUILD_COMMIT`). build-pon runs only from a commit with no uncommitted changes, and every donor was made by this commit. `stamp-pon` leaves it alone, and the release guide's Phase 2.8 diffs a release against it. Empty for a model built before it was recorded |
 | `cohort_digest` | A salted, non-reversible fingerprint of the donor set: of the donors' names, sorted, each whole (`sample1.sorted.bam` is the donor `sample1.sorted`). Two builds from the same cohort match, by either route; it reveals nothing about who is in it |
 | `cohort_label` | Optional free-text name |
-| `input_kind` | `bam`, `bed` or `mixed` — what the cohort was read from, as its donors' records say (a donor whose motifs were `unavailable` was read from a fragment BED), so the gate can tell a block that was never asked for from one that failed. A PON `--from-outputs` built before it read the records says `outputs`, which the gate does not take as read from BAMs |
+| `input_kind` | `bam`, `bed` or `mixed` — what the cohort was read from, as its donors' records say (a donor whose motifs were `unavailable` was read from a fragment BED), so the gate can tell a block that was never asked for from one that failed. A PON `--from-outputs` built before it read the records says `outputs`, which the gate takes as read from BAMs: that route then refused a donor without motif tables, which only a BAM gives |
 | `n_samples` | The donors the PON was built from: not one it refused, or one that failed under `--allow-failures` |
 | `baseline_donors` | Per baseline, how many of those donors it was built from and why it left out any of the rest, as JSON: `{"fsc_gene_baseline": {"used": 20, "excluded": {"gene_fsc failed (KeyError)": 1}}, ...}`. `validate-pon` holds each baseline to the floor `n_samples` is held to |
 | `build_date`, `assay`, `panel_mode` | As named |
@@ -12043,11 +12044,11 @@ wrote it (run-all removes one an earlier run left, and keeps what the stage wrot
 before it failed): the donor is left out of that stage's
 baselines alone, and the build log and the PON (`baseline_donors`) count it with
 the reason, for example `gene_fsc failed (KeyError)`. A build from BAMs reads the
-folders its donors' runs wrote by the same function, in the same order, by folder
-name, so a rebuild from its kept cache admits the same donors to the same
-baselines and builds the same PON. Name order also makes the PON independent of
-the order the sample list gives its donors in, and of the order a parallel build
-finishes them in. A donor given as a BED brings the record its extraction wrote into
+folders its donors' runs wrote by the same function, in the same order, by the
+donor name each folder's record gives, so a rebuild from its kept cache admits the
+same donors to the same baselines and builds the same PON. That order also makes
+the PON independent of the order the sample list gives its donors in, of the order
+a parallel build finishes them in, and of what their folders are called. A donor given as a BED brings the record its extraction wrote into
 the build's folder, without any stage an earlier run recorded there, and with the
 build's assay, which its features are made with there. The build records its
 stages as it does a BAM donor's: Region-MDS and the motifs, which read
