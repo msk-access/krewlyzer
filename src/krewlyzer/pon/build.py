@@ -1155,6 +1155,8 @@ def build_pon(
                 f"Starting parallel processing with {actual_parallel} workers..."
             )
 
+            # Each donor whose run raised, judged once the pool has shut down (below).
+            raised: List[Tuple[Path, str, Exception]] = []
             with ProcessPoolExecutor(
                 max_workers=actual_parallel, mp_context=mp_context
             ) as executor:
@@ -1191,16 +1193,21 @@ def build_pon(
 
                     except Exception as e:
                         # On to the next: the pool runs every donor submitted to it whatever
-                        # fails, so each is named, and whether to stop is decided after.
-                        if _made_despite(
-                            Path(temp_output_dir) / sample_name, sample_name, e
-                        ):
-                            made.append(sample_name)
-                            continue
-                        failed_samples[sample_path] = sample_name
-                        _sample_failed(sample_name, e)
+                        # fails, and whether to stop is decided after.
+                        raised.append((sample_path, sample_name, e))
 
-            # Implicit barrier: ProcessPoolExecutor.__exit__ waits for all futures
+            # ProcessPoolExecutor.__exit__ waits for every worker to exit, so no folder changes
+            # from here: each holds what a rebuild from the kept cache reads. A broken pool fails
+            # each donor's future before it stops the workers, so a folder judged in the loop
+            # could still be written to, and a donor the rebuild builds from left out here.
+            for sample_path, sample_name, error in raised:
+                if _made_despite(
+                    Path(temp_output_dir) / sample_name, sample_name, error
+                ):
+                    made.append(sample_name)
+                else:
+                    failed_samples[sample_path] = sample_name
+                    _sample_failed(sample_name, error)
 
         else:
             # ─────────────────────────────────────────────────────────────────

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import os
 import shlex
 import shutil
 from pathlib import Path
@@ -491,6 +492,99 @@ def _raised_after_its_folder_was_complete(
     return tmp_path / "build" / "pon.parquet", rebuilt_pon
 
 
+#: Imported by every Python the build below starts (as `sitecustomize`, from the first folder on
+#: its path), so by each worker process: `donor1`, its folder complete, breaks the pool by dying
+#: once `donor2` waits to write its last record. `donor2` ignores the SIGTERM a broken pool sends,
+#: and writes that record once the build has said it failed (the file ``go``), or after five
+#: seconds.
+_BREAK_THE_POOL = """
+import os, signal, time
+from pathlib import Path
+
+from krewlyzer.pon import build
+
+signals = Path(os.environ["KREWLYZER_TEST_POOL_SIGNALS"])
+finish = build._region_mds_for_donor
+
+
+def wait_for(name, seconds):
+    end = time.monotonic() + seconds
+    while not (signals / name).exists() and time.monotonic() < end:
+        time.sleep(0.05)
+
+
+def region_mds(*args, **kwargs):
+    donor = args[4].name
+    if donor == "donor2":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        (signals / "waiting").touch()
+        wait_for("go", 5)
+        finish(*args, **kwargs)
+        os._exit(0)
+    finish(*args, **kwargs)
+    if donor == "donor1":
+        wait_for("waiting", 60)
+        os._exit(1)
+
+
+build._region_mds_for_donor = region_mds
+"""
+
+
+def _pool_broke_while_a_donor_finished(
+    cohort, tmp_path, caplog, request
+) -> Tuple[Path, Path]:
+    """The cohort built in process by two workers, with `--allow-failures`, one dying once its
+    donor's folder is complete while another is writing its donor's last record; and rebuilt from
+    the kept cache with the command the build printed. A broken pool fails each donor's future
+    before it stops the workers, so the build judged `donor2`'s folder before its last record
+    was written, left it out, and the rebuild built from it."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+    from krewlyzer.pon import build
+
+    request.getfixturevalue("own_code")  # no pin reaches a worker
+    monkeypatch = request.getfixturevalue("monkeypatch")
+    hook, signals = tmp_path / "hook", tmp_path / "signals"
+    hook.mkdir()
+    signals.mkdir()
+    (hook / "sitecustomize.py").write_text(_BREAK_THE_POOL)
+    monkeypatch.setenv("KREWLYZER_TEST_POOL_SIGNALS", str(signals))
+    monkeypatch.setenv(
+        "PYTHONPATH",
+        os.pathsep.join(p for p in (str(hook), os.environ.get("PYTHONPATH")) if p),
+    )
+    said_failed = build._sample_failed
+
+    def says_go(sample_name, exc):
+        said_failed(sample_name, exc)
+        if sample_name == "donor2":
+            (signals / "go").touch()
+
+    monkeypatch.setattr(build, "_sample_failed", says_go)
+    bams = [d.bam for d in cohort.bams]
+    with caplog.at_level(logging.INFO, logger="build-pon"):
+        built = cohort_build_pon(
+            cohort,
+            tmp_path / "build",
+            "--parallel-samples",
+            2,
+            "--allow-failures",
+            inputs=[bams[2], bams[3], bams[0], bams[1]],
+        )
+    assert built.exit_code == 0, built.output
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(
+        "donor2: its run raised" in w and "after its folder was complete" in w
+        for w in warned
+    ), warned
+    rebuilt_pon = tmp_path / "rebuilt.pon.parquet"
+    rebuilt = CliRunner().invoke(app, _printed_rebuild(caplog, rebuilt_pon))
+    assert rebuilt.exit_code == 0, rebuilt.output
+    return tmp_path / "build" / "pon.parquet", rebuilt_pon
+
+
 def _built_in_two_orders(parallel: int):
     """The cohort built in process twice, from its sample list in order and then reversed, by
     ``parallel`` processes. The sums run in donor order. With two workers, their first donor is one
@@ -525,6 +619,7 @@ TWO_BUILDS = {
     "built in workers in two orders": _built_in_two_orders(2),
     "folders named otherwise": _rebuilt_from_folders_named_otherwise,
     "a donor raised after its folder was complete": _raised_after_its_folder_was_complete,
+    "the pool broke while a donor finished": _pool_broke_while_a_donor_finished,
 }
 
 
