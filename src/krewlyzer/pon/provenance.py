@@ -171,7 +171,8 @@ def build_provenance(
 
     ``input_kind`` records what the cohort was read from, as its donors' records say
     (`from_outputs.cohort_kind`) -- ``"bam"``, ``"bed"`` or ``"mixed"``; PONs built with
-    `--from-outputs` before it read their donors' records say ``"outputs"``. Without it the gate cannot tell a
+    `--from-outputs` before it read their donors' records say ``"outputs"``, and were read from
+    BAMs (`pon_gate.FROM_BAMS`). Without it the gate cannot tell a
     block that was never asked for from one that failed: ``mds_baseline`` and
     ``region_mds`` need a BAM, so their absence is legitimate for a fragment-BED
     cohort and a defect for a BAM one. It stayed a warning for both until this

@@ -125,8 +125,9 @@ PANEL_BAM_ONLY_BLOCKS = (
 )
 
 #: The cohorts whose donors were read from BAM/CRAM, so had what the BAM-only blocks need
-#: (`from_outputs.cohort_kind`).
-FROM_BAMS = ("bam", "mixed")
+#: (`from_outputs.cohort_kind`). `outputs` is a PON `--from-outputs` built before it recorded its
+#: donors' kind: that route then refused a donor without motif tables, which only a BAM gives.
+FROM_BAMS = ("bam", "mixed", "outputs")
 
 
 def expected_blocks(panel_mode: bool, input_kind: str) -> Tuple[str, ...]:
@@ -257,9 +258,7 @@ def _check_required_blocks(table: pd.DataFrame) -> List[Finding]:
         #
         # Models built before the field exists record nothing, and stay a
         # warning -- guessing either way would be worse than saying so. So
-        # does a kind not read from BAMs, which the message names: `outputs`,
-        # which `--from-outputs` recorded whatever its donors were read from,
-        # is in PONs built before it recorded their kind (`cohort_kind`).
+        # does a kind not read from BAMs, which the message names.
         kind = ""
         if not meta.empty:
             kind = str(meta.iloc[0].get("input_kind", "") or "").strip().lower()

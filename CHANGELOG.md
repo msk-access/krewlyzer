@@ -102,10 +102,11 @@ All notable changes to this project will be documented in this file.
   option: nothing recorded the subset, and a one-chromosome sample under a completion marker is
   indistinguishable from a whole one downstream. The docs advised it for memory errors; they now
   advise `--threads`.
-- **`input_kind` `outputs` (#110).** `--from-outputs` recorded its cohort as `outputs`, whatever
-  its donors were read from, and the gate took that as read from BAMs. A PON records instead what
-  its donors' records say, by either route: `bam`, `bed` (a donor whose motifs were `unavailable`)
-  or `mixed`. The gate reads `outputs` in a PON built before as not read from BAMs, and names it.
+- **`input_kind` `outputs` (#110).** `--from-outputs` recorded its cohort as `outputs`, which said
+  read from BAMs while it refused a donor without motif tables, which only a BAM gives. It now
+  takes a fragment BED's folder too, so a PON records instead what its donors' records say, by
+  either route: `bam`, `bed` (a donor whose motifs were `unavailable`) or `mixed`. The gate still
+  reads `outputs`, in a PON built before, as read from BAMs.
 - **`krewlyzer run-all --chromosomes` and `krewlyzer motif --chromosomes`.** Both were parsed
   and never read, so `--chromosomes chr1` processed the whole genome, and `run-all` wrote that
   whole-genome sample under a `{sample}.metadata.parquet` that looked complete. They are now

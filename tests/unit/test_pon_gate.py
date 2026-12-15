@@ -378,7 +378,7 @@ def test_a_complete_model_is_not_accused_of_missing_anything(tmp_path):
         ("bam", Severity.ERROR, "The cohort was 'bam'"),
         ("mixed", Severity.ERROR, "The cohort was 'mixed'"),
         ("bed", Severity.WARN, "records its cohort as 'bed'"),
-        ("outputs", Severity.WARN, "records its cohort as 'outputs'"),
+        ("outputs", Severity.ERROR, "The cohort was 'outputs'"),
         ("", Severity.WARN, "built before `input_kind`"),
     ],
 )
@@ -390,9 +390,10 @@ def test_bam_only_blocks_missing_are_judged_by_what_the_cohort_was_read_from(
     `mds_baseline` and `region_mds` need a BAM, so a fragment-BED cohort lacks
     them legitimately. Without the field the gate could only warn either way --
     which is how `region_mds` vanishing from a BAM build stayed a warning. A
-    kind not read from BAMs is named as recorded: `outputs`, which `--from-outputs`
-    recorded whatever its donors were read from, was counted as read from BAMs,
-    and `bed` was said to be built before the field existed.
+    kind not read from BAMs is named as recorded: `bed` was said to be built
+    before the field existed. `outputs`, which `--from-outputs` recorded before it
+    recorded its donors' kind, is read from BAMs: that route then refused a donor
+    without motif tables, which only a BAM gives.
     """
     from . import pon_fixtures
 
