@@ -325,10 +325,12 @@ def run_features(
         logger.info(f"  Target regions: {resolved_target_regions.name}")
 
     if resolved_assay:
-        enables = "gene-centric FSC" + (
-            "" if is_wgs_assay(resolved_assay) else ", panel WPS"
+        enables = (
+            ""
+            if is_wgs_assay(resolved_assay)
+            else " (enables gene-centric FSC, panel WPS)"
         )
-        logger.info(f"Assay: {resolved_assay} (enables {enables})")
+        logger.info(f"Assay: {resolved_assay}{enables}")
 
     # =========================================================================
     # 2. ASSET RESOLUTION

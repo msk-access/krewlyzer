@@ -351,10 +351,11 @@ class AssetManager:
         """
         The assay's own WPS anchors on this genome, for panel WPS.
 
-        None when the assay has none here: `wgs`, an assay with no bundled anchors, or
-        any assay on a genome that bundles none for it. Never the genome-wide anchors:
-        standing in for a missing file, they were measured as panel WPS and recorded as
-        run, and by default `{sample}.WPS.panel` was `{sample}.WPS` again, row for row.
+        None when the assay has no anchors file here: `wgs`, an assay with no bundled
+        anchors, or any assay on a genome that bundles none for it. The genome-wide
+        anchors used to stand in for a missing file: panel WPS measured them and was
+        recorded as run, and by default `{sample}.WPS.panel` was `{sample}.WPS` again,
+        row for row.
 
         Args:
             assay: Assay code (xs1, xs2).
