@@ -152,8 +152,10 @@ All notable changes to this project will be documented in this file.
   traceback: under Typer before 0.23.0 a crash printed them, among them the results folder,
   whose path can hold a sample identifier. Nothing in the repository ran it. Use
   `krewlyzer validate-output`, or `python -m krewlyzer.cli validate-output` from a checkout,
-  which needs the extension built, as the script did not. The CLI's app is now the only one,
-  and `tests/unit/test_cli_tracebacks.py` covers it.
+  which needs the extension built from the checkout's current Rust sources; the script did not.
+  A command that still runs the script gets exit 2 from Python, which validate-output's exit
+  codes would read as structural, to be retried: point it at `krewlyzer validate-output`. The
+  CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
 - **Every record gains `motif_status` and `motif_error` (#110).** The `motif` stage is the
