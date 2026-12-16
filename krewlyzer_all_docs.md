@@ -11031,6 +11031,9 @@ genome (`xs1` or `xs2` on GRCh38, or an assay none are bundled for) writes no
 table either, and records `unavailable` with a warning. Up to 0.9.2 the
 genome-wide anchors stood in for the missing ones and the stage was recorded as
 run: without `--wps-anchors`, the table was `WPS.parquet` again, row for row.
+`validate-output` reports the absent table as an error in both cases
+(`WPS.panel.ABSENT`, with the reason `panel_wps=unavailable` for an assay without
+anchors), so `run-all --strict-validation` exits 1.
 
 #### ML Use Case
 
