@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3389,7 +3389,16 @@
   <code>extension-module</code> cdylib never published to crates.io, mkdocs has its own
   <code>repo_url</code>, Nextflow its own <code>homePage</code>, and no test, script or workflow
   mentions either field. <code>package.repository</code> stays, and is what cargo says is
-  sufficient.</p>
+  sufficient.
+- <strong><code>scripts/validate_output.py</code> (#110).</strong> It ran <code>krewlyzer validate-output</code> from a checkout
+  through a Typer app of its own, which did not leave local variables out of a crash's
+  traceback: under Typer before 0.23.0 a crash printed them, among them the results folder,
+  whose path can hold a sample identifier. Nothing in the repository ran it. Use
+  <code>krewlyzer validate-output</code>, or <code>python -m krewlyzer.cli validate-output</code> from a checkout,
+  which needs the extension built from the checkout's current Rust sources; the script did not.
+  A command that still runs the script gets exit 2 from Python, which validate-output's exit
+  codes would read as structural, to be retried: point it at <code>krewlyzer validate-output</code>. The
+  CLI's app is now the only one, and <code>tests/unit/test_cli_tracebacks.py</code> covers it.</p>
 <h3 id="changed">Changed</h3>
 <ul>
 <li><strong>Every record gains <code>motif_status</code> and <code>motif_error</code> (#110).</strong> The <code>motif</code> stage is the
@@ -3926,8 +3935,8 @@ this release has none, and no later tool adds them: re-extract it before
   that failed was never named. A worker's own timeout error is reported with its class, not as
   <code>--sample-timeout</code> expiring. A table the builders written in Rust refuse (<abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> and
   Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>) still ends in a traceback, which names the file by its name only.</li>
-<li><strong>A crash prints no local variables (#110).</strong> Typer printed every frame's local variables
-  in a traceback by default before 0.23.0, and krewlyzer allows Typer 0.15.0 and later. A local
+<li><strong>A crash prints no local variables (#110).</strong> Typer printed local variables in a traceback
+  by default before 0.23.0, and krewlyzer allows Typer 0.15.0 and later. A local
   can hold the path of a sample folder, which is named for the patient. The CLI now leaves them
   out whatever Typer is installed.</li>
 <li><strong>A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> that is missing a block is not written (#99).</strong> The Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> (gene and exon) and
