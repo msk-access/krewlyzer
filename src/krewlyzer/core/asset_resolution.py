@@ -39,6 +39,12 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 
 
+def is_wgs_assay(assay: Optional[str]) -> bool:
+    """`--assay wgs`, in any case: whole-genome sequencing, which has a gene set but no
+    panel, so no targets and no panel WPS anchors."""
+    return assay is not None and assay.lower() == "wgs"
+
+
 def resolve_target_regions(
     explicit_path: Optional[Path],
     assay: Optional[str],
@@ -146,7 +152,7 @@ def resolve_target_regions(
             return bundled_path, "bundled"
 
         except FileNotFoundError as e:
-            if assay.lower() == "wgs":
+            if is_wgs_assay(assay):
                 log.debug("Target resolution: --assay wgs has no targets, WGS mode")
                 return None, "none"
             raise ValueError(

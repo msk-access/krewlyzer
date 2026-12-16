@@ -106,7 +106,7 @@ def unavailable(sample, tmp_path_factory):
     absent = root / "absent.bed.gz"
     patches = (
         (AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: None),
-        (AssetManager, "get_wps_anchors", lambda self, assay=None: absent),
+        (AssetManager, "get_wps_anchors", lambda self, assay: None),
         (AssetManager, "tfbs_regions", property(lambda self: absent)),
         (AssetManager, "atac_regions", property(lambda self: absent)),
     )
@@ -169,6 +169,19 @@ def test_a_stage_whose_input_is_missing_records_unavailable(unavailable):
 def test_a_stage_nobody_asked_for_records_not_requested(not_requested):
     for stage in ("uxm", "mfsd", *ASSET_STAGES, "region_mds_z"):
         assert not_requested[stage] == ("not_requested", ""), stage
+
+
+def test_a_wgs_run_asks_for_no_panel_wps(sample, tmp_path, caplog):
+    """WGS has no panel, so no panel anchors. The genome-wide ones stood in for them:
+    `--assay wgs` warned that the anchors were missing, then measured the genome-wide
+    ones as `{sample}.WPS.panel` and recorded panel WPS as run."""
+    out = tmp_path / "out"
+    with caplog.at_level(logging.WARNING):
+        result = _run(sample, out, assay="wgs")
+    warnings = [r.getMessage() for r in caplog.records]
+    assert not [m for m in warnings if "WPS anchors" in m], warnings
+    assert result["panel_wps"] == ("not_requested", "")
+    assert not (out / "S.WPS.panel.parquet").exists()
 
 
 def test_without_a_pon_neither_mds_z_score_was_requested(ran, not_requested):

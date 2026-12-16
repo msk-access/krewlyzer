@@ -33,6 +33,7 @@ import logging
 import time
 
 from ..assets import AssetManager
+from .asset_resolution import is_wgs_assay
 from .gc_assets import report_gc_tables, resolve_feature_gc_tables
 from .fsc_processor import process_fsc, read_fsc_counts
 from .fsr_processor import process_fsr
@@ -324,7 +325,10 @@ def run_features(
         logger.info(f"  Target regions: {resolved_target_regions.name}")
 
     if resolved_assay:
-        logger.info(f"Assay: {resolved_assay} (enables gene-centric FSC, panel WPS)")
+        enables = "gene-centric FSC" + (
+            "" if is_wgs_assay(resolved_assay) else ", panel WPS"
+        )
+        logger.info(f"Assay: {resolved_assay} (enables {enables})")
 
     # =========================================================================
     # 2. ASSET RESOLUTION
@@ -963,11 +967,14 @@ def run_features(
             )
         logger.info(f"✓ WPS: {outputs.wps.name}")
 
-    # Panel WPS (assay-specific)
-    if resolved_assay and enable_wps:
+    # Panel WPS: WPS over the assay's own anchors, beside the genome-wide `{sample}.WPS`.
+    # Not for WGS, which has no panel: run-all records it as not requested. A panel assay
+    # with no anchors on this genome is unavailable, never measured over the genome-wide
+    # ones: by default that wrote `{sample}.WPS` again as `{sample}.WPS.panel`.
+    if resolved_assay and enable_wps and not is_wgs_assay(resolved_assay):
         try:
             panel_anchors = assets.get_wps_anchors(resolved_assay)
-            if panel_anchors and panel_anchors.exists():
+            if panel_anchors is not None:
                 outputs.wps_panel = output_dir / f"{sample_name}.WPS.panel.parquet"
                 logger.info(f"Running panel WPS ({resolved_assay})...")
                 _core.run_unified_pipeline(
@@ -1016,7 +1023,8 @@ def run_features(
                 stage_outcomes["panel_wps"] = Outcome("ran")
             else:
                 logger.warning(
-                    f"Panel WPS skipped: no WPS anchors for assay '{resolved_assay}'"
+                    f"Panel WPS skipped: no WPS anchors for assay '{resolved_assay}' "
+                    f"on {assets.genome_dir}"
                 )
                 stage_outcomes["panel_wps"] = Outcome("unavailable")
         except Exception as e:
@@ -1597,8 +1605,8 @@ def run_features(
     )
     # A separate call: the stamp returns early for a single tool that keeps the record, and a
     # single tool's own stages must still be recorded. Only what this run attempted: gene FSC
-    # and panel WPS need an assay, TFBS and ATAC need enabling. run-all, owning the record,
-    # also says which were not requested; a single tool never does.
+    # needs an assay, panel WPS one other than wgs, TFBS and ATAC need enabling. run-all,
+    # owning the record, also says which were not requested; a single tool never does.
     if owns_sample_record:
         for stage in ("gene_fsc", "panel_wps", "tfbs", "atac"):
             stage_outcomes.setdefault(stage, Outcome("not_requested"))

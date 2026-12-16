@@ -3441,6 +3441,11 @@ For targeted panels like MSK-ACCESS, genome-wide WPS anchors include many region
 - Faster processing
 - More interpretable ML features
 
+**When it runs:** with `--assay xs1` or `xs2` on GRCh37, beside the genome-wide
+`WPS.parquet`. `--assay wgs` asks for no panel WPS. An assay with no anchors bundled
+for the run's genome (GRCh38 bundles none) writes no `WPS.panel.parquet` and records
+panel WPS as unavailable, with a warning.
+
 ## CLI Options
 
 | Option | Short | Type | Default | Description |
@@ -11005,7 +11010,8 @@ X = np.column_stack([
 ### WPS Panel
 
 **File:** `{sample}.WPS.panel.parquet`  
-**Requires:** `--assay`
+**Requires:** `--assay` naming a panel whose anchors are bundled for the run's genome:
+`xs1` or `xs2` on GRCh37
 
 Same columns as `WPS.parquet`, filtered to panel gene anchors (~1,820 for xs2). Rows are panel-gene TSS and CTCF sites.
 
@@ -11018,6 +11024,13 @@ the targeted regions were the only WPS output with no healthy comparison. The
 shape statistics borrow the genome-wide `wps_shape_baseline`: a few hundred
 panel anchors is too few to fit a second one, and they overlap the
 genome-wide set.
+
+`--assay wgs` asks for no panel WPS: there is no table, and run-all records
+`panel_wps_status=not_requested`. Any other assay without anchors for the run's
+genome (`xs1` or `xs2` on GRCh38, or an assay none are bundled for) writes no
+table either, and records `unavailable` with a warning. Up to 0.9.2 the
+genome-wide anchors stood in for the missing ones and the stage was recorded as
+run: without `--wps-anchors`, the table was `WPS.parquet` again, row for row.
 
 #### ML Use Case
 

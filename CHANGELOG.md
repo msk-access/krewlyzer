@@ -543,6 +543,16 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Panel WPS is measured only over a panel's own anchors (#110).** An assay with no WPS
+  anchors of its own for the run's genome -- `--assay wgs`, `xs1` or `xs2` on GRCh38, or any
+  assay none are bundled for -- had the genome-wide anchors stand in for them, after a
+  warning: panel WPS measured them and recorded `panel_wps_status=ran`, and without
+  `--wps-anchors` `WPS.panel.parquet` was `WPS.parquet` again, row for row. `--assay wgs` now
+  asks for no panel WPS: no table, no warning, and run-all records `not_requested`, as it does
+  for a run with no assay. Another assay without anchors writes no table and records
+  `unavailable`, with a warning that names the genome. A rerun into a folder that holds the
+  earlier table removes it. `validate-output` still reports `WPS.panel.parquet` absent from a
+  WGS sample, as it did for one run without `--assay`.
 - **A log written to a file keeps each line whole (#110).** Every command logs through Rich, which
   in a file (a SLURM or Nextflow log) laid each record out at 80 columns: it wrapped every longer
   line, padded each line to the width and left the time blank where it repeated. The
