@@ -18,21 +18,26 @@ from conftest import plain
 
 
 def test_a_crash_prints_no_local_variables(tmp_path):
-    """Typer is first made to show local variables by default, as every release before 0.23.0
-    does, so only the app's own setting leaves them out: the test fails without it on any Typer.
-    With the Typer CI installs it passed with the setting deleted, which leaves an environment
-    with an older Typer, one not reinstalled since, printing them."""
+    """Typer is made to show local variables unless the app says otherwise, as
+    releases before 0.23.0 do by default, so only the app's own setting leaves them
+    out. The control run shows them whatever the app says: if it prints none,
+    nothing could have shown one."""
     script = tmp_path / "crash.py"
     script.write_text(textwrap.dedent("""
+            import sys
+
             import typer
 
-            _init = typer.Typer.__init__
+            _typer_init = typer.Typer.__init__
 
-            def _showing_locals_by_default(self, *args, **kwargs):
-                kwargs.setdefault("pretty_exceptions_show_locals", True)
-                _init(self, *args, **kwargs)
+            def _init(self, **kwargs):
+                if sys.argv[1] == "control":
+                    kwargs["pretty_exceptions_show_locals"] = True
+                else:
+                    kwargs.setdefault("pretty_exceptions_show_locals", True)
+                _typer_init(self, **kwargs)
 
-            typer.Typer.__init__ = _showing_locals_by_default
+            typer.Typer.__init__ = _init
 
             from krewlyzer.cli import app
 
@@ -45,11 +50,18 @@ def test_a_crash_prints_no_local_variables(tmp_path):
             app(["crash-for-test"])
             """))
 
-    proc = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
+    def crash(run):
+        proc = subprocess.run(
+            [sys.executable, str(script), run], capture_output=True, text=True
+        )
+        out = plain(proc.stdout + proc.stderr)
+        assert proc.returncode == 1, out
+        assert "ValueError" in out, out
+        return out
 
-    out = plain(proc.stdout + proc.stderr)
-    assert proc.returncode == 1, out
-    assert "ValueError" in out, out
+    control = crash("control")
+    assert "SENTINEL-LOCAL" in control, control
+    out = crash("app")
     assert "SENTINEL-LOCAL" not in out, out
 
 
