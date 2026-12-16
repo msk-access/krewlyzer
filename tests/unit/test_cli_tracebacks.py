@@ -9,6 +9,7 @@ handlers, so the CLI's own is never installed.
 """
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -18,8 +19,37 @@ from conftest import plain
 
 
 def test_a_crash_prints_no_local_variables(tmp_path):
+    """Typer is made to show local variables unless the app says otherwise, as
+    releases before 0.23.0 do by default, so only the app's own setting leaves them
+    out. The control run overrides that setting and must print the local: a pass
+    with nothing able to show one would prove nothing. The run is given no variable
+    that hides every local, the control's too: Typer's plain traceback, Typer
+    without Rich, and a width too narrow to print the local whole."""
+    hides_locals = (
+        "TYPER_STANDARD_TRACEBACK",
+        "_TYPER_STANDARD_TRACEBACK",
+        "TYPER_USE_RICH",
+        "TERMINAL_WIDTH",
+        "COLUMNS",
+    )
+    env = {k: v for k, v in os.environ.items() if k not in hides_locals}
     script = tmp_path / "crash.py"
     script.write_text(textwrap.dedent("""
+            import sys
+
+            import typer
+
+            _typer_init = typer.Typer.__init__
+
+            def _init(self, **kwargs):
+                if sys.argv[1] == "control":
+                    kwargs["pretty_exceptions_show_locals"] = True
+                else:
+                    kwargs.setdefault("pretty_exceptions_show_locals", True)
+                _typer_init(self, **kwargs)
+
+            typer.Typer.__init__ = _init
+
             from krewlyzer.cli import app
 
             @app.command("crash-for-test")
@@ -31,11 +61,18 @@ def test_a_crash_prints_no_local_variables(tmp_path):
             app(["crash-for-test"])
             """))
 
-    proc = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
+    def crash(run):
+        proc = subprocess.run(
+            [sys.executable, str(script), run], capture_output=True, text=True, env=env
+        )
+        out = plain(proc.stdout + proc.stderr)
+        assert proc.returncode == 1, out
+        assert "ValueError" in out, out
+        return out
 
-    out = plain(proc.stdout + proc.stderr)
-    assert proc.returncode == 1, out
-    assert "ValueError" in out, out
+    control = crash("control")
+    assert "SENTINEL-LOCAL" in control, control
+    out = crash("app")
     assert "SENTINEL-LOCAL" not in out, out
 
 

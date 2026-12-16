@@ -147,6 +147,15 @@ All notable changes to this project will be documented in this file.
   `repo_url`, Nextflow its own `homePage`, and no test, script or workflow
   mentions either field. `package.repository` stays, and is what cargo says is
   sufficient.
+- **`scripts/validate_output.py` (#110).** It ran `krewlyzer validate-output` from a checkout
+  through a Typer app of its own, which did not leave local variables out of a crash's
+  traceback: under Typer before 0.23.0 a crash printed them, among them the results folder,
+  whose path can hold a sample identifier. Nothing in the repository ran it. Use
+  `krewlyzer validate-output`, or `python -m krewlyzer.cli validate-output` from a checkout,
+  which needs the extension built from the checkout's current Rust sources; the script did not.
+  A command that still runs the script gets exit 2 from Python, which validate-output's exit
+  codes would read as structural, to be retried: point it at `krewlyzer validate-output`. The
+  CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
 - **Every record gains `motif_status` and `motif_error` (#110).** The `motif` stage is the
@@ -663,8 +672,8 @@ All notable changes to this project will be documented in this file.
   that failed was never named. A worker's own timeout error is reported with its class, not as
   `--sample-timeout` expiring. A table the builders written in Rust refuse (FSD, WPS and
   Region-MDS) still ends in a traceback, which names the file by its name only.
-- **A crash prints no local variables (#110).** Typer printed every frame's local variables
-  in a traceback by default before 0.23.0, and krewlyzer allows Typer 0.15.0 and later. A local
+- **A crash prints no local variables (#110).** Typer printed local variables in a traceback
+  by default before 0.23.0, and krewlyzer allows Typer 0.15.0 and later. A local
   can hold the path of a sample folder, which is named for the patient. The CLI now leaves them
   out whatever Typer is installed.
 - **A PON that is missing a block is not written (#99).** The Region-MDS (gene and exon) and
