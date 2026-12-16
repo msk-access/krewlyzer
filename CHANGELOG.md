@@ -147,6 +147,13 @@ All notable changes to this project will be documented in this file.
   `repo_url`, Nextflow its own `homePage`, and no test, script or workflow
   mentions either field. `package.repository` stays, and is what cargo says is
   sufficient.
+- **`scripts/validate_output.py` (#110).** It ran `krewlyzer validate-output` from a checkout
+  through a Typer app of its own, which did not leave local variables out of a crash's
+  traceback: under Typer before 0.23.0 a crash printed them, among them the results folder,
+  whose path can hold a sample identifier. Nothing in the repository ran it. Use
+  `krewlyzer validate-output`, or `python -m krewlyzer.cli validate-output` from a checkout,
+  which needs the extension built, as the script did not. The CLI's app is now the only one,
+  and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
 - **Every record gains `motif_status` and `motif_error` (#110).** The `motif` stage is the
