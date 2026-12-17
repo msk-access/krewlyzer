@@ -3,7 +3,7 @@
 //! Calculates WPS for transcript/CTCF anchor regions and Alu background hierarchies.
 //!
 //! ## Features
-//! - **Dual-stream analysis**: WPS-Nuc (nucleosome, 120bp window) and WPS-TF (TF, 16bp window)
+//! - **Dual-stream analysis**: WPS-Nuc (nucleosome, 121-base window) and WPS-TF (TF, 17-base window)
 //! - **Savitzky-Golay smoothing**: Applied via sci-rs (foreground: window=11, order=3; background: window=7, order=3)
 //! - **FFT periodicity extraction**: Nucleosome Repeat Length (NRL) and quality score via realfft
 //! - **NRL deviation scoring**: Deviation from expected 190bp with penalty (nrl_deviation_bp, adjusted_score)
@@ -36,13 +36,14 @@ use crate::gc_correction::CorrectionFactors;
 /// Configuration for WPS dual-stream analysis
 /// 
 /// Implements weighted fragment classification for:
-/// - WPS-Nuc (Nucleosome): 120bp window, weighted fragments
-/// - WPS-TF (Transcription Factor): 16bp window, short fragments
+/// - WPS-Nuc (Nucleosome): 121-base window, weighted fragments
+/// - WPS-TF (Transcription Factor): 17-base window, short fragments
 #[derive(Debug, Clone)]
 pub struct WpsConfig {
-    /// Protection window for nucleosome signal (default: 60bp, total window 120bp)
+    /// Half-width `p` of the nucleosome protection window (default 60): the window at `x`
+    /// is the `2p + 1` = 121 bases `[x - p, x + p]`.
     pub nuc_window: i64,
-    /// Protection window for TF signal (default: 8bp, total window 16bp)
+    /// Half-width `p` of the TF protection window (default 8): 17 bases `[x - p, x + p]`.
     pub tf_window: i64,
     /// Primary nucleosome fragment range (weight 1.0)
     pub nuc_primary_min: u64,
