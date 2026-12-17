@@ -1,48 +1,46 @@
 # Target Regions Directory
 
-This directory contains panel target regions for different assays.
+The capture targets bundled for each assay, by genome build. An assay's targets are resolved
+from here by `--assay` and `--genome` (`AssetManager.get_target_bed`), or from the folder that
+`KREWLYZER_DATA_DIR` names.
 
-## Expected Files
+## Files
 
-| Assay Code | Filename | Description |
-|------------|----------|-------------|
-| `XS1` | `XS1_targets.bed` | MSK-ACCESS V1 panel targets |
-| `XS2` | `XS2_targets.bed` | MSK-ACCESS V2 panel targets |
+| Assay | File |
+|-------|------|
+| `xs1` (MSK-ACCESS V1) | `GRCh37/xs1.targets.bed.gz` |
+| `xs2` (MSK-ACCESS V2) | `GRCh37/xs2.targets.bed.gz` |
 
-## File Format
+No targets are bundled for GRCh38: a run with `--assay xs1` or `xs2` on that build is refused,
+never run as WGS.
 
-Standard BED format (tab-separated, no header):
+## How a targets file is read
 
-```
-chr1    100000    100500    gene1_exon1
-chr1    105000    105300    gene1_exon2
-chr2    200000    200800    gene2_exon1
-```
+One reader (`rust/src/targets.rs`) reads every targets file, bundled or given with
+`--target-regions`, for every route:
 
-## How Targets Are Used
+- a line needs at least 3 tab-separated fields: contig, start, end (0-based, half-open); further
+  fields, such as a name, are ignored;
+- coordinates are non-negative integers, and an end is no smaller than its start; anything else
+  is an error naming the file and the line, as is a file with no interval;
+- blank lines and `#`, `track` and `browser` lines are skipped;
+- a zero-length entry (`start == end`) is counted, and covers no base;
+- contigs are compared with one leading `chr` removed, and every contig is kept.
 
-When `--target-regions` is provided:
+A fragment is on-target when it shares at least one base with a target, in every table.
 
-1. **GC Correction** - Model trained on **off-target** reads only (unbiased)
-2. **Output Splitting** - Generates:
-   - `*.tsv` → Off-target (recommended for ML)
-   - `*.ontarget.tsv` → On-target (capture-biased)
-3. **FSC/FSR Aggregation** - Disabled for panel data
+## The targets digest
 
-## Nextflow Auto-Resolution
+A run and a PON record the targets as `target_regions_sha256`: a digest of the parsed intervals,
+sorted, duplicates kept, with one leading `chr` removed from each contig. The same targets plain
+or gzipped, `chr`-named or not, in any order, give one digest; a duplicated interval changes it.
+It does not cover the file's name, its comments, or any field after the third.
 
-The pipeline resolves targets based on the `assay` column in samplesheet:
+Scoring refuses a PON whose digest differs from the run's (see `docs/reference/pon-models.md`,
+"Targets compatibility"). A PON that records no digest, the bundled ones included, is refused
+until it is rebuilt.
 
-```csv
-sample,bam,...,assay
-sample1,sample1.bam,...,XS1
-sample2,sample2.bam,...,XS2
-```
+## PONs
 
-Resolution: `{asset_dir}/targets/{assay}_targets.bed`
-
-## PON Files
-
-PON models are in the adjacent `pon/` directory:
-- `msk-access-v1.pon.parquet` (alias: XS1)
-- `msk-access-v2.pon.parquet` (alias: XS2)
+The PONs built on these targets are in the adjacent `pon/` folder, by build and variant:
+`pon/GRCh37/all_unique/xs1.all_unique.pon.parquet`, and likewise for `duplex` and `xs2`.
