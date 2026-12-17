@@ -470,3 +470,65 @@ def test_extract_records_its_own_format(sample, tmp_path):
     assert result.exit_code == 0, result.output
     row = pd.read_csv(out / "S.metadata.tsv.gz", sep="\t").iloc[0]
     assert row["table_formats"] == ".tsv.gz"
+
+
+def _fragment_file(directory):
+    """A fragment file in extract's format, for the tools that read one."""
+    import pysam
+
+    text = directory / "S.bed"
+    with text.open("w") as fh:
+        for i in range(200):
+            start = 50_000 + i * 100
+            fh.write(f"chr1\t{start}\t{start + 167}\t0.45\n")
+    pysam.tabix_compress(str(text), str(directory / "S.bed.gz"), force=True)
+    return directory / "S.bed.gz"
+
+
+@pytest.mark.parametrize(
+    "case, named",
+    [
+        ("empty-file", "empty.targets.bed"),
+        # No targets are bundled for xs1 on GRCh38: a named panel assay is never WGS.
+        ("assay-without-bundled-targets", "xs1"),
+    ],
+)
+@pytest.mark.parametrize("route", ["run-all", "fsd", "motif", "extract"])
+def test_a_panel_run_without_usable_targets_stops(sample, tmp_path, route, case, named):
+    """A panel run whose targets cannot be read is refused, naming the file or the assay, before
+    any table is written. Measured without them, the sample would be WGS under a panel record.
+    """
+    out = tmp_path / "out"
+    empty = tmp_path / "empty.targets.bed"
+    empty.write_text("")
+    targets = {
+        "empty-file": ["-T", empty],
+        "assay-without-bundled-targets": ["--assay", "xs1", "--genome", "hg38"],
+    }[case]
+    unscored = [] if route == "extract" else ["--skip-pon"]
+    args = {
+        "run-all": ["run-all", "-i", sample.bam, "-r", sample.reference, "-o", out],
+        "motif": ["motif", "-i", sample.bam, "-r", sample.reference, "-o", out],
+        "extract": [
+            "extract",
+            "-i",
+            sample.bam,
+            "--reference",
+            sample.reference,
+            "--output",
+            out,
+            "--sample-name",
+            "S",
+        ],
+        "fsd": ["fsd", "-i", _fragment_file(tmp_path), "-s", "S", "-o", out],
+    }[route]
+
+    result = _cli(*args, *targets, *unscored)
+    text = plain(result.output)
+    assert result.exit_code == 1, text[-800:]
+    assert named in text and "target" in text.lower(), text[-800:]
+    assert "Traceback" not in text
+    written = (
+        sorted(p.name for p in out.rglob("*") if p.is_file()) if out.exists() else []
+    )
+    assert not written, f"{route} wrote {written}"

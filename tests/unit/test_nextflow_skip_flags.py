@@ -102,3 +102,39 @@ def test_skip_pon_also_skips_the_pon_validation():
         "does not exclude --skip_pon: a run told to skip the PON still fails "
         "on a missing or invalid one."
     )
+
+
+_MODULES = _ROOT / "nextflow" / "modules" / "local" / "krewlyzer"
+
+
+def _passes(text: str, flag: str, var: str) -> bool:
+    """The module's command passes ``flag``: written into its script, or built into ``var`` and
+    used there."""
+    if re.search(rf"^\s*{re.escape(flag)} \$\{{", text, re.MULTILINE):
+        return True
+    built = re.search(rf"def\s+{var}\s*=[^\n]*\"{re.escape(flag)} \$\{{", text)
+    return bool(built and re.search(rf"^\s*\${var}\b", text, re.MULTILINE))
+
+
+@pytest.mark.parametrize(
+    "module",
+    sorted(
+        p.parent.name
+        for p in _MODULES.glob("*/main.nf")
+        if "--target-regions" in p.read_text()
+    ),
+)
+def test_a_module_given_targets_also_passes_the_assay_and_genome(module: str):
+    """A panel row reaches a module with no targets file whenever `resolveTargets` finds none: its
+    assay lookup under `--asset_dir` names files the data folder does not hold, so on a documented
+    run it finds none. The module then still passes `--assay` and `--genome`, and krewlyzer
+    resolves the assay's own targets for that genome, or refuses. A module that left either out
+    would measure a panel sample as WGS, or on another build's targets, with exit 0.
+    """
+    text = (_MODULES / module / "main.nf").read_text()
+    assert _passes(
+        text, "--assay", "assay_arg"
+    ), f"{module} passes targets but not --assay"
+    assert _passes(
+        text, "--genome", "genome_arg"
+    ), f"{module} passes targets but not --genome"
