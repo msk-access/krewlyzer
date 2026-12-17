@@ -149,8 +149,8 @@ CLAIMS: Tuple[Claim, ...] = (
     # -- WPS protection windows ---------------------------------------------
     # The half-width p of the protection window. The window itself is the
     # 2p + 1 bases [x - p, x + p] (#83), so docs/features/core/wps.md quotes
-    # 121 and 17 bases; a doc that says 120 or 16 describes the pre-0.9.3
-    # convention.
+    # 121 and 17 bases; a doc that says 120 or 16 describes the convention
+    # through 0.9.2.
     Claim(
         "wps.nuc_window",
         "60",

@@ -239,8 +239,8 @@ _WPS_COLS = (
         Vary.BOTH,
         sparse_reason=(
             "NaN wherever no TF-length (35-80 bp) fragment reaches the bin, and on "
-            "panel data almost none reach the WPS anchors: ~99.5% NaN on an XS2 "
-            "sample in Step 0 of the fragment-model release"
+            "panel data almost none reach the WPS anchors: on an XS2 sample, "
+            "~99.5% of bins are NaN"
         ),
     ),
 )

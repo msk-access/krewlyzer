@@ -43,7 +43,7 @@ def _reduce_lists(series: pd.Series) -> pd.Series:
     of floats to compare two samples is wasteful. The mean moves whenever any
     position in the vector moves, which is all either caller needs.
 
-    The mean of the finite values, not a plain mean: WPS vectors carry NaN bins by design (no base
+    The mean of the non-NaN values, not a plain mean: WPS vectors carry NaN bins by design (no base
     in the window, or 0/0 for a protection fraction), and with a plain mean
     one NaN bin makes the whole row NaN -- every sample then hashes to the same
     sentinel and a varying column reads as constant. A row that is NaN
@@ -54,8 +54,8 @@ def _reduce_lists(series: pd.Series) -> pd.Series:
         if v is None or not len(v):
             return np.nan
         arr = np.asarray(v, dtype=float)
-        finite = arr[~np.isnan(arr)]
-        return float(finite.mean()) if finite.size else np.nan
+        present = arr[~np.isnan(arr)]
+        return float(present.mean()) if present.size else np.nan
 
     return pd.Series([reduce(v) for v in series], dtype=float)
 
@@ -103,7 +103,7 @@ class Observation:
     n_distinct: int
     n_rows: int
     constant_value: Optional[float]
-    #: Whether the rows the gate read hold any finite value. Defaulted so that
+    #: Whether the rows the gate read hold any non-NaN value. Defaulted so that
     #: observations serialised before the field existed still load.
     has_value: bool = True
 
@@ -123,7 +123,7 @@ class Observation:
 
 
 def _has_value(series: pd.Series, kind: Kind) -> bool:
-    """Whether the rows the gate read hold any finite value."""
+    """Whether the rows the gate read hold any non-NaN value."""
     if kind is Kind.STRING:
         return bool(series.notna().any())
     reduced = (
@@ -169,7 +169,7 @@ def evaluate(
                     severity=Severity.SKIP,
                     category=Category.DEGENERACY,
                     message=(
-                        f"variation not evaluated: '{rule.name}' has no finite value "
+                        f"variation not evaluated: '{rule.name}' has no non-NaN value "
                         f"in the rows read from any of {len(per_sample)} sample(s); "
                         f"expected to be mostly empty: {rule.sparse_reason}"
                     ),
