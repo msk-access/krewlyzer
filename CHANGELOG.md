@@ -2076,7 +2076,9 @@ All notable changes to this project will be documented in this file.
   strands and requires identical vectors. In a window truncated by a
   chromosome start the anchor used to land outside its bin and the bins past
   the array kept their initial `0.0`, a reading where nothing was read; they
-  are now NaN, with an unreliable capture mask.
+  are now NaN, with an unreliable capture mask, and smoothing reads each run of
+  bins with a value on its own: the 11-bin filter does not skip NaN, and
+  smoothing the whole vector made the five measured bins beside them NaN too.
 
   **Changes WPS feature values**, so the release that ships this must raise
   `MIN_PON_VERSION` and rebuild every bundled PON; until then a 0.9.x PON loads

@@ -769,6 +769,27 @@ fn bin_by_anchor(pb: &PerBase, anchor_index: usize, minus_strand: bool) -> Binne
     out
 }
 
+/// Savitzky-Golay window and polynomial order for the anchor bins; the filter's other settings
+/// are scipy.signal.savgol_filter's defaults.
+const SAVGOL_WINDOW: usize = 11;
+const SAVGOL_POLYORDER: usize = 3;
+
+/// Smooth a region's bins with the Savitzky-Golay filter, each run of bins with a value on its
+/// own. The filter does not skip NaN: smoothed whole, a bin with no base (`bin_by_anchor`) made
+/// every bin within half a window of it NaN too. A run shorter than the window is left as it is,
+/// as a whole region shorter than the window always was.
+fn smooth_present(bins: &mut [f32]) {
+    use sci_rs::signal::filter::savgol_filter_dyn;
+    for run in bins.split_mut(|x| x.is_nan()) {
+        if run.len() >= SAVGOL_WINDOW {
+            let smoothed = savgol_filter_dyn(run.iter().map(|&x| x as f64), SAVGOL_WINDOW, SAVGOL_POLYORDER, None, None);
+            for (b, s) in run.iter_mut().zip(smoothed) {
+                *b = s as f32;
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct WpsConsumer {
     // Shared state
@@ -1140,36 +1161,10 @@ impl WpsConsumer {
 
                 // -------------------------------------------------------------
                 // Step 4: Savitzky-Golay smoothing (window=11, order=3)
-                // Matches scipy.signal.savgol_filter defaults
                 // -------------------------------------------------------------
-                use sci_rs::signal::filter::savgol_filter_dyn;
-                const SAVGOL_WINDOW: usize = 11;
-                const SAVGOL_POLYORDER: usize = 3;
-                
-                if binned_wps_nuc.len() >= SAVGOL_WINDOW {
-                    binned_wps_nuc = savgol_filter_dyn(
-                        binned_wps_nuc.iter().map(|x| *x as f64),
-                        SAVGOL_WINDOW,
-                        SAVGOL_POLYORDER,
-                        None,
-                        None,
-                    )
-                    .into_iter()
-                    .map(|x| x as f32)
-                    .collect();
-                    
-                    binned_wps_tf = savgol_filter_dyn(
-                        binned_wps_tf.iter().map(|x| *x as f64),
-                        SAVGOL_WINDOW,
-                        SAVGOL_POLYORDER,
-                        None,
-                        None,
-                    )
-                    .into_iter()
-                    .map(|x| x as f32)
-                    .collect();
-                }
-                
+                smooth_present(&mut binned_wps_nuc);
+                smooth_present(&mut binned_wps_tf);
+
                 // Determine region type from ID prefix
                 let region_type = if region.id.starts_with("TSS|") {
                     "TSS"
@@ -3374,6 +3369,35 @@ mod binning_tests {
             }
         }
         assert_eq!(a.mask, b.mask, "capture mask differs between strands");
+    }
+
+    #[test]
+    fn smoothing_reads_only_the_bins_with_bases() {
+        // The filter does not skip NaN: smoothed whole, the 11-bin window spread a bin with no
+        // base (`an_anchor_near_a_chromosome_start_keeps_its_bin`) into the five measured bins
+        // beside it. Each run of measured bins smooths as that run alone; a window with no
+        // missing bin smooths as before.
+        use sci_rs::signal::filter::savgol_filter_dyn;
+        let smooth = |v: &[f32]| -> Vec<f32> {
+            savgol_filter_dyn(v.iter().map(|&x| x as f64), SAVGOL_WINDOW, SAVGOL_POLYORDER, None, None)
+                .into_iter()
+                .map(|x| x as f32)
+                .collect()
+        };
+        for missing in [0..0, 0..50, 151..NUM_BINS] {
+            let mut bins: Vec<f32> = (0..NUM_BINS)
+                .map(|k| if missing.contains(&k) { f32::NAN } else { ((k * 7919) % 13) as f32 })
+                .collect();
+            let present: Vec<usize> = (0..NUM_BINS).filter(|k| !missing.contains(k)).collect();
+            let expected = smooth(&present.iter().map(|&k| bins[k]).collect::<Vec<_>>());
+            smooth_present(&mut bins);
+            for k in missing.clone() {
+                assert!(bins[k].is_nan(), "{missing:?}: bin {k} has no base and is {}", bins[k]);
+            }
+            for (i, &k) in present.iter().enumerate() {
+                assert_eq!(bins[k], expected[i], "{missing:?}: bin {k}");
+            }
+        }
     }
 
     #[test]

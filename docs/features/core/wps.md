@@ -148,7 +148,7 @@ and cannot resolve that period at all. The 2000bp window spans ~10 repeats.
 
 **Purpose**: Reduce high-frequency noise while preserving peak shapes.
 
-**How it works**: Fits a polynomial (order=3) to sliding windows (size=11) and uses the fitted value. Unlike moving average, it preserves peak heights and widths.
+**How it works**: Fits a polynomial (order=3) to sliding windows (size=11) and uses the fitted value. Unlike moving average, it preserves peak heights and widths. A bin with no base -- in a window cut short by a chromosome start -- is NaN and is left out: each run of bins with a value is smoothed on its own, so no NaN spreads into a measured bin.
 
 | Column | Description |
 |--------|-------------|
