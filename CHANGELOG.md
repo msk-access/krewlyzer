@@ -592,8 +592,9 @@ All notable changes to this project will be documented in this file.
   naming both targets files. The digest is of the parsed intervals, so the same targets gzipped,
   `chr`-named or in another order agree. A panel PON that records no digest is refused on every
   run, a WGS run included. **Every bundled PON records none, so every run that resolves one is
-  refused until they are rebuilt;** `--skip-pon` writes the features unscored meanwhile. The
-  standalone `region-mds` takes no targets yet, so it is checked as a WGS run.
+  refused until they are rebuilt;** `--skip-pon` writes the features unscored meanwhile, and
+  no setting lifts the refusal. The standalone `region-mds` takes no targets yet, so it is
+  checked as a WGS run.
 
 - **Tool-level Nextflow mode runs WPS.** The WPS module passed the reference as `-r`, which
   `krewlyzer wps` does not take, so with `--use_runall false` the WPS task failed at once ("No

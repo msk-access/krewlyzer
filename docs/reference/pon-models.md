@@ -151,6 +151,10 @@ A panel PON that records no digest cannot show its targets and is refused on eve
 includes every PON built before the interval digest: rebuild it with `build-pon` on the run's
 targets, or pass `--skip-pon` to write the features unscored.
 
+There is no override, unlike the version check's `KREWLYZER_ALLOW_OLD_PON`, on purpose: a
+z-score against baselines fitted to other regions measures nothing, and `--skip-pon` already
+writes everything else.
+
 ### σ that is not a measurement
 
 Where a baseline could not measure a spread — every donor identical, or no donor
