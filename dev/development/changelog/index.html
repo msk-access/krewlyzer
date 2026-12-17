@@ -3812,6 +3812,22 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>Panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> is measured only over a panel's own anchors (#110).</strong> An assay with no <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>
+  anchors of its own for the run's genome -- <code>--assay wgs</code>, <code>xs1</code> or <code>xs2</code> on GRCh38, or any
+  assay none are bundled for -- had the genome-wide anchors stand in for them, after a
+  warning: panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> measured them and recorded <code>panel_wps_status=ran</code>, and without
+  <code>--wps-anchors</code> <code>WPS.panel.parquet</code> was <code>WPS.parquet</code> again, row for row. <code>--assay wgs</code> now
+  asks for no panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>: no table, no warning, and run-all records <code>not_requested</code>, as it does
+  for a run with no assay. Another assay without anchors writes no table and records
+  <code>unavailable</code>, with a warning that names the genome. A run-all rerun into a folder that holds
+  the earlier table removes it. A panel <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> whose assay has no anchors for the genome is no
+  longer written: <code>build-pon</code> stops, naming the missing <code>wps_baseline_panel</code> block, where it
+  stored the genome-wide anchors as the panel baseline. <code>validate-output</code> reports the absent
+  <code>WPS.panel.parquet</code> as an error (<code>WPS.panel.ABSENT</code>): for a sample of such an assay, which
+  passed while the stand-in table was written, with the reason <code>panel_wps=unavailable</code>, so
+  <code>run-all --strict-validation</code> exits 1; and for a WGS sample, as it did for one run without
+  <code>--assay</code>. Whether a table downstream reads may be absent when its stage was not requested or
+  unavailable is the open #110 decision on WGS samples.</li>
 <li><strong>A log written to a file keeps each line whole (#110).</strong> Every command logs through Rich, which
   in a file (a SLURM or Nextflow log) laid each record out at 80 columns: it wrapped every longer
   line, padded each line to the width and left the time blank where it repeated. The
