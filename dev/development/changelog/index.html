@@ -3824,6 +3824,22 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>The tool-level <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, region-entropy and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> modules no longer take the reference.</strong> Each
+  declared a <code>path fasta</code> input its command never used: <code>krewlyzer ocf</code>, <code>region-entropy</code> and
+  <code>uxm</code> read no reference. <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> and region-entropy correct <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> with extract's factor tables, which
+  they look for beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> reads the bisulfite <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> and its markers. Every task of
+  the three staged the FASTA all the same, and each module read as if its tool used it. The input
+  is gone, and so is its argument in the tool-level subworkflow's three calls. A <code>-resume</code> of an
+  earlier tool-level run therefore runs these three tasks again: their inputs changed. Passing
+  the reference on would have been worse than leaving it unused: <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>'s <code>-r</code> is <code>--ocr-input</code>, so
+  a FASTA given as <code>-r</code> is checked as a region <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> and refused, and every <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> task would fail.
+  The module now says so at its input. New tests hold every tool module to the first part. Each
+  path input a module declares is named by its command, or is one the tool looks for beside
+  another input of the same tuple: a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>'s index, and extract's factor tables beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.
+  Each call in the subworkflow passes as many arguments as the module declares inputs, which
+  Nextflow checks at launch and under <code>nextflow lint</code>, and CI runs neither. The tests read names,
+  not flags: an input passed under an option that means something else passes them, and passes
+  the flag check too when the tool has that option, as <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> has <code>-r</code>.</li>
 <li><strong>Tool-level Nextflow mode runs <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>.</strong> The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> module passed the reference as <code>-r</code>, which
   <code>krewlyzer wps</code> does not take, so with <code>--use_runall false</code> the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> task failed at once ("No
   such option '-r'") on every run: the pipeline requires <code>--ref</code>, and the subworkflow handed it
