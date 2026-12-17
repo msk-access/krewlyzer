@@ -663,7 +663,9 @@ def test_every_scoring_route_compares_its_targets_with_the_pon(
     """Every route that scores passes its own targets to the check, before any work: a route
     that left them out would score every panel sample against whichever PON it was given. The
     check compares intervals, so the PON's targets gzipped, `chr`-named and in another order
-    are scored; a route comparing names or bytes would refuse them.
+    are scored; a route comparing names or bytes would refuse them. run-all's region MDS
+    compares them again in its own stage, whose refusal run-all would log and carry on past:
+    it must have run.
     """
     from typer.testing import CliRunner
 
@@ -681,7 +683,19 @@ def test_every_scoring_route_compares_its_targets_with_the_pon(
     )
     scored = ["-T", str(other), "-P", str(pon)]
     args = {
-        "run-all": ["run-all", "-i", bam, "-r", ref, "-o", str(out), *scored],
+        # An assay, so run-all's region MDS runs: a stage of its own that loads the PON again.
+        "run-all": [
+            "run-all",
+            "-i",
+            bam,
+            "-r",
+            ref,
+            "-o",
+            str(out),
+            "-A",
+            "xs1",
+            *scored,
+        ],
         "motif": ["motif", "-i", bam, "-r", ref, "-o", str(out), *scored],
         "fsd": [
             "fsd",
@@ -714,6 +728,13 @@ def test_every_scoring_route_compares_its_targets_with_the_pon(
         assert "PON targets match this run's: a.targets.bed" in caplog.text, output[
             -800:
         ]
+        if route == "run-all":
+            from krewlyzer.core.output_provenance import recorded_status
+
+            status = recorded_status(
+                out, "test_sample", "region_mds", output_format="tsv", compress=False
+            )
+            assert status == "ran", f"region MDS {status}: {caplog.text[-800:]}"
         return
     assert result.exit_code == 1, output[-800:]
     assert "a.targets.bed" in output and "b.targets.bed" in output, output[-800:]
