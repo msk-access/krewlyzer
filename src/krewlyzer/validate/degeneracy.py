@@ -103,9 +103,8 @@ class Observation:
     n_distinct: int
     n_rows: int
     constant_value: Optional[float]
-    #: Whether the rows the gate read hold any non-NaN value. Defaulted so that
-    #: observations serialised before the field existed still load.
-    has_value: bool = True
+    #: Whether the rows the gate read hold any non-NaN value.
+    has_value: bool
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -118,7 +117,7 @@ class Observation:
             n_distinct=int(raw["n_distinct"]),
             n_rows=int(raw["n_rows"]),
             constant_value=raw.get("constant_value"),
-            has_value=bool(raw.get("has_value", True)),
+            has_value=bool(raw["has_value"]),
         )
 
 

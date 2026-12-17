@@ -2054,7 +2054,9 @@ All notable changes to this project will be documented in this file.
   unreliable) and its WPS stays 0.0, a real zero. `validate-output` now
   reduces list columns with a mean of their non-NaN values: with a plain mean
   one NaN bin made the whole row NaN, every sample hashed alike, and a column
-  that varies would have been reported as constant across the cohort. The same residue had made 8.0% (XS1) and 17.1% (XS2) of `wps_nuc`
+  that varies would have been reported as constant across the cohort. Fingerprints are now
+  version 3, and `validate-cohort` refuses the version-2 fingerprints written before this
+  change (`FINGERPRINT.UNREADABLE`): their list signatures used the plain mean. The same residue had made 8.0% (XS1) and 17.1% (XS2) of `wps_nuc`
   bins tiny non-zero values instead of 0.0. The PON's WPS baseline reads
   `wps_nuc` and `wps_tf`, but no z-score moves measurably: where the donors
   held only residue, the spread was already below the baseline's floor and

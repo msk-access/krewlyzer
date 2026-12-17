@@ -58,9 +58,11 @@ EXIT_PASS = 0
 EXIT_VIOLATION = 1
 EXIT_STRUCTURAL = 2
 
-#: "2": a signature hashes every row the gate read, not the first 2000, so a version-1 signature of
-#: the same table can differ. Compared, the two would hide a degenerate column.
-FINGERPRINT_VERSION = "2"
+#: "3": a list column reduces to the mean of its non-NaN values, so a version-2 signature of a
+#: list column with any NaN bin -- the NaN sentinel -- differs for the same table. "2": a
+#: signature hashes every row the gate read, not the first 2000. Compared across versions,
+#: signatures would hide a degenerate column.
+FINGERPRINT_VERSION = "3"
 
 
 @dataclass
