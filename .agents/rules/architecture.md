@@ -26,6 +26,7 @@ alwaysApply: true
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
+| `targets.rs` | The one reader of a targets file: half-open intervals, every contig, and an interval digest |
 | `extract_motif.rs` | BAM parsing, fragment extraction |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS calculation, GC content |
 | `fsc.rs` | Fragment size coverage + gene aggregation |

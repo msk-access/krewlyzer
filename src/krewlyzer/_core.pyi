@@ -4,7 +4,7 @@
 #
 # Submodule namespaces correspond to sub-PyModules registered in lib.rs:
 #   gc, mfsd, fsd, ocf, wps, region_entropy, region_mds, pon_builder,
-#   extract_motif, uxm
+#   extract_motif, uxm, targets
 #
 # Keep in sync with Rust signatures in rust/src/*.rs when updating.
 #
@@ -454,5 +454,20 @@ class uxm:
 
         Raises `OSError` when the BAM or its index cannot be read and `ValueError` when the
         markers are malformed or no marker has a classified read; it then writes nothing.
+        """
+        ...
+
+# ---------------------------------------------------------------------------
+# krewlyzer._core.targets
+# ---------------------------------------------------------------------------
+
+class targets:
+    @staticmethod
+    def summary(path: str) -> tuple[str, int]:
+        """`(digest, entries)` of a targets file: the sha256 of its sorted intervals, not its bytes.
+
+        Raises `ValueError` naming the file (not its directory) and, for a malformed line, the
+        line: fewer than 3 fields, a coordinate that is not a non-negative integer or is larger
+        than 2147483647, an end before its start, or a file with no interval.
         """
         ...
