@@ -655,7 +655,7 @@ const RESIDUE: f64 = 1e-9;
 /// The running value itself is snapped, not just the output, so residue
 /// cannot accumulate across a run of empty bases. Through 0.9.x it was not:
 /// an empty bin's protection fraction was `residue / (residue + residue)`,
-/// magnitudes up to 2,840 in the Step 0 baseline, outside [0, 1] in
+/// magnitudes up to 2,840 across the fragment-model test set, outside [0, 1] in
 /// 1.3% (XS1) and 5.4% (XS2) of bins, and different on every run because the
 /// residue depends on the order of parallel additions. The `> 0.0` guard in
 /// `bin_by_anchor` was correct; its input was not.
@@ -3422,7 +3422,8 @@ mod residue_tests {
         // last fragment it should be 0.0, and in floating point it lands on
         // +-1e-17 of residue unless snapped. That residue is what made the
         // binned protection fraction a ratio of noise (values of 1,490 and
-        // 2,840 in the Step 0 baseline, and different on every run).
+        // 2,840 across the fragment-model test set, and different on every
+        // run).
         let acc = awkward();
         for (name, diff) in [
             ("wps_long", &acc.wps_long), ("spanning_long", &acc.spanning_long),

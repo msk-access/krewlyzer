@@ -2052,12 +2052,14 @@ All notable changes to this project will be documented in this file.
   protection fraction, and 0.0 would read as "nothing protected" -- so every
   value is in [0, 1] or NaN. Its capture mask is unchanged (empty is not
   unreliable) and its WPS stays 0.0, a real zero. `validate-output` now
-  reduces list columns with a mean of their finite values: with a plain mean
+  reduces list columns with a mean of their non-NaN values: with a plain mean
   one NaN bin made the whole row NaN, every sample hashed alike, and a column
   that varies would have been reported as constant across the cohort. The same residue had made 8.0% (XS1) and 17.1% (XS2) of `wps_nuc`
-  bins tiny non-zero values instead of 0.0. The per-sample PONs never read
-  these columns, so z-scores are unaffected; the columns in `WPS.parquet` and
-  `features.json` change. On panel data most bins are empty: on an XS2 sample
+  bins tiny non-zero values instead of 0.0. The PON's WPS baseline reads
+  `wps_nuc` and `wps_tf`, but no z-score moves measurably: where the donors
+  held only residue, the spread was already below the baseline's floor and
+  reported as unmeasurable. The columns in `WPS.parquet` and `features.json`
+  change. On panel data most bins are empty: on an XS2 sample
   `prot_frac_nuc` is NaN in 61% of bins and `prot_frac_tf` in 99.5%, so a
   plain mean of either vector is NaN; the examples in the output docs now use
   NaN-aware means. The contract declares `prot_frac_tf` mostly empty with a
@@ -2071,7 +2073,9 @@ All notable changes to this project will be documented in this file.
   `constant_reason`: the gate then judges the column only on samples whose
   rows it read have a value, and reports a SKIP quoting the reason, never a
   pass, when none do. A column without one is unchanged: all-NaN everywhere is
-  still an error.
+  still an error. The SKIP excuses only the declared column: where no
+  TF-length fragment reaches the rows read, `wps_tf` is exactly 0.0 there and
+  is still reported as degenerate and flat.
 
 - **WPS placed every fragment one base right of where it is (#83).** The
   anchor window is 0-based -- the anchor is at index 1000 of 2001 -- but the
