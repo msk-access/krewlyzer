@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3812,6 +3812,14 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>Tool-level Nextflow mode runs <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>.</strong> The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> module passed the reference as <code>-r</code>, which
+  <code>krewlyzer wps</code> does not take, so with <code>--use_runall false</code> the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> task failed at once ("No
+  such option '-r'") on every run: the pipeline requires <code>--ref</code>, and the subworkflow handed it
+  on. <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> reads no reference: the only <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> tables it uses are the ones extraction fitted beside the
+  <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, when there are any. The module no longer takes the FASTA, and the tool-level subworkflow no
+  longer hands it one. The check that every flag a module passes is an option of its tool read
+  only <code>--long</code> flags; it now reads single-dash ones too (<code>-r</code>, and <code>-mq</code> whole). A stub run
+  executes no tool, so it could not see this either.</li>
 <li><strong>Panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> is measured only over a panel's own anchors (#110).</strong> An assay with no <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>
   anchors of its own for the run's genome -- <code>--assay wgs</code>, <code>xs1</code> or <code>xs2</code> on GRCh38, or any
   assay none are bundled for -- had the genome-wide anchors stand in for them, after a
