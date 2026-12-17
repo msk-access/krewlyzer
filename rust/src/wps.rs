@@ -829,11 +829,14 @@ impl WpsConsumer {
             let chrom_norm = region.chrom.trim_start_matches("chr");
             let chrom_id = chrom_map.get_id(chrom_norm);
             
-            // Add to tree (using extended window for lookup)
-            // Expand by protection window to catch all overlapping fragments
+            // The fragments to offer the region: every one whose protection window reaches
+            // one of its bases. The region's bases are [start, end], both inclusive, and an
+            // endpoint up to p past either end still reaches it (p of the nucleosome window,
+            // the wider one). Through 0.9.2 one more base was taken off the end, as if it were
+            // exclusive, so a fragment starting exactly p past the region was never offered:
+            // on a minus-strand anchor its bin 0 missed that endpoint.
             let start = region.start.saturating_sub(config.nuc_window as u64) as u32;
-            let end = (region.end + config.nuc_window as u64) as u32;
-            let end_closed = if end > start { end - 1 } else { start };
+            let end_closed = (region.end + config.nuc_window as u64) as u32;
 
             nodes_by_chrom.entry(chrom_id).or_default().push(
                 IntervalNode::new(start as i32, end_closed as i32, i)

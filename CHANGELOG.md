@@ -2115,6 +2115,11 @@ All notable changes to this project will be documented in this file.
   over the bins finite in both, so a sample is scored by the statistic its
   baseline holds.
 
+  The lookup that offers fragments to an anchor stopped one base short of its
+  reach: it took a base off the window's end as if it were exclusive, so a
+  fragment starting exactly 60 bases past the window was never counted, and a
+  minus-strand anchor's bin 0 -- the window's last bases -- missed its endpoint.
+
   **Changes WPS feature values**, so the release that ships this must raise
   `MIN_PON_VERSION` and rebuild every bundled PON; until then a 0.9.x PON loads
   and scores the new WPS against baselines built the old way.
