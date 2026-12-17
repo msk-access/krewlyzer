@@ -255,20 +255,32 @@ def _channel_size(subworkflow: str, argument: str) -> int:
     return _items(take.group(1))
 
 
-def _call_argument(subworkflow: str, process: str) -> str:
-    """The first argument of `KREWLYZER_<process>(...)`, up to its top-level comma."""
-    start = subworkflow.index(f"KREWLYZER_{process}(") + len(f"KREWLYZER_{process}(")
-    depth = 0
-    for i, ch in enumerate(subworkflow[start:], start):
+def _call_arguments(subworkflow: str, process: str) -> list:
+    """The arguments of the one `KREWLYZER_<process>(...)` call, split at its top-level commas.
+    Comments go first: a call written in one is not the call, and was read as if it were.
+    """
+    code = re.sub(
+        r"(?m)(^|\s)//.*$", r"\1", re.sub(r"/\*.*?\*/", "", subworkflow, flags=re.S)
+    )
+    calls = [m.end() for m in re.finditer(rf"\bKREWLYZER_{process}\(", code)]
+    assert len(calls) == 1, f"tool_level calls KREWLYZER_{process} {len(calls)} times"
+    found, begin, depth = [], calls[0], 0
+    for i, ch in enumerate(code[calls[0] :], calls[0]):
         if ch in "[({":
             depth += 1
         elif ch in "])}":
             if depth == 0:
-                return subworkflow[start:i].strip()
+                return found + [code[begin:i].strip()]
             depth -= 1
         elif ch == "," and depth == 0:
-            return subworkflow[start:i].strip()
+            found.append(code[begin:i].strip())
+            begin = i + 1
     raise ValueError(process)
+
+
+def _call_argument(subworkflow: str, process: str) -> str:
+    """The first argument of `KREWLYZER_<process>(...)`."""
+    return _call_arguments(subworkflow, process)[0]
 
 
 @pytest.mark.parametrize("module", [m for m, _ in nf.TOOL_MODULES])
@@ -283,6 +295,105 @@ def test_each_process_is_given_a_tuple_of_its_input_size(module):
     subworkflow = nf.TOOL_LEVEL.read_text()
     given = _channel_size(subworkflow, _call_argument(subworkflow, module.upper()))
     assert given == expected, f"{module} takes a {expected}-tuple and is given {given}"
+
+
+@pytest.mark.parametrize("module", [m for m, _ in nf.TOOL_MODULES])
+def test_each_process_is_called_with_one_argument_per_input(module):
+    """Nextflow refuses a call whose arguments do not match the process's inputs, at launch and
+    under `nextflow lint`. CI runs neither, and the stub suite runs only where Nextflow is
+    installed: in CI, an input removed from a module with its argument left in the call is
+    found by nothing but this."""
+    subworkflow = nf.TOOL_LEVEL.read_text()
+    given = len(_call_arguments(subworkflow, module.upper()))
+    declared = len(nf.inputs(module))
+    assert given == declared, (
+        f"KREWLYZER_{module.upper()} declares {declared} inputs and tool_level "
+        f"calls it with {given} arguments"
+    )
+
+
+#: A path input a module's command never names, and why it need not: the tool looks for it beside
+#: another input, which the entry names. It is exempt only in a tuple that declares that input:
+#: `gc_factors` in a module that reads no BED is dead.
+_FOUND_BESIDE = {
+    "bai": ("bam", "the BAM's index: htslib looks for it beside the BAM"),
+    "gc_factors": (
+        "bed",
+        "extract's GC factor tables: the tool looks beside the BED, and through a linked BED "
+        "beside extraction's own (`gc_assets.resolve_gc_factors`), never by name",
+    ),
+}
+
+
+def _named(name: str, source: str) -> bool:
+    """Whether `source` names the Groovy variable `name`: `$name`, `${name}` or a bare `name`,
+    but not the `pon` of `--pon-model`, the `fasta` of `params.fasta` or the `bed` of `.bed.gz`.
+    """
+    return re.search(rf"(?<![\w.-]){re.escape(name)}(?!\w)", source) is not None
+
+
+def _command(module: str) -> str:
+    """The module's shell command, and the value of every `def` it names, and of every `def`
+    those name. Not Groovy comments, whole-line shell comments, or the versions heredoc's
+    `krewlyzer --version`."""
+    source = re.sub(r"(?m)(^|\s)//.*$", r"\1", _command_line(module))
+    start, end = source.index('"""'), source.rindex('"""')
+    reached = re.sub(r"(?m)^\s*#.*$", "", source[start:end])
+    defs = dict(re.findall(r"^\s*def (\w+) = (.*)$", source[:start], re.M))
+    while True:
+        named = [d for d in defs if _named(d, reached)]
+        if not named:
+            return reached
+        reached += "\n" + "\n".join(defs.pop(d) for d in named)
+
+
+def _unnamed_paths(module: str) -> list:
+    """`(name, the names declared with it)` for each path input the module's command never
+    names."""
+    command = _command(module)
+    return [
+        (name, {n for _, n in declaration})
+        for declaration in nf.inputs(module)
+        for qualifier, name in declaration
+        if qualifier == "path" and not _named(name, command)
+    ]
+
+
+def _found_beside(name: str, declared_with: set) -> bool:
+    return name in _FOUND_BESIDE and _FOUND_BESIDE[name][0] in declared_with
+
+
+@pytest.mark.parametrize("module", [m for m, _ in nf.TOOL_MODULES])
+def test_every_path_a_module_takes_reaches_its_command(module):
+    """`ocf`, `region_entropy` and `uxm` took the reference FASTA and passed it to nothing: their
+    tools take no reference. Every task of the three staged one, and each module read as if its
+    tool used it. A path input the command never names is dead, unless the tool looks for it
+    beside another input (`_FOUND_BESIDE`).
+
+    It reads names, not flags: an input passed under an option that means something else (a
+    FASTA as OCF's `-r`, which is `--ocr-input`) passes here, and passes
+    `test_every_flag_a_module_passes_its_tool_takes` too, since OCF does take a `-r`.
+    """
+    dead = [
+        name
+        for name, beside in _unnamed_paths(module)
+        if not _found_beside(name, beside)
+    ]
+    assert not dead, f"{module} takes {dead}, and its command never names them"
+
+
+def test_every_found_beside_entry_is_still_needed():
+    """An entry no module's unnamed input uses, beside the input it names, is stale."""
+    stale = [
+        name
+        for name in _FOUND_BESIDE
+        if not any(
+            n == name and _found_beside(n, beside)
+            for m, _ in nf.TOOL_MODULES
+            for n, beside in _unnamed_paths(m)
+        )
+    ]
+    assert not stale, f"_FOUND_BESIDE entries no longer needed: {stale}"
 
 
 _INPUT_CHECK = nf.TOOL_LEVEL.parents[1] / "input_check" / "main.nf"

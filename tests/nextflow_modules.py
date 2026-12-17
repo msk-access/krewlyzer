@@ -3,8 +3,8 @@
 No test job here or in CI has Nextflow, so the tests that hold the tool-level modules to the
 tools (`tests/unit/test_tool_level_modules.py`, `tests/invariants/test_tool_level_outputs.py`)
 read the module files. The parsing covers only the forms these modules use, `path("...")` on one
-output line with its `emit:` and `optional:`; anything else fails `outputs` loudly rather than
-being skipped.
+output line with its `emit:` and `optional:`, and a `tuple` or a bare `path x` per input line;
+anything else fails `outputs` or `inputs` loudly rather than being skipped.
 """
 
 from __future__ import annotations
@@ -60,6 +60,28 @@ def _section(source: str, start: str, end: str) -> str:
 def script(module: str) -> str:
     """The `script:` block, up to `stub:`."""
     return _section(text(module), "script", "stub")
+
+
+def inputs(module: str) -> List[Tuple[Tuple[str, str], ...]]:
+    """Each declaration in the `input:` block, as its `(qualifier, name)` items: a tuple's
+    several, `path fasta`'s one. Only the forms the tool modules use are read, `tuple` of
+    `val(x)`/`path(x)` and a bare `path x`/`val x`, each with an optional trailing comment;
+    anything else (`stageAs:`, `each`, `env`) fails loudly rather than being skipped."""
+    found = []
+    for line in _section(text(module), "input", "output").splitlines():
+        line = re.sub(r"\s*//.*$", "", line).strip()
+        if not line or line == "input:":
+            continue
+        if re.fullmatch(
+            r"tuple\s+(?:val|path)\(\w+\)(?:\s*,\s*(?:val|path)\(\w+\))*", line
+        ):
+            found.append(tuple(re.findall(r"\b(val|path)\((\w+)\)", line)))
+            continue
+        single = re.fullmatch(r"(val|path)\s+(\w+)", line)
+        if single is None:
+            raise ValueError(f"{module}: cannot read input line {line!r}")
+        found.append(((single.group(1), single.group(2)),))
+    return found
 
 
 def outputs(module: str) -> List[Output]:
