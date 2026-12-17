@@ -8,7 +8,7 @@ stopped: "Unknown method invocation `intdiv` on String type". The launch script 
 command-line values as numbers, so the cap is set there. A closure (``publishDir path: { ... }``)
 is evaluated per task and is not affected.
 
-Text only: Nextflow is installed neither here nor in CI.
+Text only: no test job has Nextflow, here or in CI (CI's ``nextflow-lint`` job only lints).
 """
 
 from __future__ import annotations

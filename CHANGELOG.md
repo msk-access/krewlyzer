@@ -93,6 +93,18 @@ All notable changes to this project will be documented in this file.
   run-all's `--output-format`, which is how a stage that failed under run-all gets fixed, and
   `motif` its MDS z-scores. `extract` never clears them: it refuses a record they are in (see
   *Fixed*). The columns are in the output contract as optional strings.
+- **CI lints the Nextflow pipeline.** A `nextflow-lint` job in `test.yml` runs
+  `nextflow lint nextflow/` on Nextflow 26.04.6 (its download checked against the SHA-256 GitHub
+  records for it) and Java 21, and fails on any error, each annotated on its line up to GitHub's
+  limit per step.
+  Warnings do not fail it: develop has 143, all style. It reports a process called with more or
+  fewer arguments than it declares inputs ("Incorrect number of call arguments, expected 1 but
+  received 2"); until now CI had no Nextflow, so the pipeline reached it only as text. It does not
+  see an input a module declares and never uses, a channel of the wrong tuple shape or a misspelt
+  flag on a command line: each passed it with no error (`.agents/rules/validation-gates.md`).
+  `test_every_nextflow_the_docs_name_is_at_the_floor_or_later` now holds the job's `NXF_VER` at the
+  pipeline's floor or later, and the test docstrings that said CI has no Nextflow now say its test
+  jobs have none.
 
 ### Removed
 

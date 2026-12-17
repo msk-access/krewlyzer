@@ -108,7 +108,7 @@ Two workflows, split by cost rather than by topic:
 | workflow | path filter | runs |
 |---|---|---|
 | `quick-checks.yml` | **none** | PHI / secret scan; the tests that read markdown |
-| `test.yml` | skips `docs/**`, `**.md`, `mkdocs.yml` | maturin build, full pytest, wheel, Docker, `cargo test`, lint |
+| `test.yml` | skips `docs/**`, `**.md`, `mkdocs.yml` | maturin build, full pytest, wheel, Docker, `cargo test`, lint, `nextflow lint` |
 | `docs.yml` | docs paths on PRs | aggregate check, `mkdocs build --strict` |
 
 The filter on `test.yml` is only safe because `quick-checks.yml` runs everything
@@ -161,7 +161,7 @@ docker build -t msk-access/krewlyzer:dev .
 ## Lint & Type Checking — Run Before Every Commit
 
 ```bash
-bash scripts/lint.sh          # what CI runs, at the versions CI runs it
+bash scripts/lint.sh          # what CI's lint job runs, at the versions CI runs it
 bash scripts/lint.sh --fix    # same, but let black and ruff rewrite
 ```
 

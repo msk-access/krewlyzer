@@ -12,7 +12,7 @@ Three were undeclared when this was written: ``validate_min_samples``,
 ``silent`` and ``assay``.
 
 These tests are pure text analysis — no Nextflow required, which matters because
-it is not installed in CI either.
+CI's test jobs do not install it either (only its ``nextflow-lint`` job does).
 """
 
 from __future__ import annotations

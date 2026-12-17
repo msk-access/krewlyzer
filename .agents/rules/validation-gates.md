@@ -42,6 +42,7 @@ difference. Rebuild before believing either result.
 | `cargo test` | Any path only reachable through the Python API, and anything about the *bundled assets*, which it never loads |
 | `black` / `ruff` / `mypy` | Only `src/krewlyzer/` and `tests/` are checked in CI. `scripts/` is **not** linted |
 | `check_output_format.py` | Whether a CLI *exposes* an option — it only verifies internal call sites forward it |
+| `nextflow lint` | What only a run shows. Each passed with no error, measured: an input a module declares and its command never uses, a channel of the wrong tuple shape, a misspelt flag on a command line. It fails on errors, not on its warnings |
 | `test_claims_registry.py` | A number that appears in a doc but has no registry entry. The registry only checks what it knows about |
 | `validate-output` | A single sample. Degeneracy is cross-sample by nature; use `validate-cohort`. Of a rerun into a used folder it sees another format (`FORMAT.MIXED`, where the record holds `table_formats`) and a stage's table the rerun did not write (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`; WARN for UXM and the tables without column rules), but another assay, targets or genome leaves nothing it can read. The pipeline runs no `validate-output` on the published folder, so run it on `--outdir` yourself. The values of the nine tables with no column rules yet (`NOT_CONSUMED`: mFSD, the TFBS and ATAC `.sync` tables, and four more). And `FLAT` counts `NaN` as a value, so a column constant wherever it was measured passes if any row was not. UXM's columns must differ between samples, not between markers, so one sample's UXM table whose every marker reads the same passes; what UXM promises per marker is checked instead (`UXM.UXM_SHARES_FOLLOW_TOTAL`) |
 | `check_phi_guard.sh` | Identifiers inside `.gitleaks.toml` itself — gitleaks skips its own config. Of home and cluster paths (assertion 5): an LFS payload, plain text included, and what is inside a compressed tracked file (a BAM, a gzip, a PDF stream); a path added in one commit and removed in a later one, since it reads the final tree and a merge commit keeps both; a commit message; edits not yet staged, since it reads the index; anything before CI, since the hooks do not run it; a folder it does not list; a name after a variable (`${USER:-name}`); a username outside a path (`user@host`, `~user`, a pasted prompt), and a Windows path |
@@ -162,6 +163,18 @@ was fitted on, so a shifted z-score mean is expected biology. The calibration
 checks here are deliberately loose — they reject a scale error (a floored
 sigma, a mismatched baseline), not a shifted one.
 
+## Nextflow lint
+
+```bash
+nextflow lint nextflow/
+```
+
+CI runs it in `test.yml`'s `nextflow-lint` job, with `NXF_VER` set there, and
+fails on an error. It reads the pipeline as Nextflow's parser does, without
+running it: a process called with more or fewer arguments than it declares
+inputs is an error. Run it with the same `NXF_VER` before pushing a change to
+`nextflow/`; what it cannot see is in the table above.
+
 ## The local Nextflow gate
 
 ```bash
@@ -169,9 +182,10 @@ KREWLYZER_NEXTFLOW=/path/to/nextflow NXF_VER=26.04.0 python -m pytest tests/next
 ```
 
 **Local only**, like the cohort gate: unset the variable and it skips, and CI
-has no Nextflow. It runs the pipeline with `-stub` on samplesheets of each kind
-of row and reads which tasks each sample reached, so it sees what the text tests
-on `nextflow/` cannot: what Nextflow actually builds from the files. Run it on
+runs no pipeline (its one Nextflow is the `nextflow-lint` job's). It runs the pipeline with
+`-stub` on samplesheets of each kind of row and reads which tasks each sample
+reached, so it sees what the text tests on `nextflow/` cannot: what Nextflow
+actually builds from the files. Run it on
 26.04.0, the pipeline's floor, and again with `NXF_VER` set to the release the
 launch environment runs: the one it installs, or the `NXF_VER` set in it
 (`micromamba env config vars list -n nf-env`). `scripts/run_krewlyzer_iris.sh`
