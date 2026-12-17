@@ -179,6 +179,32 @@ def test_the_mds_baseline_uses_the_sample_standard_deviation():
     assert baseline.mds_std != pytest.approx(np.std(values))
 
 
+def _wps_cohort(directory: Path, nuc_vectors) -> list:
+    """One WPS table per sample, each holding anchor `TSS|A|1` with that sample's
+    nucleosome vector.
+
+    A NaN bin stays NaN, as the WPS writer stores a bin with no base:
+    `Table.from_pandas` would write it as a null instead.
+    """
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    vector = pa.list_(pa.float32())
+    paths = []
+    for i, nuc in enumerate(nuc_vectors):
+        table = pa.table(
+            {
+                "region_id": pa.array(["TSS|A|1"]),
+                "wps_nuc": pa.array([list(nuc)], type=vector),
+                "wps_tf": pa.array([list(np.sin(np.arange(200) / 6.0))], type=vector),
+            }
+        )
+        path = directory / f"s{i}.WPS.parquet"
+        pq.write_table(table, path)
+        paths.append(str(path))
+    return paths
+
+
 def test_an_empty_wps_baseline_says_why(tmp_path):
     """The message has to name the sample floor, not blame the backend.
 
@@ -187,38 +213,39 @@ def test_an_empty_wps_baseline_says_why(tmp_path):
     from Rust", sent the reader hunting a backend bug. Met in practice while
     reproducing a build with two samples.
     """
-    import numpy as np
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
     from krewlyzer.pon.build import MIN_SAMPLES_PER_KEY, _compute_wps_baseline
     from krewlyzer.pon.from_outputs import PonBuildError
 
-    schema = pa.schema(
-        [
-            ("region_id", pa.string()),
-            ("wps_nuc", pa.list_(pa.float32())),
-            ("wps_tf", pa.list_(pa.float32())),
-        ]
-    )
-    paths = []
-    for i in range(MIN_SAMPLES_PER_KEY - 1):
-        frame = pd.DataFrame(
-            {
-                "region_id": ["TSS|A|1"],
-                "wps_nuc": [list(np.sin(np.arange(200) / 12.0 + i))],
-                "wps_tf": [list(np.sin(np.arange(200) / 6.0))],
-            }
-        )
-        path = tmp_path / f"s{i}.WPS.parquet"
-        pq.write_table(pa.Table.from_pandas(frame, schema=schema), path)
-        paths.append(str(path))
-
+    nuc = [np.sin(np.arange(200) / 12.0 + i) for i in range(MIN_SAMPLES_PER_KEY - 1)]
     with pytest.raises(PonBuildError) as excinfo:
-        _compute_wps_baseline(paths)
+        _compute_wps_baseline(_wps_cohort(tmp_path, nuc))
     message = str(excinfo.value)
     assert str(MIN_SAMPLES_PER_KEY) in message, "does not name the floor"
     assert "Rust" not in message, "still blames the backend"
+
+
+def test_an_anchor_cut_short_by_its_contig_keeps_its_shape_baseline(tmp_path):
+    """Bins no base reaches are left out of the shape baseline, as the scorer leaves them out.
+
+    An anchor within half a window of a contig end has bins with no base: NaN, in
+    every sample alike. The builder's correlation summed every bin, so one NaN bin
+    made every donor's correlation NaN, and the anchor lost its shape baseline
+    although the rest of its bins were measured. The scorer's correlation uses the
+    bins finite in both vectors; the baseline is now fitted with the same one.
+    """
+    from krewlyzer.pon.build import MIN_SAMPLES_PER_KEY, _compute_wps_baseline
+
+    no_base = np.full(50, np.nan)
+    nuc = [
+        np.concatenate([no_base, np.sin(np.arange(150) / 12.0 + 0.3 * i)])
+        for i in range(MIN_SAMPLES_PER_KEY)
+    ]
+    _, shape = _compute_wps_baseline(_wps_cohort(tmp_path, nuc))
+    anchor = shape.regions["TSS|A|1"]
+    assert np.isfinite(
+        anchor["shape_corr_fisher_mean"]
+    ), "the measured bins were not used"
+    assert np.isfinite(anchor["shape_corr_fisher_std"])
 
 
 # ---------------------------------------------------------------------------

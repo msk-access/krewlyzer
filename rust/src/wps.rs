@@ -2179,12 +2179,13 @@ fn wps_log_amplitude(profile: &[f64]) -> f64 {
     (max - min).ln_1p()
 }
 
-/// Pearson r over positions finite in both, or NaN.
+/// Pearson r over positions finite in both, or NaN. The PON builder fits the shape baseline
+/// with this one too, so a sample is scored by the statistic its baseline holds.
 ///
 /// The `1e-12` floor matches `np.std(a) < 1e-12` in the Python: a constant
 /// window has no correlation to report, and dividing by its spread would
 /// manufacture one.
-fn wps_shape_correlation(profile: &[f64], baseline: &[f64]) -> f64 {
+pub(crate) fn wps_shape_correlation(profile: &[f64], baseline: &[f64]) -> f64 {
     let pairs: Vec<(f64, f64)> = profile
         .iter()
         .zip(baseline.iter())

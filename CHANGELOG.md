@@ -2081,6 +2081,11 @@ All notable changes to this project will be documented in this file.
   are now NaN, with an unreliable capture mask, and smoothing reads each run of
   bins with a value on its own: the 11-bin filter does not skip NaN, and
   smoothing the whole vector made the five measured bins beside them NaN too.
+  The PON builder fitted the shape baseline with a correlation of its own that
+  summed every bin, so those NaN bins made every donor's correlation NaN and
+  the anchor lost its shape baseline; it now uses the scorer's correlation,
+  over the bins finite in both, so a sample is scored by the statistic its
+  baseline holds.
 
   **Changes WPS feature values**, so the release that ships this must raise
   `MIN_PON_VERSION` and rebuild every bundled PON; until then a 0.9.x PON loads
