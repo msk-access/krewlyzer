@@ -217,6 +217,11 @@ For targeted panels like MSK-ACCESS, genome-wide WPS anchors include many region
 - Faster processing
 - More interpretable ML features
 
+**When it runs:** with `--assay xs1` or `xs2` on GRCh37, beside the genome-wide
+`WPS.parquet`. `--assay wgs` asks for no panel WPS. An assay with no anchors bundled
+for the run's genome (GRCh38 bundles none) writes no `WPS.panel.parquet` and records
+panel WPS as unavailable, with a warning.
+
 ## CLI Options
 
 | Option | Short | Type | Default | Description |
