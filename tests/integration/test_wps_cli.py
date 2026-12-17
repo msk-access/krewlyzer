@@ -334,10 +334,11 @@ def test_a_fragment_whose_window_reaches_the_edge_counts_in_bin_0(
     """A fragment whose endpoint window reaches the outermost base of an anchor's window
     counts in that anchor's bin 0, on either strand.
 
-    Through 0.9.2 the lookup that offers fragments to an anchor stopped one base short on
-    the window's 3' side: the window's end is inclusive, and one more base was taken off
-    it as if it were not. A fragment starting exactly 60 bases past the window was never
-    offered, so the minus strand's bin 0 -- which holds those bases -- missed its endpoint.
+    The lookup that offers fragments to an anchor must reach exactly as far as an endpoint
+    window does: 60 bases past either end of the window. One base short on either side
+    misses the fragment its case places, and only that strand's bin 0 reads the base it
+    reaches. The window's end is inclusive: taking a base off it, as for an exclusive end,
+    fails the minus case.
     """
     without = _edge_run(tmp_path, "without", strand, None)
     with_edge = _edge_run(tmp_path, "with", strand, edge)
