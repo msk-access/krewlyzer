@@ -109,19 +109,7 @@ def resolve_target_regions(
     # PRIORITY 1: Explicit --target-regions path
     # ==========================================================================
     if explicit_path:
-        # One that does not exist is an error. It was warned about and returned for the
-        # caller to check, and every caller took `path.exists()` as panel mode: a typo in
-        # -T ran the sample as WGS, exit 0.
-        if not explicit_path.exists():
-            raise ValueError(f"Target regions file not found: {explicit_path}")
-        # Its bytes are the record's `target_regions_sha256`, read before any tool's handler:
-        # a directory raised IsADirectoryError there, as the blacklist's did.
-        if explicit_path.is_dir():
-            raise ValueError(
-                f"Target regions {explicit_path} is a directory, not a BED file"
-            )
-        _refuse_an_lfs_pointer(explicit_path, "--target-regions")
-        validate_targets(explicit_path)
+        check_explicit_targets(explicit_path)
         log.debug(f"Target resolution: Using explicit path: {explicit_path}")
         return explicit_path, "explicit"
 
@@ -163,6 +151,24 @@ def resolve_target_regions(
     # ==========================================================================
     log.debug("Target resolution: No target regions configured, running in WGS mode")
     return None, "none"
+
+
+def check_explicit_targets(path: Path) -> None:
+    """Refuse a targets file given with `--target-regions` that the one targets reader cannot
+    use: missing, a directory, a Git LFS pointer, or malformed (`validate_targets`). Raises
+    ValueError. The resolver calls it, and so does build-gc-reference, which takes targets but
+    no assay: before any work, on every route that reads them."""
+    # One that does not exist is an error. It was warned about and returned for the caller to
+    # check, and every caller took `path.exists()` as panel mode: a typo in -T ran the sample
+    # as WGS, exit 0.
+    if not path.exists():
+        raise ValueError(f"Target regions file not found: {path}")
+    # Its intervals are digested into the record's `target_regions_sha256` before any tool's
+    # handler runs: a directory raised IsADirectoryError there, as the blacklist's did.
+    if path.is_dir():
+        raise ValueError(f"Target regions {path} is a directory, not a BED file")
+    _refuse_an_lfs_pointer(path, "--target-regions")
+    validate_targets(path)
 
 
 def _refuse_an_lfs_pointer(path: Path, option: str) -> None:

@@ -485,16 +485,20 @@ def _fragment_file(directory):
     return directory / "S.bed.gz"
 
 
+_TARGETS_ROUTES = ["run-all", "fsd", "motif", "extract"]
+
+
 @pytest.mark.parametrize(
-    "case, named",
-    [
-        ("empty-file", "empty.targets.bed"),
-        # No targets are bundled for xs1 on GRCh38: a named panel assay is never WGS.
-        ("assay-without-bundled-targets", "xs1"),
-    ],
+    "route, case, named",
+    [(r, "empty-file", "empty.targets.bed") for r in _TARGETS_ROUTES]
+    # No targets are bundled for xs1 on GRCh38: a named panel assay is never WGS.
+    + [(r, "assay-without-bundled-targets", "xs1") for r in _TARGETS_ROUTES]
+    # build-gc-reference takes targets but no assay.
+    + [("build-gc-reference", "empty-file", "empty.targets.bed")],
 )
-@pytest.mark.parametrize("route", ["run-all", "fsd", "motif", "extract"])
-def test_a_panel_run_without_usable_targets_stops(sample, tmp_path, route, case, named):
+def test_a_panel_run_without_usable_targets_stops(
+    sample, tmp_path, caplog, route, case, named
+):
     """A panel run whose targets cannot be read is refused, naming the file or the assay, before
     any table is written. Measured without them, the sample would be WGS under a panel record.
     """
@@ -505,7 +509,10 @@ def test_a_panel_run_without_usable_targets_stops(sample, tmp_path, route, case,
         "empty-file": ["-T", empty],
         "assay-without-bundled-targets": ["--assay", "xs1", "--genome", "hg38"],
     }[case]
-    unscored = [] if route == "extract" else ["--skip-pon"]
+    unscored = [] if route in ("extract", "build-gc-reference") else ["--skip-pon"]
+    # Outside the output folder: without one, build-gc-reference writes an empty one there.
+    exclude = tmp_path / "exclude.bed"
+    exclude.write_text("chr1\t0\t10\n")
     args = {
         "run-all": ["run-all", "-i", sample.bam, "-r", sample.reference, "-o", out],
         "motif": ["motif", "-i", sample.bam, "-r", sample.reference, "-o", out],
@@ -521,10 +528,20 @@ def test_a_panel_run_without_usable_targets_stops(sample, tmp_path, route, case,
             "S",
         ],
         "fsd": ["fsd", "-i", _fragment_file(tmp_path), "-s", "S", "-o", out],
+        "build-gc-reference": [
+            "build-gc-reference",
+            sample.reference,
+            "-e",
+            exclude,
+            "-o",
+            out,
+        ],
     }[route]
 
     result = _cli(*args, *targets, *unscored)
-    text = plain(result.output)
+    # What a user sees: build-gc-reference reports through the log alone, whose handler the
+    # program's entry point installs and an in-process runner does not.
+    text = plain(result.output + caplog.text)
     assert result.exit_code == 1, text[-800:]
     assert named in text and "target" in text.lower(), text[-800:]
     assert "Traceback" not in text

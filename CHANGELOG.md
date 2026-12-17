@@ -562,7 +562,8 @@ All notable changes to this project will be documented in this file.
 
 - **A malformed targets file is refused on every route, before any work.** Each tool checked an
   explicit `--target-regions` by its first 10 lines, and the bundled targets an assay resolves to
-  not at all; `krewlyzer validate --genome ... --assay ...` recorded a bundled gene or targets
+  not at all; `build-gc-reference` read its `--target-regions` only after its genome-wide steps,
+  minutes in; `krewlyzer validate --genome ... --assay ...` recorded a bundled gene or targets
   file that failed its check as not available. Every route now resolves its targets through one
   check, by the one targets reader (`rust/src/targets.rs`) that the digest uses: a line with fewer
   than 3 tab-separated fields, a coordinate that is not a non-negative integer or is above

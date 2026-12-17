@@ -115,6 +115,17 @@ def build_gc_reference(
         logger.error(f"Exclude regions file not found: {exclude_regions}")
         raise typer.Exit(1)
 
+    # The targets are checked before any work, as on every other route: one the reader
+    # refuses was found only at step 3, after minutes of genome-wide work were written.
+    if target_regions:
+        from .core.asset_resolution import check_explicit_targets
+
+        try:
+            check_explicit_targets(target_regions)
+        except ValueError as exc:
+            logger.error(str(exc))
+            raise typer.Exit(1)
+
     # Derive genome name
     if genome_name is None:
         genome_name = reference.stem.replace(".fa", "").replace(".fasta", "")
@@ -168,10 +179,6 @@ def build_gc_reference(
 
         # Step 3: Generate on-target files if target_regions provided (panel mode)
         if target_regions:
-            if not target_regions.exists():
-                logger.error(f"Target regions file not found: {target_regions}")
-                raise typer.Exit(1)
-
             logger.info("")
             logger.info("Panel mode: Generating on-target GC reference assets...")
             logger.info(f"  Target regions: {target_regions}")
