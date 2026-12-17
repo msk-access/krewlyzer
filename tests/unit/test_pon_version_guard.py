@@ -644,16 +644,27 @@ def _fragments(directory):
         ),
     ],
 )
-def test_a_pon_built_on_other_targets_is_refused(route, tmp_path):
+@pytest.mark.parametrize(
+    "refused", [True, False], ids=["other-targets", "same-targets"]
+)
+def test_every_scoring_route_compares_its_targets_with_the_pon(
+    route, refused, tmp_path, caplog
+):
     """Every route that scores passes its own targets to the check, before any work: a route
-    that left them out would score every panel sample against whichever PON it was given.
+    that left them out would score every panel sample against whichever PON it was given. The
+    check compares intervals, so the PON's targets gzipped, `chr`-named and in another order
+    are scored; a route comparing names or bytes would refuse them.
     """
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
 
     pon = _panel_pon(tmp_path, _targets(tmp_path, "a.targets.bed"))
-    other = _targets(tmp_path, "b.targets.bed", "1\t5000\t6000\n")
+    other = (
+        _targets(tmp_path, "b.targets.bed", "1\t5000\t6000\n")
+        if refused
+        else _targets(tmp_path, "a.again.bed.gz", "chr2\t500\t900\nchr1\t1000\t2000\n")
+    )
     out = tmp_path / "out"
     bam, ref = str(FIXTURES_DIR / "test_sample.bam"), str(
         FIXTURES_DIR / "test_genome.fa"
@@ -685,8 +696,15 @@ def test_a_pon_built_on_other_targets_is_refused(route, tmp_path):
         "region-mds": ["region-mds", bam, ref, str(out), *scored],
     }[route]
 
+    caplog.set_level("INFO", logger="core.pon_integration")
     result = CliRunner().invoke(app, args)
     output = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", result.output).split())
+    if not refused:
+        assert result.exit_code == 0, output[-800:]
+        assert "PON targets match this run's: a.targets.bed" in caplog.text, output[
+            -800:
+        ]
+        return
     assert result.exit_code == 1, output[-800:]
     assert "a.targets.bed" in output and "b.targets.bed" in output, output[-800:]
     written = (
