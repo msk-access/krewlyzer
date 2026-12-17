@@ -131,7 +131,8 @@ def refuse_other_targets(pon, run_targets: Optional[Path]) -> None:
     `pon_applied=True`. Targets are compared by `target_regions_digest`, the digest of their
     parsed intervals: the same targets gzipped, `chr`-named or in another order are the same.
     A panel PON that records no digest cannot show its targets and is refused on every run,
-    a WGS run included, where two empty digests would otherwise agree. Called by
+    a WGS run included, where two empty digests would otherwise agree, and its message opens
+    with that cause: every bundled PON records none and names the run's own file. Called by
     `load_requested_pon`, and by run-all, which loads its PON directly. Raises
     `ConfigurationMismatch`, which every caller already reports and exits on.
     """
@@ -145,13 +146,23 @@ def refuse_other_targets(pon, run_targets: Optional[Path]) -> None:
         logger.info(f"PON targets match this run's: {built_on}")
         return
     run_on = Path(run_targets).name if run_targets else "none (WGS)"
+    if pon.panel_mode and not recorded:
+        named = (
+            f" (it names {pon.target_regions_file})" if pon.target_regions_file else ""
+        )
+        raise ConfigurationMismatch(
+            f"The PON records no digest of its targets' intervals{named}, so it cannot show "
+            f"they are this run's ({run_on}): it was built before krewlyzer recorded one. Its "
+            "baselines are fitted to the regions its donors were measured on. Rebuild it with "
+            "build-pon on this run's targets, or pass --skip-pon to write the features unscored."
+        )
     raise ConfigurationMismatch(
         f"The PON was built on targets {built_on}; this run's are {run_on}. Its baselines are "
         "fitted to the regions its donors were measured on, so this sample cannot be z-scored "
-        "against them. Targets are compared by a digest of their parsed intervals: a PON that "
-        "records none, or one built before that digest (which records a digest of the file's "
-        "bytes), must be rebuilt with build-pon on this run's targets. Pass a PON built on "
-        "them, or --skip-pon to write the features unscored."
+        "against them. Targets are compared by a digest of their parsed intervals: a PON built "
+        "before that digest (which records a digest of the file's bytes) must be rebuilt with "
+        "build-pon on this run's targets. Pass a PON built on them, or --skip-pon to write the "
+        "features unscored."
     )
 
 

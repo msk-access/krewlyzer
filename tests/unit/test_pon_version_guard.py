@@ -566,6 +566,12 @@ def _panel_pon(tmp_path, targets, *, digest=True):
         pytest.param("a", None, True, id="wgs-run-panel-pon"),
         pytest.param(None, "a", True, id="panel-run-wgs-pon"),
         pytest.param("a-without-digest", None, True, id="panel-pon-with-no-digest"),
+        pytest.param(
+            "a-without-digest",
+            "a",
+            True,
+            id="panel-pon-with-no-digest-on-its-own-targets",
+        ),
         pytest.param("a", "a-again", False, id="same-targets"),
         pytest.param(None, None, False, id="wgs"),
     ],
@@ -575,7 +581,9 @@ def test_a_pon_scores_only_a_run_on_its_own_targets(tmp_path, pon_on, run_on, re
     other targets is compared with other regions, under `pon_applied=True`. The targets are
     their intervals: the same ones gzipped, `chr`-named and in another order are the same
     targets. A panel PON that records no digest cannot show its targets and is refused even on
-    a WGS run, where a bare comparison of two empty digests would let it through.
+    a WGS run, where a bare comparison of two empty digests would let it through, and on the
+    targets it names; the message opens with that cause. Every bundled PON records none and
+    names the run's own file, so an opening that compared the two names read as a contradiction.
     """
     from krewlyzer.core.output_provenance import ConfigurationMismatch
     from krewlyzer.core.pon_integration import load_requested_pon
@@ -610,6 +618,8 @@ def test_a_pon_scores_only_a_run_on_its_own_targets(tmp_path, pon_on, run_on, re
         assert (files[side].name if side else "none") in message, message
     assert "intervals" in message, "does not say what the digest is of"
     assert "build-pon" in message, "does not say what to do"
+    if pon_on == "a-without-digest":
+        assert "records no digest" in message.split(". ")[0], message
 
 
 def _fragments(directory):
