@@ -552,6 +552,22 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **The tool-level OCF, region-entropy and UXM modules no longer take the reference.** Each
+  declared a `path fasta` input its command never used: `krewlyzer ocf`, `region-entropy` and
+  `uxm` read no reference. OCF and region-entropy correct GC with extract's factor tables, which
+  they look for beside the BED, and UXM reads the bisulfite BAM and its markers. Every task of
+  the three staged the FASTA all the same, and each module read as if its tool used it. The input
+  is gone, and so is its argument in the tool-level subworkflow's three calls. A `-resume` of an
+  earlier tool-level run therefore runs these three tasks again: their inputs changed. Passing
+  the reference on would have been worse than leaving it unused: OCF's `-r` is `--ocr-input`, so
+  a FASTA given as `-r` is checked as a region BED and refused, and every OCF task would fail.
+  The module now says so at its input. New tests hold every tool module to the first part. Each
+  path input a module declares is named by its command, or is one the tool looks for beside
+  another input of the same tuple: a BAM's index, and extract's factor tables beside the BED.
+  Each call in the subworkflow passes as many arguments as the module declares inputs, which
+  Nextflow checks at launch and under `nextflow lint`, and CI runs neither. The tests read names,
+  not flags: an input passed under an option that means something else passes them, and passes
+  the flag check too when the tool has that option, as OCF has `-r`.
 - **Tool-level Nextflow mode runs WPS.** The WPS module passed the reference as `-r`, which
   `krewlyzer wps` does not take, so with `--use_runall false` the WPS task failed at once ("No
   such option '-r'") on every run: the pipeline requires `--ref`, and the subworkflow handed it

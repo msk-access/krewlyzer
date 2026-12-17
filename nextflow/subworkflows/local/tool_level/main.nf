@@ -126,11 +126,11 @@ workflow TOOL_LEVEL {
     ch_versions = ch_versions.mix(KREWLYZER_WPS.out.versions)
 
     // OCF - Orientation-aware cfDNA Fragmentation
-    KREWLYZER_OCF(ch_bed_settings, fasta)
+    KREWLYZER_OCF(ch_bed_settings)
     ch_versions = ch_versions.mix(KREWLYZER_OCF.out.versions)
 
     // REGION_ENTROPY - TFBS/ATAC size entropy
-    KREWLYZER_REGION_ENTROPY(ch_bed_settings, fasta)
+    KREWLYZER_REGION_ENTROPY(ch_bed_settings)
     ch_versions = ch_versions.mix(KREWLYZER_REGION_ENTROPY.out.versions)
 
     // MOTIF - End motif and MDS, read from the BAM as run-all reads them during extraction.
@@ -153,7 +153,7 @@ workflow TOOL_LEVEL {
     // =====================================================
     // 3. METHYLATION (UXM)
     // =====================================================
-    KREWLYZER_UXM(ch_methyl, fasta)
+    KREWLYZER_UXM(ch_methyl)
     ch_versions = ch_versions.mix(KREWLYZER_UXM.out.versions)
 
     // =====================================================
