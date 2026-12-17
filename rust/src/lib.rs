@@ -106,7 +106,6 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // FSD submodule
     let fsd_mod = PyModule::new(m.py(), "fsd")?;
-    fsd_mod.add_function(wrap_pyfunction!(fsd::calculate_fsd, &fsd_mod)?)?;
     fsd_mod.add_function(wrap_pyfunction!(fsd::apply_pon_logratio, &fsd_mod)?)?;
     m.add_submodule(&fsd_mod)?;
 

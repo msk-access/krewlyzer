@@ -224,6 +224,18 @@ pub fn run_unified_pipeline(
     
     // 2. Initialize Consumers (with GC correction)
     let factors_arc = factors.map(Arc::new);
+
+    // The targets, read once: every consumer that splits on/off-target, and the WPS edge mask,
+    // reads these intervals by one rule.
+    let targets = target_regions_path
+        .as_deref()
+        .map(crate::targets::Targets::read)
+        .transpose()
+        .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
+    let targets_by_id = targets.as_ref().map(|t| Arc::new(t.by_id(&mut chrom_map)));
+    if let Some(t) = &targets {
+        info!("pipeline: {} target intervals; fragments are split on/off-target", t.len());
+    }
     
     let mut fsc_consumer = None;
     if let Some(bins) = fsc_bins {
@@ -231,17 +243,7 @@ pub fn run_unified_pipeline(
         // fsc::parse_bin_file is public.
         let regions = crate::fsc::parse_bin_file(&bins).map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
         
-        // Load target regions if provided (for on/off-target split)
-        let target_tree = if let Some(ref target_path) = target_regions_path {
-            let tree = crate::fsd::load_target_regions(target_path, &mut chrom_map)
-                .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-            info!("FSC: Panel mode enabled, on/off-target split active");
-            Some(Arc::new(tree))
-        } else {
-            None
-        };
-        
-        fsc_consumer = Some(FscConsumer::new(&regions, &mut chrom_map, factors_arc.clone(), target_tree));
+        fsc_consumer = Some(FscConsumer::new(&regions, &mut chrom_map, factors_arc.clone(), targets_by_id.clone()));
     }
     
     let mut wps_consumer = None;
@@ -253,11 +255,9 @@ pub fn run_unified_pipeline(
         // Create base consumer
         let mut consumer = WpsConsumer::new(regions, &mut chrom_map, factors_arc.clone());
         
-        // Load BaitMask if target regions provided (for panel edge detection)
-        if let Some(ref target_path) = target_regions_path {
-            let bait_mask = crate::wps::BaitMask::from_bed(target_path, bait_padding)
-                .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load target regions for WPS: {:#}", e)))?;
-            consumer = consumer.with_bait_mask(bait_mask);
+        // The capture-edge mask, from the same targets
+        if let Some(ref targets) = targets {
+            consumer = consumer.with_bait_mask(crate::wps::BaitMask::new(targets, bait_padding));
             info!("WPS: BaitMask enabled, padding={}bp (adaptive safety applies)", bait_padding);
         }
         
@@ -270,32 +270,13 @@ pub fn run_unified_pipeline(
         let regions = crate::fsd::parse_regions_file(&arms)
              .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
         
-        // Load target regions if provided (for on/off-target split)
-        let target_tree = if let Some(ref target_path) = target_regions_path {
-            let tree = crate::fsd::load_target_regions(target_path, &mut chrom_map)
-                .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-            Some(Arc::new(tree))
-        } else {
-            None
-        };
-        
-        fsd_consumer = Some(FsdConsumer::new(regions, &mut chrom_map, factors_arc.clone(), target_tree));
+        fsd_consumer = Some(FsdConsumer::new(regions, &mut chrom_map, factors_arc.clone(), targets_by_id.clone()));
     }
     
     let mut ocf_consumer = None;
     if let Some(regs) = ocf_regions {
-        // Load target regions if provided (for on/off-target split)
-        let target_tree = if let Some(ref target_path) = target_regions_path {
-            let tree = crate::fsd::load_target_regions(target_path, &mut chrom_map)
-                .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-            info!("OCF: Panel mode enabled, on/off-target split active");
-            Some(Arc::new(tree))
-        } else {
-            None
-        };
-        
         // OcfConsumer parses internally from path
-        let consumer = OcfConsumer::new(&regs, &mut chrom_map, factors_arc.clone(), target_tree)
+        let consumer = OcfConsumer::new(&regs, &mut chrom_map, factors_arc.clone(), targets_by_id.clone())
               .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
         ocf_consumer = Some(consumer);
     }

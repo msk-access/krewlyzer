@@ -16,6 +16,7 @@ use log::info;
 use pyo3::prelude::*;
 use crate::inputs::open_reference;
 use crate::contigs::{norm_chrom, ContigNames};
+use crate::targets::Targets;
 
 /// Length bins for GC correction (5bp bins from 60-1000bp = 188 bins)
 /// 
@@ -213,27 +214,16 @@ pub fn generate_valid_regions_ontarget(
     let valid_regions = load_valid_regions(std::path::Path::new(valid_regions_path))
         .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load valid regions: {:#}", e)))?;
     
-    // Load target regions  
-    let target_regions = load_exclude_regions(std::path::Path::new(target_regions_path))
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load target regions: {:#}", e)))?;
-    
-    // Filter valid regions to those overlapping target regions
-    let mut ontarget_regions = Vec::new();
-    
-    for region in &valid_regions {
-        let chrom_key = norm_chrom(&region.chrom).to_string();
-        
-        if let Some(targets) = target_regions.get(&chrom_key) {
-            // Check if this valid region overlaps any target region
-            for (t_start, t_end) in targets {
-                if region.start < *t_end && region.end > *t_start {
-                    // Overlaps - include this valid region
-                    ontarget_regions.push(region.clone());
-                    break;
-                }
-            }
-        }
-    }
+    // The targets, by the one rule every on/off-target split uses
+    let targets = Targets::read(std::path::Path::new(target_regions_path))
+        .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
+
+    // The valid regions that share at least one base with a target
+    let ontarget_regions: Vec<_> = valid_regions
+        .iter()
+        .filter(|r| targets.overlaps(&r.chrom, r.start, r.end))
+        .cloned()
+        .collect();
     
     info!("  {} of {} valid regions overlap targets", ontarget_regions.len(), valid_regions.len());
     

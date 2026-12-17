@@ -25,6 +25,7 @@ use noodles::bgzf;
 // Use shared utilities to avoid code duplication
 use crate::motif_utils::{reverse_complement, calculate_gc};
 use crate::contigs::{norm_chrom, ContigNames};
+use crate::targets::Targets;
 use crate::inputs::{open_bam, open_reference, undecodable_read};
 
 struct Chunk {
@@ -78,15 +79,14 @@ impl ChunkResult {
     }
 }
 
-/// Regions (chrom, start, end) from a BED, contig names without a leading `chr`, so `chr1` and `1`
-/// match. Used for targets and for the blacklist; queries go through [`overlaps_region`], which
-/// normalises the same way. The bundled hg19 blacklist names `chr1` while MSK-ACCESS BAMs name `1`:
-/// with exact matching it matched nothing and was never applied.
+/// The blacklist's regions (chrom, start, end), contig names without a leading `chr`, so `chr1` and
+/// `1` match; queries go through [`overlaps_region`], which normalises the same way. The bundled
+/// hg19 blacklist names `chr1` while MSK-ACCESS BAMs name `1`: with exact matching it matched
+/// nothing and was never applied. The targets are read by [`Targets`], as on every other route.
 ///
 /// A BED that cannot be opened, or read to its end, is an error naming it. This used to skip the
-/// first and stop quietly at the second, keeping the regions before the damage: a truncated target
-/// BED put on-target fragments off-target (an unopenable one turned panel mode off), and a
-/// truncated blacklist left in fragments it should remove.
+/// first and stop quietly at the second, keeping the regions before the damage: a truncated
+/// blacklist left in fragments it should remove.
 fn load_regions(path: &str) -> anyhow::Result<HashSet<(String, u64, u64)>> {
     use anyhow::Context as _;
     let mut regions = HashSet::new();
@@ -177,17 +177,17 @@ pub fn process_bam_parallel(
     // To share with Rayon, we wrap in Arc
     let exclude_arc = std::sync::Arc::new(exclude_regions);
 
-    // Load target regions for off-target GC model (panel data like MSK-ACCESS)
-    let target_regions = match target_regions_path {
+    // The targets, for the off-target GC model (panel data like MSK-ACCESS)
+    let targets = match target_regions_path {
         Some(ref p) => {
-            let regions = load(p)?;
-            info!("Panel mode: GC model will use off-target reads only ({} target regions)", regions.len());
-            regions
+            let targets = Targets::read(Path::new(p))
+                .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(e.to_string()))?;
+            info!("Panel mode: GC model will use off-target reads only ({} target intervals)", targets.len());
+            Some(targets)
         },
-        None => HashSet::new(),
+        None => None,
     };
-    let target_arc = std::sync::Arc::new(target_regions);
-    let is_panel_mode = !target_arc.is_empty();
+    let targets = std::sync::Arc::new(targets);
 
     // The reference's contigs (names and lengths), for the one BAM-to-FASTA rule in contigs.rs.
     // A reference that cannot be opened is an error: it used to leave every fragment at GC 0.
@@ -334,7 +334,7 @@ pub fn process_bam_parallel(
             if !exclude_arc.is_empty() && overlaps_region(&chunk.chrom, start, end, &exclude_arc) {
                 continue;
             }
-            let is_on_target = is_panel_mode && overlaps_region(&chunk.chrom, start, end, &target_arc);
+            let is_on_target = targets.as_ref().as_ref().is_some_and(|t| t.overlaps(&chunk.chrom, start, end));
 
             // --- Fragment count, contig counts, BED and GC: R1 only, so each pair counts once ---
             if record.is_first_in_template() {

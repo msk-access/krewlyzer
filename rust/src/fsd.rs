@@ -19,60 +19,15 @@ use crate::output_utils::fmt6;
 use log::{debug, info, warn};
 
 
-/// Calculate Fragment Size Distribution (FSD)
-/// 
-/// # Arguments
-/// * `bed_path` - Path to the input .bed.gz file (from motif)
-/// * `arms_path` - Path to the chromosome arms BED file
-/// * `output_path` - Path to the output TSV file
-/// * `target_regions` - Optional path to target regions BED for panel mode
-#[pyfunction]
-#[pyo3(signature = (bed_path, arms_path, output_path, target_regions=None))]
-pub fn calculate_fsd(
-    bed_path: PathBuf,
-    arms_path: PathBuf,
-    output_path: PathBuf,
-    target_regions: Option<PathBuf>,
-) -> PyResult<()> {
-    // 1. Parse Arms
-    let regions = parse_regions_file(&arms_path)
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-
-    // 2. Setup Engine
-    let mut chrom_map = ChromosomeMap::new();
-    
-    // Load target regions if provided (panel mode)
-    let target_tree = if let Some(ref target_path) = target_regions {
-        info!("Panel mode: loading target regions from {:?}", target_path);
-        let tree = load_target_regions(target_path.as_path(), &mut chrom_map)
-            .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-        Some(Arc::new(tree))
-    } else {
-        None
-    };
-    
-    let consumer = FsdConsumer::new(regions, &mut chrom_map, None, target_tree);
-    
-    // 3. Process
-    let analyzer = FragmentAnalyzer::new(consumer, 100_000);
-    let final_consumer = analyzer.process_file(&bed_path, &mut chrom_map, false)
-        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-        
-    // 4. Write Output
-    final_consumer.write_output(&output_path)
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-
-    Ok(())
-}
-
 use crate::bed::{Fragment, ChromosomeMap, Region};
-use crate::engine::{FragmentConsumer, FragmentAnalyzer};
+use crate::engine::FragmentConsumer;
 use std::sync::Arc;
 use std::path::Path;
 use anyhow::{Result, Context};
 use coitrees::{COITree, IntervalNode, IntervalTree};
 
 use crate::gc_correction::CorrectionFactors;
+use crate::targets::TargetsById;
 
 /// FSD Consumer with on-target/off-target split support
 /// 
@@ -88,14 +43,14 @@ pub struct FsdConsumer {
     factors: Option<Arc<CorrectionFactors>>,
     
     // Target regions for on/off-target split (panel data)
-    target_tree: Option<Arc<HashMap<u32, COITree<(), u32>>>>,
+    targets: Option<Arc<TargetsById>>,
     
     // Thread-local state: 67 bins (65-400, step 5)
     // Off-target histograms (default output)
     histograms_off: Vec<Vec<f64>>, 
     totals_off: Vec<f64>,
     
-    // On-target histograms (only populated if target_tree is Some)
+    // On-target histograms (only populated if targets is Some)
     histograms_on: Vec<Vec<f64>>,
     totals_on: Vec<f64>,
 }
@@ -105,7 +60,7 @@ impl FsdConsumer {
         regions: Vec<Region>, 
         chrom_map: &mut ChromosomeMap, 
         factors: Option<Arc<CorrectionFactors>>,
-        target_regions: Option<Arc<HashMap<u32, COITree<(), u32>>>>
+        target_regions: Option<Arc<TargetsById>>
     ) -> Self {
         let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
         let n_regions = regions.len();
@@ -134,31 +89,12 @@ impl FsdConsumer {
             trees: Arc::new(trees),
             regions: Arc::new(regions),
             factors,
-            target_tree: target_regions,
+            targets: target_regions,
             histograms_off: vec![vec![0.0; 67]; n_regions],
             totals_off: vec![0.0; n_regions],
             histograms_on: vec![vec![0.0; 67]; n_regions],
             totals_on: vec![0.0; n_regions],
         }
-    }
-    
-    /// Check if fragment overlaps any target region
-    fn is_on_target(&self, fragment: &Fragment) -> bool {
-        if let Some(ref target_tree) = self.target_tree {
-            if let Some(tree) = target_tree.get(&fragment.chrom_id) {
-                let start = fragment.start as i32;
-                let end_closed = if fragment.end > fragment.start { 
-                    (fragment.end - 1) as i32 
-                } else { 
-                    start 
-                };
-                
-                let mut found = false;
-                tree.query(start, end_closed, |_| { found = true; });
-                return found;
-            }
-        }
-        false
     }
     
     /// Write histogram to file (raw GC-weighted counts), with optional gzip.
@@ -204,14 +140,6 @@ impl FsdConsumer {
         Ok(())
     }
     
-    /// Write FSD output in TSV format (delegates to write_output_format).
-    ///
-    /// # Deprecated
-    /// Use `write_output_format(output_path, "tsv", false)` for explicit format control.
-    pub fn write_output(&self, output_path: &Path) -> Result<()> {
-        self.write_output_format(output_path, "tsv", false)
-    }
-
     /// Write FSD histogram to Parquet (output_utils::write_parquet_batch).
     ///
     /// Schema: region (Utf8) | 65-69 .. 395-399 (Float64 × 67) | total (Float64)
@@ -298,7 +226,7 @@ impl FsdConsumer {
         // On-target, in panel mode: written when some on-target fragment was counted; otherwise
         // each file this pass would have written is removed, so whichever one is read is this
         // pass's or absent (#143). Other formats' copies are left to the caller.
-        if self.target_tree.is_some() {
+        if self.targets.is_some() {
             // Build on-target paths by inserting '.ontarget' before the final extension
             let stem = output_path
                 .file_stem().and_then(|s| s.to_str()).unwrap_or("output");
@@ -359,7 +287,7 @@ impl FragmentConsumer for FsdConsumer {
                 } else { 1.0 };
                 
                 // Check if on-target
-                let on_target = self.is_on_target(fragment);
+                let on_target = self.targets.as_ref().is_some_and(|t| t.covers(fragment));
                 
                 tree.query(start, end_closed, |node| {
                     let idx = node.metadata.to_owned();
@@ -421,40 +349,6 @@ fn parse_region_line(line: &str) -> Option<Region> {
     let start: u64 = fields[1].parse().ok()?;
     let end: u64 = fields[2].parse().ok()?;
     Some(Region::new(chrom, start, end))
-}
-
-/// Build target regions tree from BED file
-/// Used for on/off-target split in panel data
-pub fn load_target_regions(path: &Path, chrom_map: &mut ChromosomeMap) -> Result<HashMap<u32, COITree<(), u32>>> {
-    let reader = bed::get_reader(path)?;
-    let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<(), u32>>> = HashMap::new();
-    
-    for line in reader.lines() {
-        let line = line?;
-        if let Some(region) = parse_region_line(&line) {
-            let chrom_norm = region.chrom.trim_start_matches("chr");
-            let chrom_id = chrom_map.get_id(chrom_norm);
-            
-            let start = region.start as i32;
-            let end_closed = if region.end > region.start { 
-                (region.end - 1) as i32 
-            } else { 
-                start 
-            };
-            
-            nodes_by_chrom.entry(chrom_id).or_default().push(
-                IntervalNode::new(start, end_closed, ())
-            );
-        }
-    }
-    
-    let mut trees = HashMap::new();
-    for (chrom_id, nodes) in nodes_by_chrom {
-        trees.insert(chrom_id, COITree::new(&nodes));
-    }
-    
-    info!("Loaded {} target region chromosomes", trees.len());
-    Ok(trees)
 }
 
 // =============================================================================
@@ -568,7 +462,7 @@ impl FsdBaseline {
 /// and writes enriched output with log-ratio columns.
 /// 
 /// # Arguments
-/// * `fsd_input_path` - Path to raw FSD.tsv from calculate_fsd
+/// * `fsd_input_path` - Path to the raw FSD.tsv the unified pipeline wrote
 /// * `pon_parquet_path` - Path to PON .parquet file containing fsd_baseline
 /// * `output_path` - Output path for normalized FSD (optional, defaults to input)
 /// 
@@ -1191,7 +1085,7 @@ mod split_table_tests {
             let bed = dir.path().join("far_targets.bed");
             std::fs::write(&bed, "chr1\t1\t2\n").unwrap();
             let mut chrom_map = ChromosomeMap::new();
-            let targets = Some(Arc::new(load_target_regions(&bed, &mut chrom_map).unwrap()));
+            let targets = Some(Arc::new(crate::targets::Targets::read(&bed).unwrap().by_id(&mut chrom_map)));
             FsdConsumer::new(vec![], &mut chrom_map, None, targets)
                 .write_output_format(&dir.path().join("S.FSD.tsv"), fmt, compress)
                 .unwrap();

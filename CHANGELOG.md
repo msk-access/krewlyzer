@@ -101,6 +101,9 @@ All notable changes to this project will be documented in this file.
   `ValidationResult.on_target_rate`, which nothing set, and the `on_target_rate` key the JSON
   output docs showed in `metadata`, which `features.json` never held.
 
+- **`krewlyzer._core.fsd.calculate_fsd`.** No command called it: FSD runs in the single pass. It
+  read the targets file with a loader of its own.
+
 - **`krewlyzer extract --chromosomes`.** It was parsed and the result discarded, so
   `--chromosomes chr1` wrote a whole-genome BED, and a sample whose record looked complete. It is
   now refused as an unknown option (exit 2) rather than ignored. Passing it through was not an
@@ -567,6 +570,17 @@ All notable changes to this project will be documented in this file.
   the line. Blank, `#`, `track` and `browser` lines are skipped; a zero-length entry is counted
   and covers no base. The startup banners of run-all and build-pon count the targets' intervals by
   that reader; they counted lines not starting with `#`, and showed no count on an error.
+
+- **A fragment is on-target by one rule in every table.** FSD, FSC, OCF, region entropy,
+  extraction's off-target GC model, the on-target GC regions and the WPS edge mask each read the
+  targets file with their own code, and they disagreed on a zero-length entry (`start == end`; the
+  bundled XS1 targets hold four). FSD, FSC, OCF and the edge mask took one as a base; extraction,
+  region entropy and the on-target GC regions as a point that a fragment spanning it overlapped. A
+  fragment beside one was on-target in some tables and off-target in others. All of them now read
+  the targets through the one reader, by one rule: a fragment is on-target when it shares at least
+  one base with a target, and a zero-length entry covers none. run-all reads the file once, not
+  once per feature. The edge mask also keeps every contig; it kept only 1-22, X and Y, the only
+  contigs WPS anchors are on, so no WPS value changes.
 
 - **Tool-level Nextflow mode runs WPS.** The WPS module passed the reference as `-r`, which
   `krewlyzer wps` does not take, so with `--use_runall false` the WPS task failed at once ("No
