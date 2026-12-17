@@ -103,7 +103,7 @@ class Observation:
     n_distinct: int
     n_rows: int
     constant_value: Optional[float]
-    #: Whether the sampled rows hold any finite value. Defaulted so that
+    #: Whether the rows the gate read hold any finite value. Defaulted so that
     #: observations serialised before the field existed still load.
     has_value: bool = True
 
@@ -170,7 +170,7 @@ def evaluate(
                     category=Category.DEGENERACY,
                     message=(
                         f"variation not evaluated: '{rule.name}' has no finite value "
-                        f"in the sampled rows of any of {len(per_sample)} sample(s); "
+                        f"in the rows read from any of {len(per_sample)} sample(s); "
                         f"expected to be mostly empty: {rule.sparse_reason}"
                     ),
                     table=suffix,

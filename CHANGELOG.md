@@ -2064,12 +2064,12 @@ All notable changes to this project will be documented in this file.
   new `sparse_reason` (below).
 
 - **`validate-output` would have reported a mostly-empty column as degenerate.**
-  It fingerprints each sample's first rows, and a column that is NaN almost
+  It fingerprints every row it reads of each sample, and a column that is NaN almost
   everywhere gives every sample the same all-NaN fingerprint -- "identical in
   every sample", an error, for `prot_frac_tf` behaving exactly as it should.
   A `ColumnRule` can now carry a written `sparse_reason`, like
   `constant_reason`: the gate then judges the column only on samples whose
-  sampled rows have a value, and reports a SKIP quoting the reason, never a
+  rows it read have a value, and reports a SKIP quoting the reason, never a
   pass, when none do. A column without one is unchanged: all-NaN everywhere is
   still an error.
 

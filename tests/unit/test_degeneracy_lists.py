@@ -43,7 +43,7 @@ def test_an_all_empty_row_still_reduces_to_nan():
 
 # --- Columns that are mostly empty by design (`sparse_reason`) -------------
 #
-# The degeneracy gate fingerprints each sample's first rows. A column that is
+# The degeneracy gate fingerprints every row it reads of each sample. A column that is
 # NaN almost everywhere -- WPS `prot_frac_tf` on panel data is NaN in ~99.5% of
 # bins, because almost no 35-80 bp fragments reach the anchors -- gives every
 # sample the same all-NaN fingerprint, which reads as "identical in every
