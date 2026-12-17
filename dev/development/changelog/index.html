@@ -5,7 +5,7 @@
 <link href="../release-guide/" rel="prev">
 <link href="../contributing/" rel="next">
 <link href="../../assets/images/favicon.png" rel="icon">
-<meta content="mkdocs-1.6.1, mkdocs-material-9.8.2" name="generator">
+<meta content="mkdocs-1.6.1, mkdocs-material-9.8.3" name="generator">
 <title>Changelog - Krewlyzer</title>
 <link href="../../assets/stylesheets/main.57a0d79d.min.css" rel="stylesheet">
 <link href="../../assets/stylesheets/palette.fb2fffe2.min.css" rel="stylesheet">
@@ -15,7 +15,7 @@
 <link href="../../css/timeago.css" rel="stylesheet">
 <link href="../../stylesheets/extra.css" rel="stylesheet">
 <link href="../../assets/stylesheets/panzoom.css" rel="stylesheet">
-<script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+<script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
 <meta content="website" property="og:type">
 <meta content="Changelog - Krewlyzer" property="og:title">
 <meta content="https://msk-access.github.io/krewlyzer/dev/assets/images/social/development/changelog.png" property="og:image">
@@ -3337,6 +3337,18 @@
   run-all's <code>--output-format</code>, which is how a stage that failed under run-all gets fixed, and
   <code>motif</code> its <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> z-scores. <code>extract</code> never clears them: it refuses a record they are in (see
   <em>Fixed</em>). The columns are in the output contract as optional strings.</li>
+<li><strong>CI lints the Nextflow pipeline.</strong> A <code>nextflow-lint</code> job in <code>test.yml</code> runs
+  <code>nextflow lint nextflow/</code> on Nextflow 26.04.6 (its download checked against the SHA-256 GitHub
+  records for it) and Java 21, and fails on any error, each annotated on its line up to GitHub's
+  limit per step.
+  Warnings do not fail it: develop has 143, all style. It reports a process called with more or
+  fewer arguments than it declares inputs ("Incorrect number of call arguments, expected 1 but
+  received 2"); until now CI had no Nextflow, so the pipeline reached it only as text. It does not
+  see an input a module declares and never uses, a channel of the wrong tuple shape or a misspelt
+  flag on a command line: each passed it with no error (<code>.agents/rules/validation-gates.md</code>).
+  <code>test_every_nextflow_the_docs_name_is_at_the_floor_or_later</code> now holds the job's <code>NXF_VER</code> at the
+  pipeline's floor or later, and the test docstrings that said CI has no Nextflow now say its test
+  jobs have none.</li>
 </ul>
 <h3 id="removed">Removed</h3>
 <ul>
