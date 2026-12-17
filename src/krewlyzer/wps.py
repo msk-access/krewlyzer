@@ -16,7 +16,8 @@ Output: {sample}.WPS.parquet with columns:
     - wps_long, wps_short, wps_ratio (raw WPS)
 
 With --pon-model: Adds wps_long_z and wps_short_z columns (z-scores vs PON)
-With --assay: Adds {sample}.WPS.panel.parquet for panel-specific anchors
+With --assay xs1/xs2: Adds {sample}.WPS.panel.parquet over the panel's own anchors
+(none for --assay wgs, or for an assay with no anchors bundled for the genome)
 """
 
 import typer
