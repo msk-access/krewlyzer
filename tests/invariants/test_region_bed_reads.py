@@ -14,6 +14,7 @@ targets through one reader with one rule: half-open, a zero-length entry covers 
 contig kept. Each route once had its own reader, and they disagreed at exactly those inputs.
 """
 
+import dataclasses
 import gzip
 import re
 
@@ -157,7 +158,8 @@ def test_region_entropy_names_a_factor_table_it_cannot_load_by_its_name_alone(
 # One rule for on-target, on every route
 # ---------------------------------------------------------------------------------------------
 
-#: A primary contig and one outside 1-22, X and Y, named as an MSK-ACCESS BAM names them.
+#: A primary contig and one outside 1-22, X and Y, named as an MSK-ACCESS BAM names them;
+#: `_classified` also builds the BAM with `chr` before each.
 _CONTIGS = (Contig("1", 12_000), Contig("GL000220.1", 6_000))
 _LENGTH = 167
 
@@ -189,12 +191,19 @@ def _covered(chrom, start, end):
 ON_TARGET_FRAGMENTS = sum(_covered(f.chrom, f.start, f.end) for f in _FRAGMENTS)
 
 
-@pytest.fixture(scope="module")
-def _classified(tmp_path_factory):
-    """The BAM and its fragment BED, and the targets in both spellings."""
+@pytest.fixture(scope="module", params=["", "chr"], ids=["bam-plain", "bam-chr"])
+def _classified(request, tmp_path_factory):
+    """The BAM, with its contigs named plain or with `chr`, its fragment BED, the targets in
+    both spellings, and the BAM's name for each contig."""
+
+    def named(contig):
+        return request.param + contig
+
+    contigs = tuple(dataclasses.replace(c, name=named(c.name)) for c in _CONTIGS)
+    fragments = tuple(dataclasses.replace(f, chrom=named(f.chrom)) for f in _FRAGMENTS)
     d = tmp_path_factory.mktemp("classified")
-    reference = make_reference(d / "ref.fa", _CONTIGS)
-    bam = write_bam(d / "s.bam", _FRAGMENTS, _CONTIGS, reference)
+    reference = make_reference(d / "ref.fa", contigs)
+    bam = write_bam(d / "s.bam", fragments, contigs, reference)
     bed = d / "s.bed.gz"
     _core.extract_motif.process_bam_parallel(
         str(bam),
@@ -217,7 +226,7 @@ def _classified(tmp_path_factory):
         path = d / f"targets.{spelling}.bed"
         path.write_text("".join(f"{prefix}{c}\t{s}\t{e}\n" for c, s, e in _TARGETS))
         targets[spelling] = path
-    return reference, bam, bed, targets
+    return reference, bam, bed, targets, named
 
 
 def _write(path, rows):
@@ -260,7 +269,7 @@ def _pipeline(bed, targets, out, **features):
     )
 
 
-def _extraction(reference, bam, bed, targets, out):
+def _extraction(reference, bam, bed, targets, out, named):
     result = _core.extract_motif.process_bam_parallel(
         str(bam),
         str(reference),
@@ -282,37 +291,38 @@ def _extraction(reference, bam, bed, targets, out):
     )  # on-target GC observations: one per R1, so per fragment
 
 
-def _fsd(reference, bam, bed, targets, out):
+def _fsd(reference, bam, bed, targets, out, named):
     arms = _write(
-        out / "arms.bed", [(c.name, 0, c.length, f"{c.name}p") for c in _CONTIGS]
+        out / "arms.bed",
+        [(named(c.name), 0, c.length, f"{c.name}p") for c in _CONTIGS],
     )
     _pipeline(bed, targets, out, fsd_arms=arms, fsd_output=out / "s.FSD.tsv")
     return pd.read_csv(out / "s.FSD.ontarget.tsv", sep="\t")["total"].sum()
 
 
-def _fsc(reference, bam, bed, targets, out):
-    bins = _write(out / "bins.bed", [(c.name, 0, c.length) for c in _CONTIGS])
+def _fsc(reference, bam, bed, targets, out, named):
+    bins = _write(out / "bins.bed", [(named(c.name), 0, c.length) for c in _CONTIGS])
     _pipeline(bed, targets, out, fsc_bins=bins, fsc_output=out / "s.fsc_counts.tsv")
     return pd.read_csv(out / "s.fsc_counts.ontarget.tsv", sep="\t")["total"].sum()
 
 
-def _ocf(reference, bam, bed, targets, out):
+def _ocf(reference, bam, bed, targets, out, named):
     # Shorter than OCF's 2000 bp position window, so every fragment start inside one is counted
     regions = _write(
         out / "ocf.bed",
         [
-            ("1", 500, 2_400, "T"),
-            ("1", 2_500, 4_400, "T"),
-            ("GL000220.1", 500, 2_400, "T"),
+            (named("1"), 500, 2_400, "T"),
+            (named("1"), 2_500, 4_400, "T"),
+            (named("GL000220.1"), 500, 2_400, "T"),
         ],
     )
     _pipeline(bed, targets, out, ocf_regions=regions, ocf_output=out)
     return pd.read_csv(out / "all.sync.ontarget.tsv", sep="\t")["left_count"].sum()
 
 
-def _region_entropy_route(reference, bam, bed, targets, out):
+def _region_entropy_route(reference, bam, bed, targets, out, named):
     regions = _write(
-        out / "tfbs.bed", [(c.name, 0, c.length, "TF_A") for c in _CONTIGS]
+        out / "tfbs.bed", [(named(c.name), 0, c.length, "TF_A") for c in _CONTIGS]
     )
     _core.region_entropy.run_region_entropy(
         str(bed), str(regions), str(out / "s.TFBS.tsv"), None, None, str(targets), True
@@ -320,7 +330,7 @@ def _region_entropy_route(reference, bam, bed, targets, out):
     return pd.read_csv(out / "s.TFBS.ontarget.tsv", sep="\t")["count"].sum()
 
 
-def _gc_regions(reference, bam, bed, targets, out):
+def _gc_regions(reference, bam, bed, targets, out, named):
     """Valid GC windows kept as on-target, against the windows a target shares a base with."""
     windows = [
         ("1", 0, 1_000),
@@ -331,11 +341,12 @@ def _gc_regions(reference, bam, bed, targets, out):
         ("GL000220.1", 1_500, 1_600),
         ("GL000220.1", 4_000, 4_100),
     ]
-    valid = _write(out / "valid.bed", [(*w, 0.5) for w in windows])
+    valid = _write(out / "valid.bed", [(named(c), s, e, 0.5) for c, s, e in windows])
     kept_path = out / "valid.ontarget.bed.gz"
     _core.gc.generate_valid_regions_ontarget(str(valid), str(targets), str(kept_path))
     kept = pd.read_csv(kept_path, sep="\t", header=None)
-    return set(map(tuple, kept[[0, 1, 2]].values.tolist())), {
+    # The table names its contigs without `chr`, as its parser always has: the windows are compared
+    return {(c.removeprefix("chr"), s, e) for c, s, e in kept[[0, 1, 2]].values}, {
         w for w in windows if _covered(*w)
     }
 
@@ -350,7 +361,9 @@ _FRAGMENT_ROUTES = {
 _POSITION_ROUTES = {"gc_ontarget_regions": _gc_regions}
 
 
-@pytest.mark.parametrize("spelling", ["plain", "chr"])
+@pytest.mark.parametrize(
+    "spelling", ["plain", "chr"], ids=["targets-plain", "targets-chr"]
+)
 @pytest.mark.parametrize("route", [*_FRAGMENT_ROUTES, *_POSITION_ROUTES])
 def test_every_route_classifies_a_fragment_alike(
     _classified, tmp_path, route, spelling
@@ -359,14 +372,18 @@ def test_every_route_classifies_a_fragment_alike(
     cover one base, extraction and region entropy counted a fragment spanning one, and the
     on-target GC windows took a window spanning one. A fragment was on-target in one table and
     off-target in the next. (The WPS capture mask reads them through the same reader; WPS writes it
-    in 10 bp bins, which no single base changes, so its test is `wps::bait_mask_tests`.)
+    in 10 bp bins, which no single base changes, so its test is `wps::bait_mask_tests`.) Either
+    spelling of the targets classifies a BAM of either spelling alike: `chr1` and `1` are one
+    contig.
     """
-    reference, bam, bed, targets = _classified
+    reference, bam, bed, targets, named = _classified
     if route in _FRAGMENT_ROUTES:
-        got = _FRAGMENT_ROUTES[route](reference, bam, bed, targets[spelling], tmp_path)
+        got = _FRAGMENT_ROUTES[route](
+            reference, bam, bed, targets[spelling], tmp_path, named
+        )
         assert got == ON_TARGET_FRAGMENTS == 3, route
     else:
         got, expected = _POSITION_ROUTES[route](
-            reference, bam, bed, targets[spelling], tmp_path
+            reference, bam, bed, targets[spelling], tmp_path, named
         )
         assert got == expected and expected, route
