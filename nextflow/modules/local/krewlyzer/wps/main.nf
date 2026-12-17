@@ -19,9 +19,9 @@ process KREWLYZER_WPS {
 
     input:
     // The sample's PON, targets and WPS anchors, resolved once by INPUT_CHECK as run-all's are
-    // ([] if none). gc_factors: extract's tables, staged beside the BED ([] if none).
+    // ([] if none). gc_factors: extract's tables, staged beside the BED ([] if none). No FASTA:
+    // `krewlyzer wps` takes no reference; extract's tables are the only GC correction it uses.
     tuple val(meta), path(bed), path(gc_factors), path(pon), path(targets), path(wps_anchors)
-    path fasta
     path wps_background
 
     output:
@@ -39,7 +39,6 @@ process KREWLYZER_WPS {
     def prefix = task.ext.prefix ?: "${meta.id}"
     def genome_arg = params.genome ? "--genome ${params.genome}" : ""
     def gc_arg = params.gc_correct == false ? "--no-gc-correct" : ""
-    def ref_arg = fasta ? "-r ${fasta}" : ""
     def anchors_arg = wps_anchors ? "--wps-anchors ${wps_anchors}" : ""
     def background_arg = wps_background ? "--background ${wps_background}" : ""
     def targets_arg = targets ? "--target-regions ${targets}" : ""
@@ -59,7 +58,6 @@ process KREWLYZER_WPS {
         --output ./ \\
         --sample-name $prefix \\
         --threads $task.cpus \\
-        $ref_arg \\
         $genome_arg \\
         $gc_arg \\
         $anchors_arg \\
