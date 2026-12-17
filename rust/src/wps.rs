@@ -833,9 +833,8 @@ impl WpsConsumer {
             // The fragments to offer the region: every one whose protection window reaches
             // one of its bases. The region's bases are [start, end], both inclusive, and an
             // endpoint up to p past either end still reaches it (p of the nucleosome window,
-            // the wider one). Through 0.9.2 one more base was taken off the end, as if it were
-            // exclusive, so a fragment starting exactly p past the region was never offered:
-            // on a minus-strand anchor its bin 0 missed that endpoint.
+            // the wider one). One base short on the end side misses a fragment starting exactly
+            // p past the region, whose endpoint only a minus-strand anchor's bin 0 reads.
             let start = region.start.saturating_sub(config.nuc_window as u64) as u32;
             let end_closed = (region.end + config.nuc_window as u64) as u32;
 
