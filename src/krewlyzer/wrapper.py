@@ -536,9 +536,13 @@ def run_all(
 
         pon = load_pon_model(resolved_pon_path)  # raises if unusable
         from .core.output_provenance import ConfigurationMismatch
-        from .core.pon_integration import refuse_uncorrected_scoring
+        from .core.pon_integration import (
+            refuse_other_targets,
+            refuse_uncorrected_scoring,
+        )
 
         try:  # before any work, as run_features checks again after extraction
+            refuse_other_targets(pon, resolved_target_path)
             refuse_uncorrected_scoring(
                 pon,
                 gc_correct=resolved_gc_correct,
@@ -561,10 +565,6 @@ def run_all(
         if pon.mds_baseline:
             components.append("MDS")
         logger.debug(f"  Components: {', '.join(components) if components else 'none'}")
-
-        # Panel compatibility check
-        if hasattr(pon, "check_panel_compatibility"):
-            pon.check_panel_compatibility(is_panel_mode)
 
         # PON/sample panel mode validation
         from .pon.validation import validate_panel_config, print_validation_warnings
@@ -1233,6 +1233,7 @@ def run_all(
                     threads=threads,
                     verbose=debug,
                     silent=not debug,
+                    target_regions=resolved_target_path,
                     output_format=resolved_output_format,
                     compress=resolved_compress,
                 )

@@ -582,6 +582,18 @@ All notable changes to this project will be documented in this file.
   once per feature. The edge mask also keeps every contig; it kept only 1-22, X and Y, the only
   contigs WPS anchors are on, so no WPS value changes.
 
+- **Scoring refuses a PON built on other targets than the run's.** A PON records the targets
+  its donors were run on, but no route compared them with the run's: a panel sample was z-scored
+  against a PON built on other targets, a WGS PON or none at all, under `pon_applied=True`, and
+  run-all only warned when one side had targets and the other did not. Every route that scores
+  (run-all, the fragment tools, region entropy, motif and run-all's region MDS) now compares the
+  PON's targets digest with the run's before any work, and refuses a difference with an error
+  naming both targets files. The digest is of the parsed intervals, so the same targets gzipped,
+  `chr`-named or in another order agree. A panel PON that records no digest is refused on every
+  run, a WGS run included. **Every bundled PON records none, so every run that resolves one is
+  refused until they are rebuilt;** `--skip-pon` writes the features unscored meanwhile. The
+  standalone `region-mds` takes no targets yet, so it is checked as a WGS run.
+
 - **Tool-level Nextflow mode runs WPS.** The WPS module passed the reference as `-r`, which
   `krewlyzer wps` does not take, so with `--use_runall false` the WPS task failed at once ("No
   such option '-r'") on every run: the pipeline requires `--ref`, and the subworkflow handed it

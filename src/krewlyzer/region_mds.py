@@ -132,6 +132,7 @@ def region_mds_stage(
     verbose: bool = False,
     silent: bool = False,
     *,
+    target_regions: Optional[Path],
     output_format: str,
     compress: bool,
     owns_sample_record: bool = False,
@@ -145,7 +146,8 @@ def region_mds_stage(
     as a function and passed no `pon_variant`, so a typer `OptionInfo` reached the PON resolver in
     its place. Named `region_mds_stage` because `run_region_mds` is the Rust entry point.
     ``owns_sample_record`` is set by run-all, which owns the sample's record: it skips the
-    second-PON check.
+    second-PON check. ``target_regions`` are the targets the PON is checked against
+    (`refuse_other_targets`): run-all's, and none from the command, which takes no targets yet.
     """
     from krewlyzer import _core
     from krewlyzer.assets import AssetManager
@@ -281,6 +283,7 @@ def region_mds_stage(
             resolved_pon_path,
             record_dir=None if owns_sample_record else output,
             sample=sample_name,
+            targets=target_regions,
             output_format=output_format,
             compress=compress,
         )
@@ -602,6 +605,7 @@ def region_mds(
             threads=threads,
             verbose=verbose,
             silent=silent,
+            target_regions=None,
             output_format=output_format,
             compress=compress,
         )

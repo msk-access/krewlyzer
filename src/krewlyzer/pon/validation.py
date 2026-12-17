@@ -34,9 +34,11 @@ def validate_panel_config(
     Validate panel configuration between PON and sample processing.
 
     Checks for mismatches that could cause incorrect normalization:
-    - PON built in panel mode but sample processed without --target-regions
-    - PON built in WGS mode but sample processed with --target-regions
     - Assay mismatch (PON assay != sample assay)
+    - A panel PON without its on-target GC baseline
+
+    A PON built on other targets than the sample's, a WGS PON for a panel sample or the
+    reverse included, never reaches here: `refuse_other_targets` refuses it first.
 
     Args:
         pon_model: Loaded PonModel instance
@@ -52,19 +54,6 @@ def validate_panel_config(
     sample_panel_mode = target_regions is not None
     pon_panel_mode = getattr(pon_model, "panel_mode", False)
     pon_assay = getattr(pon_model, "assay", "")
-
-    # Check panel mode mismatch
-    if pon_panel_mode and not sample_panel_mode:
-        warnings.append(
-            "PON was built in panel mode but sample is processed without --target-regions. "
-            "GC correction may be suboptimal."
-        )
-
-    if not pon_panel_mode and sample_panel_mode:
-        warnings.append(
-            "PON was built in WGS mode but sample has --target-regions. "
-            "On-target GC correction not available from this PON."
-        )
 
     # Check assay mismatch
     if assay and pon_assay and assay.lower() != pon_assay.lower():

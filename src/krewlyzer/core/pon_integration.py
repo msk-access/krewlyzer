@@ -88,6 +88,7 @@ def load_requested_pon(
     record_dir: Optional[Path] = None,
     sample: Optional[str] = None,
     *,
+    targets: Optional[Path],
     output_format: str,
     compress: bool,
 ):
@@ -97,6 +98,9 @@ def load_requested_pon(
     before a single table is written. Loading after the pass left unscored tables under their
     final names, beside whatever completion marker the directory already had.
 
+    ``targets`` is the run's targets file, None for a WGS run. Required, so no route can leave
+    it out: a PON built on other targets is refused (`refuse_other_targets`).
+
     A single tool passes ``record_dir`` and ``sample``: if that sample's record says it was
     scored against another PON, scoring it against this one is refused (run-all, which rewrites
     the whole record, passes neither).
@@ -104,6 +108,7 @@ def load_requested_pon(
     if not pon_path:
         return None
     pon = load_pon_model(pon_path)
+    refuse_other_targets(pon, targets)
     if record_dir is not None and sample:
         from .output_provenance import refuse_a_second_pon
 
@@ -116,6 +121,38 @@ def load_requested_pon(
             compress=compress,
         )
     return pon
+
+
+def refuse_other_targets(pon, run_targets: Optional[Path]) -> None:
+    """Refuse to score against a PON built on other targets than the run's.
+
+    A baseline is fitted to the regions its donors were measured on, so a sample measured on
+    other targets, or on none, would be compared with regions it was not measured on, under
+    `pon_applied=True`. Targets are compared by `target_regions_digest`, the digest of their
+    parsed intervals: the same targets gzipped, `chr`-named or in another order are the same.
+    A panel PON that records no digest cannot show its targets and is refused on every run,
+    a WGS run included, where two empty digests would otherwise agree. Called by
+    `load_requested_pon`, and by run-all, which loads its PON directly. Raises
+    `ConfigurationMismatch`, which every caller already reports and exits on.
+    """
+    from .output_provenance import ConfigurationMismatch, target_regions_digest
+
+    recorded = pon.target_regions_sha256
+    built_on = pon.target_regions_file or "none (WGS)"
+    if recorded == target_regions_digest(run_targets) and (
+        recorded or not pon.panel_mode
+    ):
+        logger.info(f"PON targets match this run's: {built_on}")
+        return
+    run_on = Path(run_targets).name if run_targets else "none (WGS)"
+    raise ConfigurationMismatch(
+        f"The PON was built on targets {built_on}; this run's are {run_on}. Its baselines are "
+        "fitted to the regions its donors were measured on, so this sample cannot be z-scored "
+        "against them. Targets are compared by a digest of their parsed intervals: a PON that "
+        "records none, or one built before that digest (which records a digest of the file's "
+        "bytes), must be rebuilt with build-pon on this run's targets. Pass a PON built on "
+        "them, or --skip-pon to write the features unscored."
+    )
 
 
 def refuse_uncorrected_scoring(pon, *, gc_correct: bool, skip_pon: bool) -> None:

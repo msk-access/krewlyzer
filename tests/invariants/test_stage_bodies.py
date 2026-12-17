@@ -126,6 +126,7 @@ def test_the_stage_bodies_raise_the_real_error(tmp_path):
             tmp_path / "out",
             sample_name="S",
             output_format="tsv",
+            target_regions=None,
             compress=False,
         )
 

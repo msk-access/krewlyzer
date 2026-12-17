@@ -50,27 +50,6 @@ class TestValidatePanelConfig:
         assert result.valid
         assert len(result.errors) == 0
 
-    def test_panel_pon_wgs_sample_warns(self):
-        """Panel PON + WGS sample = warning."""
-        pon = MockPonModel(panel_mode=True)
-        result = validate_panel_config(pon, target_regions=None)
-
-        assert result.valid  # Warning, not error
-        assert len(result.warnings) > 0
-        assert "without --target-regions" in result.warnings[0]
-
-    def test_wgs_pon_panel_sample_warns(self, tmp_path):
-        """WGS PON + panel sample = warning."""
-        pon = MockPonModel(panel_mode=False)
-        target = tmp_path / "targets.bed"
-        target.touch()
-
-        result = validate_panel_config(pon, target_regions=target)
-
-        assert result.valid  # Warning, not error
-        assert len(result.warnings) > 0
-        assert "WGS mode" in result.warnings[0]
-
     def test_assay_mismatch_is_error(self):
         """Assay mismatch = error."""
         pon = MockPonModel(panel_mode=True, assay="xs1")

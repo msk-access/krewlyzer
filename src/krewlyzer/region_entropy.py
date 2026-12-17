@@ -167,24 +167,6 @@ def region_entropy(
             variant=pon_variant,
             log=logger,
         )
-        # Before any work: an unusable PON, or one other than the PON this sample's record
-        # names, stops the run before a table is written. Rust reads the PON path itself and
-        # never checks the version, so without this a refused model still z-scored TFBS/ATAC.
-        from .core.pon_integration import (
-            load_requested_pon,
-            refuse_uncorrected_scoring,
-        )
-
-        requested_pon = load_requested_pon(
-            resolved_pon_path,
-            record_dir=output,
-            sample=sample_name,
-            output_format=output_format,
-            compress=compress,
-        )
-        refuse_uncorrected_scoring(
-            requested_pon, gc_correct=gc_correct, skip_pon=skip_pon
-        )
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
@@ -196,6 +178,26 @@ def region_entropy(
             skip_target_regions=skip_target_regions,
             assets=assets,
             log=logger,
+        )
+        # Before any work: an unusable PON, one other than the PON this sample's record names,
+        # or one built on other targets stops the run before a table is written. Rust reads the
+        # PON path itself and never checks the version, so without this a refused model still
+        # z-scored TFBS/ATAC.
+        from .core.pon_integration import (
+            load_requested_pon,
+            refuse_uncorrected_scoring,
+        )
+
+        requested_pon = load_requested_pon(
+            resolved_pon_path,
+            record_dir=output,
+            sample=sample_name,
+            targets=resolved_target_path,
+            output_format=output_format,
+            compress=compress,
+        )
+        refuse_uncorrected_scoring(
+            requested_pon, gc_correct=gc_correct, skip_pon=skip_pon
         )
         # Before any work: other settings than the folder's record would leave the first run's
         # extra tables looking current, and a BED from another folder may hold other fragments.
