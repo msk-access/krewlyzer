@@ -14,6 +14,7 @@ import pytest
 
 from krewlyzer.identity import identity_fields
 from krewlyzer.pon.model import MdsBaseline
+from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 
 from .synth import BASELINE, make_sample
 
@@ -137,7 +138,7 @@ def _region_pon(path, with_region_mds: bool):
             "schema_version": "1.0",
             "assay": "xs1",
             "n_samples": 21.0,
-            "krewlyzer_version": "0.9.0",
+            "krewlyzer_version": format_version(MIN_PON_VERSION),
         }
     ]
     if with_region_mds:
@@ -289,7 +290,7 @@ def test_motif_records_the_pon_only_if_the_mds_z_score_was_written(
                 "schema_version": "1.0",
                 "assay": "xs1",
                 "n_samples": 21.0,
-                "krewlyzer_version": "0.9.0",
+                "krewlyzer_version": format_version(MIN_PON_VERSION),
             },
             {"table": "mds_baseline", "mds_mean": 0.9, "mds_std": 0.05},
         ]

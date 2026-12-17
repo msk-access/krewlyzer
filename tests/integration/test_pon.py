@@ -6,6 +6,7 @@ Tests PON model loading, application, and z-score calculations.
 
 import pytest
 import pandas as pd
+from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 
 
 @pytest.fixture
@@ -40,7 +41,7 @@ def sample_pon_parquet(tmp_path):
             # `load_pon_model` refuses anything below MIN_PON_VERSION, so a
             # fixture standing in for a *valid* PON has to carry a version.
             # Recording one is now part of what valid means.
-            "krewlyzer_version": ["0.9.0"],
+            "krewlyzer_version": [format_version(MIN_PON_VERSION)],
         }
     )
 

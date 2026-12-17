@@ -24,6 +24,7 @@ import pytest
 import krewlyzer.core.gene_bed as gene_bed_module
 from conftest import clean_commit, requires_data
 from krewlyzer.assets import AssetManager
+from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 
 from .runall import lfs_pointer, outcomes, record, synth_run_all, write_vcf
 from .synth import BASELINE, make_sample
@@ -401,7 +402,7 @@ def _pon_without_mds_baseline(path: Path) -> Path:
                 "schema_version": "1.0",
                 "assay": "xs1",
                 "n_samples": 21.0,
-                "krewlyzer_version": "0.9.0",
+                "krewlyzer_version": format_version(MIN_PON_VERSION),
             }
         ]
     ).to_parquet(path)
@@ -763,7 +764,7 @@ def _mds_pon(path: Path) -> Path:
                 "schema_version": "1.0",
                 "assay": "xs1",
                 "n_samples": 21.0,
-                "krewlyzer_version": "0.9.0",
+                "krewlyzer_version": format_version(MIN_PON_VERSION),
             },
             {"table": "mds_baseline", "mds_mean": 0.9, "mds_std": 0.05},
         ]

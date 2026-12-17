@@ -25,6 +25,7 @@ import pytest
 import nextflow_modules as nf
 from conftest import clean_commit, requires_data
 from krewlyzer.assets import AssetManager
+from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 from krewlyzer.core import gene_bed as gene_bed_module
 
 from .runall import SAMPLE, record, synth_run_all, write_vcf
@@ -494,7 +495,7 @@ def _pon(path: Path) -> Path:
                 "schema_version": "1.0",
                 "assay": "xs1",
                 "n_samples": 21.0,
-                "krewlyzer_version": "0.9.0",
+                "krewlyzer_version": format_version(MIN_PON_VERSION),
             }
         ]
     ).to_parquet(path)
