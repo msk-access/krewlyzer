@@ -1,8 +1,9 @@
 """
 PON Validation utilities.
 
-Validates panel configuration between PON model and sample processing,
-including on-target rate calculation and config compatibility checks.
+Checks a PON model against a sample's configuration: the assay, the panel PON's on-target GC
+baseline, and `--skip-pon` with `-P`. Their targets are compared before this, by
+`refuse_other_targets`.
 """
 
 from dataclasses import dataclass

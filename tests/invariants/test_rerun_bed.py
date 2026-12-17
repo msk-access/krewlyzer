@@ -1475,7 +1475,7 @@ def test_feature_table_suffixes_are_the_tables_made_from_fragments():
     assert set(MOTIF_TABLES) <= suffixes
 
 
-# ── The target BED is compared by its bytes (#143) ────────────────────────────────────────────
+# ── The target BED is compared by its intervals (#143) ────────────────────────────────────────
 
 
 def _targets_named_alike(sample, tmp_path):

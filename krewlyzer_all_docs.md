@@ -11928,6 +11928,10 @@ in later releases, because what changed happened once.
 KREWLYZER_ALLOW_OLD_PON=1 krewlyzer run-all ...
 ```
 
+The escape hatch exists on purpose. Without a documented way out, someone who
+genuinely wants an old model for comparison edits the Parquet instead, and then
+the version stops meaning anything.
+
 ### Targets compatibility
 
 **A PON built on other targets than the run's is refused, and the run stops** before any
@@ -11940,10 +11944,6 @@ targets gzipped, `chr`-named or in another order agree.
 A panel PON that records no digest cannot show its targets and is refused on every run. That
 includes every PON built before the interval digest: rebuild it with `build-pon` on the run's
 targets, or pass `--skip-pon` to write the features unscored.
-
-The escape hatch exists on purpose. Without a documented way out, someone who
-genuinely wants an old model for comparison edits the Parquet instead, and then
-the version stops meaning anything.
 
 ### σ that is not a measurement
 

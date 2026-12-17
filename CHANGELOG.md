@@ -579,9 +579,9 @@ All notable changes to this project will be documented in this file.
   region entropy and the on-target GC regions as a point that a fragment spanning it overlapped. A
   fragment beside one was on-target in some tables and off-target in others. All of them now read
   the targets through the one reader, by one rule: a fragment is on-target when it shares at least
-  one base with a target, and a zero-length entry covers none. run-all reads the file once, not
-  once per feature. The edge mask also keeps every contig; it kept only 1-22, X and Y, the only
-  contigs WPS anchors are on, so no WPS value changes.
+  one base with a target, and a zero-length entry covers none. The edge mask also keeps every
+  contig; it kept only 1-22, X and Y, the only contigs WPS anchors are on, so no WPS value
+  changes.
 
 - **Scoring refuses a PON built on other targets than the run's.** A PON records the targets
   its donors were run on, but no route compared them with the run's: a panel sample was z-scored
