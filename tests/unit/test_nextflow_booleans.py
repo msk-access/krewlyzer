@@ -9,8 +9,8 @@ silence. ``nextflow.config`` holds every default, as it is what Nextflow applies
 help text repeat the defaults, so they are held to the config here: the schema said
 ``require_proper_pair`` defaulted to true while the pipeline used false.
 
-Text only: Nextflow is installed neither here nor in CI. That the types take effect is the local
-gate's (``tests/nextflow_stub/test_boolean_params.py``).
+Text only: no test job has Nextflow, here or in CI (CI's ``nextflow-lint`` job only lints). That
+the types take effect is the local gate's (``tests/nextflow_stub/test_boolean_params.py``).
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ _SCHEMA = _NEXTFLOW / "nextflow_schema.json"
 _PAGES = _ROOT / "docs" / "nextflow"
 _DOCS = _PAGES / "parameters.md"
 _LAUNCH = _ROOT / "scripts" / "run_krewlyzer_iris.sh"
+_CI = _ROOT / ".github" / "workflows" / "test.yml"
 
 #: Typed in the block but not in nextflow.config: the institutional profile (``-profile iris``)
 #: reads them, in a queue closure, which sees each task's value as the script typed it. The
@@ -145,12 +146,20 @@ def test_the_launch_script_runs_the_nextflow_its_environment_runs():
 
 def test_every_nextflow_the_docs_name_is_at_the_floor_or_later():
     """The Nextflow page and the gate's rule name versions to run. One below the floor is refused
-    at launch, so a page naming it sends the reader to a run that cannot start."""
+    at launch, so a page naming it sends the reader to a run that cannot start. CI's
+    ``nextflow-lint`` job names the one it lints with, which below the floor would be a release
+    the pipeline refuses to run on. There, a comment naming a version is not a pin."""
     paths = [_ROOT / ".agents" / "rules" / "validation-gates.md", *_PAGES.glob("*.md")]
-    named = _stating(r"NXF_VER=([0-9]+\.[0-9]+\.[0-9]+)", paths)
+    named = _stating(r"NXF_VER[=:]\s*\"?([0-9]+\.[0-9]+\.[0-9]+)", paths)
     assert named, "the docs name no Nextflow to run"
+    pinned = _stating(r"(?m)^[^#\n]*NXF_VER[=:]\s*\"?([0-9]+\.[0-9]+\.[0-9]+)", [_CI])
+    assert pinned, "CI's nextflow-lint job pins no NXF_VER"
     floor = [int(n) for n in _floor().split(".")]
-    below = {(path, v) for path, v in named if [int(n) for n in v.split(".")] < floor}
+    below = {
+        (path, v)
+        for path, v in named | pinned
+        if [int(n) for n in v.split(".")] < floor
+    }
     assert not below, sorted(below)
 
 

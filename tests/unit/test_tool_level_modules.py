@@ -6,7 +6,7 @@ BED where it takes a BAM, nothing was published, and five tools were given no as
 pipeline-wide targets or PON instead of the sample's, or no `--skip-pon`. So a panel sample's
 tables, had any been written, would not have been run-all's (invariant #6).
 
-Text checks (Nextflow is not installed; `tests/nextflow_modules.py`). What the tools actually write
+Text checks (no test job has Nextflow; `tests/nextflow_modules.py`). What the tools actually write
 against these declarations is `tests/invariants/test_tool_level_outputs.py`.
 """
 

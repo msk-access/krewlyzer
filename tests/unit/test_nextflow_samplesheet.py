@@ -13,9 +13,9 @@ BAM ran nothing and exited 0; a ``meth_bam``-only row crashed a task with a
 null BED; a row wider or narrower than the header was misread; two rows of one
 sample wrote into one folder.
 
-Pure text analysis, like the other Nextflow tests here: Nextflow is not
-installed in CI. That makes these structural checks, so each one names the
-behaviour it stands for.
+Pure text analysis, like the other Nextflow tests here: CI's test jobs have
+no Nextflow (only its ``nextflow-lint`` job does, and it only lints). That
+makes these structural checks, so each one names the behaviour it stands for.
 """
 
 from __future__ import annotations

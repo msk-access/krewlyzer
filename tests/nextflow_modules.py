@@ -1,6 +1,6 @@
 """Read the pipeline's Nextflow modules as text: their declared outputs and their script blocks.
 
-Nextflow is installed neither here nor in CI, so the tests that hold the tool-level modules to the
+No test job here or in CI has Nextflow, so the tests that hold the tool-level modules to the
 tools (`tests/unit/test_tool_level_modules.py`, `tests/invariants/test_tool_level_outputs.py`)
 read the module files. The parsing covers only the forms these modules use, `path("...")` on one
 output line with its `emit:` and `optional:`; anything else fails `outputs` loudly rather than
