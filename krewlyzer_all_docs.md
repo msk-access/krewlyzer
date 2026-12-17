@@ -1993,9 +1993,9 @@ written.
 tool has written into: a new BED would leave the tables made from the old one looking current, and
 replacing that record would drop its provenance and stage columns. Rerunning `extract` over a
 folder it wrote alone is allowed, with the same genome, assay, targets, format and filters; other
-filters are refused like any other setting. The targets are compared by file name and by content
-(`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same file at
-another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
+filters are refused like any other setting. The targets are compared by file name and by their
+intervals (`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same
+file at another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
 filters match; with others it is refused. It also reuses one only when the record names this run's
 commit and neither run had uncommitted changes (`krewlyzer_commit`, `krewlyzer_dirty`); otherwise
 it extracts the BED again, with its GC factor and motif tables, so the record never names code
@@ -4009,8 +4009,7 @@ This generates `{sample}.features.json` alongside the standard TSV/Parquet outpu
   "metadata": {
     "genome": "hg19",
     "assay": "xs2",
-    "panel_mode": true,
-    "on_target_rate": 0.45
+    "panel_mode": true
   },
   "features": {
     "fsc": { ... },
@@ -7227,7 +7226,8 @@ Both BAM/CRAM and BED.gz inputs are supported:
     record is missing or cannot be read, says no blacklist was applied, names another blacklist
     than the build's, does not name one of these settings (a record written before it was
     recorded), or names another value of one than the build's. The target BED is compared by
-    content (`target_regions_sha256`), not by path or name. The build stops, or with
+    its intervals (`target_regions_sha256`), not by path or name: the same intervals gzipped,
+    reordered, or with or without `chr` are the same targets. The build stops, or with
     `--allow-failures` builds without it. This is the rule `--from-outputs` holds a donor folder
     to. A BED.gz given as a link is judged by the record beside the BED it reaches, where its GC
     factor tables are found too. Extract BED donors with the blacklist, read filters, genome and
@@ -11577,7 +11577,7 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `assay` | str | Assay name (or empty for WGS) |
 | `panel_mode` | bool | Whether target regions were supplied |
 | `target_regions` | str | Path to the target BED, when in panel mode |
-| `target_regions_sha256` | str | The SHA-256 of that target BED, by its bytes: the same file at another path gives the same value, another file of the same name another. A rerun into the folder is refused when it differs, as for `target_regions`. Empty without targets. New in this release: a record without it that names a target BED is compared by name, with a WARNING, and run-all extracts its BED again ([extract](../features/core/extract.md)) |
+| `target_regions_sha256` | str | The SHA-256 of that target BED's intervals, as the one targets reader reads them (sorted, contig without `chr`): the same intervals at another path, gzipped, reordered, or with or without `chr` give the same value; other intervals under the same name another. A rerun into the folder is refused when it differs, as for `target_regions`. Empty without targets. New in this release: a record without it that names a target BED is compared by name, with a WARNING, and run-all extracts its BED again ([extract](../features/core/extract.md)) |
 | `extraction_time_seconds` | float | Wall-clock extraction time |
 | `mds_score` | float | Genome-wide motif diversity score |
 | `filters_mapq` | int | The minimum MAPQ the extraction applied (`--mapq`). Before this release every record said 20, whatever the run used |
@@ -11886,7 +11886,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | `n_samples` | The donors the PON was built from: not one it refused, or one that failed under `--allow-failures` |
 | `baseline_donors` | Per baseline, how many of those donors it was built from and why it left out any of the rest, as JSON: `{"fsc_gene_baseline": {"used": 20, "excluded": {"gene_fsc failed (KeyError)": 1}}, ...}`. `validate-pon` holds each baseline to the floor `n_samples` is held to |
 | `build_date`, `assay`, `panel_mode` | As named |
-| `target_regions_file`, `target_regions_sha256` | The target BED the PON was built for, by name and by content (`""` without one). Its donors were run with that content; a sample scored against the PON should be too |
+| `target_regions_file`, `target_regions_sha256` | The target BED the PON was built for, by name and by its intervals (`""` without one). Its donors were run with those intervals; a sample scored against the PON should be too |
 
 ### Version compatibility
 
@@ -12034,7 +12034,7 @@ The record must name the read filters too (the `filters_*` fields), and they
 must be the build's own: the mapq, length range and duplicate filter it extracts
 BAM donors with, and `--require-proper-pair`. So must its `genome`, `assay` and
 target BED (`--genome`, `--assay` and the target BED the build resolves), the
-target BED by content (`target_regions_sha256`), never by path or name: Nextflow
+target BED by its intervals (`target_regions_sha256`), never by path or name: Nextflow
 stages it at a new path in every task, and another panel's BED can share its
 name. A donor made with another, or whose record does not name one (one written
 before it was recorded), is refused by name, so the donors also agree with each

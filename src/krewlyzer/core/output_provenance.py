@@ -299,11 +299,11 @@ FILTER_FIELDS = (
 #: wrote that the second does not is left looking current: a panel folder rerun without its assay
 #: rewrites `TFBS` but not `TFBS.ontarget`, under one `tfbs=ran` (Greptile on #98). `genome`,
 #: `assay`, `target_regions`, `target_regions_sha256` and the filters are written at extraction;
-#: `fsc_e1_aggregation` by run-all's own stamp. The target BED is compared by name and by content
-#: (`target_regions_digest`): by name alone, another `targets.bed` passed as the same one, and a
-#: rerun it gave no on-target fragment kept the first run's on-target tables (#143). A record from
-#: before the digest is compared by name, with a WARNING, and run-all extracts its BED again
-#: (`targets_vouched`).
+#: `fsc_e1_aggregation` by run-all's own stamp. The target BED is compared by name and by its
+#: intervals (`target_regions_digest`): by name alone, another `targets.bed` passed as the same
+#: one, and a rerun it gave no on-target fragment kept the first run's on-target tables (#143). A
+#: record from before the digest is compared by name, with a WARNING, and run-all extracts its BED
+#: again (`targets_vouched`).
 CONFIGURATION_FIELDS = (
     "genome",
     "assay",
@@ -328,8 +328,16 @@ def blacklist_digest(path: Optional[Path]) -> str:
 
 
 def target_regions_digest(path: Optional[Path]) -> str:
-    """The `target_regions_sha256` of a target BED (`_file_sha256`), or "" for none (WGS)."""
-    return "" if path is None else _file_sha256(path)
+    """The `target_regions_sha256` of a target BED, or "" for none (WGS): the digest of its
+    intervals from the one targets reader (`_core.targets`), so the same targets plain or
+    gzipped, `chr`-prefixed or not, in any order, are one. Raises `ValueError` for a file that
+    reader refuses."""
+    if path is None:
+        return ""
+    from krewlyzer import _core
+
+    digest, _ = _core.targets.summary(str(path))
+    return digest
 
 
 def filter_settings(

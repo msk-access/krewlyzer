@@ -123,9 +123,6 @@ def fsd(
     if arms_file and arms_file.exists():
         logger.debug(f"Validating user-provided arms file: {arms_file}")
         validate_file(arms_file, FileSchema.ARMS_BED)
-    if target_regions and target_regions.exists():
-        logger.debug(f"Validating user-provided target regions: {target_regions}")
-        validate_file(target_regions, FileSchema.BED3)
 
     # Derive sample name
     if sample_name is None:

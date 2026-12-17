@@ -144,9 +144,6 @@ def region_entropy(
     if atac_regions and atac_regions.exists():
         logger.debug(f"Validating user-provided ATAC regions: {atac_regions}")
         validate_file(atac_regions, FileSchema.REGION_BED)
-    if target_regions and target_regions.exists():
-        logger.debug(f"Validating user-provided target regions: {target_regions}")
-        validate_file(target_regions, FileSchema.BED3)
 
     # Derive sample name
     if sample_name is None:

@@ -358,12 +358,6 @@ def run_all(
         logger.debug(f"Validating user-provided WPS background: {wps_background}")
         validate_file(Path(wps_background), FileSchema.WPS_ANCHORS)
 
-    if resolved_target_regions and resolved_target_regions.exists():
-        logger.debug(
-            f"Validating user-provided target regions: {resolved_target_regions}"
-        )
-        validate_file(resolved_target_regions, FileSchema.BED3)
-
     # Derive sample name (use provided or derive from BAM filename)
     if sample_name is None:
         sample = bam_input.stem.replace(".bam", "")
@@ -498,14 +492,12 @@ def run_all(
     if resolved_bisulfite_bam and resolved_bisulfite_bam.exists():
         enabled_features.append("UXM")
 
-    # Count target regions for detail (if available)
+    # The targets' interval count for the banner, by the reader the resolver checked them with
     target_count_detail = ""
-    if resolved_target_path and resolved_target_path.exists():
-        from .core.asset_resolution import get_target_region_count
+    if resolved_target_path:
+        from .core.asset_validation import validate_targets
 
-        n_regions = get_target_region_count(resolved_target_path)
-        if n_regions:
-            target_count_detail = f"{n_regions} regions"
+        target_count_detail = f"{validate_targets(resolved_target_path)} intervals"
 
     # Log startup banner
     inputs_dict = {

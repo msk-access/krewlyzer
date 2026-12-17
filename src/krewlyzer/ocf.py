@@ -123,9 +123,6 @@ def ocf(
     if ocr_input and ocr_input.exists():
         logger.debug(f"Validating user-provided OCR file: {ocr_input}")
         validate_file(ocr_input, FileSchema.REGION_BED)
-    if target_regions and target_regions.exists():
-        logger.debug(f"Validating user-provided target regions: {target_regions}")
-        validate_file(target_regions, FileSchema.BED3)
 
     # Derive sample name
     if sample_name is None:

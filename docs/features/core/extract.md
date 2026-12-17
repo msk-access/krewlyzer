@@ -89,9 +89,9 @@ written.
 tool has written into: a new BED would leave the tables made from the old one looking current, and
 replacing that record would drop its provenance and stage columns. Rerunning `extract` over a
 folder it wrote alone is allowed, with the same genome, assay, targets, format and filters; other
-filters are refused like any other setting. The targets are compared by file name and by content
-(`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same file at
-another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
+filters are refused like any other setting. The targets are compared by file name and by their
+intervals (`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same
+file at another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
 filters match; with others it is refused. It also reuses one only when the record names this run's
 commit and neither run had uncommitted changes (`krewlyzer_commit`, `krewlyzer_dirty`); otherwise
 it extracts the BED again, with its GC factor and motif tables, so the record never names code

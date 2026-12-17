@@ -23,8 +23,7 @@ This generates `{sample}.features.json` alongside the standard TSV/Parquet outpu
   "metadata": {
     "genome": "hg19",
     "assay": "xs2",
-    "panel_mode": true,
-    "on_target_rate": 0.45
+    "panel_mode": true
   },
   "features": {
     "fsc": { ... },

@@ -268,9 +268,11 @@ def _named_with_why(output: str, path: Path, reason: str) -> bool:
 
 
 def _errors(output: str) -> str:
-    """The ERROR-level messages in a command's output, without its other log lines."""
+    """The ERROR-level messages in a command's output, without its other log lines: logged
+    (`ERROR message`), or printed by a command refusing an input before any work
+    (`ERROR: message`)."""
     return " ".join(
-        re.findall(r"\bERROR (.*?)(?= (?:DEBUG|INFO|WARNING|ERROR) |$)", output)
+        re.findall(r"\bERROR:? (.*?)(?= (?:DEBUG|INFO|WARNING|ERROR):? |$)", output)
     )
 
 

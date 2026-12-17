@@ -128,7 +128,7 @@ class ResolvedAsset:
             - "bundled": Auto-loaded from bundled data based on --assay
             - "skipped": Explicitly skipped (e.g., --skip-pon)
             - "none": Not available/configured
-        detail: Optional additional info (e.g., "n=45 samples", "1852 regions")
+        detail: Optional additional info (e.g., "n=45 samples", "1852 intervals")
     """
 
     name: str
@@ -175,7 +175,7 @@ def log_startup_banner(
         ...     inputs={"Fragments": "sample.bed.gz"},
         ...     config={"Assay": "xs2", "Mode": "Panel"},
         ...     assets=[
-        ...         ResolvedAsset("Targets", Path("xs2.targets.bed.gz"), "bundled", "1852 regions"),
+        ...         ResolvedAsset("Targets", Path("xs2.targets.bed.gz"), "bundled", "1852 intervals"),
         ...         ResolvedAsset("PON", Path("xs2.pon.parquet"), "bundled", "n=45"),
         ...     ]
         ... )

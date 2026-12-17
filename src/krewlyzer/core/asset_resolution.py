@@ -22,10 +22,11 @@ Usage:
 """
 
 import logging
-import gzip
 import os
 from pathlib import Path
 from typing import Optional, Tuple, TYPE_CHECKING
+
+from .asset_validation import validate_targets
 
 if TYPE_CHECKING:
     from krewlyzer.assets import AssetManager
@@ -82,8 +83,10 @@ def resolve_target_regions(
 
     Raises:
         ValueError: If both --target-regions and --skip-target-regions are
-            provided, if an explicit path does not exist or is a directory, or if
-            a named assay other than ``wgs`` has no bundled targets
+            provided, if an explicit path does not exist or is a directory, if
+            a named assay other than ``wgs`` has no bundled targets, or if the
+            targets, explicit or bundled, are refused by the targets reader
+            (``validate_targets``)
 
     Example:
         >>> path, source = resolve_target_regions(None, "xs2", False, assets)
@@ -118,6 +121,7 @@ def resolve_target_regions(
                 f"Target regions {explicit_path} is a directory, not a BED file"
             )
         _refuse_an_lfs_pointer(explicit_path, "--target-regions")
+        validate_targets(explicit_path)
         log.debug(f"Target resolution: Using explicit path: {explicit_path}")
         return explicit_path, "explicit"
 
@@ -140,15 +144,7 @@ def resolve_target_regions(
                 f"Target resolution: Auto-loaded bundled targets for assay '{assay}': {bundled_path}"
             )
 
-            # Count regions for logging (optional, don't fail if error)
-            try:
-                n_regions = _count_bed_regions(bundled_path)
-                log.debug(
-                    f"Target resolution: Bundled targets contain {n_regions} regions"
-                )
-            except Exception:
-                pass
-
+            validate_targets(bundled_path)
             return bundled_path, "bundled"
 
         except FileNotFoundError as e:
@@ -179,16 +175,6 @@ def _refuse_an_lfs_pointer(path: Path, option: str) -> None:
             f"{option} {path} is a Git LFS pointer, not the file: run `git lfs pull` in "
             f"the clone it came from"
         )
-
-
-def _count_bed_regions(path: Path) -> int:
-    """Count number of regions in a BED file (supports .gz)."""
-    if str(path).endswith(".gz"):
-        with gzip.open(path, "rt") as f:
-            return sum(1 for line in f if not line.startswith("#"))
-    else:
-        with open(path, "r") as f:
-            return sum(1 for line in f if not line.startswith("#"))
 
 
 # =============================================================================
@@ -411,21 +397,3 @@ def validate_mutual_exclusivity(
     """
     if option_value and skip_flag_value:
         raise ValueError(f"Cannot use both {option_name} and {skip_flag_name}")
-
-
-def get_target_region_count(path: Optional[Path]) -> Optional[int]:
-    """
-    Get the number of target regions in a BED file.
-
-    Args:
-        path: Path to BED file (supports .gz), or None
-
-    Returns:
-        Number of regions, or None if path is None or error occurs
-    """
-    if path is None or not path.exists():
-        return None
-    try:
-        return _count_bed_regions(path)
-    except Exception:
-        return None

@@ -702,9 +702,6 @@ def build_pon(
     if bin_file and bin_file.exists():
         logger.debug(f"Validating user-provided bin file: {bin_file}")
         validate_file(bin_file, FileSchema.BED3)
-    if target_regions and target_regions.exists():
-        logger.debug(f"Validating user-provided target regions: {target_regions}")
-        validate_file(target_regions, FileSchema.BED3)
 
     # Initialize AssetManager for bundled asset access
     from krewlyzer.assets import AssetManager
@@ -940,14 +937,12 @@ def build_pon(
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
     str(resolved_target_path) if is_panel_mode else None
 
-    # Count target regions for detail
+    # The targets' interval count for the banner, by the reader the resolver checked them with
     target_count_detail = ""
-    if is_panel_mode:
-        from krewlyzer.core.asset_resolution import get_target_region_count
+    if resolved_target_path is not None:
+        from krewlyzer.core.asset_validation import validate_targets
 
-        n_regions = get_target_region_count(resolved_target_path)
-        if n_regions:
-            target_count_detail = f"{n_regions} regions"
+        target_count_detail = f"{validate_targets(resolved_target_path)} intervals"
 
     # ═══════════════════════════════════════════════════════════════════
     # STARTUP BANNER

@@ -96,6 +96,11 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+- **`krewlyzer.pon.calculate_on_target_rate`.** No command called it. It was a sixth reader of
+  the targets file, with its own rule (a fragment on-target by its midpoint). With it go
+  `ValidationResult.on_target_rate`, which nothing set, and the `on_target_rate` key the JSON
+  output docs showed in `metadata`, which `features.json` never held.
+
 - **`krewlyzer extract --chromosomes`.** It was parsed and the result discarded, so
   `--chromosomes chr1` wrote a whole-genome BED, and a sample whose record looked complete. It is
   now refused as an unknown option (exit 2) rather than ignored. Passing it through was not an
@@ -552,6 +557,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A malformed targets file is refused on every route, before any work.** Each tool checked an
+  explicit `--target-regions` by its first 10 lines, and the bundled targets an assay resolves to
+  not at all; `krewlyzer validate --genome ... --assay ...` recorded a bundled gene or targets
+  file that failed its check as not available. Every route now resolves its targets through one
+  check, by the one targets reader (`rust/src/targets.rs`) that the digest uses: a line with fewer
+  than 3 tab-separated fields, a coordinate that is not a non-negative integer or is above
+  2147483647, an end before its start, or a file with no interval is an error naming the file and
+  the line. Blank, `#`, `track` and `browser` lines are skipped; a zero-length entry is counted
+  and covers no base. The startup banners of run-all and build-pon count the targets' intervals by
+  that reader; they counted lines not starting with `#`, and showed no count on an error.
+
 - **Tool-level Nextflow mode runs WPS.** The WPS module passed the reference as `-r`, which
   `krewlyzer wps` does not take, so with `--use_runall false` the WPS task failed at once ("No
   such option '-r'") on every run: the pipeline requires `--ref`, and the subworkflow handed it
@@ -765,7 +781,8 @@ All notable changes to this project will be documented in this file.
   `build-pon` held a donor it does not extract, a BED or a `--from-outputs` folder, to the
   build's blacklist and read filters only: a donor run on another genome, for another assay or
   with another panel's target BED entered the baseline, exit 0. Its record must now name the
-  build's genome and target BED (by content, `target_regions_sha256`, never by path or name),
+  build's genome and target BED (by its intervals, `target_regions_sha256`, never by path or
+  name),
   and a `--from-outputs` donor the build's assay; a donor made with another, or whose record
   does not name one, is refused by name with both values. A record from before the target BED's
   digest is refused, and must be rerun. run-all's E1 setting (`fsc_e1_aggregation`), which made
@@ -845,8 +862,10 @@ All notable changes to this project will be documented in this file.
   it was not asked to run (without targets it recorded `mds_z_ontarget` as `not_requested`;
   run-all records it, and `motif_ontarget`, every run), and run-all reuses its cached motif tables only when the
   record and the folder agree: an on-target table beside a record that says the step wrote none
-  is another run's, and the step runs again. The record also holds the target BED's SHA-256
-  (`target_regions_sha256`), and a rerun is checked against it as well as against the file name:
+  is another run's, and the step runs again. The record also holds the SHA-256 of the target
+  BED's intervals (`target_regions_sha256`), as the one targets reader reads them: sorted, contig
+  without `chr`, so the same targets plain or gzipped, reordered, or with or without `chr` give
+  one value. A rerun is checked against it as well as against the file name:
   another `targets.bed` under the same name, the way into #143, is refused with the other
   settings, while the same file at another path is accepted. A record from before the field
   that names a target BED cannot show which one split the BED: run-all extracts the BED again,

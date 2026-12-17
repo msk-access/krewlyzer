@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +34,7 @@ import pytest
 from conftest import OWN_COMMIT
 from damaged_tables import damage
 from krewlyzer import identity
+from krewlyzer.core.output_provenance import target_regions_digest
 from krewlyzer.identity import CodeIdentity
 from krewlyzer.pon import build, from_outputs
 from krewlyzer.validate.contract import STAGE_TABLES, STAGES
@@ -52,7 +54,17 @@ BLACKLIST = b"17\t7000100\t7000200\n"
 BLACKLIST_SHA = hashlib.sha256(BLACKLIST).hexdigest()
 # The target BED `_build` passes, and every donor of the corpus was run with.
 TARGETS = b"17\t7000000\t7010000\tTP53\n"
-TARGETS_SHA = hashlib.sha256(TARGETS).hexdigest()
+
+
+def _targets_digest(data: bytes) -> str:
+    """The record's `target_regions_sha256` of a targets file holding `data`."""
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "targets.bed"
+        path.write_bytes(data)
+        return target_regions_digest(path)
+
+
+TARGETS_SHA = _targets_digest(TARGETS)
 # The read filters every donor of the corpus was extracted with, as its record names them: the ones
 # build-pon extracts its own donors with, without `--require-proper-pair`.
 READ_FILTERS = {
@@ -1704,8 +1716,17 @@ def test_a_donor_made_with_another_setting_than_the_builds_is_refused_by_name(
     [
         ("/work/1a/2b3c/panel_v2.bed", TARGETS_SHA, True),
         ("targets.bed", "0" * 64, False),
+        (
+            "targets.bed.gz",
+            _targets_digest(b"chr17\t7000000\t7010000\tTP53_v2\n"),
+            True,
+        ),
     ],
-    ids=["same-content-elsewhere", "other-content-same-name"],
+    ids=[
+        "same-content-elsewhere",
+        "other-content-same-name",
+        "same-intervals-other-bytes",
+    ],
 )
 def test_a_donors_target_bed_is_compared_by_content_not_by_path(
     corpus, tmp_path, caplog, path, digest, admitted
