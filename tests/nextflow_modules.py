@@ -98,6 +98,12 @@ def flags(source: str) -> set:
     return set(re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]*)", source))
 
 
+def short_flags(source: str) -> set:
+    """Every single-dash option written in a block of script, which `flags` does not read: `-r`,
+    and a clustered or multi-letter one such as `-mq` whole, not skipped."""
+    return set(re.findall(r"(?<![\w-])(-[A-Za-z]\w*)(?![\w-])", source))
+
+
 def publish_dir(module: str) -> str:
     """The module's `publishDir` line, or '' when it has none."""
     found = re.findall(r"^\s*publishDir\b.*$", text(module), re.M)

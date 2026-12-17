@@ -552,6 +552,14 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Tool-level Nextflow mode runs WPS.** The WPS module passed the reference as `-r`, which
+  `krewlyzer wps` does not take, so with `--use_runall false` the WPS task failed at once ("No
+  such option '-r'") on every run: the pipeline requires `--ref`, and the subworkflow handed it
+  on. WPS reads no reference: the only GC tables it uses are the ones extraction fitted beside the
+  BED, when there are any. The module no longer takes the FASTA, and the tool-level subworkflow no
+  longer hands it one. The check that every flag a module passes is an option of its tool read
+  only `--long` flags; it now reads single-dash ones too (`-r`, and `-mq` whole). A stub run
+  executes no tool, so it could not see this either.
 - **A log written to a file keeps each line whole (#110).** Every command logs through Rich, which
   in a file (a SLURM or Nextflow log) laid each record out at 80 columns: it wrapped every longer
   line, padded each line to the width and left the time blank where it repeated. The

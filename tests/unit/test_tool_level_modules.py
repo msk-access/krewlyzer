@@ -27,12 +27,13 @@ _CLI = typer.main.get_command(app)
 
 
 def _options(command: str) -> set:
+    """Every option `krewlyzer {command}` takes, under its long and its short names."""
     params = _CLI.commands[command].params
     return {
         o
         for p in params
         for o in (*getattr(p, "opts", []), *getattr(p, "secondary_opts", []))
-        if o.startswith("--")
+        if o.startswith("-")
     }
 
 
@@ -362,13 +363,17 @@ _TOOL_ONLY = {
 }
 
 
-def _command_flags(module: str) -> set:
-    """The options the module's `krewlyzer` command line passes: not the versions heredoc's
-    `krewlyzer --version`."""
-    script = re.sub(
+def _command_line(module: str) -> str:
+    """The module's script without the versions heredoc, whose `krewlyzer --version` is not an
+    option the module passes."""
+    return re.sub(
         r"cat <<-END_VERSIONS.*?END_VERSIONS", "", nf.script(module), flags=re.S
     )
-    return nf.flags(script)
+
+
+def _command_flags(module: str) -> set:
+    """The `--long` options the module's `krewlyzer` command line passes."""
+    return nf.flags(_command_line(module))
 
 
 @pytest.mark.parametrize("module", [m for m, _ in nf.TOOL_MODULES])
@@ -420,8 +425,11 @@ def test_every_tool_only_flag_is_still_passed():
 )
 def test_every_flag_a_module_passes_its_tool_takes(module, command):
     """A module passing an option its CLI lacks fails the task at once; one passing nothing
-    because the CLI has no option ignores the parameter. Both start here."""
-    unknown = sorted(_command_flags(module) - _options(command))
+    because the CLI has no option ignores the parameter. Both start here. Short flags too:
+    `wps` passed `-r`, which `krewlyzer wps` lacks, while only `--long` ones were read, so
+    tool-level mode failed WPS on every run (the pipeline requires `--ref`)."""
+    passed = _command_flags(module) | nf.short_flags(_command_line(module))
+    unknown = sorted(passed - _options(command))
     assert not unknown, f"{module} passes {unknown}; `krewlyzer {command}` takes none"
 
 
