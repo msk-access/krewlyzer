@@ -26,6 +26,10 @@ from krewlyzer.pon.provenance import (
     parse_version,
 )
 
+#: The version a model standing in for a current PON carries: the floor itself, so
+#: raising the floor moves every such model with it.
+CURRENT = format_version(MIN_PON_VERSION)
+
 # ---------------------------------------------------------------------------
 # the comparison
 # ---------------------------------------------------------------------------
@@ -63,10 +67,11 @@ def test_the_floor_is_a_tuple_not_a_version_string():
 
     It moves only when a release changes what the features mean, not with every
     release. A string would also trip
-    `test_no_module_restates_the_version`, correctly.
+    `test_no_module_restates_the_version`, correctly. Its value is pinned once, by
+    the `pon.min_version` claim; the tests here read it, so raising it changes the
+    constant and its claim, not them.
     """
     assert isinstance(MIN_PON_VERSION, tuple)
-    assert format_version(MIN_PON_VERSION) == "0.9.0"
 
 
 #: The last release whose PONs hold WPS baselines in the old coordinate
@@ -96,7 +101,8 @@ def test_a_release_after_the_wps_convention_change_raises_the_floor():
         f"krewlyzer {__version__} ships the new WPS coordinate convention, but "
         f"MIN_PON_VERSION is still {format_version(MIN_PON_VERSION)}, so a PON built "
         f"with the old one still loads. Raise the floor past "
-        f"{format_version(_LAST_RELEASE_WITH_OLD_WPS)} and rebuild every bundled PON."
+        f"{format_version(_LAST_RELEASE_WITH_OLD_WPS)} (the constant and its "
+        f"`pon.min_version` claim) and rebuild every bundled PON."
     )
 
 
@@ -106,14 +112,14 @@ def test_a_release_after_the_wps_convention_change_raises_the_floor():
 
 
 def test_a_current_pon_is_accepted():
-    assert check_pon_version("0.9.0") is None
+    assert check_pon_version(CURRENT) is None
     assert check_pon_version("1.4.2") is None
 
 
 def test_an_older_pon_is_refused_and_told_why():
     complaint = check_pon_version("0.8.3", "xs1.duplex.pon.parquet")
     assert complaint
-    assert "0.8.3" in complaint and "0.9.0" in complaint
+    assert "0.8.3" in complaint and CURRENT in complaint
     assert "xs1.duplex.pon.parquet" in complaint, "does not name the file"
     assert "build-pon" in complaint, "does not say what to do"
 
@@ -181,7 +187,7 @@ def test_the_loader_refuses_an_old_model(tmp_path):
 def test_the_loader_accepts_a_current_model(tmp_path):
     from krewlyzer.core.pon_integration import load_pon_model
 
-    assert load_pon_model(_pon(tmp_path, "0.9.0")) is not None
+    assert load_pon_model(_pon(tmp_path, CURRENT)) is not None
 
 
 def test_every_subcommand_goes_through_the_guarded_loader():
@@ -323,7 +329,7 @@ def test_a_single_tool_refuses_to_score_a_sample_against_a_second_pon(tmp_path):
 
     x_dir, y_dir = tmp_path / "x", tmp_path / "y"
     x_dir.mkdir(), y_dir.mkdir()
-    pon_x, pon_y = _pon(x_dir, "0.9.0"), _pon(y_dir, "0.9.0", fitted=2.0)
+    pon_x, pon_y = _pon(x_dir, CURRENT), _pon(y_dir, CURRENT, fitted=2.0)
     pon_y = pon_y.rename(y_dir / "other.pon.parquet")
     out = tmp_path / "out"
     out.mkdir()
@@ -358,8 +364,8 @@ def test_the_refusal_reads_the_record_this_run_writes_not_a_stale_copy(tmp_path)
 
     x_dir, y_dir = tmp_path / "x", tmp_path / "y"
     x_dir.mkdir(), y_dir.mkdir()
-    pon_x = _pon(x_dir, "0.9.0")
-    pon_y = _pon(y_dir, "0.9.0", fitted=2.0).rename(y_dir / "other.pon.parquet")
+    pon_x = _pon(x_dir, CURRENT)
+    pon_y = _pon(y_dir, CURRENT, fitted=2.0).rename(y_dir / "other.pon.parquet")
     out = tmp_path / "out"
     out.mkdir()
     pd.DataFrame([{"sample_id": "s"}]).to_csv(
@@ -420,7 +426,7 @@ def test_the_same_pon_is_accepted_again_on_a_tsv_record_with_no_cohort_digest(tm
     from krewlyzer.core.output_provenance import refuse_a_second_pon, stamp_metadata
     from krewlyzer.core.pon_integration import load_requested_pon
 
-    pon_path = _pon(tmp_path, "0.9.0")
+    pon_path = _pon(tmp_path, CURRENT)
     model = load_requested_pon(pon_path, output_format="tsv", compress=False)
     model.cohort_digest = None
     out = tmp_path / "out"
@@ -447,8 +453,8 @@ def test_a_pon_recorded_by_a_standalone_scorer_stops_a_later_tool_using_another(
 
     a_dir, b_dir = tmp_path / "a", tmp_path / "b"
     a_dir.mkdir(), b_dir.mkdir()
-    pon_a = _pon(a_dir, "0.9.0")
-    pon_b = _pon(b_dir, "0.9.0", fitted=2.0).rename(b_dir / "other.pon.parquet")
+    pon_a = _pon(a_dir, CURRENT)
+    pon_b = _pon(b_dir, CURRENT, fitted=2.0).rename(b_dir / "other.pon.parquet")
     out = tmp_path / "out"
     out.mkdir()
     pd.DataFrame([{"sample_id": "s"}]).to_csv(
@@ -485,7 +491,7 @@ def test_an_empty_pon_applied_cell_is_not_read_as_applied(tmp_path):
     pd.DataFrame(
         [{"sample_id": "s", "pon_applied": None, "pon_model": "x.pon.parquet"}]
     ).to_csv(out / "s.metadata.tsv", sep="\t", index=False)
-    pon = _pon(tmp_path, "0.9.0")
+    pon = _pon(tmp_path, CURRENT)
     refuse_a_second_pon(
         out,
         "s",
@@ -503,7 +509,7 @@ def test_a_digit_only_cohort_digest_survives_a_tsv_round_trip(tmp_path):
     from krewlyzer.core.output_provenance import refuse_a_second_pon, stamp_metadata
     from krewlyzer.core.pon_integration import load_requested_pon
 
-    pon_path = _pon(tmp_path, "0.9.0")
+    pon_path = _pon(tmp_path, CURRENT)
     model = load_requested_pon(pon_path, output_format="tsv", compress=False)
     model.cohort_digest = "0123456789012345"
     out = tmp_path / "out"

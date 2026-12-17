@@ -1465,6 +1465,10 @@ moves every WPS value a baseline holds. Its version bump fails
 `test_a_release_after_the_wps_convention_change_raises_the_floor` until the floor
 moves past the last release built with the old convention.
 
+Raising it is two edits: the tuple, and its `pon.min_version` entry in
+`src/krewlyzer/validate/claims.py`, which pins the value the docs quote. The
+tests read the floor rather than restating it, so they move with it.
+
 Adding a *new* feature or block is not that: an older PON simply lacks it, and
 `validate-pon`'s packing-list check reports the absence.
 

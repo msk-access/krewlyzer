@@ -20,6 +20,7 @@ from krewlyzer.core.output_provenance import (
     stamp_metadata,
 )
 from krewlyzer.core.pon_integration import UnusablePonError, load_pon_model
+from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 
 from . import pon_fixtures
 
@@ -71,8 +72,9 @@ def test_restamping_a_pon_keeps_its_digest(tmp_path):
 
     pon = _pon(tmp_path / "p", [4.0, 5.1, 6.2, 4.8, 5.5])
     before = load_pon_model(pon).pon_digest
-    stamp_release(pon, "0.9.9")
-    assert load_pon_model(pon).krewlyzer_version == "0.9.9"
+    later = format_version(MIN_PON_VERSION[:2] + (MIN_PON_VERSION[2] + 9,))
+    stamp_release(pon, later)
+    assert load_pon_model(pon).krewlyzer_version == later
     assert load_pon_model(pon).pon_digest == before
     assert len(before) == 64
 

@@ -2092,7 +2092,9 @@ All notable changes to this project will be documented in this file.
   and scores the new WPS against baselines built the old way.
   `test_a_release_after_the_wps_convention_change_raises_the_floor` fails the
   version bump until the floor moves past the last release with the old
-  convention.
+  convention. Raising it is the constant and its `pon.min_version` claim: the
+  tests that stand a model in for a current PON stamp it with the floor, where
+  they pinned `0.9.0` and would have failed once it moved.
 
 - **The Linux build, which stopped compiling when `ubuntu-latest` became
   ubuntu-26.04.** That image ships clang/libclang 21, and `rust-htslib`
