@@ -259,34 +259,28 @@ Per-arm size distribution profiles. Split into `off_target` and `on_target`.
 
 ### WPS (Windowed Protection Score)
 
-Nucleosome positioning profiles. Stored as **columnar arrays** (one value per region), not row records.
+Nucleosome positioning profiles. Stored as **columnar arrays** (one entry per region), not row records: a per-bin field holds one array per region, one value per bin.
 
 ```json
 "wps": {
   "regions": ["ENSG00000142611_TSS", "ENSG00000157764_TSS", "..."],
   "chrom": ["1", "7", "..."],
   "center": [11166302, 140453136, "..."],
-  "wps_nuc": [24.5, 18.2, "..."],
-  "wps_tf": [-3.2, -1.8, "..."],
-  "wps_nuc_smooth": [23.1, 17.9, "..."],
-  "wps_tf_smooth": [-3.0, -1.7, "..."],
-  "wps_nuc_mean": [22.8, 17.5, "..."],
-  "wps_tf_mean": [-2.9, -1.6, "..."],
-  "wps_nuc_z": [1.2, 0.8, "..."],
-  "wps_tf_z": [-0.4, -0.2, "..."],
-  "prot_frac_nuc": [0.62, 0.55, "..."],
-  "prot_frac_tf": [0.41, 0.38, "..."]
+  "wps_nuc": [[24.5, 18.2, "..."], "..."],
+  "wps_tf": [[-3.2, -1.8, "..."], "..."],
+  "wps_nuc_z": [[1.2, 0.8, "..."], "..."],
+  "prot_frac_nuc": [[0.62, 0.55, "..."], "..."],
+  "prot_frac_tf": [[0.41, null, "..."], "..."]
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `regions` | string[] | Region IDs (one entry per anchor) |
-| `wps_nuc` | float[] | Nucleosomal WPS (120–180 bp fragments) |
-| `wps_tf` | float[] | TF footprint WPS (35–80 bp fragments) |
-| `wps_*_smooth` | float[] | Savitzky-Golay smoothed profiles |
-| `wps_*_z` | float[] | Z-scores vs PON baseline |
-| `prot_frac_*` | float[] | Protected fraction, in [0, 1]; `null` where no fragment reaches the bin (NaN in `WPS.parquet`) |
+| `wps_nuc` | float[][] | Nucleosomal WPS (120–180 bp fragments), one value per bin |
+| `wps_tf` | float[][] | TF footprint WPS (35–80 bp fragments), one value per bin |
+| `wps_nuc_z` | float[][] | Per-bin z-score of `wps_nuc` against the PON baseline; only with a PON |
+| `prot_frac_*` | float[][] | Protected fraction per bin, in [0, 1]; `null` where no fragment reaches the bin (NaN in `WPS.parquet`) |
 
 !!! tip "Reconstructing a DataFrame"
     ```python
@@ -310,12 +304,11 @@ Same schema as standard TSV/Parquet WPS output, but stored as row records and fi
       "chrom": "11",
       "center": 108093559,
       "strand": "+",
-      "wps_nuc": 22.1,
-      "wps_tf": -2.8,
-      "prot_frac_nuc": 0.59,
-      "prot_frac_tf": 0.38,
-      "wps_nuc_z": 0.9,
-      "wps_tf_z": -0.3
+      "wps_nuc": [22.1, 20.4, "..."],
+      "wps_tf": [-2.8, -2.1, "..."],
+      "prot_frac_nuc": [0.59, 0.57, "..."],
+      "prot_frac_tf": [0.38, null, "..."],
+      "wps_nuc_z": [0.9, 0.7, "..."]
     }
   ]
 }

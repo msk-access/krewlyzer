@@ -2102,6 +2102,11 @@ All notable changes to this project will be documented in this file.
   scores its own WPS against that PON with no error, so a rollback past it
   needs that release's PONs too, or `--skip-pon` (release guide, Phase 2.8).
 
+- **The `features.json` docs give each WPS field the shape it is written in.** `wps_nuc`, `wps_tf`,
+  `wps_nuc_z` and both `prot_frac_*` hold one array per region, one value per bin, in `wps` and
+  in each `wps_panel` record; the docs showed one number per region. They also listed
+  `wps_*_smooth`, `wps_*_mean` and `wps_tf_z`, which nothing writes.
+
 - **The Linux build, which stopped compiling when `ubuntu-latest` became
   ubuntu-26.04.** That image ships clang/libclang 21, and `rust-htslib`
   enables `hts-sys/bindgen` unconditionally, so every build regenerates
