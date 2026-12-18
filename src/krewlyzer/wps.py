@@ -5,10 +5,10 @@ Calculates WPS features for a single sample measuring nucleosome positioning.
 This CLI is a thin wrapper around the unified processor.
 
 Dual-stream weighted fragment processing:
-- WPS-Nuc (Nucleosome): 120bp window, weighted fragments
+- WPS-Nuc (Nucleosome): 121-base window (+-60), weighted fragments
   * Primary [160,175bp]: weight 1.0
   * Secondary [120,159]∪[176,180bp]: weight 0.5
-- WPS-TF (Transcription Factor): 16bp window, fragments [35,80bp]
+- WPS-TF (Transcription Factor): 17-base window (+-8), fragments [35,80bp]
 
 Output: {sample}.WPS.parquet with columns:
     - gene_id, chrom, pos

@@ -412,31 +412,6 @@ fn log_amplitude(v: &[f32]) -> f32 {
     (1.0 + (hi - lo)).ln()
 }
 
-/// Pearson correlation, or NaN when either side has no variance.
-fn correlation(a: &[f32], b: &[f32]) -> f32 {
-    let n = a.len().min(b.len());
-    if n < 3 {
-        return f32::NAN;
-    }
-    let (mut sa, mut sb) = (0.0f64, 0.0f64);
-    for i in 0..n {
-        sa += a[i] as f64;
-        sb += b[i] as f64;
-    }
-    let (ma, mb) = (sa / n as f64, sb / n as f64);
-    let (mut num, mut da, mut db) = (0.0f64, 0.0f64, 0.0f64);
-    for i in 0..n {
-        let (x, y) = (a[i] as f64 - ma, b[i] as f64 - mb);
-        num += x * y;
-        da += x * x;
-        db += y * y;
-    }
-    if da < 1e-12 || db < 1e-12 {
-        return f32::NAN;
-    }
-    (num / (da.sqrt() * db.sqrt())) as f32
-}
-
 /// Fisher z of a correlation: `arctanh(r)`.
 ///
 /// Required, not cosmetic. A correlation is bounded at 1.0, and measured on
@@ -670,9 +645,17 @@ pub fn compute_wps_baseline(py: Python<'_>, wps_paths: Vec<String>) -> PyResult<
         // every sample's vectors for the region; the Python side would have to
         // re-read ~44 MB per sample to see them again.
         let amps: Vec<f32> = nuc_vectors.iter().map(|v| log_amplitude(v)).collect();
+        // The scorer's correlation, so the baseline is the statistic a sample is
+        // scored by: over the bins finite in both vectors. A bin no base reaches
+        // is NaN in every sample; summed in, it made every donor's correlation
+        // NaN, and the anchor lost its shape baseline.
+        let nuc_mean64: Vec<f64> = nuc_mean.iter().map(|&x| x as f64).collect();
         let corrs: Vec<f32> = nuc_vectors
             .iter()
-            .map(|v| fisher_z(correlation(v, &nuc_mean)))
+            .map(|v| {
+                let v64: Vec<f64> = v.iter().map(|&x| x as f64).collect();
+                fisher_z(crate::wps::wps_shape_correlation(&v64, &nuc_mean64) as f32)
+            })
             .collect();
         // No phase-shift baseline. Measured on the real cohort: per-sample
         // mean lag varies by 0.26 bp against a within-sample spread of 8.43,
@@ -947,14 +930,6 @@ mod shape_tests {
         assert!(fisher_z(1.0).is_finite());
         assert!(fisher_z(-1.0).is_finite());
         assert!(fisher_z(f32::NAN).is_nan());
-    }
-
-    #[test]
-    fn correlation_is_nan_without_variance() {
-        let flat = [3.0_f32; 50];
-        let ramp: Vec<f32> = (0..50).map(|i| i as f32).collect();
-        assert!(correlation(&flat, &ramp).is_nan());
-        assert!((correlation(&ramp, &ramp) - 1.0).abs() < 1e-5);
     }
 
     #[test]

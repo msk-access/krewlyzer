@@ -216,8 +216,8 @@ Almost always **no**, and then there is nothing to do here.
 
 `MIN_PON_VERSION` in `src/krewlyzer/pon/provenance.py` is a compatibility
 floor, not the package version. It is a tuple — `(0, 9, 0)` — precisely so the
-`sed` in Phase 2 cannot move it, and so a PON stamped 0.9.0 keeps working at
-krewlyzer 1.0 and beyond. Ordinary releases leave it alone.
+`sed` in Phase 2 cannot move it, and so a PON stamped 0.9.0 keeps working
+across ordinary releases. Ordinary releases leave it alone.
 
 Raise it **only** when this release changes what an existing feature *means*,
 such that a PON built before it would score samples against a different
@@ -228,12 +228,34 @@ quantity. The 0.9.0 examples:
 - region-MDS was fitted over 65–400 bp while samples are measured over
   65–1000 bp — a median bias of +1.15 σ in every gene
 
+The next release is one: it ships the new WPS coordinate convention (#83), which
+moves every WPS value a baseline holds. Its version bump fails
+`test_a_release_after_the_wps_convention_change_raises_the_floor` until the floor
+moves past the last release built with the old convention.
+
+Raising it is two edits: the tuple, and its `pon.min_version` entry in
+`src/krewlyzer/validate/claims.py`, which pins the value the docs quote. The
+tests read the floor rather than restating it, so they move with it.
+
 Adding a *new* feature or block is not that: an older PON simply lacks it, and
 `validate-pon`'s packing-list check reports the absence.
 
 If you do raise it, every bundled PON must be rebuilt — not merely re-stamped.
 Stamping a model that predates the change would launder exactly the
 incompatibility the floor exists to catch.
+
+The floor guards one direction only. A release before it refuses only a model
+older than *its own* floor, so it accepts a model built by a release that raised
+it and scores against it with no error: after the WPS convention change, WPS
+measured one way against baselines measured the other. Rolling back past a
+raised floor therefore takes the PONs back too. The models bundled in the
+Docker image go back with the image. A model from outside the image does not:
+one passed by path (`--pon-model`, or the pipeline's `--pon_model`,
+`--asset_dir` or a samplesheet's `pon` column), or one read from the data
+folder `KREWLYZER_DATA_DIR` names, which takes the place of the image's own.
+Point each at the earlier release's models, or skip PON scoring: `--skip-pon`
+on the command line, which refuses `--pon-model` beside it, or `--skip_pon` in
+the pipeline, which ignores every PON source.
 
 To answer the question, diff this release against the commit each bundled PON
 was built from, rather than relying on memory. A PON records it

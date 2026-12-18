@@ -42,11 +42,22 @@ def _reduce_lists(series: pd.Series) -> pd.Series:
     raises on the numpy arrays backing the WPS vectors -- and hashing millions
     of floats to compare two samples is wasteful. The mean moves whenever any
     position in the vector moves, which is all either caller needs.
+
+    The mean of the non-NaN values, not a plain mean: WPS vectors carry NaN bins by design (no base
+    in the window, or 0/0 for a protection fraction), and with a plain mean
+    one NaN bin makes the whole row NaN -- every sample then hashes to the same
+    sentinel and a varying column reads as constant. A row that is NaN
+    throughout still reduces to NaN.
     """
-    return pd.Series(
-        [float(np.mean(v)) if v is not None and len(v) else np.nan for v in series],
-        dtype=float,
-    )
+
+    def reduce(v: Any) -> float:
+        if v is None or not len(v):
+            return np.nan
+        arr = np.asarray(v, dtype=float)
+        present = arr[~np.isnan(arr)]
+        return float(present.mean()) if present.size else np.nan
+
+    return pd.Series([reduce(v) for v in series], dtype=float)
 
 
 def column_signature(series: pd.Series, kind: Kind) -> str:
@@ -92,6 +103,8 @@ class Observation:
     n_distinct: int
     n_rows: int
     constant_value: Optional[float]
+    #: Whether the rows the gate read hold any non-NaN value.
+    has_value: bool
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -104,7 +117,20 @@ class Observation:
             n_distinct=int(raw["n_distinct"]),
             n_rows=int(raw["n_rows"]),
             constant_value=raw.get("constant_value"),
+            has_value=bool(raw["has_value"]),
         )
+
+
+def _has_value(series: pd.Series, kind: Kind) -> bool:
+    """Whether the rows the gate read hold any non-NaN value."""
+    if kind is Kind.STRING:
+        return bool(series.notna().any())
+    reduced = (
+        _reduce_lists(series)
+        if kind is Kind.LIST
+        else pd.to_numeric(series, errors="coerce")
+    )
+    return bool(reduced.notna().any())
 
 
 def observe(sample: str, series: pd.Series, kind: Kind) -> Observation:
@@ -114,6 +140,7 @@ def observe(sample: str, series: pd.Series, kind: Kind) -> Observation:
         n_distinct=_nunique(series, kind),
         n_rows=len(series),
         constant_value=_constant_value(series),
+        has_value=_has_value(series, kind),
     )
 
 
@@ -129,6 +156,29 @@ def evaluate(
 
     findings: List[Finding] = []
     family = suffix.lstrip(".").replace(".parquet", "")
+
+    if rule.sparse_reason:
+        # Empty by design: an all-NaN sample says nothing about variation, so
+        # judge on the samples with values, and say so when there are none.
+        with_values = [o for o in per_sample if o.has_value]
+        if not with_values:
+            return [
+                Finding(
+                    id=f"{family}.DEGENERACY.{rule.name}",
+                    severity=Severity.SKIP,
+                    category=Category.DEGENERACY,
+                    message=(
+                        f"variation not evaluated: '{rule.name}' has no non-NaN value "
+                        f"in the rows read from any of {len(per_sample)} sample(s); "
+                        f"expected to be mostly empty: {rule.sparse_reason}"
+                    ),
+                    table=suffix,
+                    column=rule.name,
+                    samples=[o.sample for o in per_sample],
+                    evidence={"n_samples": len(per_sample), "n_with_values": 0},
+                )
+            ]
+        per_sample = with_values
     wants_cross = rule.vary in (Vary.CROSS, Vary.BOTH)
     wants_within = rule.vary in (Vary.WITHIN, Vary.BOTH)
 

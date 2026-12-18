@@ -3,7 +3,7 @@
 //! Calculates WPS for transcript/CTCF anchor regions and Alu background hierarchies.
 //!
 //! ## Features
-//! - **Dual-stream analysis**: WPS-Nuc (nucleosome, 120bp window) and WPS-TF (TF, 16bp window)
+//! - **Dual-stream analysis**: WPS-Nuc (nucleosome, 121-base window) and WPS-TF (TF, 17-base window)
 //! - **Savitzky-Golay smoothing**: Applied via sci-rs (foreground: window=11, order=3; background: window=7, order=3)
 //! - **FFT periodicity extraction**: Nucleosome Repeat Length (NRL) and quality score via realfft
 //! - **NRL deviation scoring**: Deviation from expected 190bp with penalty (nrl_deviation_bp, adjusted_score)
@@ -38,13 +38,14 @@ use crate::targets::Targets;
 /// Configuration for WPS dual-stream analysis
 /// 
 /// Implements weighted fragment classification for:
-/// - WPS-Nuc (Nucleosome): 120bp window, weighted fragments
-/// - WPS-TF (Transcription Factor): 16bp window, short fragments
+/// - WPS-Nuc (Nucleosome): 121-base window, weighted fragments
+/// - WPS-TF (Transcription Factor): 17-base window, short fragments
 #[derive(Debug, Clone)]
 pub struct WpsConfig {
-    /// Protection window for nucleosome signal (default: 60bp, total window 120bp)
+    /// Half-width `p` of the nucleosome protection window (default 60): the window at `x`
+    /// is the `2p + 1` = 121 bases `[x - p, x + p]`.
     pub nuc_window: i64,
-    /// Protection window for TF signal (default: 8bp, total window 16bp)
+    /// Half-width `p` of the TF protection window (default 8): 17 bases `[x - p, x + p]`.
     pub tf_window: i64,
     /// Primary nucleosome fragment range (weight 1.0)
     pub nuc_primary_min: u64,
@@ -520,6 +521,250 @@ impl RegionAccumulator {
     }
 }
 
+/// Add one fragment to a region accumulator, in both streams.
+///
+/// **The coordinate convention**, stated once here and asserted stream by
+/// stream in `coordinate_convention_tests` (#83):
+///
+/// - index `i` of every accumulator array is 0-based genomic position
+///   `region_start + i` -- the convention `parse_regions_with_window` already
+///   uses, which puts the anchor at index 1000 of a 2001-base window;
+/// - a fragment occupies `[frag_start, frag_end)`, 0-based half-open, exactly
+///   as read from the BED;
+/// - the protection window at position `x` is the `2p + 1` bases
+///   `[x - p, x + p]`, symmetric about `x`.
+///
+/// With `a = frag_start - region_start` and `z = frag_end - region_start`,
+/// each stream's half-open interval follows:
+///
+/// | stream | interval | why |
+/// |---|---|---|
+/// | coverage | `[a, z)` | the fragment's own bases |
+/// | spanning | `[a + p, z - p)` | `x` whose whole window lies inside the fragment |
+/// | start endpoint | `[a - p, a + p + 1)` | `x` whose window holds the first base `a` |
+/// | end endpoint | `[z - 1 - p, z + p)` | `x` whose window holds the last base `z - 1` |
+///
+/// WPS is spanning minus both endpoints. Every interval is symmetric about the
+/// fragment's midpoint, which matters because minus-strand profiles are
+/// reversed before modelling: an asymmetric kernel would score the two strands
+/// with mirror-image kernels.
+///
+/// Through 0.9.2 this mixed conventions: `a` was computed as
+/// `frag_start + 1 - region_start` -- 1-based -- against a 0-based region, so
+/// every fragment sat one base right of where it is, coverage dropped the
+/// fragment's first base, and both endpoint windows were one base narrow.
+///
+/// A stream weight of `0.0` means that stream ignores the fragment; the weights
+/// already include the GC factor. `!= 0.0` rather than `> 0.0` because the
+/// caller used to test the length weight alone and then multiply in the GC
+/// factor, so a zero, negative or NaN GC factor still reached these calls.
+fn accumulate_fragment(
+    acc: &mut RegionAccumulator,
+    region_start: u64,
+    frag_start: u64,
+    frag_end: u64,
+    nuc_weight: f64,
+    tf_weight: f64,
+    nuc_window: i64,
+    tf_window: i64,
+) {
+    let a = frag_start as i64 - region_start as i64;
+    let z = frag_end as i64 - region_start as i64;
+
+    // One stream: coverage, then WPS (spanning minus endpoints), then the
+    // spanning and endpoint arrays the protection fraction is built from.
+    let stream = |cov: &mut Vec<f64>, wps: &mut Vec<f64>, span: &mut Vec<f64>, ends: &mut Vec<f64>, w: f64, p: i64| {
+        RegionAccumulator::add_range(cov, a, z, w);
+
+        RegionAccumulator::add_range(wps, a + p, z - p, w);
+        RegionAccumulator::add_range(span, a + p, z - p, w);
+
+        for (lo, hi) in [(a - p, a + p + 1), (z - 1 - p, z + p)] {
+            RegionAccumulator::add_range(wps, lo, hi, -w);
+            RegionAccumulator::add_range(ends, lo, hi, w);
+        }
+    };
+
+    if nuc_weight != 0.0 {
+        stream(&mut acc.cov_long, &mut acc.wps_long, &mut acc.spanning_long, &mut acc.endpoints_long, nuc_weight, nuc_window);
+    }
+    if tf_weight != 0.0 {
+        stream(&mut acc.cov_short, &mut acc.wps_short, &mut acc.spanning_short, &mut acc.endpoints_short, tf_weight, tf_window);
+    }
+}
+
+/// The profile positions an Alu-background fragment spans: inclusive
+/// `(lo, hi)`, clipped to the profile, empty when `lo > hi`.
+///
+/// The profile frame puts the Alu start at index `flank`, and the convention is
+/// `accumulate_fragment`'s: with the fragment at profile indices `[a, z)`, it
+/// spans `x` iff its window `[x - p, x + p]` lies inside, i.e. `a + p ..= z - 1 - p`,
+/// centred on the fragment's midpoint.
+///
+/// Through 0.9.2 this computed `a` 1-based (`frag_start + 1`) and took `z - p`
+/// as the inclusive bound -- the same convention mix as #83, one base right.
+fn background_spanning_range(
+    region_start: u64,
+    flank: i64,
+    frag_start: u64,
+    frag_end: u64,
+    p: i64,
+    profile_len: usize,
+) -> (i64, i64) {
+    let a = frag_start as i64 - region_start as i64 + flank;
+    let z = frag_end as i64 - region_start as i64 + flank;
+    ((a + p).max(0), (z - 1 - p).min(profile_len as i64 - 1))
+}
+
+/// Below this magnitude a running sum is cancellation residue, not signal.
+///
+/// Every stream adds a fragment's weight at one index and subtracts it at
+/// another. Weights carry the GC factor, so they rarely have an exact binary
+/// form, and past the last fragment the sum lands on +-1e-16 instead of 0.0.
+/// The smallest real value is one fragment's weight, many orders above this.
+const RESIDUE: f64 = 1e-9;
+
+/// Per-base values over `[0, len)`, integrated from a difference array, with
+/// cancellation residue snapped to exactly zero.
+///
+/// The running value itself is snapped, not just the output, so residue
+/// cannot accumulate across a run of empty bases. Through 0.9.x it was not:
+/// an empty bin's protection fraction was `residue / (residue + residue)`,
+/// magnitudes up to 2,840 across the fragment-model test set, outside [0, 1] in
+/// 1.3% (XS1) and 5.4% (XS2) of bins, and different on every run because the
+/// residue depends on the order of parallel additions. The `> 0.0` guard in
+/// `bin_by_anchor` was correct; its input was not.
+fn running_sum(diff: &[f64], len: usize) -> Vec<f64> {
+    let mut running = 0.0;
+    diff[..len]
+        .iter()
+        .map(|d| {
+            running += d;
+            if running.abs() < RESIDUE {
+                running = 0.0;
+            }
+            running
+        })
+        .collect()
+}
+
+/// Every binned WPS table: 200 bins of 10 bp over the anchor's ±1000 bp.
+/// Pinned in the claims registry; the plots derive the centre from them.
+const NUM_BINS: usize = 200;
+const WINDOW_SIZE: usize = 2000;
+const BIN_SIZE: usize = WINDOW_SIZE / NUM_BINS; // 10bp per bin
+
+/// One region's per-base arrays, integrated from the difference arrays, and
+/// whether each base is reliable under the capture mask.
+struct PerBase<'a> {
+    wps_long: &'a [f64],
+    wps_short: &'a [f64],
+    span_long: &'a [f64],
+    end_long: &'a [f64],
+    span_short: &'a [f64],
+    end_short: &'a [f64],
+    reliable: &'a [bool],
+}
+
+/// One region's 200-bin vectors, oriented 5' to 3' along the anchor's strand.
+struct Binned {
+    wps_nuc: Vec<f32>,
+    wps_tf: Vec<f32>,
+    mask: Vec<i8>,
+    prot_nuc: Vec<f32>,
+    prot_tf: Vec<f32>,
+}
+
+/// Index of the anchor base in its region's arrays.
+fn anchor_index(region: &Region) -> usize {
+    (region.center - region.start) as usize
+}
+
+/// Bin a region's per-base arrays into `NUM_BINS` bins of `BIN_SIZE`, measured
+/// from the anchor base and oriented 5' to 3' along the anchor's strand.
+///
+/// Bin `k` holds the bases at offsets `[BIN_SIZE·(k − c), BIN_SIZE·(k − c) + BIN_SIZE)`
+/// from the anchor, with `c = NUM_BINS / 2`, so the anchor's own base is always
+/// the first base of bin `c`. A minus-strand region is read at `anchor − offset`
+/// instead of `anchor + offset`: reflected about the anchor *before* binning.
+///
+/// Through 0.9.2 bins were cut by array index from 0 and minus-strand bins
+/// reversed afterwards. In a full 2001-base window that reflects about index
+/// 999.5 while the anchor is at 1000, so a minus-strand profile was mirrored
+/// about a point one base from where a plus-strand one was (#83). In a window
+/// truncated by a chromosome start the anchor was not in bin `c` at all, and
+/// the bins past the end of the array kept their initial `0.0` -- a reading of
+/// zero where nothing was read. Bases with no array position are now skipped,
+/// and a bin with none is NaN, with its capture mask unreliable. A bin with
+/// bases but no fragment keeps its mask and a WPS of 0.0, and its protection
+/// fraction is NaN: 0/0, not "nothing protected".
+fn bin_by_anchor(pb: &PerBase, anchor_index: usize, minus_strand: bool) -> Binned {
+    let len = pb.wps_long.len() as i64;
+    let anchor = anchor_index as i64;
+    let center_bin = (NUM_BINS / 2) as i64;
+    let mut out = Binned {
+        wps_nuc: vec![f32::NAN; NUM_BINS],
+        wps_tf: vec![f32::NAN; NUM_BINS],
+        mask: vec![0i8; NUM_BINS],
+        prot_nuc: vec![f32::NAN; NUM_BINS],
+        prot_tf: vec![f32::NAN; NUM_BINS],
+    };
+    for bin_idx in 0..NUM_BINS {
+        let first_offset = (bin_idx as i64 - center_bin) * BIN_SIZE as i64;
+        let (mut wn, mut wt, mut sn, mut en, mut st, mut et) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let mut count = 0usize;
+        let mut mask_ok = true;
+        for offset in first_offset..first_offset + BIN_SIZE as i64 {
+            let j = if minus_strand { anchor - offset } else { anchor + offset };
+            if !(0..len).contains(&j) {
+                continue;
+            }
+            let j = j as usize;
+            wn += pb.wps_long[j];
+            wt += pb.wps_short[j];
+            sn += pb.span_long[j];
+            en += pb.end_long[j];
+            st += pb.span_short[j];
+            et += pb.end_short[j];
+            mask_ok &= pb.reliable[j];
+            count += 1;
+        }
+        if count == 0 {
+            continue;
+        }
+        out.wps_nuc[bin_idx] = (wn / count as f64) as f32;
+        out.wps_tf[bin_idx] = (wt / count as f64) as f32;
+        out.mask[bin_idx] = if mask_ok { 1 } else { 0 };
+        // No fragment reached the bin: spanning and endpoints are both exactly
+        // zero (`running_sum` snaps residue), and 0/0 is not a protection
+        // fraction. NaN, not 0.0, which would read as "nothing protected".
+        out.prot_nuc[bin_idx] = if sn + en > 0.0 { (sn / (sn + en)) as f32 } else { f32::NAN };
+        out.prot_tf[bin_idx] = if st + et > 0.0 { (st / (st + et)) as f32 } else { f32::NAN };
+    }
+    out
+}
+
+/// Savitzky-Golay window and polynomial order for the anchor bins; the filter's other settings
+/// are scipy.signal.savgol_filter's defaults.
+const SAVGOL_WINDOW: usize = 11;
+const SAVGOL_POLYORDER: usize = 3;
+
+/// Smooth a region's bins with the Savitzky-Golay filter, each run of bins with a value on its
+/// own. The filter does not skip NaN: smoothed whole, a bin with no base (`bin_by_anchor`) made
+/// every bin within half a window of it NaN too. A run shorter than the window is left as it is,
+/// as a whole region shorter than the window always was.
+fn smooth_present(bins: &mut [f32]) {
+    use sci_rs::signal::filter::savgol_filter_dyn;
+    for run in bins.split_mut(|x| x.is_nan()) {
+        if run.len() >= SAVGOL_WINDOW {
+            let smoothed = savgol_filter_dyn(run.iter().map(|&x| x as f64), SAVGOL_WINDOW, SAVGOL_POLYORDER, None, None);
+            for (b, s) in run.iter_mut().zip(smoothed) {
+                *b = s as f32;
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct WpsConsumer {
     // Shared state
@@ -559,11 +804,13 @@ impl WpsConsumer {
             let chrom_norm = region.chrom.trim_start_matches("chr");
             let chrom_id = chrom_map.get_id(chrom_norm);
             
-            // Add to tree (using extended window for lookup)
-            // Expand by protection window to catch all overlapping fragments
+            // The fragments to offer the region: every one whose protection window reaches
+            // one of its bases. The region's bases are [start, end], both inclusive, and an
+            // endpoint up to p past either end still reaches it (p of the nucleosome window,
+            // the wider one). One base short on the end side misses a fragment starting exactly
+            // p past the region, whose endpoint only a minus-strand anchor's bin 0 reads.
             let start = region.start.saturating_sub(config.nuc_window as u64) as u32;
-            let end = (region.end + config.nuc_window as u64) as u32;
-            let end_closed = if end > start { end - 1 } else { start };
+            let end_closed = (region.end + config.nuc_window as u64) as u32;
 
             nodes_by_chrom.entry(chrom_id).or_default().push(
                 IntervalNode::new(start as i32, end_closed as i32, i)
@@ -767,9 +1014,6 @@ impl WpsConsumer {
         use parquet::file::properties::WriterProperties;
         use std::sync::Arc as StdArc;
         
-        const NUM_BINS: usize = 200;
-        const WINDOW_SIZE: usize = 2000;
-        const BIN_SIZE: usize = WINDOW_SIZE / NUM_BINS; // 10bp per bin
         
         info!("WPS: Writing Parquet with {} bins per region", NUM_BINS);
         
@@ -847,35 +1091,12 @@ impl WpsConsumer {
                 // Step 1: Integrate difference arrays to get raw WPS values
                 // This is O(len) per region, ~2000 iterations for standard windows
                 // -------------------------------------------------------------
-                let mut wps_long_raw = Vec::with_capacity(len);
-                let mut wps_short_raw = Vec::with_capacity(len);
-                let mut spanning_long_raw = Vec::with_capacity(len);
-                let mut endpoints_long_raw = Vec::with_capacity(len);
-                let mut spanning_short_raw = Vec::with_capacity(len);
-                let mut endpoints_short_raw = Vec::with_capacity(len);
-                
-                let mut curr_wps_long = 0.0;
-                let mut curr_wps_short = 0.0;
-                let mut curr_span_long = 0.0;
-                let mut curr_end_long = 0.0;
-                let mut curr_span_short = 0.0;
-                let mut curr_end_short = 0.0;
-                
-                for j in 0..len {
-                    curr_wps_long += acc.wps_long[j];
-                    curr_wps_short += acc.wps_short[j];
-                    curr_span_long += acc.spanning_long[j];
-                    curr_end_long += acc.endpoints_long[j];
-                    curr_span_short += acc.spanning_short[j];
-                    curr_end_short += acc.endpoints_short[j];
-                    
-                    wps_long_raw.push(curr_wps_long);
-                    wps_short_raw.push(curr_wps_short);
-                    spanning_long_raw.push(curr_span_long);
-                    endpoints_long_raw.push(curr_end_long);
-                    spanning_short_raw.push(curr_span_short);
-                    endpoints_short_raw.push(curr_end_short);
-                }
+                let wps_long_raw = running_sum(&acc.wps_long, len);
+                let wps_short_raw = running_sum(&acc.wps_short, len);
+                let spanning_long_raw = running_sum(&acc.spanning_long, len);
+                let endpoints_long_raw = running_sum(&acc.endpoints_long, len);
+                let spanning_short_raw = running_sum(&acc.spanning_short, len);
+                let endpoints_short_raw = running_sum(&acc.endpoints_short, len);
                 
                 // Skip empty regions (no coverage).
                 //
@@ -890,110 +1111,37 @@ impl WpsConsumer {
                 }
                 
                 // -------------------------------------------------------------
-                // Step 2: Bin aggregation (2000bp → 200 bins of 10bp each)
+                // Step 2-3: Bin aggregation and strand orientation
                 // -------------------------------------------------------------
-                let mut binned_wps_nuc = vec![0.0f32; NUM_BINS];
-                let mut binned_wps_tf = vec![0.0f32; NUM_BINS];
-                let mut binned_mask = vec![1i8; NUM_BINS];
-                let mut binned_prot_nuc = vec![0.0f32; NUM_BINS];
-                let mut binned_prot_tf = vec![0.0f32; NUM_BINS];
-                
-                for bin_idx in 0..NUM_BINS {
-                    let start_pos = bin_idx * BIN_SIZE;
-                    let end_pos = (start_pos + BIN_SIZE).min(len);
-                    
-                    if start_pos >= len {
-                        break;
-                    }
-                    
-                    let mut sum_wps_nuc = 0.0;
-                    let mut sum_wps_tf = 0.0;
-                    let mut sum_span_nuc = 0.0;
-                    let mut sum_end_nuc = 0.0;
-                    let mut sum_span_tf = 0.0;
-                    let mut sum_end_tf = 0.0;
-                    let mut mask_ok = true;
-                    let count = (end_pos - start_pos) as f32;
-                    
-                    for j in start_pos..end_pos {
-                        sum_wps_nuc += wps_long_raw[j];
-                        sum_wps_tf += wps_short_raw[j];
-                        sum_span_nuc += spanning_long_raw[j];
-                        sum_end_nuc += endpoints_long_raw[j];
-                        sum_span_tf += spanning_short_raw[j];
-                        sum_end_tf += endpoints_short_raw[j];
-                        
-                        // Check capture mask for panel edge detection
-                        if let Some(ref mask) = bait_mask {
-                            let pos = region.start + j as u64;
-                            let (_, reliable) = mask.check_position(&region.chrom, pos);
-                            if !reliable {
-                                mask_ok = false;
-                            }
-                        }
-                    }
-                    
-                    binned_wps_nuc[bin_idx] = (sum_wps_nuc / count as f64) as f32;
-                    binned_wps_tf[bin_idx] = (sum_wps_tf / count as f64) as f32;
-                    binned_mask[bin_idx] = if mask_ok { 1 } else { 0 };
-                    
-                    let total_nuc = sum_span_nuc + sum_end_nuc;
-                    let total_tf = sum_span_tf + sum_end_tf;
-                    binned_prot_nuc[bin_idx] = if total_nuc > 0.0 {
-                        (sum_span_nuc / total_nuc) as f32
-                    } else {
-                        0.0
-                    };
-                    binned_prot_tf[bin_idx] = if total_tf > 0.0 {
-                        (sum_span_tf / total_tf) as f32
-                    } else {
-                        0.0
-                    };
-                }
-                
-                // -------------------------------------------------------------
-                // Step 3: Strand reversal for minus strand regions
-                // -------------------------------------------------------------
-                if region.strand == "-" {
-                    binned_wps_nuc.reverse();
-                    binned_wps_tf.reverse();
-                    binned_mask.reverse();
-                    binned_prot_nuc.reverse();
-                    binned_prot_tf.reverse();
-                }
-                
+                let reliable: Vec<bool> = (0..len)
+                    .map(|j| match bait_mask {
+                        Some(ref mask) => mask.check_position(&region.chrom, region.start + j as u64).1,
+                        None => true,
+                    })
+                    .collect();
+                let per_base = PerBase {
+                    wps_long: &wps_long_raw,
+                    wps_short: &wps_short_raw,
+                    span_long: &spanning_long_raw,
+                    end_long: &endpoints_long_raw,
+                    span_short: &spanning_short_raw,
+                    end_short: &endpoints_short_raw,
+                    reliable: &reliable,
+                };
+                let Binned {
+                    wps_nuc: mut binned_wps_nuc,
+                    wps_tf: mut binned_wps_tf,
+                    mask: binned_mask,
+                    prot_nuc: binned_prot_nuc,
+                    prot_tf: binned_prot_tf,
+                } = bin_by_anchor(&per_base, anchor_index(region), region.strand == "-");
+
                 // -------------------------------------------------------------
                 // Step 4: Savitzky-Golay smoothing (window=11, order=3)
-                // Matches scipy.signal.savgol_filter defaults
                 // -------------------------------------------------------------
-                use sci_rs::signal::filter::savgol_filter_dyn;
-                const SAVGOL_WINDOW: usize = 11;
-                const SAVGOL_POLYORDER: usize = 3;
-                
-                if binned_wps_nuc.len() >= SAVGOL_WINDOW {
-                    binned_wps_nuc = savgol_filter_dyn(
-                        binned_wps_nuc.iter().map(|x| *x as f64),
-                        SAVGOL_WINDOW,
-                        SAVGOL_POLYORDER,
-                        None,
-                        None,
-                    )
-                    .into_iter()
-                    .map(|x| x as f32)
-                    .collect();
-                    
-                    binned_wps_tf = savgol_filter_dyn(
-                        binned_wps_tf.iter().map(|x| *x as f64),
-                        SAVGOL_WINDOW,
-                        SAVGOL_POLYORDER,
-                        None,
-                        None,
-                    )
-                    .into_iter()
-                    .map(|x| x as f32)
-                    .collect();
-                }
-                
+                smooth_present(&mut binned_wps_nuc);
+                smooth_present(&mut binned_wps_tf);
+
                 // Determine region type from ID prefix
                 let region_type = if region.id.starts_with("TSS|") {
                     "TSS"
@@ -1201,48 +1349,19 @@ impl FragmentConsumer for WpsConsumer {
                 });
 
                 let region = &self.regions[region_idx];
-                let r_start = region.start as i64;
-                // Fragment coords relative to region
-                let f_start = (fragment.start + 1) as i64 - r_start;
-                let f_end = fragment.end as i64 - r_start; // exclusive
-                
-                // Nucleosome stream (WPS-Nuc)
-                if nuc_len_weight > 0.0 {
-                    let weight = nuc_len_weight * gc_weight;
-                    
-                    // Coverage: [start, end)
-                    RegionAccumulator::add_range(&mut acc.cov_long, f_start, f_end, weight);
-                    
-                    // WPS: protection window from config
-                    let p = self.config.nuc_window;
-                    RegionAccumulator::add_range(&mut acc.wps_long, f_start + p, f_end - p + 1, weight);
-                    RegionAccumulator::add_range(&mut acc.wps_long, f_start - p, f_start + p, -weight);
-                    RegionAccumulator::add_range(&mut acc.wps_long, f_end - p + 1, f_end + p + 1, -weight);
-                    
-                    // Protection fraction tracking
-                    // Spanning: central window [start+p, end-p]
-                    RegionAccumulator::add_range(&mut acc.spanning_long, f_start + p, f_end - p + 1, weight);
-                    // Endpoints: flanking windows [start-p, start+p) and [end-p, end+p)
-                    RegionAccumulator::add_range(&mut acc.endpoints_long, f_start - p, f_start + p, weight);
-                    RegionAccumulator::add_range(&mut acc.endpoints_long, f_end - p + 1, f_end + p + 1, weight);
-                }
-                
-                // TF stream (WPS-TF)
-                if tf_len_weight > 0.0 {
-                    let weight = tf_len_weight * gc_weight;
-                    
-                    RegionAccumulator::add_range(&mut acc.cov_short, f_start, f_end, weight);
-                    
-                    let p = self.config.tf_window;
-                    RegionAccumulator::add_range(&mut acc.wps_short, f_start + p, f_end - p + 1, weight);
-                    RegionAccumulator::add_range(&mut acc.wps_short, f_start - p, f_start + p, -weight);
-                    RegionAccumulator::add_range(&mut acc.wps_short, f_end - p + 1, f_end + p + 1, -weight);
-                    
-                    // Protection fraction tracking for TF
-                    RegionAccumulator::add_range(&mut acc.spanning_short, f_start + p, f_end - p + 1, weight);
-                    RegionAccumulator::add_range(&mut acc.endpoints_short, f_start - p, f_start + p, weight);
-                    RegionAccumulator::add_range(&mut acc.endpoints_short, f_end - p + 1, f_end + p + 1, weight);
-                }
+                // A stream whose length weight is zero ignores the fragment.
+                let nuc_weight = if nuc_len_weight > 0.0 { nuc_len_weight * gc_weight } else { 0.0 };
+                let tf_weight = if tf_len_weight > 0.0 { tf_len_weight * gc_weight } else { 0.0 };
+                accumulate_fragment(
+                    acc,
+                    region.start,
+                    fragment.start,
+                    fragment.end,
+                    nuc_weight,
+                    tf_weight,
+                    self.config.nuc_window,
+                    self.config.tf_window,
+                );
             }
         }
     }
@@ -1769,19 +1888,19 @@ impl crate::engine::FragmentConsumer for WpsBackgroundConsumer {
                 let is_minus = region.strand == "-";
                 let subfamily = region.subfamily.clone();
                 let chrom = region.chrom.clone();
-                let r_start = region.start;
-                
-                // Fragment position relative to the Alu, shifted into the
-                // flanked profile frame: index FLANK_BP == Alu start.
-                let f_start = (fragment.start + 1) as i64 - r_start as i64
-                    + Self::FLANK_BP as i64;
-                let f_end = fragment.end as i64 - r_start as i64
-                    + Self::FLANK_BP as i64;
-                
-                let p_nuc = self.config.nuc_window;
-                
-                // Spanning positions
-                for pos in (f_start + p_nuc).max(0)..=(f_end - p_nuc).min(Self::PROFILE_LENGTH as i64 - 1) {
+                // Not `continue` when the range is empty: the overlap is still
+                // counted below whether or not the fragment spans anything.
+                let (lo, hi) = background_spanning_range(
+                    region.start,
+                    Self::FLANK_BP as i64,
+                    fragment.start,
+                    fragment.end,
+                    self.config.nuc_window,
+                    Self::PROFILE_LENGTH,
+                );
+
+                // Spanning positions (none when lo > hi)
+                for pos in lo..=hi {
                     let idx = if is_minus {
                         Self::PROFILE_LENGTH as i64 - 1 - pos
                     } else {
@@ -2037,12 +2156,13 @@ fn wps_log_amplitude(profile: &[f64]) -> f64 {
     (max - min).ln_1p()
 }
 
-/// Pearson r over positions finite in both, or NaN.
+/// Pearson r over positions finite in both, or NaN. The PON builder fits the shape baseline
+/// with this one too, so a sample is scored by the statistic its baseline holds.
 ///
 /// The `1e-12` floor matches `np.std(a) < 1e-12` in the Python: a constant
 /// window has no correlation to report, and dividing by its spread would
 /// manufacture one.
-fn wps_shape_correlation(profile: &[f64], baseline: &[f64]) -> f64 {
+pub(crate) fn wps_shape_correlation(profile: &[f64], baseline: &[f64]) -> f64 {
     let pairs: Vec<(f64, f64)> = profile
         .iter()
         .zip(baseline.iter())
@@ -3057,5 +3177,307 @@ mod coverage_tests {
             both.total_coverage(LEN) > long_only.total_coverage(LEN) * 1.9,
             "the short stream is not reaching the total"
         );
+    }
+}
+
+/// One stated coordinate convention, asserted stream by stream (#83).
+///
+/// Index `i` is 0-based genomic position `region_start + i`; a fragment occupies
+/// `[frag_start, frag_end)`; the protection window at `x` is `[x - p, x + p]`.
+/// One fragment at a known place, each stream's running sum read back.
+#[cfg(test)]
+mod coordinate_convention_tests {
+    use super::*;
+
+    const LEN: usize = 600;
+    const REGION_START: u64 = 1_000;
+    const P: i64 = 60;
+
+    /// The production integration, over the test region.
+    fn integrate(diff: &[f64]) -> Vec<f64> {
+        running_sum(diff, LEN)
+    }
+
+    /// A nucleosome-stream fragment occupying region indices `[a, z)`.
+    fn nuc_fragment(a: i64, z: i64) -> RegionAccumulator {
+        let mut acc = RegionAccumulator::new(LEN);
+        let start = (REGION_START as i64 + a) as u64;
+        let end = (REGION_START as i64 + z) as u64;
+        accumulate_fragment(&mut acc, REGION_START, start, end, 1.0, 0.0, P, 8);
+        acc
+    }
+
+    fn ones_exactly_on(v: &[f64], lo: usize, hi_inclusive: usize, what: &str) {
+        for (i, x) in v.iter().enumerate() {
+            let want = if (lo..=hi_inclusive).contains(&i) { 1.0 } else { 0.0 };
+            assert!(
+                (x - want).abs() < 1e-12,
+                "{what}: index {i} is {x}, expected {want} (1.0 exactly on {lo}..={hi_inclusive})"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fragment_covers_exactly_its_own_bases() {
+        let cov = integrate(&nuc_fragment(100, 267).cov_long);
+        ones_exactly_on(&cov, 100, 266, "coverage");
+        assert!((cov.iter().sum::<f64>() - 167.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn spanning_is_where_the_whole_window_is_covered() {
+        // Covers [x-60, x+60] iff 100 <= x-60 and x+60 <= 266.
+        ones_exactly_on(&integrate(&nuc_fragment(100, 267).spanning_long), 160, 206, "spanning");
+    }
+
+    #[test]
+    fn each_endpoint_window_is_centred_on_its_endpoint() {
+        // First base 100 lies in [x-60, x+60] for x in 40..=160; last base 266
+        // for x in 206..=326. The two windows do not overlap here.
+        let ends = integrate(&nuc_fragment(100, 267).endpoints_long);
+        for (i, x) in ends.iter().enumerate() {
+            let want = if (40..=160).contains(&i) || (206..=326).contains(&i) { 1.0 } else { 0.0 };
+            assert!((x - want).abs() < 1e-12, "endpoints: index {i} is {x}, expected {want}");
+        }
+    }
+
+    #[test]
+    fn a_fragments_contribution_is_mirror_symmetric() {
+        // The convention-free property: whatever the boundary rule, a
+        // fragment's contribution must not lean to one side of its own
+        // midpoint. It matters because minus-strand profiles are reversed
+        // before modelling, so an asymmetric kernel scores the two strands
+        // with mirror-image kernels. Midpoint of bases 100..=266 is 183.
+        let mut both = RegionAccumulator::new(LEN);
+        accumulate_fragment(&mut both, REGION_START, REGION_START + 100, REGION_START + 267, 1.0, 1.0, P, 8);
+        let m: usize = 183;
+        for (name, diff) in [
+            ("cov_long", &both.cov_long),
+            ("wps_long", &both.wps_long),
+            ("spanning_long", &both.spanning_long),
+            ("endpoints_long", &both.endpoints_long),
+            ("cov_short", &both.cov_short),
+            ("wps_short", &both.wps_short),
+            ("spanning_short", &both.spanning_short),
+            ("endpoints_short", &both.endpoints_short),
+        ] {
+            let v = integrate(diff);
+            for d in 0..=m {
+                assert!(
+                    (v[m + d] - v[m - d]).abs() < 1e-12,
+                    "{name} is not symmetric about {m}: [{}] = {} but [{}] = {}",
+                    m + d, v[m + d], m - d, v[m - d]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_fragment_straddling_the_window_edge_is_clipped_not_shifted() {
+        // Left edge: 50 bases before index 0 are cut off, the rest kept.
+        ones_exactly_on(&integrate(&nuc_fragment(-50, 117).cov_long), 0, 116, "left-straddle coverage");
+        // Right edge: the left edge alone cannot catch a shift, because
+        // clamping to 0 erases it. At the right edge a shift survives.
+        let l = LEN as i64;
+        ones_exactly_on(&integrate(&nuc_fragment(l - 50, l + 117).cov_long), LEN - 50, LEN - 1, "right-straddle coverage");
+    }
+
+    #[test]
+    fn the_alu_background_spans_under_the_same_convention() {
+        // The second accumulation path in this file. A fragment at profile
+        // indices [950, 1117) -- Alu start 10_000 sits at index 850 -- spans
+        // the positions whose whole 121-base window it covers: 1010..=1056,
+        // centred on the fragment's midpoint, 1033.
+        let range = background_spanning_range(10_000, 850, 10_100, 10_267, P, 2_000);
+        assert_eq!(range, (1010, 1056));
+        assert_eq!((range.0 + range.1) / 2, (950 + 1117 - 1) / 2, "not centred on the fragment");
+        // 121 bases span exactly their midpoint; 120 span nothing.
+        assert_eq!(background_spanning_range(10_000, 850, 10_100, 10_221, P, 2_000), (1010, 1010));
+        let (lo, hi) = background_spanning_range(10_000, 850, 10_100, 10_220, P, 2_000);
+        assert!(lo > hi, "a 2p fragment spans {lo}..={hi}");
+    }
+
+    #[test]
+    fn length_2p_spans_nothing_and_2p_plus_1_spans_its_midpoint() {
+        // 120 bases cannot cover a 121-base window anywhere.
+        let span_120 = integrate(&nuc_fragment(100, 220).spanning_long);
+        assert!(span_120.iter().all(|x| x.abs() < 1e-12), "a 2p fragment spans somewhere");
+        // 121 bases (100..=220) cover it at exactly one position: the midpoint, 160.
+        ones_exactly_on(&integrate(&nuc_fragment(100, 221).spanning_long), 160, 160, "2p+1 spanning");
+    }
+}
+
+/// Binning and strand orientation, measured from the anchor base (#83).
+#[cfg(test)]
+mod binning_tests {
+    use super::*;
+
+    /// Six per-base arrays and a reliability mask, built from one generator so
+    /// a profile and its mirror image are easy to make.
+    struct Profile {
+        arrays: [Vec<f64>; 6],
+        reliable: Vec<bool>,
+    }
+
+    impl Profile {
+        fn new(len: usize, f: impl Fn(usize, usize) -> f64, unreliable: &[usize]) -> Self {
+            let arrays = std::array::from_fn(|k| (0..len).map(|j| f(k, j)).collect());
+            let reliable = (0..len).map(|j| !unreliable.contains(&j)).collect();
+            Self { arrays, reliable }
+        }
+
+        /// The same profile reflected end to end: index j holds index len-1-j.
+        fn mirrored(&self) -> Self {
+            Self {
+                arrays: std::array::from_fn(|k| self.arrays[k].iter().rev().copied().collect()),
+                reliable: self.reliable.iter().rev().copied().collect(),
+            }
+        }
+
+        fn per_base(&self) -> PerBase<'_> {
+            let [a, b, c, d, e, f] = &self.arrays;
+            PerBase { wps_long: a, wps_short: b, span_long: c, end_long: d, span_short: e, end_short: f, reliable: &self.reliable }
+        }
+    }
+
+    #[test]
+    fn opposite_strands_of_a_mirror_profile_bin_identically() {
+        // A full 2001-base window, anchor at index 1000, so the end-to-end
+        // mirror is also the reflection about the anchor. Every array is
+        // asymmetric, so a reflection about the wrong point cannot pass.
+        let plus = Profile::new(2001, |k, j| (j * (k + 1)) as f64 + 0.5 * (k as f64), &[37, 1500]);
+        let minus = plus.mirrored();
+        let a = bin_by_anchor(&plus.per_base(), 1000, false);
+        let b = bin_by_anchor(&minus.per_base(), 1000, true);
+        for (name, x, y) in [
+            ("wps_nuc", &a.wps_nuc, &b.wps_nuc),
+            ("wps_tf", &a.wps_tf, &b.wps_tf),
+            ("prot_nuc", &a.prot_nuc, &b.prot_nuc),
+            ("prot_tf", &a.prot_tf, &b.prot_tf),
+        ] {
+            for k in 0..NUM_BINS {
+                assert!((x[k] - y[k]).abs() <= 1e-6 * x[k].abs().max(1.0), "{name} bin {k}: plus {} vs minus {}", x[k], y[k]);
+            }
+        }
+        assert_eq!(a.mask, b.mask, "capture mask differs between strands");
+    }
+
+    #[test]
+    fn smoothing_reads_only_the_bins_with_bases() {
+        // The filter does not skip NaN: smoothed whole, the 11-bin window spread a bin with no
+        // base (`an_anchor_near_a_chromosome_start_keeps_its_bin`) into the five measured bins
+        // beside it. Each run of measured bins smooths as that run alone; a window with no
+        // missing bin smooths as before.
+        use sci_rs::signal::filter::savgol_filter_dyn;
+        let smooth = |v: &[f32]| -> Vec<f32> {
+            savgol_filter_dyn(v.iter().map(|&x| x as f64), SAVGOL_WINDOW, SAVGOL_POLYORDER, None, None)
+                .into_iter()
+                .map(|x| x as f32)
+                .collect()
+        };
+        for missing in [0..0, 0..50, 151..NUM_BINS] {
+            let mut bins: Vec<f32> = (0..NUM_BINS)
+                .map(|k| if missing.contains(&k) { f32::NAN } else { ((k * 7919) % 13) as f32 })
+                .collect();
+            let present: Vec<usize> = (0..NUM_BINS).filter(|k| !missing.contains(k)).collect();
+            let expected = smooth(&present.iter().map(|&k| bins[k]).collect::<Vec<_>>());
+            smooth_present(&mut bins);
+            for k in missing.clone() {
+                assert!(bins[k].is_nan(), "{missing:?}: bin {k} has no base and is {}", bins[k]);
+            }
+            for (i, &k) in present.iter().enumerate() {
+                assert_eq!(bins[k], expected[i], "{missing:?}: bin {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_anchor_near_a_chromosome_start_keeps_its_bin() {
+        // center = 500 truncates the window to [0, 1500]: 1501 bases, anchor
+        // at index 500. A spike on the anchor base alone.
+        let spike = Profile::new(1501, |k, j| if k == 0 && j == 500 { 1000.0 } else { 0.0 }, &[]);
+        for (strand, minus, missing) in [("plus", false, 0..=49), ("minus", true, 151..=199)] {
+            let b = bin_by_anchor(&spike.per_base(), 500, minus);
+            assert!((b.wps_nuc[100] - 100.0).abs() < 1e-6, "{strand}: anchor not in bin 100 (bin 100 = {})", b.wps_nuc[100]);
+            for k in missing.clone() {
+                assert!(b.wps_nuc[k].is_nan(), "{strand}: bin {k} lies before the chromosome start and is {}, not NaN", b.wps_nuc[k]);
+            }
+            for k in (0..NUM_BINS).filter(|k| *k != 100 && !missing.contains(k)) {
+                assert!(b.wps_nuc[k] == 0.0, "{strand}: bin {k} = {}", b.wps_nuc[k]);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod residue_tests {
+    use super::*;
+
+    const LEN: usize = 2001;
+    const REGION_START: u64 = 10_000;
+
+    /// Overlapping nucleosome- and TF-stream fragments in the first third of a
+    /// 2001-base window, with GC-style weights that have no exact binary form.
+    /// Every interval closes by index ~760, so the rest of the window is empty.
+    fn awkward() -> RegionAccumulator {
+        let mut acc = RegionAccumulator::new(LEN);
+        let weights = [0.1, 0.2, 0.3, 0.7, 0.1, 0.2, 0.3, 0.7, 1.3, 0.9];
+        for (i, w) in weights.iter().enumerate() {
+            let a = 100 + 37 * i as u64;
+            let len = if i % 2 == 0 { 167 } else { 143 };
+            accumulate_fragment(&mut acc, REGION_START, REGION_START + a, REGION_START + a + len, *w, 0.0, 60, 8);
+            accumulate_fragment(&mut acc, REGION_START, REGION_START + a + 5, REGION_START + a + 60, 0.0, *w * 1.1, 60, 8);
+        }
+        acc
+    }
+
+    #[test]
+    fn integration_is_exactly_zero_where_nothing_is_covered() {
+        // The running sum of a difference array is a cancellation: past the
+        // last fragment it should be 0.0, and in floating point it lands on
+        // +-1e-17 of residue unless snapped. That residue is what made the
+        // binned protection fraction a ratio of noise (values of 1,490 and
+        // 2,840 across the fragment-model test set, and different on every
+        // run).
+        let acc = awkward();
+        for (name, diff) in [
+            ("wps_long", &acc.wps_long), ("spanning_long", &acc.spanning_long),
+            ("endpoints_long", &acc.endpoints_long), ("wps_short", &acc.wps_short),
+            ("spanning_short", &acc.spanning_short), ("endpoints_short", &acc.endpoints_short),
+        ] {
+            let v = running_sum(diff, LEN);
+            let bad: Vec<(usize, f64)> = v.iter().copied().enumerate().skip(900).filter(|(_, x)| *x != 0.0).take(3).collect();
+            assert!(bad.is_empty(), "{name}: empty bases carry residue, e.g. {bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_protection_fraction_is_a_fraction_and_nan_where_empty() {
+        let acc = awkward();
+        let arrays: Vec<Vec<f64>> = [&acc.wps_long, &acc.wps_short, &acc.spanning_long, &acc.endpoints_long, &acc.spanning_short, &acc.endpoints_short]
+            .iter().map(|d| running_sum(d, LEN)).collect();
+        let reliable = vec![true; LEN];
+        let pb = PerBase {
+            wps_long: &arrays[0], wps_short: &arrays[1], span_long: &arrays[2],
+            end_long: &arrays[3], span_short: &arrays[4], end_short: &arrays[5], reliable: &reliable,
+        };
+        let b = bin_by_anchor(&pb, 1000, false);
+        for (name, v) in [("prot_nuc", &b.prot_nuc), ("prot_tf", &b.prot_tf)] {
+            for (k, x) in v.iter().enumerate().filter(|(_, x)| !x.is_nan()) {
+                assert!((0.0..=1.0).contains(x), "{name} bin {k} = {x}: a protection fraction outside [0, 1]");
+            }
+            // Bins 100.. hold bases 1000.., far past every fragment. 0/0 is not
+            // a measurement: 0.0 would read as "nothing protected here".
+            for (k, x) in v.iter().enumerate().skip(100) {
+                assert!(x.is_nan(), "{name} bin {k} = {x}: an empty bin must be NaN, not a value");
+            }
+        }
+        // Empty is not unreliable: the capture mask still describes capture.
+        assert!(b.mask[100..].iter().all(|m| *m == 1), "empty bins must keep their capture mask");
+        // WPS of no fragments is a real zero, unlike their protection fraction.
+        assert!(b.wps_nuc[100..].iter().all(|x| *x == 0.0), "empty bins' wps_nuc must be 0.0");
+        // And the populated bins are not degenerate: protection varies along them.
+        let populated: Vec<f32> = b.prot_nuc[10..60].to_vec();
+        assert!(populated.iter().any(|x| *x != populated[0]), "prot_nuc is constant across the covered bins");
     }
 }

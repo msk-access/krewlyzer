@@ -24,6 +24,7 @@ from pathlib import Path
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
+from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 
 from .synth import BASELINE, Contig, make_sample
 
@@ -60,7 +61,7 @@ def _exon_pon(path: Path) -> Path:
         "schema_version": "1.0",
         "assay": "xs1",
         "n_samples": 21.0,
-        "krewlyzer_version": "0.9.0",
+        "krewlyzer_version": format_version(MIN_PON_VERSION),
     }
     gene = {
         "table": "region_mds",

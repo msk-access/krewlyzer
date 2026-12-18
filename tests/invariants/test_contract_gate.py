@@ -352,17 +352,21 @@ def test_run_all_validation_artifacts(tmp_path):
     assert not [f for f in findings if f.severity is Severity.ERROR]
 
 
-def test_fingerprint_version_mismatch_is_rejected(tmp_path):
+@pytest.mark.parametrize("stale", ["1", "2"])
+def test_fingerprint_version_mismatch_is_rejected(tmp_path, stale):
     """A stale fingerprint must not be silently compared against a fresh one.
 
-    Version 1 hashed only a column's first 2000 rows, so its signatures differ from version 2's
-    for the same table; compared, they would hide a degenerate column. The refusal says how to
+    Version 1 hashed only a column's first 2000 rows; version 2 reduced a list column with a plain
+    mean, so one NaN bin made the row NaN. Either signs the same table differently from the
+    current version; compared, they would hide a degenerate column. The refusal says how to
     regenerate one.
     """
     from krewlyzer.validate.gate import Fingerprint
 
     path = tmp_path / "old.json"
-    path.write_text('{"fingerprint_version": "1", "sample": "S0", "observations": {}}')
+    path.write_text(
+        f'{{"fingerprint_version": "{stale}", "sample": "S0", "observations": {{}}}}'
+    )
 
     with pytest.raises(ValueError, match="fingerprint version.*--fingerprint-out"):
         Fingerprint.load(path)

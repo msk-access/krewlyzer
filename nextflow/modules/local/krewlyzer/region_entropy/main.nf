@@ -21,7 +21,6 @@ process KREWLYZER_REGION_ENTROPY {
     // The sample's PON and targets, resolved once by INPUT_CHECK as run-all's are ([] if none).
     // gc_factors: extract's tables, staged beside the BED ([] if none).
     tuple val(meta), path(bed), path(gc_factors), path(pon), path(targets)
-    path fasta
 
     output:
     // In params.output_format. Optional: --no-tfbs / --no-atac; on-target only in panel mode.

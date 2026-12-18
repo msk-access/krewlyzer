@@ -1449,8 +1449,8 @@ Almost always **no**, and then there is nothing to do here.
 
 `MIN_PON_VERSION` in `src/krewlyzer/pon/provenance.py` is a compatibility
 floor, not the package version. It is a tuple — `(0, 9, 0)` — precisely so the
-`sed` in Phase 2 cannot move it, and so a PON stamped 0.9.0 keeps working at
-krewlyzer 1.0 and beyond. Ordinary releases leave it alone.
+`sed` in Phase 2 cannot move it, and so a PON stamped 0.9.0 keeps working
+across ordinary releases. Ordinary releases leave it alone.
 
 Raise it **only** when this release changes what an existing feature *means*,
 such that a PON built before it would score samples against a different
@@ -1461,12 +1461,34 @@ quantity. The 0.9.0 examples:
 - region-MDS was fitted over 65–400 bp while samples are measured over
   65–1000 bp — a median bias of +1.15 σ in every gene
 
+The next release is one: it ships the new WPS coordinate convention (#83), which
+moves every WPS value a baseline holds. Its version bump fails
+`test_a_release_after_the_wps_convention_change_raises_the_floor` until the floor
+moves past the last release built with the old convention.
+
+Raising it is two edits: the tuple, and its `pon.min_version` entry in
+`src/krewlyzer/validate/claims.py`, which pins the value the docs quote. The
+tests read the floor rather than restating it, so they move with it.
+
 Adding a *new* feature or block is not that: an older PON simply lacks it, and
 `validate-pon`'s packing-list check reports the absence.
 
 If you do raise it, every bundled PON must be rebuilt — not merely re-stamped.
 Stamping a model that predates the change would launder exactly the
 incompatibility the floor exists to catch.
+
+The floor guards one direction only. A release before it refuses only a model
+older than *its own* floor, so it accepts a model built by a release that raised
+it and scores against it with no error: after the WPS convention change, WPS
+measured one way against baselines measured the other. Rolling back past a
+raised floor therefore takes the PONs back too. The models bundled in the
+Docker image go back with the image. A model from outside the image does not:
+one passed by path (`--pon-model`, or the pipeline's `--pon_model`,
+`--asset_dir` or a samplesheet's `pon` column), or one read from the data
+folder `KREWLYZER_DATA_DIR` names, which takes the place of the image's own.
+Point each at the earlier release's models, or skip PON scoring: `--skip-pon`
+on the command line, which refuses `--pon-model` beside it, or `--skip_pon` in
+the pipeline, which ignores every PON source.
 
 To answer the question, diff this release against the commit each bundled PON
 was built from, rather than relying on memory. A PON records it
@@ -3278,11 +3300,24 @@ Krewlyzer separates fragments into two biological signals:
 
 | Stream | Window | Fragment Size | Weight | Biological Signal |
 |--------|--------|---------------|--------|-------------------|
-| **WPS-Nuc** | 120bp | [160-175bp] | 1.0 (primary) | **Nucleosome positioning** |
+| **WPS-Nuc** | ±60 bp (121 bases) | [160-175bp] | 1.0 (primary) | **Nucleosome positioning** |
 | | | [120-159] ∪ [176-180bp] | 0.5 (secondary) | Flanking nucleosomes |
-| **WPS-TF** | 16bp | [35-80bp] | 1.0 | **Transcription factor footprints** |
+| **WPS-TF** | ±8 bp (17 bases) | [35-80bp] | 1.0 | **Transcription factor footprints** |
 
 The tiered weights for nucleosome fragments prioritize "perfect" mono-nucleosome sizes (~167bp) over edge cases.
+
+**Coordinate convention.** The protection window at position *x* is the `2p + 1`
+bases `[x − p, x + p]`, symmetric about *x* — 121 bases for WPS-Nuc, 17 for
+WPS-TF. A fragment *spans* *x* when the whole window lies inside it, and *ends*
+in it when its first or last base does. Fragments are read from the BED as
+0-based half-open `[start, end)`, and a fragment of *L* bases contributes
+exactly *L* bases of coverage.
+
+Every term is symmetric about the fragment's own midpoint. That is what makes
+plus- and minus-strand profiles comparable after minus-strand anchors are
+reversed. Through 0.9.2 the fragment start was taken as 1-based against a
+0-based window, so each fragment sat one base right, lost its first base of
+coverage, and had endpoint windows one base narrow (#83).
 
 ### Python/Rust Architecture
 
@@ -3373,7 +3408,7 @@ and cannot resolve that period at all. The 2000bp window spans ~10 repeats.
 
 **Purpose**: Reduce high-frequency noise while preserving peak shapes.
 
-**How it works**: Fits a polynomial (order=3) to sliding windows (size=11) and uses the fitted value. Unlike moving average, it preserves peak heights and widths.
+**How it works**: Fits a polynomial (order=3) to sliding windows (size=11) and uses the fitted value. Unlike moving average, it preserves peak heights and widths. A bin with no base -- in a window cut short by a chromosome start -- is NaN and is left out: each run of bins with a value is smoothed on its own, so no NaN spreads into a measured bin.
 
 | Column | Description |
 |--------|-------------|
@@ -4244,34 +4279,28 @@ Per-arm size distribution profiles. Split into `off_target` and `on_target`.
 
 ### WPS (Windowed Protection Score)
 
-Nucleosome positioning profiles. Stored as **columnar arrays** (one value per region), not row records.
+Nucleosome positioning profiles. Stored as **columnar arrays** (one entry per region), not row records: a per-bin field holds one array per region, one value per bin.
 
 ```json
 "wps": {
   "regions": ["ENSG00000142611_TSS", "ENSG00000157764_TSS", "..."],
   "chrom": ["1", "7", "..."],
   "center": [11166302, 140453136, "..."],
-  "wps_nuc": [24.5, 18.2, "..."],
-  "wps_tf": [-3.2, -1.8, "..."],
-  "wps_nuc_smooth": [23.1, 17.9, "..."],
-  "wps_tf_smooth": [-3.0, -1.7, "..."],
-  "wps_nuc_mean": [22.8, 17.5, "..."],
-  "wps_tf_mean": [-2.9, -1.6, "..."],
-  "wps_nuc_z": [1.2, 0.8, "..."],
-  "wps_tf_z": [-0.4, -0.2, "..."],
-  "prot_frac_nuc": [0.62, 0.55, "..."],
-  "prot_frac_tf": [0.41, 0.38, "..."]
+  "wps_nuc": [[24.5, 18.2, "..."], "..."],
+  "wps_tf": [[-3.2, -1.8, "..."], "..."],
+  "wps_nuc_z": [[1.2, 0.8, "..."], "..."],
+  "prot_frac_nuc": [[0.62, 0.55, "..."], "..."],
+  "prot_frac_tf": [[0.41, null, "..."], "..."]
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `regions` | string[] | Region IDs (one entry per anchor) |
-| `wps_nuc` | float[] | Nucleosomal WPS (120–180 bp fragments) |
-| `wps_tf` | float[] | TF footprint WPS (35–80 bp fragments) |
-| `wps_*_smooth` | float[] | Savitzky-Golay smoothed profiles |
-| `wps_*_z` | float[] | Z-scores vs PON baseline |
-| `prot_frac_*` | float[] | Protected fraction (values > 0) |
+| `wps_nuc` | float[][] | Nucleosomal WPS (120–180 bp fragments), one value per bin |
+| `wps_tf` | float[][] | TF footprint WPS (35–80 bp fragments), one value per bin |
+| `wps_nuc_z` | float[][] | Per-bin z-score of `wps_nuc` against the PON baseline; only with a PON. A region with no usable baseline profile is `null` in place of its array, here and in a `wps_panel` record; a bin whose baseline sigma is below the floor is `null` |
+| `prot_frac_*` | float[][] | Protected fraction per bin, in [0, 1]; `null` where no fragment reaches the bin (NaN in `WPS.parquet`) |
 
 !!! tip "Reconstructing a DataFrame"
     ```python
@@ -4295,12 +4324,11 @@ Same schema as standard TSV/Parquet WPS output, but stored as row records and fi
       "chrom": "11",
       "center": 108093559,
       "strand": "+",
-      "wps_nuc": 22.1,
-      "wps_tf": -2.8,
-      "prot_frac_nuc": 0.59,
-      "prot_frac_tf": 0.38,
-      "wps_nuc_z": 0.9,
-      "wps_tf_z": -0.3
+      "wps_nuc": [22.1, 20.4, "..."],
+      "wps_tf": [-2.8, -2.1, "..."],
+      "prot_frac_nuc": [0.59, 0.57, "..."],
+      "prot_frac_tf": [0.38, null, "..."],
+      "wps_nuc_z": [0.9, 0.7, "..."]
     }
   ]
 }
@@ -10961,8 +10989,8 @@ Per-anchor nucleosome protection profiles. Each row is one genomic anchor (gene 
 | `wps_nuc` | list[float] | Nucleosomal WPS per position (120–180 bp fragments) |
 | `wps_tf` | list[float] | TF-footprint WPS per position (35–80 bp fragments) |
 | `capture_mask` | list[int8] | Per-position flag for panel capture overlap |
-| `prot_frac_nuc` | list[float] | Per-position protected fraction, nucleosomal |
-| `prot_frac_tf` | list[float] | Per-position protected fraction, TF |
+| `prot_frac_nuc` | list[float] | Per-bin protected fraction, nucleosomal: spanning / (spanning + endpoints), in [0, 1]; NaN where no fragment reaches the bin (0/0) |
+| `prot_frac_tf` | list[float] | Per-bin protected fraction, TF; same definition and range. Mostly NaN on panel data (~99.5% of bins on an XS2 sample): few 35–80 bp fragments reach the anchors |
 | `local_depth` | float | Weighted mean coverage over the anchor window |
 
 **With `--pon-model`, seven more.** Absent from a `--skip-pon` run, and absent
@@ -11010,8 +11038,9 @@ nuc = np.vstack(df["wps_nuc"].to_numpy())          # (n_anchors, 200)
 features = {
     "wps_nuc_global_mean": float(np.nanmean(nuc)),
     "wps_nuc_global_std":  float(np.nanstd(nuc)),
-    "prot_frac_nuc_mean":  df["prot_frac_nuc"].mean(),
-    "prot_frac_tf_mean":   df["prot_frac_tf"].mean(),
+    # NaN-aware: a bin no fragment reaches has a NaN protection fraction.
+    "prot_frac_nuc_mean":  float(np.nanmean(np.vstack(df["prot_frac_nuc"].to_numpy()))),
+    "prot_frac_tf_mean":   float(np.nanmean(np.vstack(df["prot_frac_tf"].to_numpy()))),
 }
 
 # Per-anchor feature matrix for gene-level models.
@@ -11071,8 +11100,8 @@ import numpy as np
 X = np.column_stack([
     np.vstack(df["wps_nuc"].to_numpy()).mean(axis=1),
     np.vstack(df["wps_tf"].to_numpy()).mean(axis=1),
-    np.vstack(df["prot_frac_nuc"].to_numpy()).mean(axis=1),
-    np.vstack(df["prot_frac_tf"].to_numpy()).mean(axis=1),
+    np.nanmean(np.vstack(df["prot_frac_nuc"].to_numpy()), axis=1),
+    np.nanmean(np.vstack(df["prot_frac_tf"].to_numpy()), axis=1),   # NaN for anchors with no TF fragment
 ])
 
 # Gene-indexed lookup — the profile itself, not a scalar
@@ -11920,8 +11949,9 @@ over a different fragment range — so an older model is not merely stale, it is
 measuring something else, and every z-score against it is wrong in a way no
 schema check can see.
 
-The floor is a compatibility floor, not the package version: it stays at 0.9.0
-in later releases, because what changed happened once.
+The floor is a compatibility floor, not the package version: it moves only when a
+release changes what a feature means, not with every release. The release that ships
+the new WPS coordinate convention raises it, and every bundled PON is rebuilt with it.
 
 ```bash
 # Deliberately score against an older model anyway

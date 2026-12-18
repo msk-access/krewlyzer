@@ -6,7 +6,8 @@ strategy retried and then dropped: a run that "finished" with no samples. The ac
 are listed once, as an enum in `nextflow_schema.json`, and `main.nf` checks `params.genome`
 against that list before any task is submitted.
 
-Text analysis, like the other Nextflow tests here: Nextflow is not installed in CI.
+Text analysis, like the other Nextflow tests here: CI's test jobs have no Nextflow (only its
+`nextflow-lint` job does, and it only lints).
 """
 
 from __future__ import annotations

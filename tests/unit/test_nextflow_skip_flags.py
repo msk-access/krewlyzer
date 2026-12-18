@@ -17,7 +17,8 @@ The fix is at the source: each resolver returns `[]` when its skip flag is set,
 before it consults any other source. Every module fed by a resolver then builds
 no `--pon-model` / `--target-regions` argument, because `[]` is falsy.
 
-Pure text analysis: Nextflow and Groovy are not installed locally or in CI.
+Pure text analysis: no test job has Nextflow or Groovy, locally or in CI (CI's
+`nextflow-lint` job has Nextflow, and only lints).
 """
 
 from __future__ import annotations

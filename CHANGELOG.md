@@ -93,6 +93,18 @@ All notable changes to this project will be documented in this file.
   run-all's `--output-format`, which is how a stage that failed under run-all gets fixed, and
   `motif` its MDS z-scores. `extract` never clears them: it refuses a record they are in (see
   *Fixed*). The columns are in the output contract as optional strings.
+- **CI lints the Nextflow pipeline.** A `nextflow-lint` job in `test.yml` runs
+  `nextflow lint nextflow/` on Nextflow 26.04.6 (its download checked against the SHA-256 GitHub
+  records for it) and Java 21, and fails on any error, each annotated on its line up to GitHub's
+  limit per step.
+  Warnings do not fail it: develop has 143, all style. It reports a process called with more or
+  fewer arguments than it declares inputs ("Incorrect number of call arguments, expected 1 but
+  received 2"); until now CI had no Nextflow, so the pipeline reached it only as text. It does not
+  see an input a module declares and never uses, a channel of the wrong tuple shape or a misspelt
+  flag on a command line: each passed it with no error (`.agents/rules/validation-gates.md`).
+  `test_every_nextflow_the_docs_name_is_at_the_floor_or_later` now holds the job's `NXF_VER` at the
+  pipeline's floor or later, and the test docstrings that said CI has no Nextflow now say its test
+  jobs have none.
 
 ### Removed
 
@@ -597,6 +609,23 @@ All notable changes to this project will be documented in this file.
   the features unscored meanwhile, and no setting lifts the refusal. The standalone `region-mds`
   takes no targets yet, so it is checked as a WGS run.
 
+- **The tool-level OCF, region-entropy and UXM modules no longer take the reference.** Each
+  declared a `path fasta` input its command never used: `krewlyzer ocf`, `region-entropy` and
+  `uxm` read no reference. OCF and region-entropy correct GC with extract's factor tables, which
+  they look for beside the BED, and UXM reads the bisulfite BAM and its markers. Every task of
+  the three staged the FASTA all the same, and each module read as if its tool used it. The input
+  is gone, and so is its argument in the tool-level subworkflow's three calls. A `-resume` of an
+  earlier tool-level run therefore runs these three tasks again: their inputs changed. Passing
+  the reference on would have been worse than leaving it unused: OCF's `-r` is `--ocr-input`, so
+  a FASTA given as `-r` is checked as a region BED and refused, and every OCF task would fail.
+  The module now says so at its input. New tests hold every tool module to the first part. Each
+  path input a module declares is named by its command, or is one the tool looks for beside
+  another input of the same tuple: a BAM's index, and extract's factor tables beside the BED.
+  Each call in the subworkflow passes as many arguments as the module declares inputs. Nextflow
+  checks that too, at launch and under `nextflow lint`, which CI's `nextflow-lint` job runs; the
+  test needs no Nextflow. The tests read names, not flags: an input passed under an option that
+  means something else passes them, and passes the flag check too when the tool has that option,
+  as OCF has `-r`.
 - **Tool-level Nextflow mode runs WPS.** The WPS module passed the reference as `-r`, which
   `krewlyzer wps` does not take, so with `--use_runall false` the WPS task failed at once ("No
   such option '-r'") on every run: the pipeline requires `--ref`, and the subworkflow handed it
@@ -2055,6 +2084,108 @@ All notable changes to this project will be documented in this file.
   warning instead of narrowing silently. Run against this repository with the
   previous head three commits back, the new base covers 8 commits where the
   old one covered 1.
+
+- **WPS protection fractions outside [0, 1], different on every run.** In a
+  bin no fragment reached, `prot_frac_nuc` and `prot_frac_tf` were computed as
+  `spanning / (spanning + endpoints)` from running sums that should have been
+  0.0 but were +-1e-16 of floating-point residue: the difference arrays add a
+  GC-weighted fragment at one index and subtract it at another, and those
+  weights rarely have an exact binary form. The `> 0.0` guard let the
+  residue through, so an empty bin reported a ratio of noise. Across the 228
+  samples of the fragment-model test set, 1.3% (XS1) and 5.4% (XS2) of
+  `prot_frac_nuc` bins fell outside [0, 1], in every sample, with magnitudes up
+  to 2,840; and because the residue depends on the order of parallel additions,
+  rerunning the same BAM gave different values. Found by comparing two runs of
+  the same inputs. The running sums now snap residue to exactly zero where they
+  are integrated, and a bin no fragment reaches reports NaN -- 0/0 is not a
+  protection fraction, and 0.0 would read as "nothing protected" -- so every
+  value is in [0, 1] or NaN (`null` in `features.json`). Its capture mask is unchanged (empty is not
+  unreliable) and its WPS stays 0.0, a real zero. `validate-output` now
+  reduces list columns with a mean of their non-NaN values: with a plain mean
+  one NaN bin made the whole row NaN, every sample hashed alike, and a column
+  that varies would have been reported as constant across the cohort. Fingerprints are now
+  version 3, and `validate-cohort` refuses the version-2 fingerprints written before this
+  change (`FINGERPRINT.UNREADABLE`): their list signatures used the plain mean. The same residue had made 8.0% (XS1) and 17.1% (XS2) of `wps_nuc`
+  bins tiny non-zero values instead of 0.0. The PON's WPS baseline reads
+  `wps_nuc` and `wps_tf`, but no z-score moves measurably: where the donors
+  held only residue, the spread was already below the baseline's floor and
+  reported as unmeasurable. The columns in `WPS.parquet` and `features.json`
+  change. On panel data most bins are empty: on an XS2 sample
+  `prot_frac_nuc` is NaN in 61% of bins and `prot_frac_tf` in 99.5%, so a
+  plain mean of either vector is NaN; the examples in the output docs now use
+  NaN-aware means. The contract declares `prot_frac_tf` mostly empty with a
+  new `sparse_reason` (below).
+
+- **`validate-output` would have reported a mostly-empty column as degenerate.**
+  It fingerprints every row it reads of each sample, and a column that is NaN almost
+  everywhere gives every sample the same all-NaN fingerprint -- "identical in
+  every sample", an error, for `prot_frac_tf` behaving exactly as it should.
+  A `ColumnRule` can now carry a written `sparse_reason`, like
+  `constant_reason`: the gate then judges the column only on samples whose
+  rows it read have a value, and reports a SKIP quoting the reason, never a
+  pass, when none do. A column without one is unchanged: all-NaN everywhere is
+  still an error. The SKIP excuses only the declared column: where no
+  TF-length fragment reaches the rows read, `wps_tf` is exactly 0.0 there and
+  is still reported as degenerate and flat.
+
+- **WPS placed every fragment one base right of where it is (#83).** The
+  anchor window is 0-based -- the anchor is at index 1000 of 2001 -- but the
+  fragment start was converted to 1-based (`start + 1`) before being made
+  relative to it. Coverage lost each fragment's first base, the spanning term
+  sat one base right, and both endpoint windows were one base narrow. There is
+  now one stated convention, in `accumulate_fragment`: fragments are
+  `[start, end)` as in the BED, and the protection window at `x` is the
+  `2p + 1` bases `[x − p, x + p]`. The tests assert two properties that hold
+  under any convention -- a fragment of *L* bases adds exactly *L* bases of
+  coverage, and its contribution is mirror-symmetric about its midpoint --
+  and the shipped code failed both. End to end, `local_depth` on the
+  integration fixture moves from 2200/2001 to 2220/2001.
+
+  The Alu background (`WpsBackgroundConsumer`) had the same convention mix
+  and is fixed with it. The docs quoted the windows as 120 and 16 bp; a window
+  symmetric about one base has an odd width, so they are 121 and 17 bases
+  (`p` = 60 and 8, now in the claims registry).
+
+  Binning had the same problem one step later. Bins were cut by array index
+  and minus-strand bins reversed afterwards, which reflects a 2001-base window
+  about index 999.5 while the anchor is at 1000 -- so minus-strand profiles
+  were mirrored about a point one base from plus-strand ones. Bins are now
+  measured from the anchor base and minus-strand regions are reflected about
+  it before binning; a test bins a profile and its mirror image on opposite
+  strands and requires identical vectors. In a window truncated by a
+  chromosome start the anchor used to land outside its bin and the bins past
+  the array kept their initial `0.0`, a reading where nothing was read; they
+  are now NaN, with an unreliable capture mask, and smoothing reads each run of
+  bins with a value on its own: the 11-bin filter does not skip NaN, and
+  smoothing the whole vector made the five measured bins beside them NaN too.
+  The PON builder fitted the shape baseline with a correlation of its own that
+  summed every bin, so those NaN bins made every donor's correlation NaN and
+  the anchor lost its shape baseline; it now uses the scorer's correlation,
+  over the bins finite in both, so a sample is scored by the statistic its
+  baseline holds.
+
+  The lookup that offers fragments to an anchor reaches as far as an endpoint
+  window does under this convention: 60 bases past either end of the window.
+
+  **Changes WPS feature values**, so the release that ships this must raise
+  `MIN_PON_VERSION` and rebuild every bundled PON; until then a 0.9.x PON loads
+  and scores the new WPS against baselines built the old way.
+  `test_a_release_after_the_wps_convention_change_raises_the_floor` fails the
+  version bump until the floor moves past the last release with the old
+  convention. Raising it is the constant and its `pon.min_version` claim: the
+  tests that stand a model in for a current PON stamp it with the floor, where
+  they pinned `0.9.0` and would have failed once it moved. The floor guards one
+  direction only: a release before it accepts a PON built by one after it and
+  scores its own WPS against that PON with no error, so a rollback past it
+  needs that release's PONs too, wherever they are read from -- a path, the
+  pipeline's assets or `KREWLYZER_DATA_DIR` -- or PON scoring skipped
+  (`--skip-pon`, or `--skip_pon` in the pipeline; release guide, Phase 2.8).
+
+- **The `features.json` docs give each WPS field the shape it is written in.** `wps_nuc`, `wps_tf`,
+  `wps_nuc_z` and both `prot_frac_*` hold one array per region, one value per bin, in `wps` and
+  in each `wps_panel` record; the docs showed one number per region. `wps_nuc_z` is `null` in
+  place of the array for a region with no usable baseline. They also listed
+  `wps_*_smooth`, `wps_*_mean` and `wps_tf_z`, which nothing writes.
 
 - **The Linux build, which stopped compiling when `ubuntu-latest` became
   ubuntu-26.04.** That image ships clang/libclang 21, and `rust-htslib`

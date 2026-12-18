@@ -86,15 +86,19 @@ workflow TOOL_LEVEL {
     ch_versions = ch_versions.mix(KREWLYZER_EXTRACT.out.versions)
 
     // Combine extracted BEDs with extract's GC factor tables and the sample's settings.
-    // The tables are staged beside the BED in every tool's work directory, so each tool resolves
-    // them as run-all does. Without them every tool runs without GC correction: only extraction
-    // fits a table.
+    // A tool looks for the tables beside the BED (`gc_assets.resolve_gc_factors`), as run-all's
+    // feature pass does, and follows a linked BED to where extraction wrote it (`bed_as_extracted`).
+    // Nextflow stages inputs as links by default, so that is extract's work folder: the tool reads
+    // the tables extraction wrote there, and the staged ones go unread. Staged as copies
+    // (`stageInMode 'copy'`), the staged tables are the only ones beside the BED, and without them
+    // every tool would run without GC correction: only extraction fits a table.
     ch_extracted = KREWLYZER_EXTRACT.out.bed
         .join(KREWLYZER_EXTRACT.out.gc_factors, remainder: true)
         .join(ch_extract.map { meta, bam, bai, pon, targets, anchors -> [meta, pon, targets, anchors] })
         .map { meta, bed, gc, pon, targets, anchors -> [meta, bed, gc ?: [], pon, targets, anchors] }
 
-    // Merge with pre-extracted BEDs, which come without factor tables
+    // Merge with pre-extracted BEDs, which come with no tables staged: staged as a link, a BED is
+    // read with any tables beside the file it links to; staged as a copy, with none.
     ch_all_beds = ch_extracted.mix(
         ch_beds.map { meta, bed, pon, targets, anchors -> [meta, bed, [], pon, targets, anchors] }
     )
@@ -126,11 +130,11 @@ workflow TOOL_LEVEL {
     ch_versions = ch_versions.mix(KREWLYZER_WPS.out.versions)
 
     // OCF - Orientation-aware cfDNA Fragmentation
-    KREWLYZER_OCF(ch_bed_settings, fasta)
+    KREWLYZER_OCF(ch_bed_settings)
     ch_versions = ch_versions.mix(KREWLYZER_OCF.out.versions)
 
     // REGION_ENTROPY - TFBS/ATAC size entropy
-    KREWLYZER_REGION_ENTROPY(ch_bed_settings, fasta)
+    KREWLYZER_REGION_ENTROPY(ch_bed_settings)
     ch_versions = ch_versions.mix(KREWLYZER_REGION_ENTROPY.out.versions)
 
     // MOTIF - End motif and MDS, read from the BAM as run-all reads them during extraction.
@@ -153,7 +157,7 @@ workflow TOOL_LEVEL {
     // =====================================================
     // 3. METHYLATION (UXM)
     // =====================================================
-    KREWLYZER_UXM(ch_methyl, fasta)
+    KREWLYZER_UXM(ch_methyl)
     ch_versions = ch_versions.mix(KREWLYZER_UXM.out.versions)
 
     // =====================================================

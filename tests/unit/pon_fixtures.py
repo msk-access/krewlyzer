@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from krewlyzer.validate.pon_gate import CORE_BLOCKS
+from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 
 
 def _spread(centre: float, n: int) -> List[float]:
@@ -140,7 +141,7 @@ def metadata(**overrides) -> pd.DataFrame:
         "schema_version": "1.0",
         "assay": "xs2",
         "n_samples": 21.0,
-        "krewlyzer_version": "0.9.0",
+        "krewlyzer_version": format_version(MIN_PON_VERSION),
         "cohort_digest": "deadbeefcafe0000",
         "cohort_label": "healthy-donors",
         # Fragment BEDs, so the BAM-only blocks are legitimately absent and

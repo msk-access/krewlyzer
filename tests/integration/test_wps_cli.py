@@ -4,6 +4,7 @@ Integration tests for WPS (Windowed Protection Score) CLI.
 Tests the standalone wps command with Parquet output.
 """
 
+import numpy as np
 import pytest
 import pysam
 import re
@@ -262,19 +263,88 @@ def test_local_depth_is_mean_coverage_over_the_window(
     # are 1.0 for 167 bp (nucleosome stream) and 55 bp (TF stream):
     #
     #   window   the anchor centre 1000 expanded +/-1000, so len = 2000-0+1 = 2001
-    #   per frag (length - 1) bases, because wps.rs:1232 converts the start to
-    #            1-based inclusive (`fragment.start + 1`) while leaving the end
-    #            half-open, so each fragment loses its first base
-    #   total    10*(167-1) + 10*(55-1) = 1660 + 540 = 2200
+    #   per frag `length` bases -- a fragment covers exactly its own bases
+    #   total    10*167 + 10*55 = 1670 + 550 = 2220
     #
-    # That (length - 1) is a pre-existing off-by-one and is NOT what #79 fixed.
-    # It is spelled out rather than hidden behind a rounder number so the
-    # arithmetic stays checkable: if it is ever corrected this expectation
-    # becomes 2220/2001, and this test is where that will surface.
-    expected = 2200 / 2001
+    # Through 0.9.2 this read 2200: fragments were placed with a 1-based start
+    # against a 0-based region, so each lost its first base (#83). The per-stream
+    # intervals are pinned on a single fragment in wps.rs
+    # `coordinate_convention_tests`; this test pins the end-to-end consequence.
+    expected = 2220 / 2001
     assert depth.max() == pytest.approx(expected, rel=1e-6), (
         f"local_depth is the wrong scale: got {depth.max():.10g}, expected "
-        f"{expected:.10g} (= 2200/2001). Near 2200 means the total was written "
-        "without dividing by the window length; near zero means the last base's "
+        f"{expected:.10g} (= 2220/2001). Near 2220 means the total was written "
+        "without dividing by the window length; near 2200/2001 means fragments "
+        "are losing a base again (#83); near zero means the last base's "
         "coverage came back instead of the mean."
     )
+
+
+def _edge_run(tmp_path, name, strand, edge):
+    """WPS for one anchor at 2500, so its window is bases 1500-3500, from fragments near the
+    anchor plus `edge`, an optional ``(start, end)``. Returns the anchor's output row.
+    """
+    import pandas as pd
+
+    bed = tmp_path / f"{name}.bed"
+    fragments = [(2300 + i * 20, 2300 + i * 20 + 167) for i in range(20)]
+    with open(bed, "w") as f:
+        for start, end in sorted(fragments + ([edge] if edge else [])):
+            f.write(f"chr1\t{start}\t{end}\t0.50\n")
+    bedgz = tmp_path / f"{name}.bed.gz"
+    pysam.tabix_compress(str(bed), str(bedgz), force=True)
+    anchors = tmp_path / f"{name}.anchors.bed"
+    anchors.write_text(f"chr1\t2500\t2501\tEDGE\t.\t{strand}\n")
+    out = tmp_path / name
+    result = runner.invoke(
+        app,
+        [
+            "wps",
+            "--input",
+            str(bedgz),
+            "--wps-anchors",
+            str(anchors),
+            "-o",
+            str(out),
+            "-s",
+            "S",
+            "--no-gc-correct",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    return pd.read_parquet(out / "S.WPS.parquet").iloc[0]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "strand, edge",
+    [
+        # Bin 0 is the window's 5' end: bases 1500-1509 on the plus strand. A fragment whose
+        # last base is 60 before them puts its end window [1380, 1500] on base 1500.
+        ("+", (1274, 1441)),
+        # On the minus strand bin 0 is bases 3491-3500. A fragment starting 60 past them
+        # puts its start window [3500, 3620] on base 3500.
+        ("-", (3560, 3727)),
+    ],
+    ids=["plus", "minus"],
+)
+def test_a_fragment_whose_window_reaches_the_edge_counts_in_bin_0(
+    tmp_path, strand, edge
+):
+    """A fragment whose endpoint window reaches the outermost base of an anchor's window
+    counts in that anchor's bin 0, on either strand.
+
+    The lookup that offers fragments to an anchor must reach exactly as far as an endpoint
+    window does: 60 bases past either end of the window. One base short on either side
+    misses the fragment its case places, and only that strand's bin 0 reads the base it
+    reaches. The window's end is inclusive: taking a base off it, as for an exclusive end,
+    fails the minus case.
+    """
+    without = _edge_run(tmp_path, "without", strand, None)
+    with_edge = _edge_run(tmp_path, "with", strand, edge)
+
+    # Nothing else reaches bin 0: no endpoint and no spanning fragment, so 0/0.
+    assert np.isnan(without["prot_frac_nuc"][0])
+    # The edge fragment's endpoint reaches it and nothing spans it: a fraction of 0.
+    assert with_edge["prot_frac_nuc"][0] == 0.0, "the edge fragment was not counted"
+    assert with_edge["wps_nuc"][0] < without["wps_nuc"][0]

@@ -18,7 +18,6 @@ process KREWLYZER_UXM {
 
     input:
     tuple val(meta), path(bam), path(bai)
-    path fasta
 
     output:
     // In params.output_format: krewlyzer leaves only the run's formats, not Rust's raw TSV.

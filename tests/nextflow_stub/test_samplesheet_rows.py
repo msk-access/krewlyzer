@@ -1,12 +1,12 @@
 """The samplesheet's rows, run through the pipeline itself with ``-stub``. Local only.
 
 ``tests/unit/test_nextflow_samplesheet.py`` reads the Nextflow code as text,
-because Nextflow is installed neither here nor in CI, and a text test can pass
-on code that behaves wrongly: a review found four one-line changes that brought
-back "exit 0, nothing ran" (``error`` written ``log.error``, the mode negated, a
-duplicate's bookkeeping deleted, records counted in place of lines), and every
-text test then passed on all four. These run the pipeline and assert on what it
-did.
+because no test job has Nextflow, here or in CI (CI's ``nextflow-lint`` job only
+lints), and a text test can pass on code that behaves wrongly: a review found
+four one-line changes that brought back "exit 0, nothing ran" (``error`` written
+``log.error``, the mode negated, a duplicate's bookkeeping deleted, records
+counted in place of lines), and every text test then passed on all four. These
+run the pipeline and assert on what it did.
 
 Set ``KREWLYZER_NEXTFLOW`` to a ``nextflow`` executable to run them, with
 ``NXF_VER`` 26.04 or later, the pipeline's floor. Unset, they skip. ``-stub``
