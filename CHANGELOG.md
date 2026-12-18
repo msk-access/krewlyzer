@@ -2100,7 +2100,9 @@ All notable changes to this project will be documented in this file.
   they pinned `0.9.0` and would have failed once it moved. The floor guards one
   direction only: a release before it accepts a PON built by one after it and
   scores its own WPS against that PON with no error, so a rollback past it
-  needs that release's PONs too, or `--skip-pon` (release guide, Phase 2.8).
+  needs that release's PONs too, wherever they are read from -- a path, the
+  pipeline's assets or `KREWLYZER_DATA_DIR` -- or PON scoring skipped
+  (`--skip-pon`, or `--skip_pon` in the pipeline; release guide, Phase 2.8).
 
 - **The `features.json` docs give each WPS field the shape it is written in.** `wps_nuc`, `wps_tf`,
   `wps_nuc_z` and both `prot_frac_*` hold one array per region, one value per bin, in `wps` and
