@@ -4299,7 +4299,7 @@ Nucleosome positioning profiles. Stored as **columnar arrays** (one entry per re
 | `regions` | string[] | Region IDs (one entry per anchor) |
 | `wps_nuc` | float[][] | Nucleosomal WPS (120–180 bp fragments), one value per bin |
 | `wps_tf` | float[][] | TF footprint WPS (35–80 bp fragments), one value per bin |
-| `wps_nuc_z` | float[][] | Per-bin z-score of `wps_nuc` against the PON baseline; only with a PON |
+| `wps_nuc_z` | float[][] | Per-bin z-score of `wps_nuc` against the PON baseline; only with a PON. A region with no usable baseline profile is `null` in place of its array, here and in a `wps_panel` record; a bin whose baseline sigma is below the floor is `null` |
 | `prot_frac_*` | float[][] | Protected fraction per bin, in [0, 1]; `null` where no fragment reaches the bin (NaN in `WPS.parquet`) |
 
 !!! tip "Reconstructing a DataFrame"
