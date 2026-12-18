@@ -1476,6 +1476,15 @@ If you do raise it, every bundled PON must be rebuilt — not merely re-stamped.
 Stamping a model that predates the change would launder exactly the
 incompatibility the floor exists to catch.
 
+The floor guards one direction only. A release before it refuses only a model
+older than *its own* floor, so it accepts a model built by a release that raised
+it and scores against it with no error: after the WPS convention change, WPS
+measured one way against baselines measured the other. Rolling back past a
+raised floor therefore takes the PONs back too. The models bundled in the
+Docker image go back with the image; a model passed by path (`--pon-model`, or
+the pipeline's `--pon_model` or `--asset_dir`) does not. Point those at the
+earlier release's models, or run with `--skip-pon`.
+
 To answer the question, diff this release against the commit each bundled PON
 was built from, rather than relying on memory. A PON records it
 (`krewlyzer_commit`: build-pon runs only from a commit with no uncommitted
