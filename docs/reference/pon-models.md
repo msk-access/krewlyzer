@@ -135,6 +135,9 @@ the new WPS coordinate convention raises it, and every bundled PON is rebuilt wi
 KREWLYZER_ALLOW_OLD_PON=1 krewlyzer run-all ...
 ```
 
+It lifts the version check only. A panel PON built before the targets digest is still
+refused by the [targets check](#targets-compatibility) below.
+
 The escape hatch exists on purpose. Without a documented way out, someone who
 genuinely wants an old model for comparison edits the Parquet instead, and then
 the version stops meaning anything.
