@@ -2097,7 +2097,10 @@ All notable changes to this project will be documented in this file.
   version bump until the floor moves past the last release with the old
   convention. Raising it is the constant and its `pon.min_version` claim: the
   tests that stand a model in for a current PON stamp it with the floor, where
-  they pinned `0.9.0` and would have failed once it moved.
+  they pinned `0.9.0` and would have failed once it moved. The floor guards one
+  direction only: a release before it accepts a PON built by one after it and
+  scores its own WPS against that PON with no error, so a rollback past it
+  needs that release's PONs too, or `--skip-pon` (release guide, Phase 2.8).
 
 - **The Linux build, which stopped compiling when `ubuntu-latest` became
   ubuntu-26.04.** That image ships clang/libclang 21, and `rust-htslib`
