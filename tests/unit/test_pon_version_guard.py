@@ -190,6 +190,33 @@ def test_the_loader_accepts_a_current_model(tmp_path):
     assert load_pon_model(_pon(tmp_path, CURRENT)) is not None
 
 
+@pytest.mark.parametrize(
+    "pon, exit_code, says",
+    [
+        ("current", 0, "t.pon.parquet: usable"),
+        ("old", 1, "0.8.3"),
+        ("unreadable", 1, "cannot be loaded"),
+    ],
+)
+def test_check_pon_refuses_the_pon_every_run_would(tmp_path, pon, exit_code, says):
+    """`check-pon` is the refusal every run makes before any work, made once. The pipeline runs
+    it before any sample: refused by each sample instead, a retry-then-ignore policy turned it
+    into a run that finished with no samples. Through the CLI, as the pipeline calls it.
+    """
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    if pon == "unreadable":
+        path = tmp_path / "t.pon.parquet"
+        path.write_bytes(b"not a parquet file")
+    else:
+        path = _pon(tmp_path, CURRENT if pon == "current" else "0.8.3")
+    result = CliRunner().invoke(app, ["check-pon", str(path)])
+    assert result.exit_code == exit_code, result.output
+    assert says in " ".join(result.output.split())
+
+
 def test_every_subcommand_goes_through_the_guarded_loader():
     """`PonModel.load` bypasses the guard, so nothing outside it may call it.
 
