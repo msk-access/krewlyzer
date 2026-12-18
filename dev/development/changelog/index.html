@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3836,10 +3836,11 @@ this release has none, and no later tool adds them: re-extract it before
   The module now says so at its input. New tests hold every tool module to the first part. Each
   path input a module declares is named by its command, or is one the tool looks for beside
   another input of the same tuple: a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>'s index, and extract's factor tables beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.
-  Each call in the subworkflow passes as many arguments as the module declares inputs, which
-  Nextflow checks at launch and under <code>nextflow lint</code>, and CI runs neither. The tests read names,
-  not flags: an input passed under an option that means something else passes them, and passes
-  the flag check too when the tool has that option, as <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> has <code>-r</code>.</li>
+  Each call in the subworkflow passes as many arguments as the module declares inputs. Nextflow
+  checks that too, at launch and under <code>nextflow lint</code>, which CI's <code>nextflow-lint</code> job runs; the
+  test needs no Nextflow. The tests read names, not flags: an input passed under an option that
+  means something else passes them, and passes the flag check too when the tool has that option,
+  as <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> has <code>-r</code>.</li>
 <li><strong>Tool-level Nextflow mode runs <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>.</strong> The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> module passed the reference as <code>-r</code>, which
   <code>krewlyzer wps</code> does not take, so with <code>--use_runall false</code> the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> task failed at once ("No
   such option '-r'") on every run: the pipeline requires <code>--ref</code>, and the subworkflow handed it
