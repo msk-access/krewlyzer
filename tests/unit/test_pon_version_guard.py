@@ -589,7 +589,7 @@ def _panel_pon(tmp_path, targets, *, digest=True):
 
     return _pon(
         tmp_path,
-        "0.9.0",
+        CURRENT,
         panel_mode=True,
         target_regions_file=targets.name,
         target_regions_sha256=target_regions_digest(targets) if digest else "",
@@ -635,7 +635,7 @@ def test_a_pon_scores_only_a_run_on_its_own_targets(tmp_path, pon_on, run_on, re
         ),
     }
     if pon_on is None:
-        pon = _pon(tmp_path, "0.9.0")
+        pon = _pon(tmp_path, CURRENT)
     else:
         pon = _panel_pon(tmp_path, files[pon_on], digest=pon_on != "a-without-digest")
     run_targets = files.get(run_on)
