@@ -2106,7 +2106,8 @@ All notable changes to this project will be documented in this file.
 
 - **The `features.json` docs give each WPS field the shape it is written in.** `wps_nuc`, `wps_tf`,
   `wps_nuc_z` and both `prot_frac_*` hold one array per region, one value per bin, in `wps` and
-  in each `wps_panel` record; the docs showed one number per region. They also listed
+  in each `wps_panel` record; the docs showed one number per region. `wps_nuc_z` is `null` in
+  place of the array for a region with no usable baseline. They also listed
   `wps_*_smooth`, `wps_*_mean` and `wps_tf_z`, which nothing writes.
 
 - **The Linux build, which stopped compiling when `ubuntu-latest` became
