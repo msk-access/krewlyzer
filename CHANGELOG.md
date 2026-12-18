@@ -576,10 +576,11 @@ All notable changes to this project will be documented in this file.
   The module now says so at its input. New tests hold every tool module to the first part. Each
   path input a module declares is named by its command, or is one the tool looks for beside
   another input of the same tuple: a BAM's index, and extract's factor tables beside the BED.
-  Each call in the subworkflow passes as many arguments as the module declares inputs, which
-  Nextflow checks at launch and under `nextflow lint`, and CI runs neither. The tests read names,
-  not flags: an input passed under an option that means something else passes them, and passes
-  the flag check too when the tool has that option, as OCF has `-r`.
+  Each call in the subworkflow passes as many arguments as the module declares inputs. Nextflow
+  checks that too, at launch and under `nextflow lint`, which CI's `nextflow-lint` job runs; the
+  test needs no Nextflow. The tests read names, not flags: an input passed under an option that
+  means something else passes them, and passes the flag check too when the tool has that option,
+  as OCF has `-r`.
 - **Tool-level Nextflow mode runs WPS.** The WPS module passed the reference as `-r`, which
   `krewlyzer wps` does not take, so with `--use_runall false` the WPS task failed at once ("No
   such option '-r'") on every run: the pipeline requires `--ref`, and the subworkflow handed it

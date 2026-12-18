@@ -300,9 +300,9 @@ def test_each_process_is_given_a_tuple_of_its_input_size(module):
 @pytest.mark.parametrize("module", [m for m, _ in nf.TOOL_MODULES])
 def test_each_process_is_called_with_one_argument_per_input(module):
     """Nextflow refuses a call whose arguments do not match the process's inputs, at launch and
-    under `nextflow lint`. CI runs neither, and the stub suite runs only where Nextflow is
-    installed: in CI, an input removed from a module with its argument left in the call is
-    found by nothing but this."""
+    under `nextflow lint`, which CI's `nextflow-lint` job runs. This finds the same mistake (an
+    input removed from a module with its argument left in the call) without Nextflow, wherever
+    pytest runs."""
     subworkflow = nf.TOOL_LEVEL.read_text()
     given = len(_call_arguments(subworkflow, module.upper()))
     declared = len(nf.inputs(module))
