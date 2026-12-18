@@ -5321,6 +5321,110 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   old one covered 1.</p>
 </li>
 <li>
+<p><strong><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> protection fractions outside [0, 1], different on every run.</strong> In a
+  bin no fragment reached, <code>prot_frac_nuc</code> and <code>prot_frac_tf</code> were computed as
+  <code>spanning / (spanning + endpoints)</code> from running sums that should have been
+  0.0 but were +-1e-16 of floating-point residue: the difference arrays add a
+  <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-weighted fragment at one index and subtract it at another, and those
+  weights rarely have an exact binary form. The <code>&gt; 0.0</code> guard let the
+  residue through, so an empty bin reported a ratio of noise. Across the 228
+  samples of the fragment-model test set, 1.3% (XS1) and 5.4% (XS2) of
+  <code>prot_frac_nuc</code> bins fell outside [0, 1], in every sample, with magnitudes up
+  to 2,840; and because the residue depends on the order of parallel additions,
+  rerunning the same <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> gave different values. Found by comparing two runs of
+  the same inputs. The running sums now snap residue to exactly zero where they
+  are integrated, and a bin no fragment reaches reports NaN -- 0/0 is not a
+  protection fraction, and 0.0 would read as "nothing protected" -- so every
+  value is in [0, 1] or NaN (<code>null</code> in <code>features.json</code>). Its capture mask is unchanged (empty is not
+  unreliable) and its <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> stays 0.0, a real zero. <code>validate-output</code> now
+  reduces list columns with a mean of their non-NaN values: with a plain mean
+  one NaN bin made the whole row NaN, every sample hashed alike, and a column
+  that varies would have been reported as constant across the cohort. Fingerprints are now
+  version 3, and <code>validate-cohort</code> refuses the version-2 fingerprints written before this
+  change (<code>FINGERPRINT.UNREADABLE</code>): their list signatures used the plain mean. The same residue had made 8.0% (XS1) and 17.1% (XS2) of <code>wps_nuc</code>
+  bins tiny non-zero values instead of 0.0. The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> baseline reads
+  <code>wps_nuc</code> and <code>wps_tf</code>, but no z-score moves measurably: where the donors
+  held only residue, the spread was already below the baseline's floor and
+  reported as unmeasurable. The columns in <code>WPS.parquet</code> and <code>features.json</code>
+  change. On panel data most bins are empty: on an XS2 sample
+  <code>prot_frac_nuc</code> is NaN in 61% of bins and <code>prot_frac_tf</code> in 99.5%, so a
+  plain mean of either vector is NaN; the examples in the output docs now use
+  NaN-aware means. The contract declares <code>prot_frac_tf</code> mostly empty with a
+  new <code>sparse_reason</code> (below).</p>
+</li>
+<li>
+<p><strong><code>validate-output</code> would have reported a mostly-empty column as degenerate.</strong>
+  It fingerprints every row it reads of each sample, and a column that is NaN almost
+  everywhere gives every sample the same all-NaN fingerprint -- "identical in
+  every sample", an error, for <code>prot_frac_tf</code> behaving exactly as it should.
+  A <code>ColumnRule</code> can now carry a written <code>sparse_reason</code>, like
+  <code>constant_reason</code>: the gate then judges the column only on samples whose
+  rows it read have a value, and reports a SKIP quoting the reason, never a
+  pass, when none do. A column without one is unchanged: all-NaN everywhere is
+  still an error. The SKIP excuses only the declared column: where no
+  TF-length fragment reaches the rows read, <code>wps_tf</code> is exactly 0.0 there and
+  is still reported as degenerate and flat.</p>
+</li>
+<li>
+<p><strong><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> placed every fragment one base right of where it is (#83).</strong> The
+  anchor window is 0-based -- the anchor is at index 1000 of 2001 -- but the
+  fragment start was converted to 1-based (<code>start + 1</code>) before being made
+  relative to it. Coverage lost each fragment's first base, the spanning term
+  sat one base right, and both endpoint windows were one base narrow. There is
+  now one stated convention, in <code>accumulate_fragment</code>: fragments are
+  <code>[start, end)</code> as in the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and the protection window at <code>x</code> is the
+  <code>2p + 1</code> bases <code>[x − p, x + p]</code>. The tests assert two properties that hold
+  under any convention -- a fragment of <em>L</em> bases adds exactly <em>L</em> bases of
+  coverage, and its contribution is mirror-symmetric about its midpoint --
+  and the shipped code failed both. End to end, <code>local_depth</code> on the
+  integration fixture moves from 2200/2001 to 2220/2001.</p>
+</li>
+</ul>
+<p>The Alu background (<code>WpsBackgroundConsumer</code>) had the same convention mix
+  and is fixed with it. The docs quoted the windows as 120 and 16 bp; a window
+  symmetric about one base has an odd width, so they are 121 and 17 bases
+  (<code>p</code> = 60 and 8, now in the claims registry).</p>
+<p>Binning had the same problem one step later. Bins were cut by array index
+  and minus-strand bins reversed afterwards, which reflects a 2001-base window
+  about index 999.5 while the anchor is at 1000 -- so minus-strand profiles
+  were mirrored about a point one base from plus-strand ones. Bins are now
+  measured from the anchor base and minus-strand regions are reflected about
+  it before binning; a test bins a profile and its mirror image on opposite
+  strands and requires identical vectors. In a window truncated by a
+  chromosome start the anchor used to land outside its bin and the bins past
+  the array kept their initial <code>0.0</code>, a reading where nothing was read; they
+  are now NaN, with an unreliable capture mask, and smoothing reads each run of
+  bins with a value on its own: the 11-bin filter does not skip NaN, and
+  smoothing the whole vector made the five measured bins beside them NaN too.
+  The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> builder fitted the shape baseline with a correlation of its own that
+  summed every bin, so those NaN bins made every donor's correlation NaN and
+  the anchor lost its shape baseline; it now uses the scorer's correlation,
+  over the bins finite in both, so a sample is scored by the statistic its
+  baseline holds.</p>
+<p>The lookup that offers fragments to an anchor reaches as far as an endpoint
+  window does under this convention: 60 bases past either end of the window.</p>
+<p><strong>Changes <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> feature values</strong>, so the release that ships this must raise
+  <code>MIN_PON_VERSION</code> and rebuild every bundled <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>; until then a 0.9.x <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> loads
+  and scores the new <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> against baselines built the old way.
+  <code>test_a_release_after_the_wps_convention_change_raises_the_floor</code> fails the
+  version bump until the floor moves past the last release with the old
+  convention. Raising it is the constant and its <code>pon.min_version</code> claim: the
+  tests that stand a model in for a current <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> stamp it with the floor, where
+  they pinned <code>0.9.0</code> and would have failed once it moved. The floor guards one
+  direction only: a release before it accepts a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built by one after it and
+  scores its own <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> against that <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> with no error, so a rollback past it
+  needs that release's PONs too, wherever they are read from -- a path, the
+  pipeline's assets or <code>KREWLYZER_DATA_DIR</code> -- or <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> scoring skipped
+  (<code>--skip-pon</code>, or <code>--skip_pon</code> in the pipeline; release guide, Phase 2.8).</p>
+<ul>
+<li>
+<p><strong>The <code>features.json</code> docs give each <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> field the shape it is written in.</strong> <code>wps_nuc</code>, <code>wps_tf</code>,
+  <code>wps_nuc_z</code> and both <code>prot_frac_*</code> hold one array per region, one value per bin, in <code>wps</code> and
+  in each <code>wps_panel</code> record; the docs showed one number per region. <code>wps_nuc_z</code> is <code>null</code> in
+  place of the array for a region with no usable baseline. They also listed
+  <code>wps_*_smooth</code>, <code>wps_*_mean</code> and <code>wps_tf_z</code>, which nothing writes.</p>
+</li>
+<li>
 <p><strong>The Linux build, which stopped compiling when <code>ubuntu-latest</code> became
   ubuntu-26.04.</strong> That image ships clang/libclang 21, and <code>rust-htslib</code>
   enables <code>hts-sys/bindgen</code> unconditionally, so every build regenerates
