@@ -9,9 +9,12 @@
       its assays, and that what each row reads exists, each BAM with an index
     - Parse each row; route it by the columns it names
     - Resolve PON, targets, WPS anchors from assay codes
+    - Check each PON once, before any sample starts (KREWLYZER_CHECK_PON)
     - Handle single_sample_maf bypass
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
+
+include { KREWLYZER_CHECK_PON } from '../../../modules/local/krewlyzer/check_pon/main'
 
 // Every input path, from the samplesheet or a parameter, as both the check and the staging read
 // it. `file()` reads `[`, `*`, `?` and `{` as a glob and returns a list, on which `.exists()`
@@ -296,6 +299,43 @@ workflow INPUT_CHECK {
             def wps_anchors = resolveWpsAnchors(row)
             def wps_bg = params.wps_background ? inputFile(params.wps_background) : []
 
+            [meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg]
+        }
+        .set { ch_resolved }
+
+    // =====================================================
+    // CHECK EACH PON ONCE, BEFORE ANY SAMPLE
+    // =====================================================
+    // Each sample loads its PON before any work and stops on one it cannot score against: one it
+    // cannot load, or one older than the version floor. Refused by every sample, the
+    // retry-then-ignore policy made that a run that finished with no samples and exited 0. Each
+    // distinct PON is checked once, by the code the samples load it with, and no row goes on until
+    // every check has finished. A refusal stops the run with its reason (KREWLYZER_CHECK_PON is
+    // `terminate` in nextflow.config). The count is for a policy that outranks that: a check
+    // ignored after its retries would otherwise let the samples go on to the refusal it exists to
+    // make once. With no PON nothing is checked, and the rows wait only for the samplesheet, which
+    // is read before the run starts.
+    ch_pons = ch_resolved
+        .map {
+            meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
+            pon
+        }
+        .filter { pon -> pon }
+        .unique()
+    KREWLYZER_CHECK_PON(ch_pons)
+    ch_pons_checked = ch_pons.count()
+        .combine(KREWLYZER_CHECK_PON.out.versions.count())  // one versions.yml per finished check
+        .map { n_pons, n_checked ->
+            if (n_checked != n_pons) {
+                error "${n_pons - n_checked} of ${n_pons} PON checks did not finish, so no " +
+                      "sample starts: KREWLYZER_CHECK_PON's error is in the execution trace"
+            }
+            'pons-checked'
+        }
+    ch_resolved
+        .combine(ch_pons_checked)
+        .map {
+            meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg, _checked ->
             [meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg]
         }
         .set { ch_parsed }

@@ -47,6 +47,7 @@ features.
 | [`validate-output`](#validate-output) | Check one sample against the output contract |
 | [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | [`validate-pon`](#validate-pon) | Check a PON **before** anything is scored against it |
+| [`check-pon`](#check-pon) | Refuse, once, a PON every run would refuse |
 | [`stamp-pon`](#stamp-pon) | Record the release a built PON ships with |
 
 ---
@@ -323,6 +324,24 @@ non-reversible digest of the sample IDs, plus an optional free-text
 digest reveals nothing about who is in it. A PON ships in this repository, in
 the Docker image and on PyPI, so it is the last place a patient identifier may
 appear.
+
+---
+
+### `check-pon` {#check-pon}
+
+Every run loads its PON before any work and stops on one it cannot score against: one it
+cannot load, or one older than the version floor ([Version compatibility](../reference/pon-models.md#version-compatibility)).
+`check-pon` makes that refusal once, by the same code, so a pipeline can make it before any
+sample starts: the Nextflow pipeline runs it once for each PON its samplesheet resolves, and a
+refusal stops the run. Refused by each sample instead, a retry-then-ignore policy turned it into
+a run that finished with no samples.
+
+```bash
+krewlyzer check-pon model.pon.parquet
+```
+
+Exit codes: `0` the PON is usable, `1` refused, with the reason a run gives. `validate-pon` is a
+different check: how a PON was built, reported rather than refused.
 
 ---
 

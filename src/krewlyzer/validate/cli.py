@@ -314,6 +314,39 @@ def validate_pon(
     raise typer.Exit(exit_code(result.findings))
 
 
+def check_pon_for_run(
+    pon_model: Path = typer.Argument(
+        ..., exists=True, dir_okay=False, help="The PON a run would score against."
+    ),
+) -> None:
+    """Refuse, once, a PON every run would refuse before any work.
+
+    Every run loads its PON before any work and stops on one it cannot score
+    against: one it cannot load, or one older than the version floor. The
+    pipeline runs this once per PON before any sample starts. Refused by each
+    sample instead, under a retry-then-ignore policy, the run finished with no
+    samples and exited 0.
+
+    `validate-pon` checks how a PON was built; this checks only whether a run
+    can use it, by the same code the run loads it with.
+
+    Exit codes: 0 usable, 1 refused.
+    """
+    from krewlyzer.core.pon_integration import UnusablePonError, load_pon_model
+
+    try:
+        pon = load_pon_model(pon_model)
+    except UnusablePonError as e:
+        console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
+        raise typer.Exit(1)
+    console.print(
+        escape(
+            f"{pon_model.name}: usable ({pon.assay}, n={pon.n_samples}, built for "
+            f"{pon.krewlyzer_version or 'unknown'})"
+        )
+    )
+
+
 def stamp_pon(
     pon_model: List[Path] = typer.Argument(
         ..., exists=True, help="PON parquet file(s) to stamp."

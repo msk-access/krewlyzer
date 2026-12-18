@@ -53,9 +53,9 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | Global PON model path (fallback) |
+| `--pon_model` | | Global PON model path (fallback). Each PON the run resolves, this one, a row's `pon` or an assay's bundled one, is checked once with `krewlyzer check-pon` before any sample starts; one every sample would refuse stops the run with the reason |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
-| `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and `--pon_model` is not validated. |
+| `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
 
 ## Panel & WPS Parameters
 
