@@ -3824,7 +3824,48 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
-<li><strong>The tool-level <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, region-entropy and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> modules no longer take the reference.</strong> Each
+<li><strong>A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> the samples would refuse stops the pipeline before any sample starts.</strong> Each sample
+  resolves and loads its <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> before any work, and stops on one it cannot score against: a
+  <code>--pon-model</code> that is not there, one it cannot load, one older than the version floor, or one
+  built for another assay. Under the institutional profile's policy, three retries and then
+  <code>ignore</code>, that refusal, made by every sample, became a run that ended 0 with no samples. The
+  new <code>krewlyzer check-pon</code> takes run-all's <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> options (<code>-P</code>, <code>-A</code>, <code>--pon-variant</code>, <code>-G</code>),
+  resolves and loads the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> by the code the samples use, and exits 1 on a refusal. The pipeline
+  runs it once for each setting a scored row runs with, its assay and its <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> (a row's <code>pon</code> or
+  <code>--pon_model</code>), given as the modules give them, with <code>--pon_variant</code> and <code>--genome</code>, so an
+  assay's bundled <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is checked as the samples will load it. An XS1 or XS2 row with no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> of
+  its own on hg38, where none is bundled (they are GRCh37 only), runs unscored, as before: its
+  check passes, and says so only in the check task's output. Only a row with a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> or a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is
+  scored: a <code>meth_bam</code>-only row's <code>pon</code> is not checked. Every sample waits until each check has
+  finished. A refusal of any one setting stops the whole run with its reason, the samples with
+  other settings included: <code>KREWLYZER_CHECK_PON</code> is <code>terminate</code> in <code>nextflow.config</code>, as
+  <code>SPLIT_MAF</code> is, and a check that a site's own <code>withName</code> policy ignores
+  instead still holds every sample, as the run counts the checks that finished. With
+  <code>--skip_pon</code>, or rows with neither a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> nor an assay, nothing is checked. <code>validate-pon</code> is
+  unchanged: it reports how a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> was built and never stops a run. Container runs use the last
+  release's image, which has no <code>check-pon</code>, so until the next release a container run with a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>
+  or an assay stops at the check.</li>
+</ul>
+<p>The pipeline no longer looks up an assay's <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> under <code>--asset_dir</code>. It looked for
+  <code>pon/GRCh37/&lt;assay&gt;.pon.parquet</code>, a name the shipped PONs do not have, and ignored
+  <code>--pon_variant</code>: with the shipped data it found none, warned, and krewlyzer resolved the
+  bundled <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> in each task. krewlyzer alone resolves it now; <code>--asset_dir</code> still serves targets
+  and <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> anchors.</p>
+<ul>
+<li>
+<p><strong>Every scoring tool refuses a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built for another assay, as run-all did.</strong> A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s
+  baselines are fitted to donors of one assay, so a sample of another scored against it is
+  compared with regions it was not measured on, under <code>pon_applied=True</code>. run-all refused it;
+  <code>fsc</code>, <code>fsr</code>, <code>fsd</code>, <code>wps</code>, <code>ocf</code>, <code>motif</code>, <code>region-entropy</code> and <code>region-mds</code>, given <code>--assay</code>
+  and a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> that records another, scored against it with no warning. The refusal is now made
+  where every route loads its <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>, before any work, and names the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> and both assays. Assays
+  compare without case; a run or a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> naming no assay is not compared. run-all reports any
+  unusable <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> (unreadable, older than the version floor, or of another assay) as an error line;
+  it showed a traceback for the first two. That line, and motif's and region-entropy's, names the
+  <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> as it is named: brackets in a name were read as markup and dropped.</p>
+</li>
+<li>
+<p><strong>The tool-level <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, region-entropy and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> modules no longer take the reference.</strong> Each
   declared a <code>path fasta</code> input its command never used: <code>krewlyzer ocf</code>, <code>region-entropy</code> and
   <code>uxm</code> read no reference. <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> and region-entropy correct <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> with extract's factor tables, which
   they look for beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> reads the bisulfite <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> and its markers. Every task of
@@ -3840,7 +3881,8 @@ this release has none, and no later tool adds them: re-extract it before
   checks that too, at launch and under <code>nextflow lint</code>, which CI's <code>nextflow-lint</code> job runs; the
   test needs no Nextflow. The tests read names, not flags: an input passed under an option that
   means something else passes them, and passes the flag check too when the tool has that option,
-  as <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> has <code>-r</code>.</li>
+  as <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> has <code>-r</code>.</p>
+</li>
 <li><strong>Tool-level Nextflow mode runs <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>.</strong> The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> module passed the reference as <code>-r</code>, which
   <code>krewlyzer wps</code> does not take, so with <code>--use_runall false</code> the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> task failed at once ("No
   such option '-r'") on every run: the pipeline requires <code>--ref</code>, and the subworkflow handed it
