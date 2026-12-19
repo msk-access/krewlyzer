@@ -314,6 +314,79 @@ def validate_pon(
     raise typer.Exit(exit_code(result.findings))
 
 
+def check_pon_for_run(
+    pon_model: Optional[Path] = typer.Option(
+        None, "--pon-model", "-P", help="PON model for GC correction and z-scores"
+    ),
+    assay: Optional[str] = typer.Option(
+        None,
+        "--assay",
+        "-A",
+        help="Assay code (xs1, xs2), as run-all is given it: picks the bundled PON, and "
+        "is compared with the PON's",
+    ),
+    pon_variant: str = typer.Option(
+        "all_unique",
+        "--pon-variant",
+        help="PON variant: 'all_unique' (default, max coverage) or 'duplex' (highest accuracy)",
+    ),
+    genome: str = typer.Option(
+        "hg19", "--genome", "-G", help="Genome build (hg19/GRCh37/hg38/GRCh38)"
+    ),
+) -> None:
+    """Refuse, once, the PON every run with these options would refuse before any work.
+
+    Takes run-all's PON options and resolves them as run-all does: `--pon-model`,
+    else the bundled PON for `--assay` and `--pon-variant`. Then loads it as every
+    run does, and stops on what every run stops on: a `--pon-model` that is not
+    there, a PON it cannot load, one older than the version floor, or one built
+    for another assay. The pipeline runs this once per distinct setting before
+    any sample starts. Refused by each sample instead, under a retry-then-ignore
+    policy, the run finished with no samples and exited 0.
+
+    `validate-pon` checks how a PON was built; this checks only whether a run
+    can use it, by the same code the run resolves and loads it with.
+
+    Exit codes: 0 usable, or no PON resolved (a run with these options is not
+    scored; it says why); 1 refused, an unsupported genome included, as run-all
+    refuses it; 2 a usage error.
+    """
+    from krewlyzer.assets import AssetManager
+    from krewlyzer.core.asset_resolution import resolve_pon_model
+    from krewlyzer.core.pon_integration import load_pon_model
+
+    try:  # each raises ValueError, UnusablePonError included, as run-all reports them
+        assets = AssetManager(genome)
+        path, _source = resolve_pon_model(
+            pon_model, assay, False, assets, variant=pon_variant
+        )
+        if path is None:
+            if assay:
+                missing = assets.missing_data_reason()
+                reason = (
+                    f"no bundled {pon_variant} PON for assay '{assay}' on {genome}"
+                    + (f"; {missing}" if missing else "")
+                )
+            else:
+                reason = "no --pon-model or --assay"
+            console.print(
+                escape(
+                    f"No PON resolved ({reason}): a run with these options is not scored."
+                )
+            )
+            return
+        pon = load_pon_model(path, assay=assay)
+    except ValueError as e:
+        console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
+        raise typer.Exit(1)
+    console.print(
+        escape(
+            f"{path.name}: usable ({pon.assay or 'no assay recorded'}, n={pon.n_samples}, built for "
+            f"{pon.krewlyzer_version or 'unknown'})"
+        )
+    )
+
+
 def stamp_pon(
     pon_model: List[Path] = typer.Argument(
         ..., exists=True, help="PON parquet file(s) to stamp."

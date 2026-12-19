@@ -47,6 +47,7 @@ features.
 | [`validate-output`](#validate-output) | Check one sample against the output contract |
 | [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | [`validate-pon`](#validate-pon) | Check a PON **before** anything is scored against it |
+| [`check-pon`](#check-pon) | Refuse, once, the PON a run with these options would refuse |
 | [`stamp-pon`](#stamp-pon) | Record the release a built PON ships with |
 
 ---
@@ -323,6 +324,36 @@ non-reversible digest of the sample IDs, plus an optional free-text
 digest reveals nothing about who is in it. A PON ships in this repository, in
 the Docker image and on PyPI, so it is the last place a patient identifier may
 appear.
+
+---
+
+### `check-pon` {#check-pon}
+
+Every run resolves its PON and loads it before any work, and stops on one it cannot score
+against: a `--pon-model` that is not there, a PON it cannot load, one older than the version
+floor ([Version compatibility](../reference/pon-models.md#version-compatibility)), or one built
+for another assay. `check-pon` takes run-all's PON options, resolves and loads the PON by the
+same code, and makes that refusal once, so a pipeline can make it before any sample starts: the
+Nextflow pipeline runs it before any sample, and a refusal stops the run. Refused by each sample
+instead, a retry-then-ignore policy turned it into a run that finished with no samples.
+
+```bash
+krewlyzer check-pon -P model.pon.parquet -A xs1   # this PON, for an xs1 run
+krewlyzer check-pon -A xs1                        # the bundled xs1 PON
+```
+
+| Option | As in run-all |
+|--------|---------------|
+| `--pon-model` / `-P` | The PON to check |
+| `--assay` / `-A` | The run's assay: picks the bundled PON when `-P` is not given, and is compared with the PON's |
+| `--pon-variant` | `all_unique` (default) or `duplex`: which bundled PON |
+| `--genome` / `-G` | `hg19` (default) or `hg38`: which bundled PONs |
+
+Exit codes: `0` the PON is usable, or no PON is resolved (neither `-P` nor a bundled PON for
+the assay, so a run with these options is not scored; it says why); `1` refused, with the reason
+a run gives, an unsupported `--genome` included, as run-all refuses it; `2` a usage error, such
+as an option it does not know. `validate-pon` is a different check: how a PON was built, reported rather
+than refused.
 
 ---
 

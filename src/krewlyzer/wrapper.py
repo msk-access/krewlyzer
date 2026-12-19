@@ -22,6 +22,7 @@ import logging
 from typing import Optional
 
 from rich.console import Console
+from rich.markup import escape
 from .core.logging import configure_logging
 from rich.progress import (
     Progress,
@@ -532,9 +533,13 @@ def run_all(
     # ═══════════════════════════════════════════════════════════════════
     pon = None
     if resolved_pon_path and resolved_pon_path.exists():
-        from .core.pon_integration import load_pon_model
+        from .core.pon_integration import UnusablePonError, load_pon_model
 
-        pon = load_pon_model(resolved_pon_path)  # raises if unusable
+        try:
+            pon = load_pon_model(resolved_pon_path, assay=resolved_assay)
+        except UnusablePonError as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
+            raise typer.Exit(1)
         from .core.output_provenance import ConfigurationMismatch
         from .core.pon_integration import (
             refuse_other_targets,
@@ -570,15 +575,10 @@ def run_all(
         from .pon.validation import validate_panel_config, print_validation_warnings
 
         validation = validate_panel_config(
-            pon_model=pon, target_regions=resolved_target_path, assay=resolved_assay
+            pon_model=pon, target_regions=resolved_target_path
         )
-        if validation.warnings or validation.errors:
+        if validation.warnings:
             print_validation_warnings(validation, console)
-        if not validation.valid:
-            logger.error(
-                "PON validation failed. Use compatible PON or correct assay flag."
-            )
-            raise typer.Exit(1)
 
     # Window settings for FSC/FSR
     # fsc_windows: bin size in bp — must match the bundled bin BED (100kb)

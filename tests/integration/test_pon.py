@@ -108,7 +108,7 @@ def test_pon_integration_load_model(tmp_path, sample_pon_parquet):
     """
     from krewlyzer.core.pon_integration import load_pon_model
 
-    model = load_pon_model(sample_pon_parquet)
+    model = load_pon_model(sample_pon_parquet, assay=None)
 
     assert model is not None
     assert model.assay, "assay is unset; the metadata row was not parsed"
@@ -132,7 +132,7 @@ def test_an_unreadable_pon_stops_the_run(tmp_path):
     junk = tmp_path / "pon.parquet"
     junk.write_bytes(b"not a parquet file")
     with pytest.raises(UnusablePonError, match="pon.parquet"):
-        load_pon_model(junk)
+        load_pon_model(junk, assay=None)
 
 
 @pytest.mark.unit

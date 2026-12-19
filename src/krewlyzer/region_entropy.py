@@ -21,6 +21,7 @@ from typing import Optional
 import logging
 
 from rich.console import Console
+from rich.markup import escape
 from .core.logging import configure_logging
 
 console = Console(stderr=True)
@@ -168,7 +169,7 @@ def region_entropy(
             log=logger,
         )
     except ValueError as e:
-        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
 
     try:
@@ -193,6 +194,7 @@ def region_entropy(
             record_dir=output,
             sample=sample_name,
             targets=resolved_target_path,
+            assay=assay,
             output_format=output_format,
             compress=compress,
         )
@@ -228,7 +230,7 @@ def region_entropy(
             compress=compress,
         )
     except ValueError as e:
-        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
 
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()

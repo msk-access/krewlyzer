@@ -175,6 +175,18 @@ def one_commit(monkeypatch):
 clean_commit = pytest.mark.usefixtures("one_commit")
 
 
+@pytest.fixture
+def dataless_package(tmp_path, monkeypatch) -> Path:
+    """A pip install without the data clone: the package has no `data/` folder at all."""
+    import krewlyzer.assets as assets_module
+
+    package = tmp_path / "site-packages" / "krewlyzer"
+    package.mkdir(parents=True)
+    monkeypatch.setattr(assets_module, "__file__", str(package / "assets.py"))
+    monkeypatch.delenv("KREWLYZER_DATA_DIR", raising=False)
+    return package
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _process_code():
     """This process's `code_identity`, taken once, before the first test sets anything up, and so

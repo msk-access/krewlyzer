@@ -9,13 +9,13 @@ The typed ``params {}`` block in ``main.nf`` has Nextflow convert a command-line
 type, and refuse one that is not of it.
 
 Two kinds of launch. A stand-in launch runs without ``-stub``, with a ``krewlyzer`` on ``PATH``
-that exits 3 and ``errorStrategy 'ignore'``. Each task created has, in ``.command.sh``, the
-``krewlyzer`` command line its module built (a stub task's holds the stub). A task fed by
-another task's output is not created, as the stand-in writes none: in tool-level mode the BED
-tools after EXTRACT, so the tool-level samplesheet has a BED row for them. A boolean read only
-there would compare nothing. The cohort validation after run-all is created with no
-fingerprints (``test_cohort_validation`` runs it). A stub launch is enough for a refusal, and
-its trace records each task's queue.
+that exits 3 (``check-pon`` accepts) and ``errorStrategy 'ignore'``. Each task created has, in
+``.command.sh``, the ``krewlyzer`` command line its module built (a stub task's holds the stub). A
+task fed by another task's output is not created, as the stand-in writes none: in tool-level mode
+the BED tools after EXTRACT, so the tool-level samplesheet has a BED row for them. A boolean read
+only there would compare nothing. The cohort validation after run-all is created with no
+fingerprints (``test_cohort_validation`` runs it). A stub launch is enough for a refusal, and its
+trace records each task's queue.
 
 Blind spot: what the pipeline put on each command line, staged and submitted, not what a tool
 then did with a flag. That the tools honour their flags is for their own tests.
@@ -30,6 +30,7 @@ import json
 import os
 import re
 import subprocess
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, FrozenSet, List, Optional, Sequence, Tuple
@@ -89,6 +90,9 @@ class Launch:
     ]  # task -> its krewlyzer command line, word by word
     staged: Dict[str, FrozenSet[str]]  # task -> the names staged into its folder
     queues: Dict[str, str]  # task -> its queue, as the trace records it
+    # task -> its work folders, one per attempt: two tasks of one name and tag are two folders
+    # under one name in `tasks` and `commands`
+    folders: Counter[str]
 
 
 def _launch(
@@ -140,7 +144,7 @@ def _launch(
     )
     log = done.stdout + done.stderr
     tasks = frozenset(f"{m.group(1)} ({m.group(2) or ''})" for m in _TASK.finditer(log))
-    commands, staged = {}, {}
+    commands, staged, folders = {}, {}, Counter()
     for run in (folder / "work").glob("*/*/.command.run"):
         # The header quotes the name with ' under 26.04 and with " under 26.10.
         name = re.search(
@@ -150,6 +154,7 @@ def _launch(
         )
         assert name, run
         task = f"{name.group(1)} ({name.group(2) or ''})"
+        folders[task] += 1
         body = (run.parent / ".command.sh").read_text().split("cat <<-END_VERSIONS")[0]
         if "krewlyzer" in body:
             commands[task] = tuple(body.replace("\\\n", " ").split())
@@ -159,7 +164,7 @@ def _launch(
     if trace.exists():
         for row in csv.DictReader(trace.read_text().splitlines(), delimiter="\t"):
             queues[row["name"].rsplit(":", 1)[-1]] = row["queue"]
-    return Launch(done.returncode, log, tasks, commands, staged, queues)
+    return Launch(done.returncode, log, tasks, commands, staged, queues, folders)
 
 
 def _observed(name: str, launch: Launch):
@@ -193,7 +198,11 @@ def _observed(name: str, launch: Launch):
 def stand_in(tmp_path_factory) -> Path:
     folder = tmp_path_factory.mktemp("stand_in")
     tool = folder / "krewlyzer"
-    tool.write_text('#!/bin/bash\necho "stand-in krewlyzer $*" >&2\nexit 3\n')
+    # `check-pon` accepts, or the PON check would stop each launch before any sample.
+    tool.write_text(
+        '#!/bin/bash\n[ "$1" = check-pon ] && exit 0\n'
+        'echo "stand-in krewlyzer $*" >&2\nexit 3\n'
+    )
     tool.chmod(0o755)
     (folder / "ignore.config").write_text("process.errorStrategy = 'ignore'\n")
     return folder

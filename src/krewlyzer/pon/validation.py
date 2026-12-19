@@ -29,39 +29,26 @@ class ValidationResult:
 def validate_panel_config(
     pon_model,
     target_regions: Optional[Path] = None,
-    assay: Optional[str] = None,
 ) -> ValidationResult:
     """
-    Validate panel configuration between PON and sample processing.
+    Warn of a panel PON without its on-target GC baseline.
 
-    Checks for mismatches that could cause incorrect normalization:
-    - Assay mismatch (PON assay != sample assay)
-    - A panel PON without its on-target GC baseline
-
-    A PON built on other targets than the sample's, a WGS PON for a panel sample or the
-    reverse included, never reaches here: `refuse_other_targets` refuses it first.
+    Warnings only, which run-all prints. A PON built for another assay is refused where
+    it is loaded (`core.pon_integration.load_pon_model`), and one built on other targets
+    than the run's, a WGS PON for a panel run or the reverse included, by
+    `refuse_other_targets`, so neither reaches here.
 
     Args:
         pon_model: Loaded PonModel instance
         target_regions: Path to target regions BED (None = WGS mode)
-        assay: Sample assay code (xs1, xs2, etc.)
 
     Returns:
-        ValidationResult with warnings and errors
+        ValidationResult with warnings and no errors
     """
-    warnings = []
-    errors = []
+    warnings: List[str] = []
 
     sample_panel_mode = target_regions is not None
     pon_panel_mode = getattr(pon_model, "panel_mode", False)
-    pon_assay = getattr(pon_model, "assay", "")
-
-    # Check assay mismatch
-    if assay and pon_assay and assay.lower() != pon_assay.lower():
-        errors.append(
-            f"Assay mismatch: sample assay '{assay}' != PON assay '{pon_assay}'. "
-            f"Use a PON built for the same assay."
-        )
 
     # Check for missing on-target baselines
     if sample_panel_mode and pon_panel_mode:
@@ -74,9 +61,7 @@ def validate_panel_config(
                 "On-target GC correction will use off-target baseline."
             )
 
-    valid = len(errors) == 0
-
-    return ValidationResult(valid=valid, warnings=warnings, errors=errors)
+    return ValidationResult(valid=True, warnings=warnings, errors=[])
 
 
 def validate_skip_pon(

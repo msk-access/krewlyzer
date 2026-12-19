@@ -608,6 +608,45 @@ All notable changes to this project will be documented in this file.
   the features unscored meanwhile, and no setting lifts the refusal. The standalone `region-mds`
   takes no targets yet, so it is checked as a WGS run.
 
+- **A PON the samples would refuse stops the pipeline before any sample starts.** Each sample
+  resolves and loads its PON before any work, and stops on one it cannot score against: a
+  `--pon-model` that is not there, one it cannot load, one older than the version floor, or one
+  built for another assay. Under the institutional profile's policy, three retries and then
+  `ignore`, that refusal, made by every sample, became a run that ended 0 with no samples. The
+  new `krewlyzer check-pon` takes run-all's PON options (`-P`, `-A`, `--pon-variant`, `-G`),
+  resolves and loads the PON by the code the samples use, and exits 1 on a refusal. The pipeline
+  runs it once for each setting a scored row runs with, its assay and its PON (a row's `pon` or
+  `--pon_model`), given as the modules give them, with `--pon_variant` and `--genome`, so an
+  assay's bundled PON is checked as the samples will load it. An XS1 or XS2 row with no PON of
+  its own on hg38, where none is bundled (they are GRCh37 only), runs unscored, as before: its
+  check passes, and says so only in the check task's output. Only a row with a BAM or a BED is
+  scored: a `meth_bam`-only row's `pon` is not checked. Every sample waits until each check has
+  finished. A refusal of any one setting stops the whole run with its reason, the samples with
+  other settings included: `KREWLYZER_CHECK_PON` is `terminate` in `nextflow.config`, as
+  `SPLIT_MAF` is, and a check that a site's own `withName` policy ignores
+  instead still holds every sample, as the run counts the checks that finished. With
+  `--skip_pon`, or rows with neither a PON nor an assay, nothing is checked. `validate-pon` is
+  unchanged: it reports how a PON was built and never stops a run. Container runs use the last
+  release's image, which has no `check-pon`, so until the next release a container run with a PON
+  or an assay stops at the check.
+
+  The pipeline no longer looks up an assay's PON under `--asset_dir`. It looked for
+  `pon/GRCh37/<assay>.pon.parquet`, a name the shipped PONs do not have, and ignored
+  `--pon_variant`: with the shipped data it found none, warned, and krewlyzer resolved the
+  bundled PON in each task. krewlyzer alone resolves it now; `--asset_dir` still serves targets
+  and WPS anchors.
+
+- **Every scoring tool refuses a PON built for another assay, as run-all did.** A PON's
+  baselines are fitted to donors of one assay, so a sample of another scored against it is
+  compared with regions it was not measured on, under `pon_applied=True`. run-all refused it;
+  `fsc`, `fsr`, `fsd`, `wps`, `ocf`, `motif`, `region-entropy` and `region-mds`, given `--assay`
+  and a PON that records another, scored against it with no warning. The refusal is now made
+  where every route loads its PON, before any work, and names the PON and both assays. Assays
+  compare without case; a run or a PON naming no assay is not compared. run-all reports any
+  unusable PON (unreadable, older than the version floor, or of another assay) as an error line;
+  it showed a traceback for the first two. That line, and motif's and region-entropy's, names the
+  PON as it is named: brackets in a name were read as markup and dropped.
+
 - **The tool-level OCF, region-entropy and UXM modules no longer take the reference.** Each
   declared a `path fasta` input its command never used: `krewlyzer ocf`, `region-entropy` and
   `uxm` read no reference. OCF and region-entropy correct GC with extract's factor tables, which

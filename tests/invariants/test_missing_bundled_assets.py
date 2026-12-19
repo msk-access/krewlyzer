@@ -101,18 +101,6 @@ def pointer_data_dir(empty_data_dir) -> Path:
     return empty_data_dir
 
 
-@pytest.fixture
-def dataless_package(tmp_path, monkeypatch) -> Path:
-    """A pip install without the data clone: the package has no `data/` folder at all."""
-    import krewlyzer.assets as assets_module
-
-    package = tmp_path / "site-packages" / "krewlyzer"
-    package.mkdir(parents=True)
-    monkeypatch.setattr(assets_module, "__file__", str(package / "assets.py"))
-    monkeypatch.delenv("KREWLYZER_DATA_DIR", raising=False)
-    return package
-
-
 def _said(text: str, *phrases: str) -> bool:
     """Every phrase is in the console text. Rich wraps at the terminal width and folds a word
     longer than a line (a path), so compare with all whitespace removed."""

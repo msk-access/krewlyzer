@@ -284,6 +284,7 @@ def region_mds_stage(
             record_dir=None if owns_sample_record else output,
             sample=sample_name,
             targets=target_regions,
+            assay=assay,
             output_format=output_format,
             compress=compress,
         )

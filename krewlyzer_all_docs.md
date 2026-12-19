@@ -62,6 +62,7 @@ features.
 | [`validate-output`](#validate-output) | Check one sample against the output contract |
 | [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | [`validate-pon`](#validate-pon) | Check a PON **before** anything is scored against it |
+| [`check-pon`](#check-pon) | Refuse, once, the PON a run with these options would refuse |
 | [`stamp-pon`](#stamp-pon) | Record the release a built PON ships with |
 
 ---
@@ -338,6 +339,36 @@ non-reversible digest of the sample IDs, plus an optional free-text
 digest reveals nothing about who is in it. A PON ships in this repository, in
 the Docker image and on PyPI, so it is the last place a patient identifier may
 appear.
+
+---
+
+### `check-pon` {#check-pon}
+
+Every run resolves its PON and loads it before any work, and stops on one it cannot score
+against: a `--pon-model` that is not there, a PON it cannot load, one older than the version
+floor ([Version compatibility](../reference/pon-models.md#version-compatibility)), or one built
+for another assay. `check-pon` takes run-all's PON options, resolves and loads the PON by the
+same code, and makes that refusal once, so a pipeline can make it before any sample starts: the
+Nextflow pipeline runs it before any sample, and a refusal stops the run. Refused by each sample
+instead, a retry-then-ignore policy turned it into a run that finished with no samples.
+
+```bash
+krewlyzer check-pon -P model.pon.parquet -A xs1   # this PON, for an xs1 run
+krewlyzer check-pon -A xs1                        # the bundled xs1 PON
+```
+
+| Option | As in run-all |
+|--------|---------------|
+| `--pon-model` / `-P` | The PON to check |
+| `--assay` / `-A` | The run's assay: picks the bundled PON when `-P` is not given, and is compared with the PON's |
+| `--pon-variant` | `all_unique` (default) or `duplex`: which bundled PON |
+| `--genome` / `-G` | `hg19` (default) or `hg38`: which bundled PONs |
+
+Exit codes: `0` the PON is usable, or no PON is resolved (neither `-P` nor a bundled PON for
+the assay, so a run with these options is not scored; it says why); `1` refused, with the reason
+a run gives, an unsupported `--genome` included, as run-all refuses it; `2` a usage error, such
+as an option it does not know. `validate-pon` is a different check: how a PON was built, reported rather
+than refused.
 
 ---
 
@@ -1483,8 +1514,8 @@ it and scores against it with no error: after the WPS convention change, WPS
 measured one way against baselines measured the other. Rolling back past a
 raised floor therefore takes the PONs back too. The models bundled in the
 Docker image go back with the image. A model from outside the image does not:
-one passed by path (`--pon-model`, or the pipeline's `--pon_model`,
-`--asset_dir` or a samplesheet's `pon` column), or one read from the data
+one passed by path (`--pon-model`, or the pipeline's `--pon_model` or a
+samplesheet's `pon` column), or one read from the data
 folder `KREWLYZER_DATA_DIR` names, which takes the place of the image's own.
 Point each at the earlier release's models, or skip PON scoring: `--skip-pon`
 on the command line, which refuses `--pon-model` beside it, or `--skip_pon` in
@@ -8025,8 +8056,10 @@ ACCESS_002,/data/sample2.bam,,,,,false,XS2,,
 ACCESS_003,/data/sample3.bam,,,,,false,XS2,,
 ```
 
-When `assay=XS2` is set, the pipeline automatically resolves:
-- PON: `{asset_dir}/pon/GRCh37/xs2.pon.parquet`
+When `assay=XS2` is set:
+- PON: krewlyzer's bundled `xs2.all_unique.pon.parquet` (`xs2.duplex.pon.parquet` with
+  `--pon_variant duplex`), unless the row's `pon` or `--pon_model` names one. Both are GRCh37
+  (the default `--genome hg19`): with `--genome hg38` none is bundled, and the row runs unscored
 - Targets: `{asset_dir}/targets/GRCh37/xs2.targets.bed`
 
 ---
@@ -9077,7 +9110,7 @@ or `false` too.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--outdir` | `./results` | Output directory |
-| `--asset_dir` | | Base directory for PON/targets (enables assay resolution). One that does not exist stops the run at launch |
+| `--asset_dir` | | Base directory for an assay's targets and WPS anchors (enables their assay resolution); a PON is not read from it. One that does not exist stops the run at launch |
 | `--targets` | | Global target BED (fallback if not in samplesheet). One that does not exist stops the run at launch, unless `--skip_target_regions` |
 | `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
@@ -9094,9 +9127,9 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | Global PON model path (fallback) |
+| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay, `--pon_variant` and `--genome`; one is bundled only for `XS1` and `XS2` on GRCh37 (`hg19`), so any other row with neither runs unscored. An `XS1` or `XS2` row on hg38 passes its check, which says so only in the check task's output. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
-| `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and `--pon_model` is not validated. |
+| `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
 
 ## Panel & WPS Parameters
 
@@ -9315,13 +9348,19 @@ is recognised from the file's contents.
 
 ## Assay Resolution
 
-When `assay` is set and `--asset_dir` is provided:
+A row's PON is its `pon`, else `--pon_model`. With neither, krewlyzer uses its bundled PON for
+the row's assay, `--pon_variant` and `--genome`. One is bundled only for `XS1` and `XS2` on
+GRCh37 (`--genome hg19` or `GRCh37`), so any other row with neither runs unscored: a `WGS` row
+is not checked, and an `XS1` or `XS2` row on hg38 passes its PON check, which says so only in
+the check task's output.
+`--asset_dir` is not read for a PON. Targets come from `--asset_dir` when `assay` is
+set and it is provided.
 
-| Assay | PON | Targets | Genes |
+| Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Targets (`--asset_dir`) | Genes |
 |-------|-----|---------|:-----:|
-| `XS1` | `xs1.pon.parquet` | `xs1.targets.bed` | 128 |
-| `XS2` | `xs2.pon.parquet` | `xs2.targets.bed` | 146 |
-| `WGS` | `wgs.pon.parquet` | None | - |
+| `XS1` | `xs1.all_unique.pon.parquet` | `xs1.targets.bed` | 128 |
+| `XS2` | `xs2.all_unique.pon.parquet` | `xs2.targets.bed` | 146 |
+| `WGS` | None | None | - |
 
 ## Example
 
@@ -12890,15 +12929,19 @@ krewlyzer build-pon samples.txt -a xs2 -r hg19.fa -o pon.parquet \
 
 ## PON Model Issues {#pon}
 
-### "Assay mismatch warning"
-**Cause**: PON model built with different assay than sample.
+### "PON ... was built for assay 'xs1', and this run is 'xs2'"
+**Cause**: The PON was built from donors of another assay. Its baselines are fitted to the
+regions those donors were measured on, so z-scores against it would compare the sample with
+regions it was not measured on.
 
-**Impact**: Results may be less accurate but processing continues.
+**Impact**: run-all and every feature tool stop before any work and write nothing. Assays
+compare without case; a run without `--assay`, or a PON that records no assay, is not compared.
 
-**Solution**: Use a PON model built from the same assay:
+**Solution**: Pass the PON built for the run's assay (with `--assay` and no `-P`, krewlyzer uses
+the bundled one), or `--skip-pon` to write the features unscored:
 ```bash
-krewlyzer fsc -i sample.bed.gz -o output/ \
-    -P matching_assay.pon.parquet
+krewlyzer fsc -i sample.bed.gz -o output/ --assay xs2 \
+    -P xs2.all_unique.pon.parquet
 ```
 
 ### PON normalization looks wrong

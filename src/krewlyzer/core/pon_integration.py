@@ -32,7 +32,7 @@ class UnusablePonError(ValueError):
     """
 
 
-def load_pon_model(pon_path: Path):
+def load_pon_model(pon_path: Path, *, assay: Optional[str]):
     """
     Load a PON model from disk.
 
@@ -46,14 +46,23 @@ def load_pon_model(pon_path: Path):
     whole release exists to remove: a plausible number nobody questions. A
     warning in a log nobody reads is not a guard.
 
+    Refuses a model built for another assay, too: its baselines are fitted to donors
+    measured on other regions, so every z-score compares the sample with regions it
+    was not measured on. Assays compare without case; a run or a model naming no
+    assay has nothing to compare. Every route loads here, so every route refuses it
+    (run-all alone once did).
+
     Args:
         pon_path: Path to the PON parquet file
+        assay: The run's assay, or None for a run that names none. Required, so no
+            route leaves it out unnoticed.
 
     Returns:
         The loaded PonModel.
 
     Raises:
-        UnusablePonError: the file cannot be loaded, or the model is too old to score against.
+        UnusablePonError: the file cannot be loaded, the model is too old to score against,
+            or it was built for another assay.
     """
     from krewlyzer.pon.model import PonModel
     from krewlyzer.pon.provenance import check_pon_version
@@ -75,6 +84,11 @@ def load_pon_model(pon_path: Path):
     complaint = check_pon_version(pon.krewlyzer_version, Path(pon_path).name)
     if complaint:
         raise UnusablePonError(complaint)
+    if assay and pon.assay and assay.lower() != pon.assay.lower():
+        raise UnusablePonError(
+            f"PON {Path(pon_path).name} was built for assay '{pon.assay}', and this run is "
+            f"'{assay}'. Pass the PON built for {assay}, or --skip-pon to run without one."
+        )
 
     logger.info(
         f"Loaded PON model: {pon.assay} (n={pon.n_samples}, "
@@ -89,6 +103,7 @@ def load_requested_pon(
     sample: Optional[str] = None,
     *,
     targets: Optional[Path],
+    assay: Optional[str],
     output_format: str,
     compress: bool,
 ):
@@ -103,11 +118,11 @@ def load_requested_pon(
 
     A single tool passes ``record_dir`` and ``sample``: if that sample's record says it was
     scored against another PON, scoring it against this one is refused (run-all, which rewrites
-    the whole record, passes neither).
+    the whole record, passes neither). ``assay`` is the run's, for `load_pon_model`.
     """
     if not pon_path:
         return None
-    pon = load_pon_model(pon_path)
+    pon = load_pon_model(pon_path, assay=assay)
     refuse_other_targets(pon, targets)
     if record_dir is not None and sample:
         from .output_provenance import refuse_a_second_pon
