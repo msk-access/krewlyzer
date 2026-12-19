@@ -622,11 +622,13 @@ def _check_words(run: "Launch", tag: str) -> List[str]:
         ("outranked", "1 of 3 PON checks failed, so no sample starts"),
     ],
 )
-def test_a_pon_every_sample_would_refuse_stops_the_run_before_any_sample(
+def test_a_refused_pon_setting_stops_the_run_before_any_sample(
     nextflow, pons, pon_stand_in, pon_outranked, tmp_path, mode, refuse, policy, says
 ):
-    """`xs1` is the default ACCESS launch: XS rows, no `pon`, no `--asset_dir`, each sample
-    given `--assay xs1` and the bundled PON krewlyzer resolves for it."""
+    """Any one setting refused stops every sample, those with other settings included: `b`
+    is one row's PON. `xs1` is the default ACCESS launch: XS rows, no `pon`, no
+    `--asset_dir`, each sample given `--assay xs1` and the bundled PON krewlyzer resolves
+    for it."""
     folder = pon_stand_in if policy == "pipeline" else pon_outranked
     run = _checked_run(
         nextflow, pons, folder, tmp_path / "run", refuse=refuse, mode=mode

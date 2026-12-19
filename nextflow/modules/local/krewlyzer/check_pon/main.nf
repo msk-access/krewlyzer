@@ -2,7 +2,7 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     KREWLYZER_CHECK_PON
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    Refuse, once and before any sample starts, a PON every sample would refuse.
+    Refuse, once and before any sample starts, a PON the samples would refuse.
 
     Each sample resolves and loads its PON before any work, and stops on one it
     cannot score against: a --pon-model that is not there, one it cannot load,
@@ -14,7 +14,8 @@
     with their variant and genome, so krewlyzer resolves the PON each sample
     will, an assay's bundled PON included. INPUT_CHECK holds every sample until
     each check passes, and nextflow.config sets this process to `terminate`, so
-    a refusal stops the run with its reason.
+    a refusal of any one setting stops the whole run with its reason, the
+    samples with other settings included.
 
     KREWLYZER_VALIDATE_PON is a different check: how a PON was built, reported
     and never stopping the run.

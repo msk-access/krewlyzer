@@ -53,7 +53,7 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay and `--pon_variant`. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; one every sample would refuse stops the run with the reason |
+| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay and `--pon_variant`. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
 | `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
 

@@ -47,7 +47,7 @@ features.
 | [`validate-output`](#validate-output) | Check one sample against the output contract |
 | [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | [`validate-pon`](#validate-pon) | Check a PON **before** anything is scored against it |
-| [`check-pon`](#check-pon) | Refuse, once, a PON every run would refuse |
+| [`check-pon`](#check-pon) | Refuse, once, the PON a run with these options would refuse |
 | [`stamp-pon`](#stamp-pon) | Record the release a built PON ships with |
 
 ---
@@ -350,8 +350,9 @@ krewlyzer check-pon -A xs1                        # the bundled xs1 PON
 | `--genome` / `-G` | `hg19` (default) or `hg38`: which bundled PONs |
 
 Exit codes: `0` the PON is usable, or no PON is resolved (neither `-P` nor a bundled PON for
-the assay, so a run with these options is not scored); `1` refused, with the reason a run gives;
-`2` a usage error. `validate-pon` is a different check: how a PON was built, reported rather
+the assay, so a run with these options is not scored; it says why); `1` refused, with the reason
+a run gives, an unsupported `--genome` included, as run-all refuses it; `2` a usage error, such
+as an option it does not know. `validate-pon` is a different check: how a PON was built, reported rather
 than refused.
 
 ---

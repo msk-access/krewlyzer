@@ -62,7 +62,7 @@ features.
 | [`validate-output`](#validate-output) | Check one sample against the output contract |
 | [`validate-cohort`](#validate-cohort) | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | [`validate-pon`](#validate-pon) | Check a PON **before** anything is scored against it |
-| [`check-pon`](#check-pon) | Refuse, once, a PON every run would refuse |
+| [`check-pon`](#check-pon) | Refuse, once, the PON a run with these options would refuse |
 | [`stamp-pon`](#stamp-pon) | Record the release a built PON ships with |
 
 ---
@@ -365,8 +365,9 @@ krewlyzer check-pon -A xs1                        # the bundled xs1 PON
 | `--genome` / `-G` | `hg19` (default) or `hg38`: which bundled PONs |
 
 Exit codes: `0` the PON is usable, or no PON is resolved (neither `-P` nor a bundled PON for
-the assay, so a run with these options is not scored); `1` refused, with the reason a run gives;
-`2` a usage error. `validate-pon` is a different check: how a PON was built, reported rather
+the assay, so a run with these options is not scored; it says why); `1` refused, with the reason
+a run gives, an unsupported `--genome` included, as run-all refuses it; `2` a usage error, such
+as an option it does not know. `validate-pon` is a different check: how a PON was built, reported rather
 than refused.
 
 ---
@@ -9100,7 +9101,7 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay and `--pon_variant`. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; one every sample would refuse stops the run with the reason |
+| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay and `--pon_variant`. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
 | `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
 

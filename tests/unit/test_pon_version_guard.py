@@ -156,7 +156,7 @@ def test_an_empty_escape_hatch_does_not_count(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _pon(tmp_path, version, fitted=1.0, assay="xs1"):
+def _pon(tmp_path, version, fitted=1.0, assay="xs1", name="t.pon.parquet"):
     """A minimal PON. ``fitted`` stands for its baselines: two PONs that differ in it are two
     PONs, whatever they are called (`pon_digest` hashes the baseline rows). ``assay`` is the
     assay it records, ``""`` for none."""
@@ -172,7 +172,7 @@ def _pon(tmp_path, version, fitted=1.0, assay="xs1"):
             {"table": "test_baseline", "fitted": fitted},
         ]
     )
-    path = tmp_path / "t.pon.parquet"
+    path = tmp_path / name
     frame.to_parquet(path)
     return path
 
@@ -258,6 +258,8 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
     did; fsd, region-entropy, motif and region-MDS scored a sample against it without a word.
     `check-pon`, which the pipeline runs before any sample, refuses what they refuse.
     No bundled targets: the assay would resolve them, and they are not what this compares.
+    The PON's name has brackets, which rich reads as markup unless the message is escaped:
+    the refusal names the PON as it is named.
     """
     from typer.testing import CliRunner
 
@@ -267,7 +269,8 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
     bam, ref = str(FIXTURES_DIR / "test_sample.bam"), str(
         FIXTURES_DIR / "test_genome.fa"
     )
-    scored = ["-P", str(_pon(tmp_path, CURRENT)), "--assay", run_assay]
+    pon = _pon(tmp_path, CURRENT, name="t[red].pon.parquet")
+    scored = ["-P", str(pon), "--assay", run_assay]
     untargeted = [*scored, "--skip-target-regions"]
     args = {
         "run-all": ["run-all", "-i", bam, "-r", ref, "-o", str(out), *untargeted],
@@ -297,17 +300,22 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
     }[route]
 
     result = CliRunner().invoke(app, args)
-    said = " ".join(
-        re.sub(
-            r"\x1b\[[0-9;]*m", "", f"{result.output} {result.exception or ''}"
-        ).split()
-    )
+
+    def plain(text):
+        return " ".join(re.sub(r"\x1b\[[0-9;]*m", "", text).split())
+
+    printed = plain(result.output)
+    said = plain(f"{result.output} {result.exception or ''}")
     if not refused:
         assert result.exit_code == 0, said[-800:]
         return
     # region-mds reports a PON it cannot use as a usage error, as it does one it cannot find.
     assert result.exit_code == (2 if route == "region-mds" else 1), said[-800:]
-    assert "xs1" in said and "xs2" in said, said[-800:]
+    assert "xs1" in said and "xs2" in said and pon.name in said, said[-800:]
+    if route in ("run-all", "check-pon"):
+        # An error line on the console, not a traceback.
+        assert isinstance(result.exception, SystemExit), repr(result.exception)
+        assert f"ERROR: PON {pon.name} was built for assay 'xs1'" in printed, printed
     written = (
         sorted(p.name for p in out.rglob("*") if p.is_file()) if out.exists() else []
     )
@@ -321,7 +329,10 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
         ("old", [], 1, "0.8.3"),
         ("unreadable", [], 1, "cannot be loaded"),
         ("missing", [], 1, "no such file"),
+        ("no-assay", [], 0, "t.pon.parquet: usable (no assay recorded, n=21"),
         (None, [], 0, "No PON resolved"),
+        ("no data folder", ["-A", "xs1"], 0, "there is no data folder at"),
+        (None, ["-G", "hg99"], 1, "Unsupported genome: hg99"),
         pytest.param(
             None,
             ["-A", "xs1"],
@@ -339,14 +350,15 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
     ],
 )
 def test_check_pon_refuses_the_pon_every_run_would(
-    tmp_path, pon, args, exit_code, says
+    tmp_path, request, pon, args, exit_code, says
 ):
     """`check-pon` is the refusal every run makes before any work, made once. The pipeline runs
     it before any sample: refused by each sample instead, a retry-then-ignore policy turned it
     into a run that finished with no samples. It takes run-all's PON options and resolves them
     as run-all does: a `--pon-model` that is not there is refused, an assay picks its bundled
     PON of the variant asked for, and with neither no PON is resolved and nothing is refused.
-    Through the CLI, as the pipeline calls it.
+    With no data folder, no bundled PON is resolved and it says why. A genome no run accepts
+    is refused as run-all refuses it, with exit 1. Through the CLI, as the pipeline calls it.
     """
     from typer.testing import CliRunner
 
@@ -357,7 +369,11 @@ def test_check_pon_refuses_the_pon_every_run_would(
         path.write_bytes(b"not a parquet file")
     elif pon in ("current", "old"):
         _pon(tmp_path, CURRENT if pon == "current" else "0.8.3")
-    named = ["-P", str(path)] if pon else []
+    elif pon == "no-assay":
+        _pon(tmp_path, CURRENT, assay="")
+    elif pon == "no data folder":
+        request.getfixturevalue("dataless_package")
+    named = [] if pon in (None, "no data folder") else ["-P", str(path)]
     result = CliRunner().invoke(app, ["check-pon", *named, *args])
     assert result.exit_code == exit_code, result.output
     assert says in " ".join(result.output.split())
