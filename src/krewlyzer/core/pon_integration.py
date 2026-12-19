@@ -32,7 +32,7 @@ class UnusablePonError(ValueError):
     """
 
 
-def load_pon_model(pon_path: Path, *, assay: Optional[str]):
+def load_pon_model(pon_path: Path, *, assay: Optional[str], targets: Optional[Path]):
     """
     Load a PON model from disk.
 
@@ -52,10 +52,16 @@ def load_pon_model(pon_path: Path, *, assay: Optional[str]):
     assay has nothing to compare. Every route loads here, so every route refuses it
     (run-all alone once did).
 
+    Refuses a model built on other targets than the run's (`refuse_other_targets`), for the
+    same reason: its baselines are fitted to the regions its donors were measured on. Here,
+    so that run-all, every single tool and `check-pon` refuse the same PONs.
+
     Args:
         pon_path: Path to the PON parquet file
         assay: The run's assay, or None for a run that names none. Required, so no
             route leaves it out unnoticed.
+        targets: The run's targets file as `resolve_target_regions` resolved it, or None
+            for a run without targets (WGS). Required for the same reason.
 
     Returns:
         The loaded PonModel.
@@ -63,6 +69,7 @@ def load_pon_model(pon_path: Path, *, assay: Optional[str]):
     Raises:
         UnusablePonError: the file cannot be loaded, the model is too old to score against,
             or it was built for another assay.
+        ConfigurationMismatch: the model was built on other targets than the run's.
     """
     from krewlyzer.pon.model import PonModel
     from krewlyzer.pon.provenance import check_pon_version
@@ -89,6 +96,7 @@ def load_pon_model(pon_path: Path, *, assay: Optional[str]):
             f"PON {Path(pon_path).name} was built for assay '{pon.assay}', and this run is "
             f"'{assay}'. Pass the PON built for {assay}, or --skip-pon to run without one."
         )
+    refuse_other_targets(pon, targets, name=Path(pon_path).name)
 
     logger.info(
         f"Loaded PON model: {pon.assay} (n={pon.n_samples}, "
@@ -113,17 +121,16 @@ def load_requested_pon(
     before a single table is written. Loading after the pass left unscored tables under their
     final names, beside whatever completion marker the directory already had.
 
-    ``targets`` is the run's targets file, None for a WGS run. Required, so no route can leave
-    it out: a PON built on other targets is refused (`refuse_other_targets`).
+    ``targets`` and ``assay`` are the run's, for `load_pon_model`, which refuses a PON built on
+    other targets or for another assay.
 
     A single tool passes ``record_dir`` and ``sample``: if that sample's record says it was
     scored against another PON, scoring it against this one is refused (run-all, which rewrites
-    the whole record, passes neither). ``assay`` is the run's, for `load_pon_model`.
+    the whole record, passes neither).
     """
     if not pon_path:
         return None
-    pon = load_pon_model(pon_path, assay=assay)
-    refuse_other_targets(pon, targets)
+    pon = load_pon_model(pon_path, assay=assay, targets=targets)
     if record_dir is not None and sample:
         from .output_provenance import refuse_a_second_pon
 
@@ -138,7 +145,7 @@ def load_requested_pon(
     return pon
 
 
-def refuse_other_targets(pon, run_targets: Optional[Path]) -> None:
+def refuse_other_targets(pon, run_targets: Optional[Path], *, name: str) -> None:
     """Refuse to score against a PON built on other targets than the run's.
 
     A baseline is fitted to the regions its donors were measured on, so a sample measured on
@@ -147,9 +154,9 @@ def refuse_other_targets(pon, run_targets: Optional[Path]) -> None:
     parsed intervals: the same targets gzipped, `chr`-named or in another order are the same.
     A panel PON that records no digest cannot show its targets and is refused on every run,
     a WGS run included, where two empty digests would otherwise agree, and its message opens
-    with that cause: every bundled PON records none and names the run's own file. Called by
-    `load_requested_pon`, and by run-all, which loads its PON directly. Raises
-    `ConfigurationMismatch`, which every caller already reports and exits on.
+    with that cause: every bundled PON records none and names the run's own file. ``name`` is
+    the PON's file name, which the refusal names. Called by `load_pon_model`, so by every route
+    that loads a PON. Raises `ConfigurationMismatch`, which every caller reports and exits on.
     """
     from .output_provenance import ConfigurationMismatch, target_regions_digest
 
@@ -166,13 +173,13 @@ def refuse_other_targets(pon, run_targets: Optional[Path]) -> None:
             f" (it names {pon.target_regions_file})" if pon.target_regions_file else ""
         )
         raise ConfigurationMismatch(
-            f"The PON records no digest of its targets' intervals{named}, so it cannot show "
+            f"PON {name} records no digest of its targets' intervals{named}, so it cannot show "
             f"they are this run's ({run_on}): it was built before krewlyzer recorded one. Its "
             "baselines are fitted to the regions its donors were measured on. Rebuild it with "
             "build-pon on this run's targets, or pass --skip-pon to write the features unscored."
         )
     raise ConfigurationMismatch(
-        f"The PON was built on targets {built_on}; this run's are {run_on}. Its baselines are "
+        f"PON {name} was built on targets {built_on}; this run's are {run_on}. Its baselines are "
         "fitted to the regions its donors were measured on, so this sample cannot be z-scored "
         "against them. Targets are compared by a digest of their parsed intervals: a PON built "
         "before that digest (which records a digest of the file's bytes) must be rebuilt with "

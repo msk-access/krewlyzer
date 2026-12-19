@@ -20,6 +20,7 @@ from typing import Optional
 import logging
 
 from rich.console import Console
+from rich.markup import escape
 from .core.logging import configure_logging
 
 console = Console(stderr=True)
@@ -207,7 +208,7 @@ def fsd(
     except (
         ConfigurationMismatch
     ) as e:  # before any work: other settings than the folder's
-        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
     except FileNotFoundError as e:
         logger.error(str(e))

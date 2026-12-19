@@ -599,22 +599,26 @@ All notable changes to this project will be documented in this file.
   its donors were run on, but no route compared them with the run's: a panel sample was z-scored
   against a PON built on other targets, a WGS PON or none at all, under `pon_applied=True`, and
   run-all only warned when one side had targets and the other did not. Every route that scores
-  (run-all, the fragment tools, region entropy, motif and run-all's region MDS) now compares the
-  PON's targets digest with the run's before any work, and refuses a difference with an error
-  naming both targets files. The digest is of the parsed intervals, so the same targets gzipped,
+  (run-all, the fragment tools, region entropy, motif and run-all's region MDS), and
+  `check-pon`, now compares the PON's targets digest with the run's before any work, and refuses
+  a difference with an error naming the PON and both targets files. The digest is of the parsed intervals, so the same targets gzipped,
   `chr`-named or in another order agree. A panel PON that records no digest is refused on every
   run, a WGS run included, by an error that opens with that reason. **Every bundled PON records
-  none, so every run that resolves one is refused until they are rebuilt;** `--skip-pon` writes
-  the features unscored meanwhile, and no setting lifts the refusal. The standalone `region-mds`
-  takes no targets yet, so it is checked as a WGS run.
+  none, so every run that resolves one is refused until they are rebuilt,** and the pipeline's
+  PON check stops a launch with such a row before any sample starts; `--skip-pon` (`--skip_pon`
+  in the pipeline) writes the features unscored meanwhile, and no setting lifts the refusal. The
+  standalone `region-mds` takes no targets yet, so it is checked as a WGS run. Run-all and the
+  fragment tools print this error, and their other errors about settings, with each name as it
+  is named: a name with brackets lost them.
 
 - **A PON the samples would refuse stops the pipeline before any sample starts.** Each sample
   resolves and loads its PON before any work, and stops on one it cannot score against: a
-  `--pon-model` that is not there, one it cannot load, one older than the version floor, or one
-  built for another assay. Under the institutional profile's policy, three retries and then
-  `ignore`, that refusal, made by every sample, became a run that ended 0 with no samples. The
-  new `krewlyzer check-pon` takes run-all's PON options (`-P`, `-A`, `--pon-variant`, `-G`),
-  resolves and loads the PON by the code the samples use, and exits 1 on a refusal. The pipeline
+  `--pon-model` that is not there, one it cannot load, one older than the version floor, one
+  built for another assay, or one built on other targets than the run's. Under the institutional
+  profile's policy, three retries and then `ignore`, that refusal, made by every sample, became a
+  run that ended 0 with no samples. The new `krewlyzer check-pon` takes run-all's PON and targets
+  options (`-P`, `-A`, `--pon-variant`, `-G`, `-T`, `--skip-target-regions`), resolves them and
+  loads the PON by the code the samples use, and exits 1 on a refusal. The pipeline
   runs it once for each setting a scored row runs with, its assay and its PON (a row's `pon` or
   `--pon_model`), given as the modules give them, with `--pon_variant` and `--genome`, so an
   assay's bundled PON is checked as the samples will load it. An XS1 or XS2 row with no PON of

@@ -533,28 +533,24 @@ def run_all(
     # ═══════════════════════════════════════════════════════════════════
     pon = None
     if resolved_pon_path and resolved_pon_path.exists():
-        from .core.pon_integration import UnusablePonError, load_pon_model
-
-        try:
-            pon = load_pon_model(resolved_pon_path, assay=resolved_assay)
-        except UnusablePonError as e:
-            console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
-            raise typer.Exit(1)
         from .core.output_provenance import ConfigurationMismatch
         from .core.pon_integration import (
-            refuse_other_targets,
+            UnusablePonError,
+            load_pon_model,
             refuse_uncorrected_scoring,
         )
 
         try:  # before any work, as run_features checks again after extraction
-            refuse_other_targets(pon, resolved_target_path)
+            pon = load_pon_model(
+                resolved_pon_path, assay=resolved_assay, targets=resolved_target_path
+            )
             refuse_uncorrected_scoring(
                 pon,
                 gc_correct=resolved_gc_correct,
                 skip_pon=_resolve_bool(skip_pon, False),
             )
-        except ConfigurationMismatch as e:
-            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        except (UnusablePonError, ConfigurationMismatch) as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
             raise typer.Exit(1)
         logger.debug(f"PON model loaded: {pon.assay} (n={pon.n_samples})")
         # Log component availability
