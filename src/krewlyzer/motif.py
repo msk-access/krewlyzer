@@ -22,6 +22,7 @@ from typing import Optional
 import logging
 
 from rich.console import Console
+from rich.markup import escape
 from .core.logging import configure_logging
 
 console = Console(stderr=True)
@@ -205,7 +206,7 @@ def motif(
             compress=compress,
         )
     except ValueError as e:
-        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
 
     try:

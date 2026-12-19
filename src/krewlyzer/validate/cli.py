@@ -348,22 +348,27 @@ def check_pon_for_run(
     can use it, by the same code the run resolves and loads it with.
 
     Exit codes: 0 usable, or no PON resolved (a run with these options is not
-    scored); 1 refused; 2 a usage error.
+    scored; it says why); 1 refused, an unsupported genome included, as run-all
+    refuses it; 2 a usage error.
     """
     from krewlyzer.assets import AssetManager
     from krewlyzer.core.asset_resolution import resolve_pon_model
     from krewlyzer.core.pon_integration import load_pon_model
 
     try:  # each raises ValueError, UnusablePonError included, as run-all reports them
+        assets = AssetManager(genome)
         path, _source = resolve_pon_model(
-            pon_model, assay, False, AssetManager(genome), variant=pon_variant
+            pon_model, assay, False, assets, variant=pon_variant
         )
         if path is None:
-            reason = (
-                f"no bundled {pon_variant} PON for assay '{assay}' on {genome}"
-                if assay
-                else "no --pon-model or --assay"
-            )
+            if assay:
+                missing = assets.missing_data_reason()
+                reason = (
+                    f"no bundled {pon_variant} PON for assay '{assay}' on {genome}"
+                    + (f"; {missing}" if missing else "")
+                )
+            else:
+                reason = "no --pon-model or --assay"
             console.print(
                 escape(
                     f"No PON resolved ({reason}): a run with these options is not scored."
@@ -376,7 +381,7 @@ def check_pon_for_run(
         raise typer.Exit(1)
     console.print(
         escape(
-            f"{path.name}: usable ({pon.assay}, n={pon.n_samples}, built for "
+            f"{path.name}: usable ({pon.assay or 'no assay recorded'}, n={pon.n_samples}, built for "
             f"{pon.krewlyzer_version or 'unknown'})"
         )
     )

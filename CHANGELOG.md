@@ -564,7 +564,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- **A PON every sample would refuse stops the pipeline before any sample starts.** Each sample
+- **A PON the samples would refuse stops the pipeline before any sample starts.** Each sample
   resolves and loads its PON before any work, and stops on one it cannot score against: a
   `--pon-model` that is not there, one it cannot load, one older than the version floor, or one
   built for another assay. Under the institutional profile's policy, three retries and then
@@ -575,8 +575,9 @@ All notable changes to this project will be documented in this file.
   `--pon_model`), given as the modules give them, with `--pon_variant` and `--genome`, so an
   assay's bundled PON is checked as the samples will load it. Only a row with a BAM or a BED is
   scored: a `meth_bam`-only row's `pon` is not checked. Every sample waits until each check has
-  finished. A refusal stops the run with its reason: `KREWLYZER_CHECK_PON` is `terminate` in
-  `nextflow.config`, as `SPLIT_MAF` is, and a check that a site's own `withName` policy ignores
+  finished. A refusal of any one setting stops the whole run with its reason, the samples with
+  other settings included: `KREWLYZER_CHECK_PON` is `terminate` in `nextflow.config`, as
+  `SPLIT_MAF` is, and a check that a site's own `withName` policy ignores
   instead still holds every sample, as the run counts the checks that finished. With
   `--skip_pon`, or rows with neither a PON nor an assay, nothing is checked. `validate-pon` is
   unchanged: it reports how a PON was built and never stops a run. Container runs use the last
@@ -597,7 +598,8 @@ All notable changes to this project will be documented in this file.
   where every route loads its PON, before any work, and names the PON and both assays. Assays
   compare without case; a run or a PON naming no assay is not compared. run-all reports any
   unusable PON (unreadable, older than the version floor, or of another assay) as an error line;
-  it showed a traceback for the first two.
+  it showed a traceback for the first two. That line, and motif's and region-entropy's, names the
+  PON as it is named: brackets in a name were read as markup and dropped.
 
 - **The tool-level OCF, region-entropy and UXM modules no longer take the reference.** Each
   declared a `path fasta` input its command never used: `krewlyzer ocf`, `region-entropy` and

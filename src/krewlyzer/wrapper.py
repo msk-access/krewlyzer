@@ -22,6 +22,7 @@ import logging
 from typing import Optional
 
 from rich.console import Console
+from rich.markup import escape
 from .core.logging import configure_logging
 from rich.progress import (
     Progress,
@@ -545,7 +546,7 @@ def run_all(
         try:
             pon = load_pon_model(resolved_pon_path, assay=resolved_assay)
         except UnusablePonError as e:
-            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+            console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
             raise typer.Exit(1)
         from .core.output_provenance import ConfigurationMismatch
         from .core.pon_integration import refuse_uncorrected_scoring

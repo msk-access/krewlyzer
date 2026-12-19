@@ -122,7 +122,7 @@ These read inputs or a finished output directory rather than producing features.
 | `validate-output` | Check results against the downstream output contract |
 | `validate-cohort` | Cross-sample degeneracy checks over fingerprints, and expected samples with none |
 | `validate-pon` | Check a PON **before** anything is scored against it |
-| `check-pon` | Refuse, once, a PON every run would refuse |
+| `check-pon` | Refuse, once, the PON a run with these options would refuse |
 | `stamp-pon` | Record the release a built PON ships with |
 
 ```bash
