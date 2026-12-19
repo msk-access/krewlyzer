@@ -165,8 +165,9 @@ ACCESS_002,/data/sample2.bam,,,,,false,XS2,,
 ACCESS_003,/data/sample3.bam,,,,,false,XS2,,
 ```
 
-When `assay=XS2` is set, the pipeline automatically resolves:
-- PON: `{asset_dir}/pon/GRCh37/xs2.pon.parquet`
+When `assay=XS2` is set:
+- PON: krewlyzer's bundled `xs2.all_unique.pon.parquet` (`xs2.duplex.pon.parquet` with
+  `--pon_variant duplex`), unless the row's `pon` or `--pon_model` names one
 - Targets: `{asset_dir}/targets/GRCh37/xs2.targets.bed`
 
 ---

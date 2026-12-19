@@ -8,8 +8,10 @@
     - Read and check the samplesheet while the workflow is built (samplesheetRows): its shape,
       its assays, and that what each row reads exists, each BAM with an index
     - Parse each row; route it by the columns it names
-    - Resolve PON, targets, WPS anchors from assay codes
-    - Check each PON once, before any sample starts (KREWLYZER_CHECK_PON)
+    - Pass on each row's PON (its own, or --pon_model); resolve targets and WPS anchors
+      from assay codes
+    - Check each PON setting a scored row runs with once, before any sample starts
+      (KREWLYZER_CHECK_PON)
     - Handle single_sample_maf bypass
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
@@ -53,21 +55,25 @@ def indexNames(bam) {
 // on their own; a resolved file alongside that flag is a pair
 // asset_resolution rejects with ValueError, so the task fails (and under a
 // retry-then-ignore profile the run reports complete without those tables).
+//
+// A PON is the row's own or --pon_model. An assay's bundled PON is krewlyzer's to resolve, in the
+// task, from the `--assay`, `--pon-variant` and `--genome` the modules give it, as every run does
+// (`resolve_pon_model`). The pipeline resolved it here too, from an assay map that looked for
+// `<asset_dir>/pon/GRCh37/<assay>.pon.parquet`, a name the shipped PONs do not have, and ignored
+// --pon_variant.
 def resolvePon(row) {
-    def assayToPon = [
-        'XS1': 'GRCh37/xs1.pon.parquet',
-        'XS2': 'GRCh37/xs2.pon.parquet',
-        'WGS': 'GRCh37/wgs.pon.parquet'
-    ]
     if (params.skip_pon) return []
     if (row.pon) return inputFile(row.pon)
-    if (row.assay && params.asset_dir && assayToPon[row.assay]) {
-        def assay_pon = inputFile("${params.asset_dir}/pon/${assayToPon[row.assay]}")
-        if (assay_pon.exists()) return assay_pon
-        log.warn "PON not found for assay ${row.assay}: ${assay_pon}"
-    }
     if (params.pon_model) return inputFile(params.pon_model)
     return []
+}
+
+// The assay a scoring module gives krewlyzer, '' for none: each module's `assay_arg` passes the
+// row's assay lower-cased, and none for UNKNOWN (a row with no assay) or WGS. The PON check gives
+// krewlyzer the same, or it would check another PON than the samples load. Ten modules each
+// carry their own copy of this rule (`assay_arg`).
+def scoringAssay(meta) {
+    return meta.assay && meta.assay != 'UNKNOWN' && meta.assay != 'WGS' ? meta.assay.toLowerCase() : ''
 }
 
 def resolveTargets(row) {
@@ -304,31 +310,42 @@ workflow INPUT_CHECK {
         .set { ch_resolved }
 
     // =====================================================
-    // CHECK EACH PON ONCE, BEFORE ANY SAMPLE
+    // CHECK EACH PON SETTING ONCE, BEFORE ANY SAMPLE
     // =====================================================
-    // Each sample loads its PON before any work and stops on one it cannot score against: one it
-    // cannot load, or one older than the version floor. Refused by every sample, the
-    // retry-then-ignore policy made that a run that finished with no samples and exited 0. Each
-    // distinct PON is checked once, by the code the samples load it with, and no row goes on until
-    // every check has finished. A refusal stops the run with its reason (KREWLYZER_CHECK_PON is
-    // `terminate` in nextflow.config). The count is for a policy that outranks that: a check
-    // ignored after its retries would otherwise let the samples go on to the refusal it exists to
-    // make once. With no PON nothing is checked, and the rows wait only for the samplesheet, which
-    // is read before the run starts.
-    ch_pons = ch_resolved
+    // Each sample resolves and loads its PON before any work, and stops on one it cannot score
+    // against: a --pon-model that is not there, one it cannot load, one older than the version
+    // floor, one built for another assay. Refused by every sample, the retry-then-ignore policy
+    // made that a run that finished with no samples and exited 0. So `krewlyzer check-pon` runs
+    // once for each setting a scored row runs with, its assay argument and its PON, and resolves
+    // and loads the PON as the samples will, an assay's bundled PON included. No row goes on
+    // until every check has finished.
+    //
+    // Only a row with a BAM or a BED is scored; a meth_bam-only row runs UXM, which reads no PON.
+    // A setting with neither an assay nor a PON resolves none, and under --skip_pon no sample is
+    // scored: neither is checked, and the rows wait only for the samplesheet, which is read before
+    // the run starts.
+    //
+    // A refusal stops the run with its reason (KREWLYZER_CHECK_PON is `terminate` in
+    // nextflow.config). The count is for a policy that outranks that: a check ignored after its
+    // retries would otherwise let the samples go on to the refusal it exists to make once.
+    ch_pon_settings = ch_resolved
+        .filter {
+            meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
+            !params.skip_pon && (bam || bed)
+        }
         .map {
             meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
-            pon
+            [scoringAssay(meta), pon]
         }
-        .filter { pon -> pon }
+        .filter { assay, pon -> assay || pon }
         .unique()
-    KREWLYZER_CHECK_PON(ch_pons)
-    ch_pons_checked = ch_pons.count()
+    KREWLYZER_CHECK_PON(ch_pon_settings)
+    ch_pons_checked = ch_pon_settings.count()
         .combine(KREWLYZER_CHECK_PON.out.versions.count())  // one versions.yml per finished check
-        .map { n_pons, n_checked ->
-            if (n_checked != n_pons) {
-                error "${n_pons - n_checked} of ${n_pons} PON checks did not finish, so no " +
-                      "sample starts: KREWLYZER_CHECK_PON's error is in the execution trace"
+        .map { n, done ->
+            if (done != n) {
+                error "${n - done} of ${n} PON checks failed, so no sample starts; " +
+                      "KREWLYZER_CHECK_PON's error says why"
             }
             'pons-checked'
         }
@@ -455,4 +472,5 @@ workflow INPUT_CHECK {
     maf_single     = ch_maf_single      // MAFs bypassing filter (tool-level mode)
     vcf_only       = ch_vcf_only        // VCFs, no MAF (tool-level mode)
     maf_for_filter = ch_maf_for_filter  // ALL samples for run-all (MAF or VCF in meta)
+    versions       = KREWLYZER_CHECK_PON.out.versions  // one per PON check
 }

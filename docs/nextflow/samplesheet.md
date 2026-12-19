@@ -118,13 +118,16 @@ is recognised from the file's contents.
 
 ## Assay Resolution
 
-When `assay` is set and `--asset_dir` is provided:
+A row's PON is its `pon`, else `--pon_model`. With neither, krewlyzer uses its bundled PON for
+the row's assay and `--pon_variant`; there is none for `WGS`, so a `WGS` row with neither runs
+unscored. `--asset_dir` is not read for a PON. Targets come from `--asset_dir` when `assay` is
+set and it is provided.
 
-| Assay | PON | Targets | Genes |
+| Assay | Bundled PON (`--pon_variant all_unique`) | Targets (`--asset_dir`) | Genes |
 |-------|-----|---------|:-----:|
-| `XS1` | `xs1.pon.parquet` | `xs1.targets.bed` | 128 |
-| `XS2` | `xs2.pon.parquet` | `xs2.targets.bed` | 146 |
-| `WGS` | `wgs.pon.parquet` | None | - |
+| `XS1` | `xs1.all_unique.pon.parquet` | `xs1.targets.bed` | 128 |
+| `XS2` | `xs2.all_unique.pon.parquet` | `xs2.targets.bed` | 146 |
+| `WGS` | None | None | - |
 
 ## Example
 

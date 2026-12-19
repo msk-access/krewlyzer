@@ -1512,8 +1512,8 @@ it and scores against it with no error: after the WPS convention change, WPS
 measured one way against baselines measured the other. Rolling back past a
 raised floor therefore takes the PONs back too. The models bundled in the
 Docker image go back with the image. A model from outside the image does not:
-one passed by path (`--pon-model`, or the pipeline's `--pon_model`,
-`--asset_dir` or a samplesheet's `pon` column), or one read from the data
+one passed by path (`--pon-model`, or the pipeline's `--pon_model` or a
+samplesheet's `pon` column), or one read from the data
 folder `KREWLYZER_DATA_DIR` names, which takes the place of the image's own.
 Point each at the earlier release's models, or skip PON scoring: `--skip-pon`
 on the command line, which refuses `--pon-model` beside it, or `--skip_pon` in
@@ -8054,8 +8054,9 @@ ACCESS_002,/data/sample2.bam,,,,,false,XS2,,
 ACCESS_003,/data/sample3.bam,,,,,false,XS2,,
 ```
 
-When `assay=XS2` is set, the pipeline automatically resolves:
-- PON: `{asset_dir}/pon/GRCh37/xs2.pon.parquet`
+When `assay=XS2` is set:
+- PON: krewlyzer's bundled `xs2.all_unique.pon.parquet` (`xs2.duplex.pon.parquet` with
+  `--pon_variant duplex`), unless the row's `pon` or `--pon_model` names one
 - Targets: `{asset_dir}/targets/GRCh37/xs2.targets.bed`
 
 ---
@@ -9082,7 +9083,7 @@ or `false` too.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--outdir` | `./results` | Output directory |
-| `--asset_dir` | | Base directory for PON/targets (enables assay resolution). One that does not exist stops the run at launch |
+| `--asset_dir` | | Base directory for an assay's targets and WPS anchors (enables their assay resolution); a PON is not read from it. One that does not exist stops the run at launch |
 | `--targets` | | Global target BED (fallback if not in samplesheet). One that does not exist stops the run at launch, unless `--skip_target_regions` |
 | `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
@@ -9099,7 +9100,7 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | Global PON model path (fallback). Each PON the run resolves, this one, a row's `pon` or an assay's bundled one, is checked once with `krewlyzer check-pon` before any sample starts; one every sample would refuse stops the run with the reason |
+| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay and `--pon_variant`. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; one every sample would refuse stops the run with the reason |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
 | `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
 
@@ -9320,13 +9321,16 @@ is recognised from the file's contents.
 
 ## Assay Resolution
 
-When `assay` is set and `--asset_dir` is provided:
+A row's PON is its `pon`, else `--pon_model`. With neither, krewlyzer uses its bundled PON for
+the row's assay and `--pon_variant`; there is none for `WGS`, so a `WGS` row with neither runs
+unscored. `--asset_dir` is not read for a PON. Targets come from `--asset_dir` when `assay` is
+set and it is provided.
 
-| Assay | PON | Targets | Genes |
+| Assay | Bundled PON (`--pon_variant all_unique`) | Targets (`--asset_dir`) | Genes |
 |-------|-----|---------|:-----:|
-| `XS1` | `xs1.pon.parquet` | `xs1.targets.bed` | 128 |
-| `XS2` | `xs2.pon.parquet` | `xs2.targets.bed` | 146 |
-| `WGS` | `wgs.pon.parquet` | None | - |
+| `XS1` | `xs1.all_unique.pon.parquet` | `xs1.targets.bed` | 128 |
+| `XS2` | `xs2.all_unique.pon.parquet` | `xs2.targets.bed` | 146 |
+| `WGS` | None | None | - |
 
 ## Example
 

@@ -250,8 +250,8 @@ it and scores against it with no error: after the WPS convention change, WPS
 measured one way against baselines measured the other. Rolling back past a
 raised floor therefore takes the PONs back too. The models bundled in the
 Docker image go back with the image. A model from outside the image does not:
-one passed by path (`--pon-model`, or the pipeline's `--pon_model`,
-`--asset_dir` or a samplesheet's `pon` column), or one read from the data
+one passed by path (`--pon-model`, or the pipeline's `--pon_model` or a
+samplesheet's `pon` column), or one read from the data
 folder `KREWLYZER_DATA_DIR` names, which takes the place of the image's own.
 Point each at the earlier release's models, or skip PON scoring: `--skip-pon`
 on the command line, which refuses `--pon-model` beside it, or `--skip_pon` in

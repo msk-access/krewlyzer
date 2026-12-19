@@ -565,18 +565,29 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - **A PON every sample would refuse stops the pipeline before any sample starts.** Each sample
-  loads its PON before any work and stops on one it cannot score against: one it cannot load,
-  one older than the version floor, or one built for another assay. Under the institutional profile's policy, three retries and
-  then `ignore`, that refusal, made by every sample, became a run that ended 0 with no samples.
-  The new `krewlyzer check-pon` takes run-all's PON options (`-P`, `-A`, `--pon-variant`, `-G`),
-  resolves and loads the PON by the code the samples use, and exits 1 on a refusal. The pipeline runs it once for each PON the samplesheet resolves, a
-  row's `pon`, an assay's bundled PON or `--pon_model`, and holds every sample until each check
-  has finished. A refusal stops the run with its reason: `KREWLYZER_CHECK_PON` is `terminate` in
+  resolves and loads its PON before any work, and stops on one it cannot score against: a
+  `--pon-model` that is not there, one it cannot load, one older than the version floor, or one
+  built for another assay. Under the institutional profile's policy, three retries and then
+  `ignore`, that refusal, made by every sample, became a run that ended 0 with no samples. The
+  new `krewlyzer check-pon` takes run-all's PON options (`-P`, `-A`, `--pon-variant`, `-G`),
+  resolves and loads the PON by the code the samples use, and exits 1 on a refusal. The pipeline
+  runs it once for each setting a scored row runs with, its assay and its PON (a row's `pon` or
+  `--pon_model`), given as the modules give them, with `--pon_variant` and `--genome`, so an
+  assay's bundled PON is checked as the samples will load it. Only a row with a BAM or a BED is
+  scored: a `meth_bam`-only row's `pon` is not checked. Every sample waits until each check has
+  finished. A refusal stops the run with its reason: `KREWLYZER_CHECK_PON` is `terminate` in
   `nextflow.config`, as `SPLIT_MAF` is, and a check that a site's own `withName` policy ignores
   instead still holds every sample, as the run counts the checks that finished. With
-  `--skip_pon`, or no PON, nothing is checked. `validate-pon` is unchanged: it reports how a PON
-  was built and never stops a run. Container runs use the last release's image, which has no
-  `check-pon`, so until the next release a container run with a PON stops at the check.
+  `--skip_pon`, or rows with neither a PON nor an assay, nothing is checked. `validate-pon` is
+  unchanged: it reports how a PON was built and never stops a run. Container runs use the last
+  release's image, which has no `check-pon`, so until the next release a container run with a PON
+  or an assay stops at the check.
+
+  The pipeline no longer looks up an assay's PON under `--asset_dir`. It looked for
+  `pon/GRCh37/<assay>.pon.parquet`, a name the shipped PONs do not have, and ignored
+  `--pon_variant`: with the shipped data it found none, warned, and krewlyzer resolved the
+  bundled PON in each task. krewlyzer alone resolves it now; `--asset_dir` still serves targets
+  and WPS anchors.
 
 - **Every scoring tool refuses a PON built for another assay, as run-all did.** A PON's
   baselines are fitted to donors of one assay, so a sample of another scored against it is

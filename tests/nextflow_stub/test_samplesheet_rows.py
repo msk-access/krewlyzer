@@ -22,7 +22,12 @@ import subprocess
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import TYPE_CHECKING, Dict, List, Optional, Set
+
+import pytest
+
+if TYPE_CHECKING:
+    from .test_boolean_params import Launch
 
 _ROOT = Path(__file__).resolve().parents[2]
 _MAIN = _ROOT / "nextflow" / "main.nf"
@@ -483,3 +488,227 @@ def test_run_all_names_the_shipped_samplesheet_s_bed_row(nextflow, inputs, tmp_p
     assert run.exit != 0 and not run.tasks, (run.exit, run.tasks)
     assert _lines_named(run) == [f"line {bed_row}"], run.refusals
     assert "--use_runall false" in run.refusals[0]
+
+
+# ---------------------------------------------------------------------------
+# The PON check, before any sample
+# ---------------------------------------------------------------------------
+# Each sample loads its PON before any work and stops on one it cannot score against. Refused by
+# every sample under the institutional profile's policy, three retries then `ignore`, that was a
+# run that ended 0 with no samples. `KREWLYZER_CHECK_PON` makes the refusal once for each setting
+# a scored row runs with, its assay argument and its PON, before any sample starts.
+#
+# A stand-in launch, not `-stub`: a stub check always succeeds, so no refusal could be seen.
+# `krewlyzer` on `PATH` is a script whose `check-pon` refuses when the file name of any of its
+# words is in `STANDIN_REFUSE` and accepts otherwise, and whose every other command fails; its
+# config gives every process the institutional policy. A sample task submitted at all is a
+# sample that started; the stand-in's failing it is beside the point.
+#
+# Blind spot: what `check-pon` itself refuses, which `test_pon_version_guard` runs, and a
+# container run, whose image is the last release's (see the CHANGELOG).
+
+_STAND_IN = """#!/bin/bash
+case "$1" in
+  --version) echo "krewlyzer version: 0.0.0-standin" ;;
+  check-pon)
+    for word in "${@:2}"; do
+      case " $STANDIN_REFUSE " in
+        *" $(basename -- "$word") "*) echo "stand-in: $(basename -- "$word") is refused" >&2; exit 1 ;;
+      esac
+    done ;;
+  *) echo "stand-in: $1 fails" >&2; exit 3 ;;
+esac
+"""
+
+#: Two samples on one PON and a third on another, each PON named on its row; two more of one
+#: assay, spelled two ways, with no PON: krewlyzer resolves the bundled PON for them.
+_PON_SHEET = [
+    _HEADER,
+    "S_ONE,{i}/s.bam,,,,,,,,{i}/a.pon.parquet,",
+    "S_TWO,{i}/m.bam,,,,,,,,{i}/a.pon.parquet,",
+    "S_THREE,{i}/k.bam,,,,,,,,{i}/b.pon.parquet,",
+    "S_FOUR,{i}/s.bam,,,,,,,XS1,,",
+    "S_FIVE,{i}/m.bam,,,,,,,xs1,,",
+]
+_PON_SAMPLES = {"S_ONE", "S_TWO", "S_THREE", "S_FOUR", "S_FIVE"}
+_CHECK = "KREWLYZER_CHECK_PON"
+#: Each check's tag on `_PON_SHEET`, by the word its refusal names.
+_CHECK_TAGS = {
+    "a.pon.parquet": "no assay, a.pon.parquet",
+    "b.pon.parquet": "no assay, b.pon.parquet",
+    "xs1": "xs1, no PON named",
+}
+
+#: A config whose own `withName` outranks the pipeline's for the check, as a site's might.
+_OUTRANKED = "process {\n    withName: '%s' { errorStrategy = 'ignore' }\n}\n" % _CHECK
+
+
+def _pon_stand_in(folder: Path, config: str) -> Path:
+    tool = folder / "krewlyzer"
+    tool.write_text(_STAND_IN)
+    tool.chmod(0o755)
+    (folder / "ignore.config").write_text(config)
+    return folder
+
+
+@pytest.fixture(scope="module")
+def pon_stand_in(tmp_path_factory) -> Path:
+    from .test_cohort_validation import _CONFIG  # here: it imports this module
+
+    return _pon_stand_in(tmp_path_factory.mktemp("pon_check_stand_in"), _CONFIG)
+
+
+@pytest.fixture(scope="module")
+def pon_outranked(tmp_path_factory) -> Path:
+    from .test_cohort_validation import _CONFIG  # here: it imports this module
+
+    return _pon_stand_in(
+        tmp_path_factory.mktemp("pon_check_outranked"), _CONFIG + _OUTRANKED
+    )
+
+
+@pytest.fixture(scope="module")
+def pons(inputs) -> Path:
+    for name in ("a.pon.parquet", "b.pon.parquet", "c.pon.parquet", "d.pon.parquet"):
+        (inputs / name).write_bytes(b"")
+    return inputs
+
+
+def _checked_run(
+    nextflow,
+    inputs,
+    stand_in,
+    folder,
+    sheet=None,
+    *,
+    refuse="",
+    mode="runall",
+    params=None,
+) -> "Launch":
+    from .test_boolean_params import _launch  # here: it imports this module
+
+    return _launch(
+        nextflow,
+        inputs,
+        folder,
+        sheet or _PON_SHEET,
+        params={**({"use_runall": False} if mode == "tool" else {}), **(params or {})},
+        stand_in=stand_in,
+        env={"STANDIN_REFUSE": refuse},
+    )
+
+
+def _started(run: "Launch") -> Set[str]:
+    """The samples a task was submitted for, by the tag of each task that is not a check."""
+    return {
+        t.split("(")[1][:-1].split(",")[0]
+        for t in run.tasks
+        if not t.startswith(_CHECK) and "(" in t
+    }
+
+
+def _check_words(run: "Launch", tag: str) -> List[str]:
+    words = run.commands[f"{_CHECK} ({tag})"]
+    return list(words[words.index("check-pon") + 1 :])
+
+
+@pytest.mark.parametrize("mode", ["runall", "tool"])
+@pytest.mark.parametrize("refuse", sorted(_CHECK_TAGS))
+@pytest.mark.parametrize(
+    "policy, says",
+    [
+        ("pipeline", "stand-in: {refuse} is refused"),
+        # The check ignored after its retries: the count still holds every sample.
+        ("outranked", "1 of 3 PON checks failed, so no sample starts"),
+    ],
+)
+def test_a_pon_every_sample_would_refuse_stops_the_run_before_any_sample(
+    nextflow, pons, pon_stand_in, pon_outranked, tmp_path, mode, refuse, policy, says
+):
+    """`xs1` is the default ACCESS launch: XS rows, no `pon`, no `--asset_dir`, each sample
+    given `--assay xs1` and the bundled PON krewlyzer resolves for it."""
+    folder = pon_stand_in if policy == "pipeline" else pon_outranked
+    run = _checked_run(
+        nextflow, pons, folder, tmp_path / "run", refuse=refuse, mode=mode
+    )
+    assert run.exit != 0, run.log[-3000:]
+    assert says.format(refuse=refuse) in run.log, run.log[-3000:]
+    assert f"{_CHECK} ({_CHECK_TAGS[refuse]})" in run.tasks, sorted(run.tasks)
+    assert not _started(run), sorted(run.tasks)
+
+
+@pytest.mark.parametrize("mode", ["runall", "tool"])
+def test_each_pon_setting_is_checked_once_and_then_the_samples_start(
+    nextflow, pons, pon_stand_in, tmp_path, mode
+):
+    """With the test above, invariant 1: the same run with a setting refused and with none
+    refused differs, in whether any sample starts. One check per setting, counted by work
+    folder: `XS1` and `xs1` rows are both given `--assay xs1`, so two checks of them would
+    share one name. The xs1 check is given what those samples are: no PON, the assay."""
+    run = _checked_run(nextflow, pons, pon_stand_in, tmp_path / "run", mode=mode)
+    checks = {t: n for t, n in run.folders.items() if t.startswith(_CHECK)}
+    assert checks == {f"{_CHECK} ({tag})": 1 for tag in _CHECK_TAGS.values()}, checks
+    assert _check_words(run, "xs1, no PON named") == [
+        "--assay",
+        "xs1",
+        "--genome",
+        "hg19",
+    ]
+    assert _PON_SAMPLES <= _started(run), sorted(run.tasks)
+
+
+@pytest.mark.parametrize("assay", ["XS2", "wgs"])
+def test_the_check_is_given_what_run_all_is_given(
+    nextflow, pons, pon_stand_in, tmp_path, assay
+):
+    """`--pon_model` and `--pon_variant` reach the check as they reach run-all, and the row's
+    assay as run-all gets it: `XS2` as `--assay xs2`, `wgs` (read as `WGS`) as no assay.
+    """
+    run = _checked_run(
+        nextflow,
+        pons,
+        pon_stand_in,
+        tmp_path / "run",
+        [_HEADER, f"S_ONE,{{i}}/s.bam,,,,,,,{assay},,"],
+        params={"pon_model": str(pons / "c.pon.parquet"), "pon_variant": "duplex"},
+    )
+    options = ("--pon-model", "--assay", "--pon-variant", "--genome")
+
+    def given(words):
+        return {w: words[i + 1] for i, w in enumerate(words) if w in options}
+
+    runall = [t for t in run.commands if t.startswith("KREWLYZER_RUNALL")]
+    assert runall, sorted(run.tasks)
+    tag = f"{'xs2' if assay == 'XS2' else 'no assay'}, c.pon.parquet"
+    assert given(_check_words(run, tag)) == given(list(run.commands[runall[0]]))
+
+
+def test_only_rows_that_are_scored_have_their_pon_checked(
+    nextflow, pons, pon_stand_in, tmp_path
+):
+    """A `meth_bam`-only row runs UXM alone, which reads no PON: its `pon` is not checked, and
+    a PON no row is scored against does not stop the run. A BED-only row is scored."""
+    run = _checked_run(
+        nextflow,
+        pons,
+        pon_stand_in,
+        tmp_path / "run",
+        [
+            _HEADER,
+            "S_METH,,,{i}/m.bam,,,,,,{i}/c.pon.parquet,",
+            "S_BED,,,,,{i}/f.bed.gz,,,,{i}/d.pon.parquet,",
+        ],
+        refuse="c.pon.parquet",
+        mode="tool",
+    )
+    checks = sorted(t for t in run.tasks if t.startswith(_CHECK))
+    assert checks == [f"{_CHECK} (no assay, d.pon.parquet)"], run.log[-3000:]
+    assert "KREWLYZER_UXM (S_METH)" in run.tasks, sorted(run.tasks)
+
+
+def test_a_run_without_a_pon_checks_none(nextflow, pons, pon_stand_in, tmp_path):
+    run = _checked_run(
+        nextflow, pons, pon_stand_in, tmp_path / "run", params={"skip_pon": True}
+    )
+    assert not [t for t in run.tasks if t.startswith(_CHECK)], sorted(run.tasks)
+    assert _PON_SAMPLES <= _started(run), sorted(run.tasks)
