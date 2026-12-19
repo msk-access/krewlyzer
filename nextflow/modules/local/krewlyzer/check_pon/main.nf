@@ -33,7 +33,7 @@ process KREWLYZER_CHECK_PON {
 
     script:
     """
-    krewlyzer check-pon ${pon_model}
+    krewlyzer check-pon --pon-model ${pon_model}
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

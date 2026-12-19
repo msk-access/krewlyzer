@@ -243,6 +243,7 @@ def _fragments(directory):
         "region-entropy",
         pytest.param("motif", marks=requires_data),
         pytest.param("region-mds", marks=requires_data),
+        "check-pon",
     ],
 )
 @pytest.mark.parametrize(
@@ -255,6 +256,7 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
 ):
     """Every route that scores refuses a PON of another assay before any work. run-all alone
     did; fsd, region-entropy, motif and region-MDS scored a sample against it without a word.
+    `check-pon`, which the pipeline runs before any sample, refuses what they refuse.
     No bundled targets: the assay would resolve them, and they are not what this compares.
     """
     from typer.testing import CliRunner
@@ -291,6 +293,7 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
             *untargeted,
         ],
         "region-mds": ["region-mds", bam, ref, str(out), *scored],
+        "check-pon": ["check-pon", *scored],
     }[route]
 
     result = CliRunner().invoke(app, args)
@@ -312,28 +315,50 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
 
 
 @pytest.mark.parametrize(
-    "pon, exit_code, says",
+    "pon, args, exit_code, says",
     [
-        ("current", 0, "t.pon.parquet: usable"),
-        ("old", 1, "0.8.3"),
-        ("unreadable", 1, "cannot be loaded"),
+        ("current", [], 0, "t.pon.parquet: usable"),
+        ("old", [], 1, "0.8.3"),
+        ("unreadable", [], 1, "cannot be loaded"),
+        ("missing", [], 1, "no such file"),
+        (None, [], 0, "No PON resolved"),
+        pytest.param(
+            None,
+            ["-A", "xs1"],
+            0,
+            "xs1.all_unique.pon.parquet: usable",
+            marks=requires_data,
+        ),
+        pytest.param(
+            None,
+            ["-A", "xs1", "--pon-variant", "duplex"],
+            0,
+            "xs1.duplex.pon.parquet: usable",
+            marks=requires_data,
+        ),
     ],
 )
-def test_check_pon_refuses_the_pon_every_run_would(tmp_path, pon, exit_code, says):
+def test_check_pon_refuses_the_pon_every_run_would(
+    tmp_path, pon, args, exit_code, says
+):
     """`check-pon` is the refusal every run makes before any work, made once. The pipeline runs
     it before any sample: refused by each sample instead, a retry-then-ignore policy turned it
-    into a run that finished with no samples. Through the CLI, as the pipeline calls it.
+    into a run that finished with no samples. It takes run-all's PON options and resolves them
+    as run-all does: a `--pon-model` that is not there is refused, an assay picks its bundled
+    PON of the variant asked for, and with neither no PON is resolved and nothing is refused.
+    Through the CLI, as the pipeline calls it.
     """
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
 
+    path = tmp_path / "t.pon.parquet"
     if pon == "unreadable":
-        path = tmp_path / "t.pon.parquet"
         path.write_bytes(b"not a parquet file")
-    else:
-        path = _pon(tmp_path, CURRENT if pon == "current" else "0.8.3")
-    result = CliRunner().invoke(app, ["check-pon", str(path)])
+    elif pon in ("current", "old"):
+        _pon(tmp_path, CURRENT if pon == "current" else "0.8.3")
+    named = ["-P", str(path)] if pon else []
+    result = CliRunner().invoke(app, ["check-pon", *named, *args])
     assert result.exit_code == exit_code, result.output
     assert says in " ".join(result.output.split())
 

@@ -565,11 +565,11 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - **A PON every sample would refuse stops the pipeline before any sample starts.** Each sample
-  loads its PON before any work and stops on one it cannot score against: one it cannot load, or
-  one older than the version floor. Under the institutional profile's policy, three retries and
+  loads its PON before any work and stops on one it cannot score against: one it cannot load,
+  one older than the version floor, or one built for another assay. Under the institutional profile's policy, three retries and
   then `ignore`, that refusal, made by every sample, became a run that ended 0 with no samples.
-  The new `krewlyzer check-pon` makes the refusal once, by the code the samples load the PON
-  with, and exits 1 on it. The pipeline runs it once for each PON the samplesheet resolves, a
+  The new `krewlyzer check-pon` takes run-all's PON options (`-P`, `-A`, `--pon-variant`, `-G`),
+  resolves and loads the PON by the code the samples use, and exits 1 on a refusal. The pipeline runs it once for each PON the samplesheet resolves, a
   row's `pon`, an assay's bundled PON or `--pon_model`, and holds every sample until each check
   has finished. A refusal stops the run with its reason: `KREWLYZER_CHECK_PON` is `terminate` in
   `nextflow.config`, as `SPLIT_MAF` is, and a check that a site's own `withName` policy ignores

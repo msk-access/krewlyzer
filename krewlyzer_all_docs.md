@@ -344,19 +344,30 @@ appear.
 
 ### `check-pon` {#check-pon}
 
-Every run loads its PON before any work and stops on one it cannot score against: one it
-cannot load, or one older than the version floor ([Version compatibility](../reference/pon-models.md#version-compatibility)).
-`check-pon` makes that refusal once, by the same code, so a pipeline can make it before any
-sample starts: the Nextflow pipeline runs it once for each PON its samplesheet resolves, and a
-refusal stops the run. Refused by each sample instead, a retry-then-ignore policy turned it into
-a run that finished with no samples.
+Every run resolves its PON and loads it before any work, and stops on one it cannot score
+against: a `--pon-model` that is not there, a PON it cannot load, one older than the version
+floor ([Version compatibility](../reference/pon-models.md#version-compatibility)), or one built
+for another assay. `check-pon` takes run-all's PON options, resolves and loads the PON by the
+same code, and makes that refusal once, so a pipeline can make it before any sample starts: the
+Nextflow pipeline runs it before any sample, and a refusal stops the run. Refused by each sample
+instead, a retry-then-ignore policy turned it into a run that finished with no samples.
 
 ```bash
-krewlyzer check-pon model.pon.parquet
+krewlyzer check-pon -P model.pon.parquet -A xs1   # this PON, for an xs1 run
+krewlyzer check-pon -A xs1                        # the bundled xs1 PON
 ```
 
-Exit codes: `0` the PON is usable, `1` refused, with the reason a run gives. `validate-pon` is a
-different check: how a PON was built, reported rather than refused.
+| Option | As in run-all |
+|--------|---------------|
+| `--pon-model` / `-P` | The PON to check |
+| `--assay` / `-A` | The run's assay: picks the bundled PON when `-P` is not given, and is compared with the PON's |
+| `--pon-variant` | `all_unique` (default) or `duplex`: which bundled PON |
+| `--genome` / `-G` | `hg19` (default) or `hg38`: which bundled PONs |
+
+Exit codes: `0` the PON is usable, or no PON is resolved (neither `-P` nor a bundled PON for
+the assay, so a run with these options is not scored); `1` refused, with the reason a run gives;
+`2` a usage error. `validate-pon` is a different check: how a PON was built, reported rather
+than refused.
 
 ---
 
