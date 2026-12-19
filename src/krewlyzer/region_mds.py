@@ -281,6 +281,7 @@ def region_mds_stage(
             resolved_pon_path,
             record_dir=None if owns_sample_record else output,
             sample=sample_name,
+            assay=assay,
             output_format=output_format,
             compress=compress,
         )

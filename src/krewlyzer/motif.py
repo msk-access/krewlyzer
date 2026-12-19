@@ -200,6 +200,7 @@ def motif(
             resolved_pon_path,
             record_dir=output,
             sample=sample_name,
+            assay=assay,
             output_format=output_format,
             compress=compress,
         )

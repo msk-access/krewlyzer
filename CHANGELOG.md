@@ -578,6 +578,16 @@ All notable changes to this project will be documented in this file.
   was built and never stops a run. Container runs use the last release's image, which has no
   `check-pon`, so until the next release a container run with a PON stops at the check.
 
+- **Every scoring tool refuses a PON built for another assay, as run-all did.** A PON's
+  baselines are fitted to donors of one assay, so a sample of another scored against it is
+  compared with regions it was not measured on, under `pon_applied=True`. run-all refused it;
+  `fsc`, `fsr`, `fsd`, `wps`, `ocf`, `motif`, `region-entropy` and `region-mds`, given `--assay`
+  and a PON that records another, scored against it with no warning. The refusal is now made
+  where every route loads its PON, before any work, and names the PON and both assays. Assays
+  compare without case; a run or a PON naming no assay is not compared. run-all reports any
+  unusable PON (unreadable, older than the version floor, or of another assay) as an error line;
+  it showed a traceback for the first two.
+
 - **The tool-level OCF, region-entropy and UXM modules no longer take the reference.** Each
   declared a `path fasta` input its command never used: `krewlyzer ocf`, `region-entropy` and
   `uxm` read no reference. OCF and region-entropy correct GC with extract's factor tables, which

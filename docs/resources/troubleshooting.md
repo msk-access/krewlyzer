@@ -274,15 +274,19 @@ krewlyzer build-pon samples.txt -a xs2 -r hg19.fa -o pon.parquet \
 
 ## PON Model Issues {#pon}
 
-### "Assay mismatch warning"
-**Cause**: PON model built with different assay than sample.
+### "PON ... was built for assay 'xs1', and this run is 'xs2'"
+**Cause**: The PON was built from donors of another assay. Its baselines are fitted to the
+regions those donors were measured on, so z-scores against it would compare the sample with
+regions it was not measured on.
 
-**Impact**: Results may be less accurate but processing continues.
+**Impact**: run-all and every feature tool stop before any work and write nothing. Assays
+compare without case; a run without `--assay`, or a PON that records no assay, is not compared.
 
-**Solution**: Use a PON model built from the same assay:
+**Solution**: Pass the PON built for the run's assay (with `--assay` and no `-P`, krewlyzer uses
+the bundled one), or `--skip-pon` to write the features unscored:
 ```bash
-krewlyzer fsc -i sample.bed.gz -o output/ \
-    -P matching_assay.pon.parquet
+krewlyzer fsc -i sample.bed.gz -o output/ --assay xs2 \
+    -P xs2.all_unique.pon.parquet
 ```
 
 ### PON normalization looks wrong
