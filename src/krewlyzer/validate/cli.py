@@ -335,7 +335,7 @@ def check_pon_for_run(
     from krewlyzer.core.pon_integration import UnusablePonError, load_pon_model
 
     try:
-        pon = load_pon_model(pon_model)
+        pon = load_pon_model(pon_model, assay=None)
     except UnusablePonError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)

@@ -74,15 +74,6 @@ class TestValidatePanelConfig:
         assert len(result.warnings) > 0
         assert "WGS mode" in result.warnings[0]
 
-    def test_assay_mismatch_is_error(self):
-        """Assay mismatch = error."""
-        pon = MockPonModel(panel_mode=True, assay="xs1")
-        result = validate_panel_config(pon, target_regions=None, assay="xs2")
-
-        assert not result.valid
-        assert len(result.errors) > 0
-        assert "Assay mismatch" in result.errors[0]
-
     def test_missing_ontarget_gc_warns(self, tmp_path):
         """Panel PON without gc_bias_ontarget = warning."""
         pon = MockPonModel(panel_mode=True, gc_bias_ontarget=None)
