@@ -315,33 +315,68 @@ def validate_pon(
 
 
 def check_pon_for_run(
-    pon_model: Path = typer.Argument(
-        ..., exists=True, dir_okay=False, help="The PON a run would score against."
+    pon_model: Optional[Path] = typer.Option(
+        None, "--pon-model", "-P", help="PON model for GC correction and z-scores"
+    ),
+    assay: Optional[str] = typer.Option(
+        None,
+        "--assay",
+        "-A",
+        help="Assay code (xs1, xs2), as run-all is given it: picks the bundled PON, and "
+        "is compared with the PON's",
+    ),
+    pon_variant: str = typer.Option(
+        "all_unique",
+        "--pon-variant",
+        help="PON variant: 'all_unique' (default, max coverage) or 'duplex' (highest accuracy)",
+    ),
+    genome: str = typer.Option(
+        "hg19", "--genome", "-G", help="Genome build (hg19/GRCh37/hg38/GRCh38)"
     ),
 ) -> None:
-    """Refuse, once, a PON every run would refuse before any work.
+    """Refuse, once, the PON every run with these options would refuse before any work.
 
-    Every run loads its PON before any work and stops on one it cannot score
-    against: one it cannot load, or one older than the version floor. The
-    pipeline runs this once per PON before any sample starts. Refused by each
-    sample instead, under a retry-then-ignore policy, the run finished with no
-    samples and exited 0.
+    Takes run-all's PON options and resolves them as run-all does: `--pon-model`,
+    else the bundled PON for `--assay` and `--pon-variant`. Then loads it as every
+    run does, and stops on what every run stops on: a `--pon-model` that is not
+    there, a PON it cannot load, one older than the version floor, or one built
+    for another assay. The pipeline runs this once per distinct setting before
+    any sample starts. Refused by each sample instead, under a retry-then-ignore
+    policy, the run finished with no samples and exited 0.
 
     `validate-pon` checks how a PON was built; this checks only whether a run
-    can use it, by the same code the run loads it with.
+    can use it, by the same code the run resolves and loads it with.
 
-    Exit codes: 0 usable, 1 refused.
+    Exit codes: 0 usable, or no PON resolved (a run with these options is not
+    scored); 1 refused; 2 a usage error.
     """
-    from krewlyzer.core.pon_integration import UnusablePonError, load_pon_model
+    from krewlyzer.assets import AssetManager
+    from krewlyzer.core.asset_resolution import resolve_pon_model
+    from krewlyzer.core.pon_integration import load_pon_model
 
-    try:
-        pon = load_pon_model(pon_model, assay=None)
-    except UnusablePonError as e:
+    try:  # each raises ValueError, UnusablePonError included, as run-all reports them
+        path, _source = resolve_pon_model(
+            pon_model, assay, False, AssetManager(genome), variant=pon_variant
+        )
+        if path is None:
+            reason = (
+                f"no bundled {pon_variant} PON for assay '{assay}' on {genome}"
+                if assay
+                else "no --pon-model or --assay"
+            )
+            console.print(
+                escape(
+                    f"No PON resolved ({reason}): a run with these options is not scored."
+                )
+            )
+            return
+        pon = load_pon_model(path, assay=assay)
+    except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
     console.print(
         escape(
-            f"{pon_model.name}: usable ({pon.assay}, n={pon.n_samples}, built for "
+            f"{path.name}: usable ({pon.assay}, n={pon.n_samples}, built for "
             f"{pon.krewlyzer_version or 'unknown'})"
         )
     )

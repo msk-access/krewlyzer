@@ -31,9 +31,11 @@ _STAND_IN = """#!/bin/bash
 case "$1" in
   --version) echo "krewlyzer version: 0.0.0-standin" ;;
   check-pon)
-    case " $STANDIN_REFUSE " in
-      *" $(basename "$2") "*) echo "stand-in: $(basename "$2") is refused" >&2; exit 1 ;;
-    esac ;;
+    for word in "${@:2}"; do
+      case " $STANDIN_REFUSE " in
+        *" $(basename -- "$word") "*) echo "stand-in: $(basename -- "$word") is refused" >&2; exit 1 ;;
+      esac
+    done ;;
   *) echo "stand-in: $1 fails" >&2; exit 3 ;;
 esac
 """
