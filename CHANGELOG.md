@@ -573,7 +573,9 @@ All notable changes to this project will be documented in this file.
   resolves and loads the PON by the code the samples use, and exits 1 on a refusal. The pipeline
   runs it once for each setting a scored row runs with, its assay and its PON (a row's `pon` or
   `--pon_model`), given as the modules give them, with `--pon_variant` and `--genome`, so an
-  assay's bundled PON is checked as the samples will load it. Only a row with a BAM or a BED is
+  assay's bundled PON is checked as the samples will load it. An XS1 or XS2 row with no PON of
+  its own on hg38, where none is bundled (they are GRCh37 only), runs unscored, as before: its
+  check passes, and says so only in the check task's output. Only a row with a BAM or a BED is
   scored: a `meth_bam`-only row's `pon` is not checked. Every sample waits until each check has
   finished. A refusal of any one setting stops the whole run with its reason, the samples with
   other settings included: `KREWLYZER_CHECK_PON` is `terminate` in `nextflow.config`, as

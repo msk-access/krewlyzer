@@ -53,7 +53,7 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay and `--pon_variant`. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason |
+| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay, `--pon_variant` and `--genome`; one is bundled only for `XS1` and `XS2` on GRCh37 (`hg19`), so any other row with neither runs unscored. An `XS1` or `XS2` row on hg38 passes its check, which says so only in the check task's output. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
 | `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
 

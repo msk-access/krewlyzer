@@ -8057,7 +8057,8 @@ ACCESS_003,/data/sample3.bam,,,,,false,XS2,,
 
 When `assay=XS2` is set:
 - PON: krewlyzer's bundled `xs2.all_unique.pon.parquet` (`xs2.duplex.pon.parquet` with
-  `--pon_variant duplex`), unless the row's `pon` or `--pon_model` names one
+  `--pon_variant duplex`), unless the row's `pon` or `--pon_model` names one. Both are GRCh37
+  (the default `--genome hg19`): with `--genome hg38` none is bundled, and the row runs unscored
 - Targets: `{asset_dir}/targets/GRCh37/xs2.targets.bed`
 
 ---
@@ -9101,7 +9102,7 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay and `--pon_variant`. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason |
+| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay, `--pon_variant` and `--genome`; one is bundled only for `XS1` and `XS2` on GRCh37 (`hg19`), so any other row with neither runs unscored. An `XS1` or `XS2` row on hg38 passes its check, which says so only in the check task's output. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
 | `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
 
@@ -9323,11 +9324,14 @@ is recognised from the file's contents.
 ## Assay Resolution
 
 A row's PON is its `pon`, else `--pon_model`. With neither, krewlyzer uses its bundled PON for
-the row's assay and `--pon_variant`; there is none for `WGS`, so a `WGS` row with neither runs
-unscored. `--asset_dir` is not read for a PON. Targets come from `--asset_dir` when `assay` is
+the row's assay, `--pon_variant` and `--genome`. One is bundled only for `XS1` and `XS2` on
+GRCh37 (`--genome hg19` or `GRCh37`), so any other row with neither runs unscored: a `WGS` row
+is not checked, and an `XS1` or `XS2` row on hg38 passes its PON check, which says so only in
+the check task's output.
+`--asset_dir` is not read for a PON. Targets come from `--asset_dir` when `assay` is
 set and it is provided.
 
-| Assay | Bundled PON (`--pon_variant all_unique`) | Targets (`--asset_dir`) | Genes |
+| Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Targets (`--asset_dir`) | Genes |
 |-------|-----|---------|:-----:|
 | `XS1` | `xs1.all_unique.pon.parquet` | `xs1.targets.bed` | 128 |
 | `XS2` | `xs2.all_unique.pon.parquet` | `xs2.targets.bed` | 146 |
