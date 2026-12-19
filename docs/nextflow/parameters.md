@@ -36,7 +36,7 @@ or `false` too.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--outdir` | `./results` | Output directory |
-| `--asset_dir` | | Base directory for PON/targets (enables assay resolution). One that does not exist stops the run at launch |
+| `--asset_dir` | | Base directory for an assay's targets and WPS anchors (enables their assay resolution); a PON is not read from it. One that does not exist stops the run at launch |
 | `--targets` | | Global target BED (fallback if not in samplesheet). One that does not exist stops the run at launch, unless `--skip_target_regions` |
 | `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
@@ -53,7 +53,7 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | Global PON model path (fallback). Each PON the run resolves, this one, a row's `pon` or an assay's bundled one, is checked once with `krewlyzer check-pon` before any sample starts; one every sample would refuse stops the run with the reason |
+| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay and `--pon_variant`. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; one every sample would refuse stops the run with the reason |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
 | `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
 

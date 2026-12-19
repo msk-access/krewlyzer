@@ -30,6 +30,7 @@ import json
 import os
 import re
 import subprocess
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, FrozenSet, List, Optional, Sequence, Tuple
@@ -89,6 +90,9 @@ class Launch:
     ]  # task -> its krewlyzer command line, word by word
     staged: Dict[str, FrozenSet[str]]  # task -> the names staged into its folder
     queues: Dict[str, str]  # task -> its queue, as the trace records it
+    # task -> its work folders, one per attempt: two tasks of one name and tag are two folders
+    # under one name in `tasks` and `commands`
+    folders: Counter[str]
 
 
 def _launch(
@@ -140,7 +144,7 @@ def _launch(
     )
     log = done.stdout + done.stderr
     tasks = frozenset(f"{m.group(1)} ({m.group(2) or ''})" for m in _TASK.finditer(log))
-    commands, staged = {}, {}
+    commands, staged, folders = {}, {}, Counter()
     for run in (folder / "work").glob("*/*/.command.run"):
         # The header quotes the name with ' under 26.04 and with " under 26.10.
         name = re.search(
@@ -150,6 +154,7 @@ def _launch(
         )
         assert name, run
         task = f"{name.group(1)} ({name.group(2) or ''})"
+        folders[task] += 1
         body = (run.parent / ".command.sh").read_text().split("cat <<-END_VERSIONS")[0]
         if "krewlyzer" in body:
             commands[task] = tuple(body.replace("\\\n", " ").split())
@@ -159,7 +164,7 @@ def _launch(
     if trace.exists():
         for row in csv.DictReader(trace.read_text().splitlines(), delimiter="\t"):
             queues[row["name"].rsplit(":", 1)[-1]] = row["queue"]
-    return Launch(done.returncode, log, tasks, commands, staged, queues)
+    return Launch(done.returncode, log, tasks, commands, staged, queues, folders)
 
 
 def _observed(name: str, launch: Launch):

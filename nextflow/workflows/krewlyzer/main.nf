@@ -47,6 +47,7 @@ workflow KREWLYZER {
     // 1. PARSE AND VALIDATE SAMPLESHEET
     // =====================================================
     INPUT_CHECK(rows)
+    ch_versions = ch_versions.mix(INPUT_CHECK.out.versions.first())
 
     // =====================================================
     // 2. MODE SELECTION
