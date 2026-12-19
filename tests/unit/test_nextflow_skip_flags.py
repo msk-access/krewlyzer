@@ -126,11 +126,11 @@ def _passes(text: str, flag: str, var: str) -> bool:
     ),
 )
 def test_a_module_given_targets_also_passes_the_assay_and_genome(module: str):
-    """A panel row reaches a module with no targets file whenever `resolveTargets` finds none: its
-    assay lookup under `--asset_dir` names files the data folder does not hold, so on a documented
-    run it finds none. The module then still passes `--assay` and `--genome`, and krewlyzer
-    resolves the assay's own targets for that genome, or refuses. A module that left either out
-    would measure a panel sample as WGS, or on another build's targets, with exit 0.
+    """A panel row reaches a module with no targets file unless its `targets` or `--targets`
+    names one: an assay's own targets are krewlyzer's to resolve (`resolveTargets`). The module
+    then passes `--assay` and `--genome`, and krewlyzer resolves the assay's targets for that
+    genome, or refuses. A module that left either out would measure a panel sample as WGS, or
+    on another build's targets, with exit 0; the PON check would compare the PON with them.
     """
     text = (_MODULES / module / "main.nf").read_text()
     assert _passes(

@@ -8065,7 +8065,8 @@ When `assay=XS2` is set:
 - PON: krewlyzer's bundled `xs2.all_unique.pon.parquet` (`xs2.duplex.pon.parquet` with
   `--pon_variant duplex`), unless the row's `pon` or `--pon_model` names one. Both are GRCh37
   (the default `--genome hg19`): with `--genome hg38` none is bundled, and the row runs unscored
-- Targets: `{asset_dir}/targets/GRCh37/xs2.targets.bed`
+- Targets: krewlyzer's bundled `xs2.targets.bed.gz`, unless the row's `targets` or `--targets`
+  names a file
 
 ---
 
@@ -9115,8 +9116,8 @@ or `false` too.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--outdir` | `./results` | Output directory |
-| `--asset_dir` | | Base directory for an assay's targets and WPS anchors (enables their assay resolution); a PON is not read from it. One that does not exist stops the run at launch |
-| `--targets` | | Global target BED (fallback if not in samplesheet). One that does not exist stops the run at launch, unless `--skip_target_regions` |
+| `--asset_dir` | | Base directory for an assay's WPS anchors (enables their assay resolution); a PON or targets are not read from it. One that does not exist stops the run at launch |
+| `--targets` | | Targets for every row whose `targets` is empty. With neither, krewlyzer uses its bundled targets for the row's assay and `--genome`, and stops a row whose assay it has none for. One that does not exist stops the run at launch, unless `--skip_target_regions` |
 | `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
 | `--verbose` | `false` | Enable verbose logging |
@@ -9132,7 +9133,7 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay, `--pon_variant` and `--genome`; one is bundled only for `XS1` and `XS2` on GRCh37 (`hg19`), so any other row with neither runs unscored. An `XS1` or `XS2` row on hg38 passes its check, which says so only in the check task's output. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason |
+| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay, `--pon_variant` and `--genome`; one is bundled only for `XS1` and `XS2` on GRCh37 (`hg19`), so any other row with neither runs unscored. An `XS1` or `XS2` row on hg38 passes its check, which says so only in the check task's output. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay, its PON and its targets, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason. A bundled PON is refused on every run until it is rebuilt: it records no digest of its targets |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
 | `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
 
@@ -9358,13 +9359,16 @@ the row's assay, `--pon_variant` and `--genome`. One is bundled only for `XS1` a
 GRCh37 (`--genome hg19` or `GRCh37`), so any other row with neither runs unscored: a `WGS` row
 is not checked, and an `XS1` or `XS2` row on hg38 passes its PON check, which says so only in
 the check task's output.
-`--asset_dir` is not read for a PON. Targets come from `--asset_dir` when `assay` is
-set and it is provided.
+A row's targets are its `targets`, else `--targets`. With neither, krewlyzer uses its bundled
+targets for the row's assay and `--genome`, and stops a row whose assay it has none for. Each
+setting a scored row runs with, its assay, its PON and its targets, is checked once before any
+sample starts, and a PON built on other targets than the row's stops the run. `--asset_dir` is
+read for WPS anchors only, not for a PON or targets.
 
-| Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Targets (`--asset_dir`) | Genes |
+| Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Bundled targets (GRCh37) | Genes |
 |-------|-----|---------|:-----:|
-| `XS1` | `xs1.all_unique.pon.parquet` | `xs1.targets.bed` | 128 |
-| `XS2` | `xs2.all_unique.pon.parquet` | `xs2.targets.bed` | 146 |
+| `XS1` | `xs1.all_unique.pon.parquet` | `xs1.targets.bed.gz` | 128 |
+| `XS2` | `xs2.all_unique.pon.parquet` | `xs2.targets.bed.gz` | 146 |
 | `WGS` | None | None | - |
 
 ## Example

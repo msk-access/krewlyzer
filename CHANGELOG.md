@@ -619,9 +619,10 @@ All notable changes to this project will be documented in this file.
   run that ended 0 with no samples. The new `krewlyzer check-pon` takes run-all's PON and targets
   options (`-P`, `-A`, `--pon-variant`, `-G`, `-T`, `--skip-target-regions`), resolves them and
   loads the PON by the code the samples use, and exits 1 on a refusal. The pipeline
-  runs it once for each setting a scored row runs with, its assay and its PON (a row's `pon` or
-  `--pon_model`), given as the modules give them, with `--pon_variant` and `--genome`, so an
-  assay's bundled PON is checked as the samples will load it. An XS1 or XS2 row with no PON of
+  runs it once for each setting a scored row runs with, its assay, its PON (a row's `pon` or
+  `--pon_model`) and its targets (a row's `targets` or `--targets`), given as the modules give
+  them, with `--pon_variant`, `--genome` and `--skip_target_regions`, so an assay's bundled PON
+  and targets are checked as the samples will load them. An XS1 or XS2 row with no PON of
   its own on hg38, where none is bundled (they are GRCh37 only), runs unscored, as before: its
   check passes, and says so only in the check task's output. Only a row with a BAM or a BED is
   scored: a `meth_bam`-only row's `pon` is not checked. Every sample waits until each check has
@@ -634,11 +635,13 @@ All notable changes to this project will be documented in this file.
   release's image, which has no `check-pon`, so until the next release a container run with a PON
   or an assay stops at the check.
 
-  The pipeline no longer looks up an assay's PON under `--asset_dir`. It looked for
+  The pipeline no longer looks up an assay's PON or targets under `--asset_dir`. It looked for
   `pon/GRCh37/<assay>.pon.parquet`, a name the shipped PONs do not have, and ignored
-  `--pon_variant`: with the shipped data it found none, warned, and krewlyzer resolved the
-  bundled PON in each task. krewlyzer alone resolves it now; `--asset_dir` still serves targets
-  and WPS anchors.
+  `--pon_variant`, and for `targets/GRCh37/<assay>.targets.bed`, where the shipped targets are
+  `.bed.gz`: with the shipped data it found neither, warned, and krewlyzer resolved them in each
+  task. krewlyzer alone resolves them now; `--asset_dir` serves only WPS anchors. A folder of
+  uncompressed targets laid out as the pipeline looked for them is no longer read: name its
+  file in the row's `targets` or `--targets`.
 
 - **Every scoring tool refuses a PON built for another assay, as run-all did.** A PON's
   baselines are fitted to donors of one assay, so a sample of another scored against it is

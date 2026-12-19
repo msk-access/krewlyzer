@@ -169,7 +169,8 @@ When `assay=XS2` is set:
 - PON: krewlyzer's bundled `xs2.all_unique.pon.parquet` (`xs2.duplex.pon.parquet` with
   `--pon_variant duplex`), unless the row's `pon` or `--pon_model` names one. Both are GRCh37
   (the default `--genome hg19`): with `--genome hg38` none is bundled, and the row runs unscored
-- Targets: `{asset_dir}/targets/GRCh37/xs2.targets.bed`
+- Targets: krewlyzer's bundled `xs2.targets.bed.gz`, unless the row's `targets` or `--targets`
+  names a file
 
 ---
 

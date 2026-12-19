@@ -8,8 +8,8 @@
     - Read and check the samplesheet while the workflow is built (samplesheetRows): its shape,
       its assays, and that what each row reads exists, each BAM with an index
     - Parse each row; route it by the columns it names
-    - Pass on each row's PON (its own, or --pon_model); resolve targets and WPS anchors
-      from assay codes
+    - Pass on each row's PON and targets (its own, or --pon_model and --targets); resolve
+      WPS anchors from assay codes
     - Check each PON setting a scored row runs with once, before any sample starts
       (KREWLYZER_CHECK_PON)
     - Handle single_sample_maf bypass
@@ -76,18 +76,15 @@ def scoringAssay(meta) {
     return meta.assay && meta.assay != 'UNKNOWN' && meta.assay != 'WGS' ? meta.assay.toLowerCase() : ''
 }
 
+// A row's targets are its own or --targets, as its PON is its own or --pon_model. An assay's
+// bundled targets are krewlyzer's to resolve, in the task, from the `--assay` and `--genome` the
+// modules give it (`resolve_target_regions`), which refuses an assay it has none for. The pipeline
+// resolved them here too, from an assay map that looked for
+// `<asset_dir>/targets/GRCh37/<assay>.targets.bed`, a name the shipped targets (`.bed.gz`) do not
+// have: it found none, warned, and fell through to --targets.
 def resolveTargets(row) {
-    def assayToTargets = [
-        'XS1': 'GRCh37/xs1.targets.bed',
-        'XS2': 'GRCh37/xs2.targets.bed'
-    ]
     if (params.skip_target_regions) return []
     if (row.targets) return inputFile(row.targets)
-    if (row.assay && params.asset_dir && assayToTargets[row.assay]) {
-        def assay_targets = inputFile("${params.asset_dir}/targets/${assayToTargets[row.assay]}")
-        if (assay_targets.exists()) return assay_targets
-        log.warn "Targets not found for assay ${row.assay}: ${assay_targets}"
-    }
     if (params.targets) return inputFile(params.targets)
     return []
 }
@@ -314,11 +311,12 @@ workflow INPUT_CHECK {
     // =====================================================
     // Each sample resolves and loads its PON before any work, and stops on one it cannot score
     // against: a --pon-model that is not there, one it cannot load, one older than the version
-    // floor, one built for another assay. Refused by every sample, the retry-then-ignore policy
-    // made that a run that finished with no samples and exited 0. So `krewlyzer check-pon` runs
-    // once for each setting a scored row runs with, its assay argument and its PON, and resolves
-    // and loads the PON as the samples will, an assay's bundled PON included. No row goes on
-    // until every check has finished.
+    // floor, one built for another assay or on other targets than the sample's. Refused by every
+    // sample, the retry-then-ignore policy made that a run that finished with no samples and
+    // exited 0. So `krewlyzer check-pon` runs once for each setting a scored row runs with, its
+    // assay argument, its PON and its targets, and resolves them and loads the PON as the samples
+    // will, an assay's bundled PON and targets included. No row goes on until every check has
+    // finished.
     //
     // Only a row with a BAM or a BED is scored; a meth_bam-only row runs UXM, which reads no PON.
     // A setting with neither an assay nor a PON resolves none, and under --skip_pon no sample is
@@ -335,9 +333,9 @@ workflow INPUT_CHECK {
         }
         .map {
             meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
-            [scoringAssay(meta), pon]
+            [scoringAssay(meta), pon, targets]
         }
-        .filter { assay, pon -> assay || pon }
+        .filter { assay, pon, targets -> assay || pon }
         .unique()
     KREWLYZER_CHECK_PON(ch_pon_settings)
     ch_pons_checked = ch_pon_settings.count()
