@@ -599,15 +599,17 @@ All notable changes to this project will be documented in this file.
   its donors were run on, but no route compared them with the run's: a panel sample was z-scored
   against a PON built on other targets, a WGS PON or none at all, under `pon_applied=True`, and
   run-all only warned when one side had targets and the other did not. Every route that scores
-  (run-all, the fragment tools, region entropy, motif and run-all's region MDS), and
+  (run-all, the fragment tools, region entropy, motif and region MDS), and
   `check-pon`, now compares the PON's targets digest with the run's before any work, and refuses
   a difference with an error naming the PON and both targets files. The digest is of the parsed intervals, so the same targets gzipped,
   `chr`-named or in another order agree. A panel PON that records no digest is refused on every
   run, a WGS run included, by an error that opens with that reason. **Every bundled PON records
   none, so every run that resolves one is refused until they are rebuilt,** and the pipeline's
   PON check stops a launch with such a row before any sample starts; `--skip-pon` (`--skip_pon`
-  in the pipeline) writes the features unscored meanwhile, and no setting lifts the refusal. The
-  standalone `region-mds` takes no targets yet, so it is checked as a WGS run. Run-all and the
+  in the pipeline) writes the features unscored meanwhile, and no setting lifts the refusal.
+  `region-mds` takes `-T` and `--skip-target-regions` for this, resolved as every tool resolves
+  them, and the pipeline's tool-level Region-MDS is given the sample's targets, as the PON check
+  is. The targets select no fragments: Region MDS still counts every fragment. Run-all and the
   fragment tools print this error, and their other errors about settings, with each name as it
   is named: a name with brackets lost them.
 

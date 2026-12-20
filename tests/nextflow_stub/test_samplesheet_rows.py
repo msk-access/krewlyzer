@@ -678,6 +678,7 @@ def test_each_pon_setting_is_checked_once_and_then_the_samples_start(
     assert _PON_SAMPLES <= _started(run), sorted(run.tasks)
 
 
+@pytest.mark.parametrize("mode", ["runall", "tool"])
 @pytest.mark.parametrize(
     "assay, row_targets, params, targets",
     [
@@ -696,14 +697,16 @@ def test_each_pon_setting_is_checked_once_and_then_the_samples_start(
         ),
     ],
 )
-def test_the_check_is_given_what_run_all_is_given(
-    nextflow, pons, pon_stand_in, tmp_path, assay, row_targets, params, targets
+def test_the_check_is_given_what_each_sample_is_given(
+    nextflow, pons, pon_stand_in, tmp_path, mode, assay, row_targets, params, targets
 ):
-    """`--pon_model`, `--pon_variant` and the targets reach the check as they reach run-all,
-    and the row's assay as run-all gets it: `XS2` as `--assay xs2`, `wgs` (read as `WGS`) as
-    no assay. The targets are the row's `targets`, else `--targets`, and none under
-    `--skip_target_regions`; with neither, krewlyzer resolves the assay's own, and an
-    `--asset_dir` laid out as the pipeline once read it is not read for them.
+    """`--pon_model`, `--pon_variant` and the targets reach the check as they reach run-all, or
+    under `--use_runall false` every tool that scores, and the row's assay as they get it:
+    `XS2` as `--assay xs2`, `wgs` (read as `WGS`) as no assay. The targets are the row's
+    `targets`, else `--targets`, and none under `--skip_target_regions`; with neither,
+    krewlyzer resolves the assay's own, and an `--asset_dir` laid out as the pipeline once
+    read it is not read for them. A tool given fewer than the check compares its PON with
+    other targets, and refuses the sample the check passed.
     """
     assets = tmp_path / "assets"
     (assets / "targets" / "GRCh37").mkdir(parents=True)
@@ -715,6 +718,7 @@ def test_the_check_is_given_what_run_all_is_given(
         pon_stand_in,
         tmp_path / "run",
         [_HEADER, row],
+        mode=mode,
         params={
             "pon_model": str(pons / "c.pon.parquet"),
             "pon_variant": "duplex",
@@ -734,13 +738,24 @@ def test_the_check_is_given_what_run_all_is_given(
         named = {w: words[i + 1] for i, w in enumerate(words) if w in options}
         return {**named, "--skip-target-regions": "--skip-target-regions" in words}
 
-    runall = [t for t in run.commands if t.startswith("KREWLYZER_RUNALL")]
     checks = [t for t in run.commands if t.startswith(_CHECK)]
-    assert runall and len(checks) == 1, sorted(run.tasks)
-    to_runall = given(list(run.commands[runall[0]]))
-    assert to_runall.get("--target-regions") == targets, to_runall
-    assert to_runall["--skip-target-regions"] == bool(params.get("skip_target_regions"))
-    assert given(_check_words(run, checks[0].split("(", 1)[1][:-1])) == to_runall
+    scoring = {
+        t: given(list(words))
+        for t, words in run.commands.items()
+        if "--pon-model" in words and not t.startswith(_CHECK)
+    }
+    if mode == "runall":
+        assert list(scoring) == ["KREWLYZER_RUNALL (S_ONE)"], sorted(run.tasks)
+    elif (
+        assay == "XS2"
+    ):  # Region-MDS runs only for a sample with an assay, as in run-all
+        assert "KREWLYZER_REGION_MDS (S_ONE)" in scoring, sorted(run.tasks)
+    assert len(checks) == 1, sorted(run.tasks)
+    to_check = given(_check_words(run, checks[0].split("(", 1)[1][:-1]))
+    assert to_check.get("--target-regions") == targets, to_check
+    assert to_check["--skip-target-regions"] == bool(params.get("skip_target_regions"))
+    differs = {t: to_tool for t, to_tool in scoring.items() if to_tool != to_check}
+    assert not differs, f"the check is given {to_check}; {differs}"
 
 
 def test_only_rows_that_are_scored_have_their_pon_checked(

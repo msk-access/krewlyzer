@@ -296,7 +296,7 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
             str(out),
             *untargeted,
         ],
-        "region-mds": ["region-mds", bam, ref, str(out), *scored],
+        "region-mds": ["region-mds", bam, ref, str(out), *untargeted],
         "check-pon": ["check-pon", *untargeted],
     }[route]
 
@@ -932,15 +932,7 @@ def _fragments(directory):
         "fsd",
         "region-entropy",
         pytest.param("motif", marks=requires_data),
-        pytest.param(
-            "region-mds",
-            marks=[
-                requires_data,
-                pytest.mark.xfail(
-                    strict=True, reason="region-mds takes no targets yet"
-                ),
-            ],
-        ),
+        pytest.param("region-mds", marks=requires_data),
         "check-pon",
     ],
 )
@@ -957,7 +949,8 @@ def test_every_scoring_route_compares_its_targets_with_the_pon(
     compares them again in its own stage, whose refusal run-all would log and carry on past:
     it must have run. `check-pon`, which the pipeline runs before any sample, compares them as
     the samples do. The other targets' name has brackets, which rich reads as markup unless
-    the message is escaped: the refusal names them as they are named.
+    the message is escaped: the refusal names them as they are named. region-mds reports the
+    refusal as a usage error, as it does a PON it cannot use.
     """
     from typer.testing import CliRunner
 
@@ -1029,7 +1022,7 @@ def test_every_scoring_route_compares_its_targets_with_the_pon(
             )
             assert status == "ran", f"region MDS {status}: {caplog.text[-800:]}"
         return
-    assert result.exit_code == 1, output[-800:]
+    assert result.exit_code == (2 if route == "region-mds" else 1), output[-800:]
     assert "a.targets.bed" in output and other.name in output, output[-800:]
     written = (
         sorted(p.name for p in out.rglob("*") if p.is_file()) if out.exists() else []
