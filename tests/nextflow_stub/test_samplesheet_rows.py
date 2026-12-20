@@ -496,7 +496,8 @@ def test_run_all_names_the_shipped_samplesheet_s_bed_row(nextflow, inputs, tmp_p
 # Each sample loads its PON before any work and stops on one it cannot score against. Refused by
 # every sample under the institutional profile's policy, three retries then `ignore`, that was a
 # run that ended 0 with no samples. `KREWLYZER_CHECK_PON` makes the refusal once for each setting
-# a scored row runs with, its assay argument, its PON and its targets, before any sample starts.
+# a row with a BAM or a BED runs with, its assay argument, its PON and its targets, before any
+# sample starts.
 #
 # A stand-in launch, not `-stub`: a stub check always succeeds, so no refusal could be seen.
 # `krewlyzer` on `PATH` is a script whose `check-pon` refuses when the file name of any of its

@@ -354,8 +354,8 @@ def check_pon_for_run(
     """Refuse, once, the PON every run with these options would refuse before any work.
 
     Takes run-all's PON and targets options and resolves them as run-all does:
-    `--pon-model`, else none under `--skip-pon`, else the bundled PON for `--assay`
-    and `--pon-variant`; then
+    `--pon-model`, or none under `--skip-pon` (the two together are refused, as
+    run-all refuses them), else the bundled PON for `--assay` and `--pon-variant`; then
     `--target-regions`, else none under `--skip-target-regions`, else the bundled
     targets for `--assay`. Then loads the PON as every run does, and stops on what
     every run stops on: a `--pon-model` that is not there, a PON it cannot load, one

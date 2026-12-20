@@ -10,7 +10,7 @@
     - Parse each row; route it by the columns it names
     - Pass on each row's PON and targets (its own, or --pon_model and --targets); resolve
       WPS anchors from assay codes
-    - Check each PON setting a scored row runs with once, before any sample starts
+    - Check each setting a row with a BAM or a BED runs with once, before any sample starts
       (KREWLYZER_CHECK_PON)
     - Handle single_sample_maf bypass
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -313,10 +313,10 @@ workflow INPUT_CHECK {
     // against: a --pon-model that is not there, one it cannot load, one older than the version
     // floor, one built for another assay or on other targets than the sample's. Refused by every
     // sample, the retry-then-ignore policy made that a run that finished with no samples and
-    // exited 0. So `krewlyzer check-pon` runs once for each setting a scored row runs with, its
-    // assay argument, its PON and its targets, and resolves them and loads the PON as the samples
-    // will, an assay's bundled PON and targets included. No row goes on until every check has
-    // finished.
+    // exited 0. So `krewlyzer check-pon` runs once for each setting a row with a BAM or a BED runs
+    // with, its assay argument, its PON and its targets, and resolves them and loads the PON as
+    // the samples will, an assay's bundled PON and targets included. No row goes on until every
+    // check has finished.
     //
     // Only a row with a BAM or a BED is scored; a meth_bam-only row runs UXM, which reads no PON.
     // Under --skip_pon no row is given a PON (resolvePon), and each still resolves its targets,

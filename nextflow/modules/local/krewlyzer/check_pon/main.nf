@@ -10,7 +10,7 @@
     targets than the sample's. Refused by every sample, the institutional
     retry-then-ignore policy turned that into a run that finished with no
     samples and exited 0. `check-pon` makes the same refusal, by the same code,
-    once per setting a scored row runs with: its assay argument, its PON and its
+    once per setting a row with a BAM or a BED runs with: its assay argument, its PON and its
     targets, given here as the scoring modules give them, with their variant,
     genome, --skip_target_regions and --skip_pon, so krewlyzer resolves the PON and
     targets each sample will, an assay's bundled ones included. Under --skip_pon no
