@@ -608,8 +608,8 @@ All notable changes to this project will be documented in this file.
   PON check stops a launch with such a row before any sample starts; `--skip-pon` (`--skip_pon`
   in the pipeline) writes the features unscored meanwhile, and no setting lifts the refusal.
   `region-mds` takes `-T` and `--skip-target-regions` for this, resolved as every tool resolves
-  them and compared with the sample folder's record as every tool compares them, and the
-  pipeline's tool-level Region-MDS is given the sample's targets, as the PON check
+  them and, when it scores, compared with the sample folder's record as every tool compares
+  them, and the pipeline's tool-level Region-MDS is given the sample's targets, as the PON check
   is. The targets select no fragments: Region MDS still counts every fragment. Run-all and the
   fragment tools print this error, and their other errors about settings, with each name as it
   is named: a name with brackets lost them.

@@ -11,12 +11,16 @@ setting for every one of them, and the code that made the folder for every one b
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
 from conftest import OWN_COMMIT, plain, requires_data
 from krewlyzer import identity
 from krewlyzer.cli import app
+from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 
 from .runall import record, synth_run_all, write_vcf
 from .synth import BASELINE, make_sample
@@ -439,11 +443,57 @@ def test_a_tool_into_a_folder_another_commit_made_is_refused(
     assert _files(out) == before, "a refused run wrote into the folder"
 
 
-@pytest.mark.parametrize("tool", ["fsc", "motif", "region-entropy", "region-mds"])
-def test_a_tool_given_other_targets_than_the_folder_is_refused(sample, tmp_path, tool):
-    """Each tool that takes targets compares them with the folder's record. Unchecked, its tables
-    would sit beside tables made on other targets, under a record naming those, and its PON would
-    be compared with targets the sample was not measured on.
+def _pon_on(targets: Path, path: Path) -> Path:
+    """A PON the loader accepts, built in panel mode on ``targets``, with no baselines."""
+    from krewlyzer.core.output_provenance import target_regions_digest
+
+    row = {
+        "table": "metadata",
+        "schema_version": "1.0",
+        "assay": "",
+        "n_samples": 21.0,
+        "krewlyzer_version": format_version(MIN_PON_VERSION),
+        "panel_mode": True,
+        "target_regions_file": targets.name,
+        "target_regions_sha256": target_regions_digest(targets),
+    }
+    pd.DataFrame([row]).to_parquet(path)
+    return path
+
+
+def _targets(sample, tmp_path: Path, case: str) -> Path:
+    """The targets a tool is given after run-all made the folder on ``targets.bed``."""
+    if case == "same":
+        return sample.assets.targets
+    path = {
+        "other-name": tmp_path / "other.targets.bed",
+        "other-intervals": tmp_path / "elsewhere" / "targets.bed",
+    }[case]
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("".join(sample.assets.targets.read_text().splitlines(True)[:2]))
+    return path
+
+
+#: What the refusal names: the file, or, under the same name, its intervals.
+_NAMED = {
+    "other-name": "target_regions=targets.bed there, other.targets.bed here",
+    "other-intervals": "target_regions_sha256=",
+}
+
+
+@pytest.mark.parametrize("case", ["same", "other-name", "other-intervals"])
+@pytest.mark.parametrize(
+    "tool", ["fsc", "motif", "region-entropy", "region-mds", "region-mds-unscored"]
+)
+def test_a_tool_is_held_to_the_folder_s_targets_where_they_change_what_it_writes(
+    sample, tmp_path, tool, case
+):
+    """fsc, motif and region-entropy split their tables by the targets, and region-mds compares
+    its PON with them: scored on other targets than the folder's, it would score the sample
+    against donors on other targets. Each compares them with the folder's record, the file and
+    its intervals. Unscored, region-mds writes nothing that depends on them (they select no
+    fragments), and is not held to them, as fsc is not held to an E1 setting where it writes no
+    gene FSC.
     """
     out = tmp_path / "out"
     assert (
@@ -453,17 +503,20 @@ def test_a_tool_given_other_targets_than_the_folder_is_refused(sample, tmp_path,
         is None
     )
     before = _files(out)
-    other = tmp_path / "other.targets.bed"
-    other.write_text("".join(sample.assets.targets.read_text().splitlines(True)[:2]))
+    targets = _targets(sample, tmp_path, case)
+    adder = ADDERS[tool.removesuffix("-unscored")](sample, out, tmp_path)
+    args = [a for a in adder if a != "--skip-target-regions"]
+    if tool == "region-mds":  # Scored, against a PON built on the targets it is given.
+        pon = _pon_on(targets, tmp_path / "t.pon.parquet")
+        args = [a for a in args if a != "--skip-pon"] + ["-P", pon]
+    result = _cli(*args, "-T", targets)
 
-    args = [
-        a for a in ADDERS[tool](sample, out, tmp_path) if a != "--skip-target-regions"
-    ]
-    result = _cli(*args, "-T", other)
-
+    if case == "same" or tool == "region-mds-unscored":
+        assert result.exit_code == 0, result.output
+        return
     assert result.exit_code == EXIT.get(tool, 1), result.output
     said = plain(result.output)
-    assert "target_regions=targets.bed there, other.targets.bed here" in said, said
+    assert _NAMED[case] in said, said
     assert "Traceback" not in result.output
     assert _files(out) == before, "a refused run wrote into the folder"
 

@@ -5983,9 +5983,10 @@ krewlyzer region-mds sample.bam ref.fa output/ --assay xs2 \
 
 The PON is compared with the run's targets before any work, as every tool compares them: `-T`,
 else none under `--skip-target-regions`, else the assay's bundled targets. A PON built on other
-targets is refused, as a usage error (exit 2), and so are targets other than those the sample
-folder's record names, as every tool refuses them. The targets select no fragments: Region MDS
-counts every fragment in the gene BED's regions.
+targets is refused, as a usage error (exit 2). Scored, the targets must also be those the sample
+folder's record names, as every tool's must; unscored (`--skip-pon`, or no PON for the assay),
+they are not compared, since no table it writes depends on them. The targets select no
+fragments: Region MDS counts every fragment in the gene BED's regions.
 
 ### Z-Score Formula
 

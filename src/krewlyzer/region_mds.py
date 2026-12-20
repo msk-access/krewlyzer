@@ -145,11 +145,12 @@ def region_mds_stage(
     The body of the `region-mds` command, with plain arguments. run-all called the typer command
     as a function and passed no `pon_variant`, so a typer `OptionInfo` reached the PON resolver in
     its place. Named `region_mds_stage` because `run_region_mds` is the Rust entry point.
-    ``owns_sample_record`` is set by run-all, which owns the sample's record: it skips the
-    second-PON check. ``target_regions`` are the targets the PON is checked against
-    (`refuse_other_targets`), resolved by the caller as every tool resolves them: run-all's, or
-    the command's. They select no fragments: Region MDS counts every fragment in the gene BED's
-    regions.
+    ``owns_sample_record`` is set by run-all, which owns the sample's record and has checked it:
+    it skips the checks of the folder's settings and of a second PON. ``target_regions`` are the
+    targets the PON is checked against (`refuse_other_targets`), resolved by the caller as every
+    tool resolves them: run-all's, or the command's. When it scores, they are also compared with
+    the folder's record. They select no fragments: Region MDS counts every fragment in the gene
+    BED's regions.
     """
     from krewlyzer import _core
     from krewlyzer.assets import AssetManager
@@ -257,18 +258,24 @@ def region_mds_stage(
 
         try:
             # The filters it takes: it reads the BAM, so with other ones its tables would come
-            # from fragments the sample's BED does not hold. And the targets: its PON is compared
-            # with them, so with other ones it would score against donors on other targets.
+            # from fragments the sample's BED does not hold.
+            settings = {
+                "genome": genome,
+                "assay": assay,
+                **filter_settings(mapq=mapq, minlen=minlen, maxlen=maxlen),
+            }
+            if resolved_pon_path is not None:
+                # The targets only when it scores: they select no fragments, and are what its
+                # PON is compared with, so on other ones it would score against donors on other
+                # targets.
+                settings["target_regions"] = target_regions
+                settings["target_regions_sha256"] = target_regions_digest(
+                    target_regions
+                )
             refuse_a_different_configuration(
                 output,
                 sample_name,
-                {
-                    "genome": genome,
-                    "assay": assay,
-                    "target_regions": target_regions,
-                    "target_regions_sha256": target_regions_digest(target_regions),
-                    **filter_settings(mapq=mapq, minlen=minlen, maxlen=maxlen),
-                },
+                settings,
                 output_format=output_format,
                 compress=compress,
             )
