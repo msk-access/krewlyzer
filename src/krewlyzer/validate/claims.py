@@ -417,6 +417,26 @@ CLAIMS: Tuple[Claim, ...] = (
         "the panel default; the single tools used 50 here, so their panel tables "
         "held 1/50th of run-all's rows",
     ),
+    # -- Targets reader -------------------------------------------------------
+    Claim(
+        "targets.max_coord",
+        "i32::MAX as u64",
+        RustConst("targets.rs", "MAX_COORD"),
+        "COITree stores i32, so a larger coordinate would wrap; the reader's "
+        "error, the CHANGELOG, _core.pyi and validate_targets quote it as "
+        "2147483647 (targets.max_coord_in_error)",
+    ),
+    Claim(
+        "targets.max_coord_in_error",
+        "2147483647",
+        RustPattern(
+            "targets.rs",
+            r"a coordinate is larger than (\d+)",
+            "the coordinate limit the targets reader's error names",
+        ),
+        "i32::MAX, spelled out because the error's reason is a static string: "
+        "it must name the MAX_COORD the reader applies (targets.max_coord)",
+    ),
 )
 
 

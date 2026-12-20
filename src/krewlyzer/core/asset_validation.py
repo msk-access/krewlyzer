@@ -22,8 +22,10 @@ Usage:
     # A targets file: the number of intervals, or ValueError naming the file and line
     n = validate_targets(targets_path)
 
-All validation happens in Python at the orchestration layer.
-Rust code assumes files are already validated.
+Validation happens at the orchestration layer, before the Rust code that reads a file
+runs. A targets file is checked by Rust itself: `validate_targets` calls the targets reader
+(`_core.targets`, rust/src/targets.rs) that every on/off-target decision and the targets
+digest read it with, so a file it passes is one they can read.
 """
 
 import gzip
