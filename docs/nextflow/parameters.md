@@ -37,7 +37,7 @@ or `false` too.
 |-----------|---------|-------------|
 | `--outdir` | `./results` | Output directory |
 | `--asset_dir` | | Base directory for an assay's WPS anchors (enables their assay resolution); a PON or targets are not read from it. One that does not exist stops the run at launch |
-| `--targets` | | Targets for every row whose `targets` is empty. With neither, krewlyzer uses its bundled targets for the row's assay and `--genome`, and stops a row whose assay it has none for. One that does not exist stops the run at launch, unless `--skip_target_regions` |
+| `--targets` | | Targets for every row whose `targets` is empty. With neither, an `XS1` or `XS2` row uses krewlyzer's bundled targets for `--genome`, and stops the run at its check on hg38, where none are bundled; a `WGS` row, or one with no assay, runs without targets. One that does not exist stops the run at launch, unless `--skip_target_regions` |
 | `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
 | `--verbose` | `false` | Enable verbose logging |

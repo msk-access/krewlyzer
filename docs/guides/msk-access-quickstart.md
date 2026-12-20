@@ -173,6 +173,13 @@ When `assay=XS2` is set:
 - Targets: krewlyzer's bundled `xs2.targets.bed.gz` (GRCh37), unless the row's `targets` or
   `--targets` names a file. None are bundled for hg38: there a row without its own stops the run
   at its PON check
+- Scoring: the bundled PONs record no targets digest, so until they are rebuilt every run that
+  resolves one is refused, and the pipeline stops at its PON check before any sample starts.
+  Meanwhile, `--skip_pon` writes the features unscored; to score them, name a PON built with this
+  version on the same targets in the row's `pon` or `--pon_model`
+  ([Building Your Own PON](#building-your-own-pon)).
+  Container runs use the last release's image, which has no `check-pon`, so until the next release
+  this example stops at that check in a container, under `--skip_pon` too
 
 ---
 

@@ -8082,6 +8082,13 @@ When `assay=XS2` is set:
 - Targets: krewlyzer's bundled `xs2.targets.bed.gz` (GRCh37), unless the row's `targets` or
   `--targets` names a file. None are bundled for hg38: there a row without its own stops the run
   at its PON check
+- Scoring: the bundled PONs record no targets digest, so until they are rebuilt every run that
+  resolves one is refused, and the pipeline stops at its PON check before any sample starts.
+  Meanwhile, `--skip_pon` writes the features unscored; to score them, name a PON built with this
+  version on the same targets in the row's `pon` or `--pon_model`
+  ([Building Your Own PON](#building-your-own-pon)).
+  Container runs use the last release's image, which has no `check-pon`, so until the next release
+  this example stops at that check in a container, under `--skip_pon` too
 
 ---
 
@@ -9132,7 +9139,7 @@ or `false` too.
 |-----------|---------|-------------|
 | `--outdir` | `./results` | Output directory |
 | `--asset_dir` | | Base directory for an assay's WPS anchors (enables their assay resolution); a PON or targets are not read from it. One that does not exist stops the run at launch |
-| `--targets` | | Targets for every row whose `targets` is empty. With neither, krewlyzer uses its bundled targets for the row's assay and `--genome`, and stops a row whose assay it has none for. One that does not exist stops the run at launch, unless `--skip_target_regions` |
+| `--targets` | | Targets for every row whose `targets` is empty. With neither, an `XS1` or `XS2` row uses krewlyzer's bundled targets for `--genome`, and stops the run at its check on hg38, where none are bundled; a `WGS` row, or one with no assay, runs without targets. One that does not exist stops the run at launch, unless `--skip_target_regions` |
 | `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
 | `--verbose` | `false` | Enable verbose logging |
@@ -9376,8 +9383,9 @@ resolve: a `WGS` row is checked only when it has targets, its own or `--targets`
 those alone, and an `XS1` or `XS2` row on hg38, where no targets are bundled either, needs its
 own `targets` or `--targets`, or its check stops the run; with them it runs unscored, which its
 check says only in the check task's output.
-A row's targets are its `targets`, else `--targets`. With neither, krewlyzer uses its bundled
-targets for the row's assay and `--genome`, and stops a row whose assay it has none for. Each
+A row's targets are its `targets`, else `--targets`. With neither, an `XS1` or `XS2` row uses
+krewlyzer's bundled targets for `--genome`, and stops the run at its check on hg38, where none are
+bundled; a `WGS` row, or one with no assay, runs without targets. Each
 setting a row with a `bam` or a `bed` runs with, its assay, its PON and its targets, is checked
 once before any sample starts, under `--skip_pon` too, and a PON built on other targets than the
 row's, or targets that cannot be resolved, stop the run. `--asset_dir` is
@@ -9388,6 +9396,13 @@ read for WPS anchors only, not for a PON or targets.
 | `XS1` | `xs1.all_unique.pon.parquet` | `xs1.targets.bed.gz` | 128 |
 | `XS2` | `xs2.all_unique.pon.parquet` | `xs2.targets.bed.gz` | 146 |
 | `WGS` | None | None | - |
+
+The bundled PONs record no targets digest, so until they are rebuilt each is refused, and a row
+that resolves one (an `XS1` or `XS2` row on GRCh37 with no `pon` of its own and no `--pon_model`)
+stops the run at its check, before any sample starts. Meanwhile, `--skip_pon` writes its features
+unscored; to score them, name a PON built with this version on the row's targets. Container runs
+use the last release's image, which has no `check-pon`, so until the next release a container run
+with a PON, an assay or targets stops at the check, under `--skip_pon` too.
 
 ## Example
 
