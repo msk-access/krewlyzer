@@ -251,18 +251,22 @@ def region_mds_stage(
             filter_settings,
             refuse_a_different_configuration,
             refuse_tables_of_unrecorded_filters,
+            target_regions_digest,
         )
         from krewlyzer.validate.contract import STAGE_TABLES
 
         try:
             # The filters it takes: it reads the BAM, so with other ones its tables would come
-            # from fragments the sample's BED does not hold.
+            # from fragments the sample's BED does not hold. And the targets: its PON is compared
+            # with them, so with other ones it would score against donors on other targets.
             refuse_a_different_configuration(
                 output,
                 sample_name,
                 {
                     "genome": genome,
                     "assay": assay,
+                    "target_regions": target_regions,
+                    "target_regions_sha256": target_regions_digest(target_regions),
                     **filter_settings(mapq=mapq, minlen=minlen, maxlen=maxlen),
                 },
                 output_format=output_format,

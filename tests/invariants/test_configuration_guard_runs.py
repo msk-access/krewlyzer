@@ -439,6 +439,35 @@ def test_a_tool_into_a_folder_another_commit_made_is_refused(
     assert _files(out) == before, "a refused run wrote into the folder"
 
 
+@pytest.mark.parametrize("tool", ["fsc", "motif", "region-entropy", "region-mds"])
+def test_a_tool_given_other_targets_than_the_folder_is_refused(sample, tmp_path, tool):
+    """Each tool that takes targets compares them with the folder's record. Unchecked, its tables
+    would sit beside tables made on other targets, under a record naming those, and its PON would
+    be compared with targets the sample was not measured on.
+    """
+    out = tmp_path / "out"
+    assert (
+        synth_run_all(
+            sample, out, skip_target_regions=False, target_regions=sample.assets.targets
+        )
+        is None
+    )
+    before = _files(out)
+    other = tmp_path / "other.targets.bed"
+    other.write_text("".join(sample.assets.targets.read_text().splitlines(True)[:2]))
+
+    args = [
+        a for a in ADDERS[tool](sample, out, tmp_path) if a != "--skip-target-regions"
+    ]
+    result = _cli(*args, "-T", other)
+
+    assert result.exit_code == EXIT.get(tool, 1), result.output
+    said = plain(result.output)
+    assert "target_regions=targets.bed there, other.targets.bed here" in said, said
+    assert "Traceback" not in result.output
+    assert _files(out) == before, "a refused run wrote into the folder"
+
+
 def test_the_record_says_the_format_it_was_written_in(sample, tmp_path):
     """Invariant #1: two formats, two recorded values."""
     assert synth_run_all(sample, tmp_path / "p") is None
