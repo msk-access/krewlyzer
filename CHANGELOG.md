@@ -611,8 +611,9 @@ All notable changes to this project will be documented in this file.
   them and, when it scores, compared with the sample folder's record as every tool compares
   them, and the pipeline's tool-level Region-MDS is given the sample's targets, as the PON check
   is. The targets select no fragments: Region MDS still counts every fragment. Run-all and the
-  fragment tools print this error, and their other errors about settings, with each name as it
-  is named: a name with brackets lost them.
+  fragment tools print this error with each name as it is named, as run-all prints every
+  refusal on loading a PON and the fragment tools their refusal of other settings than the
+  sample folder's: a name with brackets lost them.
 
 - **A PON the samples would refuse stops the pipeline before any sample starts.** Each sample
   resolves and loads its PON before any work, and stops on one it cannot score against: a

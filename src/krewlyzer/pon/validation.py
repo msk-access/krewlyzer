@@ -1,9 +1,9 @@
 """
 PON Validation utilities.
 
-Checks a PON model against a sample's configuration: the assay, the panel PON's on-target GC
-baseline, and `--skip-pon` with `-P`. Their targets are compared before this, by
-`refuse_other_targets`.
+Warns of a panel PON without its on-target GC baseline, and checks `--skip-pon` with `-P`.
+A PON built for another assay or on other targets than the run's is refused where it is
+loaded (`core.pon_integration.load_pon_model`), before this.
 """
 
 from dataclasses import dataclass

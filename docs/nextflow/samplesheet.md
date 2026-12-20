@@ -121,9 +121,10 @@ is recognised from the file's contents.
 A row's PON is its `pon`, else `--pon_model`. With neither, krewlyzer uses its bundled PON for
 the row's assay, `--pon_variant` and `--genome`. One is bundled only for `XS1` and `XS2` on
 GRCh37 (`--genome hg19` or `GRCh37`), so any other row with neither runs unscored if its targets
-resolve: a `WGS` row is not checked, and an `XS1` or `XS2` row on hg38, where no targets are
-bundled either, needs its own `targets` or `--targets`, or its check stops the run; with them it
-runs unscored, which its check says only in the check task's output.
+resolve: a `WGS` row is checked only when it has targets, its own or `--targets`, and then for
+those alone, and an `XS1` or `XS2` row on hg38, where no targets are bundled either, needs its
+own `targets` or `--targets`, or its check stops the run; with them it runs unscored, which its
+check says only in the check task's output.
 A row's targets are its `targets`, else `--targets`. With neither, krewlyzer uses its bundled
 targets for the row's assay and `--genome`, and stops a row whose assay it has none for. Each
 setting a row with a `bam` or a `bed` runs with, its assay, its PON and its targets, is checked
