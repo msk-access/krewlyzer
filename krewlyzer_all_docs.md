@@ -368,6 +368,9 @@ krewlyzer check-pon -P model.pon.parquet -T panel.bed   # this PON, for a run on
 | `--target-regions` / `-T` | The run's targets, compared with the PON's. Without it, the bundled targets for `--assay`, as in run-all |
 | `--skip-target-regions` | A run without targets (WGS), even when `--assay` has bundled targets |
 
+The targets are resolved as run-all resolves them, with a PON or without: an assay with no
+bundled targets for `--genome`, such as `xs1` on hg38, is refused unless `-T` names them.
+
 Exit codes: `0` the PON is usable, or no PON is resolved (neither `-P` nor a bundled PON for
 the assay, so a run with these options is not scored; it says why); `1` refused, with the reason
 a run gives, an unsupported `--genome` or targets a run cannot resolve included, as run-all
@@ -8064,9 +8067,11 @@ ACCESS_003,/data/sample3.bam,,,,,false,XS2,,
 When `assay=XS2` is set:
 - PON: krewlyzer's bundled `xs2.all_unique.pon.parquet` (`xs2.duplex.pon.parquet` with
   `--pon_variant duplex`), unless the row's `pon` or `--pon_model` names one. Both are GRCh37
-  (the default `--genome hg19`): with `--genome hg38` none is bundled, and the row runs unscored
-- Targets: krewlyzer's bundled `xs2.targets.bed.gz`, unless the row's `targets` or `--targets`
-  names a file
+  (the default `--genome hg19`): with `--genome hg38` none is bundled, and a row that names its
+  own targets runs unscored
+- Targets: krewlyzer's bundled `xs2.targets.bed.gz` (GRCh37), unless the row's `targets` or
+  `--targets` names a file. None are bundled for hg38: there a row without its own stops the run
+  at its PON check
 
 ---
 
@@ -9133,7 +9138,7 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay, `--pon_variant` and `--genome`; one is bundled only for `XS1` and `XS2` on GRCh37 (`hg19`), so any other row with neither runs unscored. An `XS1` or `XS2` row on hg38 passes its check, which says so only in the check task's output. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay, its PON and its targets, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason. A bundled PON is refused on every run until it is rebuilt: it records no digest of its targets |
+| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay, `--pon_variant` and `--genome`; one is bundled only for `XS1` and `XS2` on GRCh37 (`hg19`), so any other row with neither runs unscored if its targets resolve. None are bundled for hg38 either: an `XS1` or `XS2` row there needs its own `targets` or `--targets`, or its check stops the run; with them it runs unscored, which its check says only in the check task's output. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay, its PON and its targets, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason. A bundled PON is refused on every run until it is rebuilt: it records no digest of its targets |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
 | `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
 
@@ -9356,13 +9361,15 @@ is recognised from the file's contents.
 
 A row's PON is its `pon`, else `--pon_model`. With neither, krewlyzer uses its bundled PON for
 the row's assay, `--pon_variant` and `--genome`. One is bundled only for `XS1` and `XS2` on
-GRCh37 (`--genome hg19` or `GRCh37`), so any other row with neither runs unscored: a `WGS` row
-is not checked, and an `XS1` or `XS2` row on hg38 passes its PON check, which says so only in
-the check task's output.
+GRCh37 (`--genome hg19` or `GRCh37`), so any other row with neither runs unscored if its targets
+resolve: a `WGS` row is not checked, and an `XS1` or `XS2` row on hg38, where no targets are
+bundled either, needs its own `targets` or `--targets`, or its check stops the run; with them it
+runs unscored, which its check says only in the check task's output.
 A row's targets are its `targets`, else `--targets`. With neither, krewlyzer uses its bundled
 targets for the row's assay and `--genome`, and stops a row whose assay it has none for. Each
 setting a scored row runs with, its assay, its PON and its targets, is checked once before any
-sample starts, and a PON built on other targets than the row's stops the run. `--asset_dir` is
+sample starts, and a PON built on other targets than the row's, or targets that cannot be
+resolved, stop the run. `--asset_dir` is
 read for WPS anchors only, not for a PON or targets.
 
 | Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Bundled targets (GRCh37) | Genes |

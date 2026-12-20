@@ -614,17 +614,21 @@ All notable changes to this project will be documented in this file.
 - **A PON the samples would refuse stops the pipeline before any sample starts.** Each sample
   resolves and loads its PON before any work, and stops on one it cannot score against: a
   `--pon-model` that is not there, one it cannot load, one older than the version floor, one
-  built for another assay, or one built on other targets than the run's. Under the institutional
+  built for another assay, or one built on other targets than the run's; and, scored or not, on
+  targets it cannot resolve, such as an XS1 or XS2 row's on hg38. Under the institutional
   profile's policy, three retries and then `ignore`, that refusal, made by every sample, became a
   run that ended 0 with no samples. The new `krewlyzer check-pon` takes run-all's PON and targets
-  options (`-P`, `-A`, `--pon-variant`, `-G`, `-T`, `--skip-target-regions`), resolves them and
-  loads the PON by the code the samples use, and exits 1 on a refusal. The pipeline
+  options (`-P`, `-A`, `--pon-variant`, `-G`, `-T`, `--skip-target-regions`), resolves them as
+  the samples do, the targets with a PON or without, loads the PON by the code the samples use,
+  and exits 1 on a refusal. The pipeline
   runs it once for each setting a scored row runs with, its assay, its PON (a row's `pon` or
   `--pon_model`) and its targets (a row's `targets` or `--targets`), given as the modules give
   them, with `--pon_variant`, `--genome` and `--skip_target_regions`, so an assay's bundled PON
-  and targets are checked as the samples will load them. An XS1 or XS2 row with no PON of
-  its own on hg38, where none is bundled (they are GRCh37 only), runs unscored, as before: its
-  check passes, and says so only in the check task's output. Only a row with a BAM or a BED is
+  and targets are checked as the samples will load them. An XS1 or XS2 row on hg38, where no PON
+  or targets are bundled (they are GRCh37 only), stops the launch at its check unless it names
+  targets of its own (its `targets` or `--targets`), where each of its samples refused them;
+  with them and no PON of its own it runs unscored, which its check says only in the task's
+  output. Only a row with a BAM or a BED is
   scored: a `meth_bam`-only row's `pon` is not checked. Every sample waits until each check has
   finished. A refusal of any one setting stops the whole run with its reason, the samples with
   other settings included: `KREWLYZER_CHECK_PON` is `terminate` in `nextflow.config`, as

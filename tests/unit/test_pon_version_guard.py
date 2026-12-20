@@ -337,7 +337,33 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
         ("missing", [], 1, "no such file"),
         ("no-assay", [], 0, "t.pon.parquet: usable (no assay recorded, n=21"),
         (None, [], 0, "No PON resolved"),
-        ("no data folder", ["-A", "xs1"], 0, "there is no data folder at"),
+        # The targets are resolved as run-all resolves them, with a PON or without: an assay with
+        # none bundled for this genome or data folder is refused, as each sample refuses it.
+        (
+            "no data folder",
+            ["-A", "xs1"],
+            1,
+            "No bundled target regions for assay 'xs1'",
+        ),
+        (
+            None,
+            ["-A", "xs1", "-G", "hg38"],
+            1,
+            "No bundled target regions for assay 'xs1'",
+        ),
+        # Named, they resolve, and with no PON for the assay the run is not scored.
+        (
+            "no data folder",
+            ["-A", "xs1", "-T", "own.targets.bed"],
+            0,
+            "there is no data folder at",
+        ),
+        (
+            None,
+            ["-A", "xs1", "-G", "hg38", "-T", "own.targets.bed"],
+            0,
+            "No PON resolved (no bundled all_unique PON for assay 'xs1' on hg38)",
+        ),
         (None, ["-G", "hg99"], 1, "Unsupported genome: hg99"),
         # A bundled PON records no digest of its targets, so it cannot show they are the run's.
         pytest.param(
@@ -380,9 +406,10 @@ def test_check_pon_refuses_the_pon_every_run_would(
     as run-all does: a `--pon-model` that is not there is refused, an assay picks its bundled
     PON of the variant asked for, and with neither no PON is resolved and nothing is refused.
     The run's targets are resolved as run-all resolves them, the assay's bundled targets
-    included, and a PON built on others is refused. With no data folder, no bundled PON is
-    resolved and it says why. A genome no run accepts is refused as run-all refuses it, with
-    exit 1. Through the CLI, as the pipeline calls it.
+    included, whether or not a PON is: targets a run cannot resolve are refused (on hg38, or
+    with no data folder, none are bundled), and a PON built on others is refused. With no
+    bundled PON for the assay, it says why. A genome no run accepts is refused as run-all
+    refuses it, with exit 1. Through the CLI, as the pipeline calls it.
     """
     from typer.testing import CliRunner
 
@@ -402,6 +429,8 @@ def test_check_pon_refuses_the_pon_every_run_would(
 
         _panel_pon(tmp_path, AssetManager("hg19").get_target_bed("xs1"))
     named = [] if pon in (None, "no data folder") else ["-P", str(path)]
+    (tmp_path / "own.targets.bed").write_text("1\t100\t200\n")
+    args = [str(tmp_path / a) if a == "own.targets.bed" else a for a in args]
     result = CliRunner().invoke(app, ["check-pon", *named, *args])
     assert result.exit_code == exit_code, result.output
     assert says in " ".join(result.output.split())

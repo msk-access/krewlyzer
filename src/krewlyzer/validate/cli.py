@@ -353,8 +353,9 @@ def check_pon_for_run(
     targets for `--assay`. Then loads the PON as every run does, and stops on what
     every run stops on: a `--pon-model` that is not there, a PON it cannot load, one
     older than the version floor, one built for another assay, or one built on
-    other targets than the run's. The targets are resolved only once a PON is: a run
-    with none is not scored. The pipeline runs this once per distinct setting before
+    other targets than the run's. The targets are resolved with a PON or without, as
+    run-all resolves them: targets a run cannot resolve are refused even when no PON
+    is, and the run would not be scored. The pipeline runs this once per distinct setting before
     any sample starts. Refused by each sample instead, under a retry-then-ignore
     policy, the run finished with no samples and exited 0.
 
@@ -379,6 +380,11 @@ def check_pon_for_run(
         path, _source = resolve_pon_model(
             pon_model, assay, False, assets, variant=pon_variant
         )
+        # Before the PON is known, as in run-all: a run resolves its targets, scored or not, and
+        # stops on ones it cannot (an assay with none bundled for this genome or data folder).
+        targets, _source = resolve_target_regions(
+            target_regions, assay, skip_target_regions, assets
+        )
         if path is None:
             if assay:
                 missing = assets.missing_data_reason()
@@ -394,9 +400,6 @@ def check_pon_for_run(
                 )
             )
             return
-        targets, _source = resolve_target_regions(
-            target_regions, assay, skip_target_regions, assets
-        )
         pon = load_pon_model(path, assay=assay, targets=targets)
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")

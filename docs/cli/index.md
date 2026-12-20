@@ -353,6 +353,9 @@ krewlyzer check-pon -P model.pon.parquet -T panel.bed   # this PON, for a run on
 | `--target-regions` / `-T` | The run's targets, compared with the PON's. Without it, the bundled targets for `--assay`, as in run-all |
 | `--skip-target-regions` | A run without targets (WGS), even when `--assay` has bundled targets |
 
+The targets are resolved as run-all resolves them, with a PON or without: an assay with no
+bundled targets for `--genome`, such as `xs1` on hg38, is refused unless `-T` names them.
+
 Exit codes: `0` the PON is usable, or no PON is resolved (neither `-P` nor a bundled PON for
 the assay, so a run with these options is not scored; it says why); `1` refused, with the reason
 a run gives, an unsupported `--genome` or targets a run cannot resolve included, as run-all
