@@ -33,6 +33,7 @@ use crate::bed::{Region, Fragment, ChromosomeMap};
 use crate::engine::{FragmentConsumer, FragmentAnalyzer};
 use crate::gc_correction::CorrectionFactors;
 use crate::targets::TargetsById;
+use crate::contigs::norm_chrom;
 use crate::output_utils::remove_if_present;
 
 /// Smallest and largest fragment length carried by any channel.
@@ -197,7 +198,7 @@ impl FscConsumer {
             });
             
             // Normalize chromosome
-            let chrom_norm = region.chrom.trim_start_matches("chr");
+            let chrom_norm = norm_chrom(&region.chrom);
             let chrom_id = chrom_map.get_id(chrom_norm);
             
             // COITree uses closed intervals [start, end]. BED uses semi-open [start, end).
@@ -641,7 +642,7 @@ impl GeneFscConsumer {
                 ..Default::default()
             });
             // Normalize chromosome (strip chr prefix) consistent with engine.rs
-            let chrom_norm = region.chrom.trim_start_matches("chr");
+            let chrom_norm = norm_chrom(&region.chrom);
             let chrom_id = chrom_map.get_id(chrom_norm);
             let start = region.start as i32;
             let end = (region.end.saturating_sub(1)) as i32;

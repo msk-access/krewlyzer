@@ -28,6 +28,7 @@ use coitrees::{COITree, IntervalNode, IntervalTree};
 
 use crate::gc_correction::CorrectionFactors;
 use crate::targets::TargetsById;
+use crate::contigs::norm_chrom;
 
 /// FSD Consumer with on-target/off-target split support
 /// 
@@ -67,7 +68,7 @@ impl FsdConsumer {
         
         for (i, region) in regions.iter().enumerate() {
             // Map chromosome
-            let chrom_norm = region.chrom.trim_start_matches("chr");
+            let chrom_norm = norm_chrom(&region.chrom);
             let chrom_id = chrom_map.get_id(chrom_norm);
             
             // Add to tree

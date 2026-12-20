@@ -25,6 +25,8 @@
 use std::collections::HashMap;
 
 /// A contig name without a leading `chr`, so `chr1` and `1` compare equal.
+/// Every reader of fragments, regions and targets names a contig by this, one `chr` only, so a
+/// fragment and a region on one contig always share its id.
 pub fn norm_chrom(c: &str) -> &str {
     c.strip_prefix("chr").unwrap_or(c)
 }

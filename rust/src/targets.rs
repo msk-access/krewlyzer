@@ -281,6 +281,48 @@ mod tests {
         }
     }
 
+    /// Counts the fragments a target covers.
+    #[derive(Clone)]
+    struct OnTarget {
+        targets: std::sync::Arc<TargetsById>,
+        covered: u64,
+    }
+
+    impl crate::engine::FragmentConsumer for OnTarget {
+        fn name(&self) -> &str {
+            "on_target"
+        }
+        fn consume(&mut self, fragment: &Fragment) {
+            self.covered += u64::from(self.targets.covers(fragment));
+        }
+        fn merge(&mut self, other: Self) {
+            self.covered += other.covered;
+        }
+    }
+
+    /// The fragment reader and this one name a contig by one rule, so a fragment inside a target
+    /// is on-target whatever its contig is called. The fragment reader once stripped every
+    /// leading `chr` and this one only the first, so on a `chrchr1` contig none was.
+    #[test]
+    fn a_fragment_inside_a_target_is_on_target_whatever_its_contig_is_called() {
+        let missed: Vec<&str> = ["chr1", "1", "chrchr1", "chrUn_gl000220", "GL000220.1"]
+            .into_iter()
+            .filter(|contig| {
+                let mut chrom_map = ChromosomeMap::new();
+                let by_id = targets(&format!("{contig}\t100\t200\n")).by_id(&mut chrom_map);
+                let mut bed = tempfile::NamedTempFile::new().unwrap();
+                writeln!(bed, "{contig}\t120\t180\t0.5").unwrap();
+                bed.flush().unwrap();
+                let consumer = OnTarget { targets: std::sync::Arc::new(by_id), covered: 0 };
+                let counted = crate::engine::FragmentAnalyzer::new(consumer, 1_000)
+                    .process_file(bed.path(), &mut chrom_map, true)
+                    .unwrap();
+                counted.covered != 1
+            })
+            .collect();
+        assert!(missed.is_empty(), "no fragment on-target on {missed:?}");
+    }
+
     #[test]
     fn reads_every_line_of_a_plain_gzip_or_bgzf_file() {
         let dir = tempfile::tempdir().unwrap();

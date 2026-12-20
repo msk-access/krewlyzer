@@ -30,6 +30,7 @@ use crate::bed::{Fragment, ChromosomeMap};
 use crate::engine::{FragmentConsumer, FragmentAnalyzer};
 use crate::gc_correction::CorrectionFactors;
 use crate::targets::{Targets, TargetsById};
+use crate::contigs::norm_chrom;
 
 // Maximum fragment length to track for entropy (covers cfDNA signal 65-400bp, extended to 1000bp)
 const MAX_LEN: usize = 1000;
@@ -144,7 +145,7 @@ impl RegionEntropyConsumer {
                 continue;
             }
 
-            let chrom = cols[0].trim_start_matches("chr");
+            let chrom = norm_chrom(cols[0]);
             let start: i32 = cols[1].parse().unwrap_or(0);
             let end: i32 = cols[2].parse().unwrap_or(0);
             let label = cols[3].to_string();

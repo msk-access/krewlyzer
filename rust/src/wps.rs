@@ -159,7 +159,7 @@ pub fn parse_regions_with_window(bed_path: &Path, window_bp: u64) -> Result<Vec<
             // fields[4] is score (ignored)
             let strand = fields[5].to_string();
             
-            let chrom_norm = chrom_raw.trim_start_matches("chr").to_string();
+            let chrom_norm = norm_chrom(chrom_raw).to_string();
             
             if !valid_chroms.iter().any(|c| c == &chrom_norm) {
                 continue;
@@ -192,7 +192,7 @@ pub fn parse_regions_with_window(bed_path: &Path, window_bp: u64) -> Result<Vec<
             let end: u64 = fields[3].parse::<f64>().unwrap_or(0.0) as u64;
             let strand = fields[4].to_string();
             
-            let chrom_norm = chrom_raw.trim_start_matches("chr").to_string();
+            let chrom_norm = norm_chrom(chrom_raw).to_string();
             
             if !valid_chroms.iter().any(|c| c == &chrom_norm) {
                 continue;
@@ -801,7 +801,7 @@ impl WpsConsumer {
         
         for (i, region) in regions.iter().enumerate() {
             // Map chromosome (handle both chr-prefixed and non-prefixed)
-            let chrom_norm = region.chrom.trim_start_matches("chr");
+            let chrom_norm = norm_chrom(&region.chrom);
             let chrom_id = chrom_map.get_id(chrom_norm);
             
             // The fragments to offer the region: every one whose protection window reaches
@@ -1413,7 +1413,7 @@ pub fn parse_alu_regions(bed_path: &Path) -> Result<Vec<AluRegion>> {
         let fields: Vec<&str> = line.split('\t').collect();
         if fields.len() < 7 { continue; }
         
-        let chrom = fields[0].trim_start_matches("chr").to_string();
+        let chrom = norm_chrom(fields[0]).to_string();
         if !valid_chroms.contains(&chrom) { continue; }
         
         let start: u64 = fields[1].parse().unwrap_or(0);

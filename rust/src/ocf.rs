@@ -62,6 +62,7 @@ use anyhow::{Result, Context};
 use coitrees::{COITree, IntervalNode, IntervalTree};
 use crate::gc_correction::CorrectionFactors;
 use crate::targets::TargetsById;
+use crate::contigs::norm_chrom;
 
 #[derive(Clone, Default)]
 struct LabelStats {
@@ -131,7 +132,7 @@ fn parse_ocr_line(
     };
     
     // Map Chrom
-    let chrom_norm = chrom.trim_start_matches("chr");
+    let chrom_norm = norm_chrom(chrom);
     let chrom_id = chrom_map.get_id(chrom_norm);
     
     // Store Region Info
