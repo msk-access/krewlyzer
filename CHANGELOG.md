@@ -620,12 +620,12 @@ All notable changes to this project will be documented in this file.
   targets it cannot resolve, such as an XS1 or XS2 row's on hg38. Under the institutional
   profile's policy, three retries and then `ignore`, that refusal, made by every sample, became a
   run that ended 0 with no samples. The new `krewlyzer check-pon` takes run-all's PON and targets
-  options (`-P`, `-A`, `--pon-variant`, `-G`, `-T`, `--skip-target-regions`), resolves them as
+  options (`-P`, `-A`, `--pon-variant`, `-G`, `-T`, `--skip-target-regions`, `--skip-pon`), resolves them as
   the samples do, the targets with a PON or without, loads the PON by the code the samples use,
   and exits 1 on a refusal. The pipeline
-  runs it once for each setting a scored row runs with, its assay, its PON (a row's `pon` or
-  `--pon_model`) and its targets (a row's `targets` or `--targets`), given as the modules give
-  them, with `--pon_variant`, `--genome` and `--skip_target_regions`, so an assay's bundled PON
+  runs it once for each setting a row with a BAM or a BED runs with, its assay, its PON (a row's
+  `pon` or `--pon_model`) and its targets (a row's `targets` or `--targets`), given as the modules
+  give them, with `--pon_variant`, `--genome`, `--skip_target_regions` and `--skip_pon`, so an assay's bundled PON
   and targets are checked as the samples will load them. An XS1 or XS2 row on hg38, where no PON
   or targets are bundled (they are GRCh37 only), stops the launch at its check unless it names
   targets of its own (its `targets` or `--targets`), where each of its samples refused them;
@@ -636,10 +636,11 @@ All notable changes to this project will be documented in this file.
   other settings included: `KREWLYZER_CHECK_PON` is `terminate` in `nextflow.config`, as
   `SPLIT_MAF` is, and a check that a site's own `withName` policy ignores
   instead still holds every sample, as the run counts the checks that finished. With
-  `--skip_pon`, or rows with neither a PON nor an assay, nothing is checked. `validate-pon` is
+  `--skip_pon` no PON is checked, and the targets still are, as each sample still resolves them;
+  a row with no assay, PON or targets is not checked. `validate-pon` is
   unchanged: it reports how a PON was built and never stops a run. Container runs use the last
-  release's image, which has no `check-pon`, so until the next release a container run with a PON
-  or an assay stops at the check.
+  release's image, which has no `check-pon`, so until the next release a container run with a PON,
+  an assay or targets stops at the check, under `--skip_pon` too.
 
   The pipeline no longer looks up an assay's PON or targets under `--asset_dir`. It looked for
   `pon/GRCh37/<assay>.pon.parquet`, a name the shipped PONs do not have, and ignored

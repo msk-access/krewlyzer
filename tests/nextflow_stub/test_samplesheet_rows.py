@@ -695,6 +695,7 @@ def test_each_pon_setting_is_checked_once_and_then_the_samples_start(
             None,
             id="skip-targets",
         ),
+        pytest.param("XS2", "", {"skip_pon": True}, None, id="skip-pon"),
     ],
 )
 def test_the_check_is_given_what_each_sample_is_given(
@@ -706,7 +707,8 @@ def test_the_check_is_given_what_each_sample_is_given(
     `targets`, else `--targets`, and none under `--skip_target_regions`; with neither,
     krewlyzer resolves the assay's own, and an `--asset_dir` laid out as the pipeline once
     read it is not read for them. A tool given fewer than the check compares its PON with
-    other targets, and refuses the sample the check passed.
+    other targets, and refuses the sample the check passed. Under `--skip_pon` no PON is
+    given, and `--skip-pon` is: the targets are still resolved.
     """
     assets = tmp_path / "assets"
     (assets / "targets" / "GRCh37").mkdir(parents=True)
@@ -736,13 +738,15 @@ def test_the_check_is_given_what_each_sample_is_given(
 
     def given(words):
         named = {w: words[i + 1] for i, w in enumerate(words) if w in options}
-        return {**named, "--skip-target-regions": "--skip-target-regions" in words}
+        flags = ("--skip-target-regions", "--skip-pon")
+        return {**named, **{flag: flag in words for flag in flags}}
 
     checks = [t for t in run.commands if t.startswith(_CHECK)]
     scoring = {
         t: given(list(words))
         for t, words in run.commands.items()
-        if "--pon-model" in words and not t.startswith(_CHECK)
+        if ("--pon-model" in words or "--skip-pon" in words)
+        and not t.startswith(_CHECK)
     }
     if mode == "runall":
         assert list(scoring) == ["KREWLYZER_RUNALL (S_ONE)"], sorted(run.tasks)
@@ -754,6 +758,7 @@ def test_the_check_is_given_what_each_sample_is_given(
     to_check = given(_check_words(run, checks[0].split("(", 1)[1][:-1]))
     assert to_check.get("--target-regions") == targets, to_check
     assert to_check["--skip-target-regions"] == bool(params.get("skip_target_regions"))
+    assert to_check["--skip-pon"] == bool(params.get("skip_pon"))
     differs = {t: to_tool for t, to_tool in scoring.items() if to_tool != to_check}
     assert not differs, f"the check is given {to_check}; {differs}"
 
@@ -783,9 +788,24 @@ def test_only_rows_that_are_scored_have_their_pon_checked(
     assert "KREWLYZER_UXM (S_METH)" in run.tasks, sorted(run.tasks)
 
 
-def test_a_run_without_a_pon_checks_none(nextflow, pons, pon_stand_in, tmp_path):
+def test_under_skip_pon_each_setting_is_checked_for_its_targets(
+    nextflow, pons, pon_stand_in, tmp_path
+):
+    """Under `--skip_pon` no sample is scored, but each resolves its targets before any work and
+    stops on targets it cannot resolve (an XS1 row's on hg38, a targets file it cannot read).
+    So each setting a row with a BAM or a BED names, its assay or its targets, is checked with
+    `--skip-pon` and no PON, as run-all is given them; a row whose only setting was its PON
+    names none.
+    """
     run = _checked_run(
         nextflow, pons, pon_stand_in, tmp_path / "run", params={"skip_pon": True}
     )
-    assert not [t for t in run.tasks if t.startswith(_CHECK)], sorted(run.tasks)
+    checks = sorted(t for t in run.tasks if t.startswith(_CHECK))
+    assert checks == [
+        f"{_CHECK} (no assay, no PON named, t.targets.bed)",
+        f"{_CHECK} (xs1, no PON named, no targets named)",
+    ], sorted(run.tasks)
+    for check in checks:
+        words = _check_words(run, check.split("(", 1)[1][:-1])
+        assert "--skip-pon" in words and "--pon-model" not in words, words
     assert _PON_SAMPLES <= _started(run), sorted(run.tasks)

@@ -126,9 +126,9 @@ bundled either, needs its own `targets` or `--targets`, or its check stops the r
 runs unscored, which its check says only in the check task's output.
 A row's targets are its `targets`, else `--targets`. With neither, krewlyzer uses its bundled
 targets for the row's assay and `--genome`, and stops a row whose assay it has none for. Each
-setting a scored row runs with, its assay, its PON and its targets, is checked once before any
-sample starts, and a PON built on other targets than the row's, or targets that cannot be
-resolved, stop the run. `--asset_dir` is
+setting a row with a `bam` or a `bed` runs with, its assay, its PON and its targets, is checked
+once before any sample starts, under `--skip_pon` too, and a PON built on other targets than the
+row's, or targets that cannot be resolved, stop the run. `--asset_dir` is
 read for WPS anchors only, not for a PON or targets.
 
 | Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Bundled targets (GRCh37) | Genes |

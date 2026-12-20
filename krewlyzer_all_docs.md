@@ -367,12 +367,13 @@ krewlyzer check-pon -P model.pon.parquet -T panel.bed   # this PON, for a run on
 | `--genome` / `-G` | `hg19` (default) or `hg38`: which bundled PONs and targets |
 | `--target-regions` / `-T` | The run's targets, compared with the PON's. Without it, the bundled targets for `--assay`, as in run-all |
 | `--skip-target-regions` | A run without targets (WGS), even when `--assay` has bundled targets |
+| `--skip-pon` | A run that is not scored: no PON is resolved, and the targets still are |
 
 The targets are resolved as run-all resolves them, with a PON or without: an assay with no
 bundled targets for `--genome`, such as `xs1` on hg38, is refused unless `-T` names them.
 
-Exit codes: `0` the PON is usable, or no PON is resolved (neither `-P` nor a bundled PON for
-the assay, so a run with these options is not scored; it says why); `1` refused, with the reason
+Exit codes: `0` the PON is usable, or no PON is resolved (`--skip-pon`, or neither `-P` nor a
+bundled PON for the assay, so a run with these options is not scored; it says why); `1` refused, with the reason
 a run gives, an unsupported `--genome` or targets a run cannot resolve included, as run-all
 refuses them; `2` a usage error, such
 as an option it does not know. `validate-pon` is a different check: how a PON was built, reported rather
@@ -9145,9 +9146,9 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay, `--pon_variant` and `--genome`; one is bundled only for `XS1` and `XS2` on GRCh37 (`hg19`), so any other row with neither runs unscored if its targets resolve. None are bundled for hg38 either: an `XS1` or `XS2` row there needs its own `targets` or `--targets`, or its check stops the run; with them it runs unscored, which its check says only in the check task's output. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay, its PON and its targets, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason. A bundled PON is refused on every run until it is rebuilt: it records no digest of its targets |
+| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay, `--pon_variant` and `--genome`; one is bundled only for `XS1` and `XS2` on GRCh37 (`hg19`), so any other row with neither runs unscored if its targets resolve. None are bundled for hg38 either: an `XS1` or `XS2` row there needs its own `targets` or `--targets`, or its check stops the run; with them it runs unscored, which its check says only in the check task's output. Each setting a row with a `bam` or a `bed` runs with, its assay, its PON and its targets, is checked once with `krewlyzer check-pon` before any sample starts, under `--skip_pon` too; a refusal of any one stops the whole run with the reason. A bundled PON is refused on every run until it is rebuilt: it records no digest of its targets |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
-| `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
+| `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. Each row's targets are still checked before any sample starts, as each sample resolves them unscored: targets that cannot be resolved stop the run. |
 
 ## Panel & WPS Parameters
 
@@ -9374,9 +9375,9 @@ bundled either, needs its own `targets` or `--targets`, or its check stops the r
 runs unscored, which its check says only in the check task's output.
 A row's targets are its `targets`, else `--targets`. With neither, krewlyzer uses its bundled
 targets for the row's assay and `--genome`, and stops a row whose assay it has none for. Each
-setting a scored row runs with, its assay, its PON and its targets, is checked once before any
-sample starts, and a PON built on other targets than the row's, or targets that cannot be
-resolved, stop the run. `--asset_dir` is
+setting a row with a `bam` or a `bed` runs with, its assay, its PON and its targets, is checked
+once before any sample starts, under `--skip_pon` too, and a PON built on other targets than the
+row's, or targets that cannot be resolved, stop the run. `--asset_dir` is
 read for WPS anchors only, not for a PON or targets.
 
 | Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Bundled targets (GRCh37) | Genes |

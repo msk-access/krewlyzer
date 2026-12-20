@@ -365,6 +365,21 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
             "No PON resolved (no bundled all_unique PON for assay 'xs1' on hg38)",
         ),
         (None, ["-G", "hg99"], 1, "Unsupported genome: hg99"),
+        # Under --skip-pon, as run-all is given it, no PON is resolved and the run is not scored;
+        # its targets are resolved still, and refused as each sample refuses them.
+        (
+            None,
+            ["-A", "xs1", "-G", "hg38", "--skip-pon"],
+            1,
+            "No bundled target regions for assay 'xs1'",
+        ),
+        (
+            None,
+            ["-A", "xs1", "-G", "hg38", "-T", "own.targets.bed", "--skip-pon"],
+            0,
+            "No PON resolved (--skip-pon)",
+        ),
+        ("current", ["--skip-pon"], 1, "Cannot use both --pon-model and --skip-pon"),
         # A bundled PON records no digest of its targets, so it cannot show they are the run's.
         pytest.param(
             None,
@@ -404,8 +419,8 @@ def test_check_pon_refuses_the_pon_every_run_would(
     it before any sample: refused by each sample instead, a retry-then-ignore policy turned it
     into a run that finished with no samples. It takes run-all's PON options and resolves them
     as run-all does: a `--pon-model` that is not there is refused, an assay picks its bundled
-    PON of the variant asked for, and with neither no PON is resolved and nothing is refused.
-    The run's targets are resolved as run-all resolves them, the assay's bundled targets
+    PON of the variant asked for, and with neither, or under `--skip-pon`, no PON is resolved
+    and the PON refuses nothing. The run's targets are resolved as run-all resolves them, the assay's bundled targets
     included, whether or not a PON is: targets a run cannot resolve are refused (on hg38, or
     with no data folder, none are bundled), and a PON built on others is refused. With no
     bundled PON for the assay, it says why. A genome no run accepts is refused as run-all

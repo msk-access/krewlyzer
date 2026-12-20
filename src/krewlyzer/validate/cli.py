@@ -344,11 +344,18 @@ def check_pon_for_run(
         "--skip-target-regions",
         help="A run without targets (WGS), even when --assay has bundled targets",
     ),
+    skip_pon: bool = typer.Option(
+        False,
+        "--skip-pon",
+        help="A run that is not scored, as run-all is given it: no PON is resolved, and the "
+        "targets still are",
+    ),
 ) -> None:
     """Refuse, once, the PON every run with these options would refuse before any work.
 
     Takes run-all's PON and targets options and resolves them as run-all does:
-    `--pon-model`, else the bundled PON for `--assay` and `--pon-variant`; then
+    `--pon-model`, else none under `--skip-pon`, else the bundled PON for `--assay`
+    and `--pon-variant`; then
     `--target-regions`, else none under `--skip-target-regions`, else the bundled
     targets for `--assay`. Then loads the PON as every run does, and stops on what
     every run stops on: a `--pon-model` that is not there, a PON it cannot load, one
@@ -378,7 +385,7 @@ def check_pon_for_run(
     try:
         assets = AssetManager(genome)
         path, _source = resolve_pon_model(
-            pon_model, assay, False, assets, variant=pon_variant
+            pon_model, assay, skip_pon, assets, variant=pon_variant
         )
         # Before the PON is known, as in run-all: a run resolves its targets, scored or not, and
         # stops on ones it cannot (an assay with none bundled for this genome or data folder).
@@ -386,7 +393,9 @@ def check_pon_for_run(
             target_regions, assay, skip_target_regions, assets
         )
         if path is None:
-            if assay:
+            if skip_pon:
+                reason = "--skip-pon"
+            elif assay:
                 missing = assets.missing_data_reason()
                 reason = (
                     f"no bundled {pon_variant} PON for assay '{assay}' on {genome}"

@@ -319,9 +319,9 @@ workflow INPUT_CHECK {
     // finished.
     //
     // Only a row with a BAM or a BED is scored; a meth_bam-only row runs UXM, which reads no PON.
-    // A setting with neither an assay nor a PON resolves none, and under --skip_pon no sample is
-    // scored: neither is checked, and the rows wait only for the samplesheet, which is read before
-    // the run starts.
+    // Under --skip_pon no row is given a PON (resolvePon), and each still resolves its targets,
+    // scored or not, and stops on ones it cannot: its setting is checked with --skip-pon. A
+    // setting with no assay, PON or targets resolves none, and is not checked.
     //
     // A refusal stops the run with its reason (KREWLYZER_CHECK_PON is `terminate` in
     // nextflow.config). The count is for a policy that outranks that: a check ignored after its
@@ -329,13 +329,13 @@ workflow INPUT_CHECK {
     ch_pon_settings = ch_resolved
         .filter {
             meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
-            !params.skip_pon && (bam || bed)
+            bam || bed
         }
         .map {
             meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg ->
             [scoringAssay(meta), pon, targets]
         }
-        .filter { assay, pon, targets -> assay || pon }
+        .filter { assay, pon, targets -> assay || pon || targets }
         .unique()
     KREWLYZER_CHECK_PON(ch_pon_settings)
     ch_pons_checked = ch_pon_settings.count()

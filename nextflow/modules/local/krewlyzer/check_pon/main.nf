@@ -12,8 +12,10 @@
     samples and exited 0. `check-pon` makes the same refusal, by the same code,
     once per setting a scored row runs with: its assay argument, its PON and its
     targets, given here as the scoring modules give them, with their variant,
-    genome and --skip_target_regions, so krewlyzer resolves the PON and targets
-    each sample will, an assay's bundled ones included. INPUT_CHECK holds every sample until
+    genome, --skip_target_regions and --skip_pon, so krewlyzer resolves the PON and
+    targets each sample will, an assay's bundled ones included. Under --skip_pon no
+    PON is resolved, and the targets still are: each sample stops on ones it cannot
+    resolve, scored or not. INPUT_CHECK holds every sample until
     each check passes, and nextflow.config sets this process to `terminate`, so
     a refusal of any one setting stops the whole run with its reason, the
     samples with other settings included.
@@ -39,13 +41,14 @@ process KREWLYZER_CHECK_PON {
     task.ext.when == null || task.ext.when
 
     script:
-    // The scoring modules' own words for these six.
+    // The scoring modules' own words for these seven.
     def pon_arg = pon ? "--pon-model ${pon}" : ""
     def assay_arg = assay ? "--assay ${assay}" : ""
     def pon_variant_arg = params.pon_variant != 'all_unique' ? "--pon-variant ${params.pon_variant}" : ""
     def genome_arg = params.genome ? "--genome ${params.genome}" : ""
     def targets_arg = targets ? "--target-regions ${targets}" : ""
     def skip_targets_arg = params.skip_target_regions ? "--skip-target-regions" : ""
+    def skip_pon_arg = params.skip_pon ? "--skip-pon" : ""
     """
     krewlyzer check-pon \\
         $pon_arg \\
@@ -53,7 +56,8 @@ process KREWLYZER_CHECK_PON {
         $pon_variant_arg \\
         $genome_arg \\
         $targets_arg \\
-        $skip_targets_arg
+        $skip_targets_arg \\
+        $skip_pon_arg
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
