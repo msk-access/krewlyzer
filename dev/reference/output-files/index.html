@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -7079,7 +7079,7 @@ no warning, no error. Never delete it to "clean up" a directory.</p>
 <tr>
 <td><code>target_regions_sha256</code></td>
 <td>str</td>
-<td>The SHA-256 of that target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, by its bytes: the same file at another path gives the same value, another file of the same name another. A rerun into the folder is refused when it differs, as for <code>target_regions</code>. Empty without targets. New in this release: a record without it that names a target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is compared by name, with a WARNING, and run-all extracts its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> again (<a href="../../features/core/extract/">extract</a>)</td>
+<td>The SHA-256 of that target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s intervals, as the one targets reader reads them (sorted, contig without <code>chr</code>): the same intervals at another path, gzipped, reordered, or with or without <code>chr</code> give the same value; other intervals under the same name another. A rerun into the folder is refused when it differs, as for <code>target_regions</code>. Empty without targets. New in this release: a record without it that names a target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is compared by name, with a WARNING, and run-all extracts its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> again (<a href="../../features/core/extract/">extract</a>)</td>
 </tr>
 <tr>
 <td><code>extraction_time_seconds</code></td>
@@ -7428,7 +7428,7 @@ produced by one build against one baseline.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 19, 2026 14:22:38 UTC"><span class="timeago" datetime="2026-11-19T14:22:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 19, 2026 14:22:38 UTC">2026-11-19</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 02:52:01 UTC"><span class="timeago" datetime="2026-12-21T02:52:01+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 02:52:01 UTC">2026-12-21</span>
   </span>
 
     

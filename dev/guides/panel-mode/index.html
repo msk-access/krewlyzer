@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3306,6 +3306,22 @@ when available, providing better accuracy for capture-biased data.</p>
 <li>Standard <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> format (0-based, half-open)</li>
 <li>Optional 4th column for region names</li>
 </ul>
+<p>Every route reads the file with one reader (<code>rust/src/targets.rs</code>), before any work:</p>
+<ul>
+<li>A line needs at least 3 tab-separated fields, with non-negative integer coordinates and an end
+  no smaller than its start. Anything else is an error naming the file and the line, as is a file
+  with no interval at all.</li>
+<li>Blank lines and <code>#</code>, <code>track</code> and <code>browser</code> lines are skipped.</li>
+<li>A zero-length entry (<code>start == end</code>) is counted, and covers no base.</li>
+<li>Contigs are compared with every leading <code>chr</code> removed, so <code>chr1</code> targets match a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> whose
+  contig is <code>1</code>, and every contig is kept.</li>
+<li>Plain and gzipped (bgzip included) files are read alike.</li>
+</ul>
+<p><strong>A fragment is on-target when it shares at least one base with a target</strong>, by this one rule in
+every table: <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, region entropy, the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models and the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> edge mask.</p>
+<p>The run records the targets by name and by a digest of their parsed intervals
+(<code>target_regions_sha256</code>): the same targets gzipped, <code>chr</code>-named or in another order give one
+digest.</p>
 <h2 id="gene-centric-fsc-msk-access">Gene-Centric <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> (MSK-ACCESS)</h2>
 <p>For MSK-ACCESS panels (v1 and v2), krewlyzer provides <strong>gene-level <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> aggregation</strong>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># FSC with gene-level output for MSK-ACCESS v2</span>
@@ -3396,14 +3412,20 @@ when available, providing better accuracy for capture-biased data.</p>
 <p>Using panel-specific anchors reduces noise from irrelevant genome-wide signals and focuses <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> analysis on oncologically relevant regions.</p>
 </div>
 <h2 id="pon-compatibility"><abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> Compatibility</h2>
-<p>The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> model stores whether it was built in panel mode:</p>
+<p>The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> model stores whether it was built in panel mode, and on which targets:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">krewlyzer.pon.model</span><span class="w"> </span><span class="kn">import</span> <span class="n">PonModel</span>
 <a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>
 <a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">pon</span> <span class="o">=</span> <span class="n">PonModel</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">"msk-access.pon.parquet"</span><span class="p">)</span>
 <a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Panel mode: </span><span class="si">{</span><span class="n">pon</span><span class="o">.</span><span class="n">panel_mode</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 <a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Target file: </span><span class="si">{</span><span class="n">pon</span><span class="o">.</span><span class="n">target_regions_file</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Targets digest: </span><span class="si">{</span><span class="n">pon</span><span class="o">.</span><span class="n">target_regions_sha256</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
-<p>For best results, use a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built with the same <code>--target-regions</code> as sample processing.</p>
+<p><strong>Scoring refuses a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built on other targets than the run's</strong>, before any work, with an error
+naming both targets files. The digests are compared, so the same targets gzipped or <code>chr</code>-named
+are accepted. A WGS <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> matches only a WGS run, and a panel <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> that records no digest is
+refused on every run. That includes every <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built before the interval digest, the bundled ones
+among them: rebuild it with <code>build-pon</code> on the run's targets, or pass <code>--skip-pon</code> to write the
+features unscored. See <a href="../../reference/pon-models/#targets-compatibility"><abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> Models</a>.</p>
 <!-- Abbreviation definitions for Krewlyzer documentation -->
 <!-- These provide hover tooltips for technical acronyms -->
 
@@ -3428,7 +3450,7 @@ when available, providing better accuracy for capture-biased data.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 23, 2026 19:41:07 UTC"><span class="timeago" datetime="2026-11-23T19:41:07+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 23, 2026 19:41:07 UTC">2026-11-23</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 02:52:01 UTC"><span class="timeago" datetime="2026-12-21T02:52:01+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 02:52:01 UTC">2026-12-21</span>
   </span>
 
     

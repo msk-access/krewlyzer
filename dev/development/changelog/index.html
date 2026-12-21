@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3352,12 +3352,24 @@
 </ul>
 <h3 id="removed">Removed</h3>
 <ul>
-<li><strong><code>krewlyzer extract --chromosomes</code>.</strong> It was parsed and the result discarded, so
+<li>
+<p><strong><code>krewlyzer.pon.calculate_on_target_rate</code>.</strong> No command called it. It was a sixth reader of
+  the targets file, with its own rule (a fragment on-target by its midpoint). With it go
+  <code>ValidationResult.on_target_rate</code>, which nothing set, and the <code>on_target_rate</code> key the JSON
+  output docs showed in <code>metadata</code>, which <code>features.json</code> never held.</p>
+</li>
+<li>
+<p><strong><code>krewlyzer._core.fsd.calculate_fsd</code>.</strong> No command called it: <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> runs in the single pass. It
+  read the targets file with a loader of its own.</p>
+</li>
+<li>
+<p><strong><code>krewlyzer extract --chromosomes</code>.</strong> It was parsed and the result discarded, so
   <code>--chromosomes chr1</code> wrote a whole-genome <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and a sample whose record looked complete. It is
   now refused as an unknown option (exit 2) rather than ignored. Passing it through was not an
   option: nothing recorded the subset, and a one-chromosome sample under a completion marker is
   indistinguishable from a whole one downstream. The docs advised it for memory errors; they now
-  advise <code>--threads</code>.</li>
+  advise <code>--threads</code>.</p>
+</li>
 <li><strong><code>input_kind</code> <code>outputs</code> (#110).</strong> <code>--from-outputs</code> recorded its cohort as <code>outputs</code>, which said
   read from BAMs while it refused a donor without motif tables, which only a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> gives. It now
   takes a fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s folder too, so a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> records instead what its donors' records say, by
@@ -3824,33 +3836,95 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
-<li><strong>A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> the samples would refuse stops the pipeline before any sample starts.</strong> Each sample
+<li>
+<p><strong>A malformed targets file is refused on every route, before any work.</strong> Each tool checked an
+  explicit <code>--target-regions</code> by its first 10 lines, and the bundled targets an assay resolves to
+  not at all; <code>build-gc-reference</code> read its <code>--target-regions</code> only after its genome-wide steps,
+  minutes in; <code>krewlyzer validate --genome ... --assay ...</code> recorded a bundled gene or targets
+  file that failed its check as not available. Every route now resolves its targets through one
+  check, by the one targets reader (<code>rust/src/targets.rs</code>) that the digest uses: a line with fewer
+  than 3 tab-separated fields, a coordinate that is not a non-negative integer or is above
+  2147483647, an end before its start, or a file with no interval is an error naming the file and
+  the line. Blank, <code>#</code>, <code>track</code> and <code>browser</code> lines are skipped; a zero-length entry is counted
+  and covers no base. The startup banners of run-all and build-pon count the targets' intervals by
+  that reader; they counted lines not starting with <code>#</code>, and showed no count on an error.</p>
+</li>
+<li>
+<p><strong>A fragment is on-target by one rule in every table.</strong> <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, region entropy,
+  extraction's off-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model, the on-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> regions and the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> edge mask each read the
+  targets file with their own code, and they disagreed on a zero-length entry (<code>start == end</code>; the
+  bundled XS1 targets hold four). <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> and the edge mask took one as a base; extraction,
+  region entropy and the on-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> regions as a point that a fragment spanning it overlapped. A
+  fragment beside one was on-target in some tables and off-target in others. All of them now read
+  the targets through the one reader, by one rule: a fragment is on-target when it shares at least
+  one base with a target, and a zero-length entry covers none. Every reader of fragments, regions
+  and targets also names a contig by one rule, without its leading <code>chr</code>: some dropped every
+  leading <code>chr</code> and some only the first, so a contig named <code>chrchr1</code> was <code>1</code> to the fragment
+  reader and <code>chr1</code> to the targets reader, and no fragment on it was on-target. The on-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
+  regions also dropped one when they read a region and another when they matched it, so they
+  kept none on such a contig. No contig of hg19, GRCh37 or hg38 is named so. The
+  edge mask also keeps every contig; it kept only 1-22, X and Y. <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> reads anchors only on those contigs, from any anchors
+  file, so no <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> value changes.</p>
+</li>
+<li>
+<p><strong>Scoring refuses a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built on other targets than the run's.</strong> A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> records the targets
+  its donors were run on, but no route compared them with the run's: a panel sample was z-scored
+  against a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built on other targets, a WGS <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> or none at all, under <code>pon_applied=True</code>, and
+  run-all only warned when one side had targets and the other did not. Every route that scores
+  (run-all, the fragment tools, region entropy, motif and region <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>), and
+  <code>check-pon</code>, now compares the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s targets digest with the run's before any work, and refuses
+  a difference with an error naming the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> and both targets files. The digest is of the parsed intervals, so the same targets gzipped,
+  <code>chr</code>-named or in another order agree. A panel <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> that records no digest is refused on every
+  run, a WGS run included, by an error that opens with that reason. <strong>Every bundled <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> records
+  none, so every run that resolves one is refused until they are rebuilt,</strong> and the pipeline's
+  <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> check stops a launch with such a row before any sample starts; <code>--skip-pon</code> (<code>--skip_pon</code>
+  in the pipeline) writes the features unscored meanwhile, and no setting lifts the refusal.
+  <code>region-mds</code> takes <code>-T</code> and <code>--skip-target-regions</code> for this, resolved as every tool resolves
+  them and, when it scores, compared with the sample folder's record as every tool compares
+  them, and the pipeline's tool-level Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> is given the sample's targets, as the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> check
+  is. The targets select no fragments: Region <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> still counts every fragment. Run-all and the
+  fragment tools print this error with each name as it is named, as run-all prints every
+  refusal on loading a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> and the fragment tools their refusal of other settings than the
+  sample folder's: a name with brackets lost them.</p>
+</li>
+<li>
+<p><strong>A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> the samples would refuse stops the pipeline before any sample starts.</strong> Each sample
   resolves and loads its <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> before any work, and stops on one it cannot score against: a
-  <code>--pon-model</code> that is not there, one it cannot load, one older than the version floor, or one
-  built for another assay. Under the institutional profile's policy, three retries and then
-  <code>ignore</code>, that refusal, made by every sample, became a run that ended 0 with no samples. The
-  new <code>krewlyzer check-pon</code> takes run-all's <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> options (<code>-P</code>, <code>-A</code>, <code>--pon-variant</code>, <code>-G</code>),
-  resolves and loads the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> by the code the samples use, and exits 1 on a refusal. The pipeline
-  runs it once for each setting a scored row runs with, its assay and its <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> (a row's <code>pon</code> or
-  <code>--pon_model</code>), given as the modules give them, with <code>--pon_variant</code> and <code>--genome</code>, so an
-  assay's bundled <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is checked as the samples will load it. An XS1 or XS2 row with no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> of
-  its own on hg38, where none is bundled (they are GRCh37 only), runs unscored, as before: its
-  check passes, and says so only in the check task's output. Only a row with a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> or a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is
+  <code>--pon-model</code> that is not there, one it cannot load, one older than the version floor, one
+  built for another assay, or one built on other targets than the run's; and, scored or not, on
+  targets it cannot resolve, such as an XS1 or XS2 row's on hg38. Under the institutional
+  profile's policy, three retries and then <code>ignore</code>, that refusal, made by every sample, became a
+  run that ended 0 with no samples. The new <code>krewlyzer check-pon</code> takes run-all's <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> and targets
+  options (<code>-P</code>, <code>-A</code>, <code>--pon-variant</code>, <code>-G</code>, <code>-T</code>, <code>--skip-target-regions</code>, <code>--skip-pon</code>), resolves them as
+  the samples do, the targets with a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> or without, loads the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> by the code the samples use,
+  and exits 1 on a refusal. The pipeline
+  runs it once for each setting a row with a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> or a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> runs with, its assay, its <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> (a row's
+  <code>pon</code> or <code>--pon_model</code>) and its targets (a row's <code>targets</code> or <code>--targets</code>), given as the modules
+  give them, with <code>--pon_variant</code>, <code>--genome</code>, <code>--skip_target_regions</code> and <code>--skip_pon</code>, so an assay's bundled <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>
+  and targets are checked as the samples will load them. An XS1 or XS2 row on hg38, where no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>
+  or targets are bundled (they are GRCh37 only), stops the launch at its check unless it names
+  targets of its own (its <code>targets</code> or <code>--targets</code>), where each of its samples refused them;
+  with them and no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> of its own it runs unscored, which its check says only in the task's
+  output. Only a row with a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> or a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is
   scored: a <code>meth_bam</code>-only row's <code>pon</code> is not checked. Every sample waits until each check has
   finished. A refusal of any one setting stops the whole run with its reason, the samples with
   other settings included: <code>KREWLYZER_CHECK_PON</code> is <code>terminate</code> in <code>nextflow.config</code>, as
   <code>SPLIT_MAF</code> is, and a check that a site's own <code>withName</code> policy ignores
   instead still holds every sample, as the run counts the checks that finished. With
-  <code>--skip_pon</code>, or rows with neither a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> nor an assay, nothing is checked. <code>validate-pon</code> is
+  <code>--skip_pon</code> no <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is checked, and the targets still are, as each sample still resolves them;
+  a row with no assay, <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> or targets is not checked. <code>validate-pon</code> is
   unchanged: it reports how a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> was built and never stops a run. Container runs use the last
-  release's image, which has no <code>check-pon</code>, so until the next release a container run with a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>
-  or an assay stops at the check.</li>
+  release's image, which has no <code>check-pon</code>, so until the next release a container run with a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>,
+  an assay or targets stops at the check, under <code>--skip_pon</code> too.</p>
+</li>
 </ul>
-<p>The pipeline no longer looks up an assay's <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> under <code>--asset_dir</code>. It looked for
+<p>The pipeline no longer looks up an assay's <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> or targets under <code>--asset_dir</code>. It looked for
   <code>pon/GRCh37/&lt;assay&gt;.pon.parquet</code>, a name the shipped PONs do not have, and ignored
-  <code>--pon_variant</code>: with the shipped data it found none, warned, and krewlyzer resolved the
-  bundled <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> in each task. krewlyzer alone resolves it now; <code>--asset_dir</code> still serves targets
-  and <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> anchors.</p>
+  <code>--pon_variant</code>, and for <code>targets/GRCh37/&lt;assay&gt;.targets.bed</code>, where the shipped targets are
+  <code>.bed.gz</code>: with the shipped data it found neither, warned, and krewlyzer resolved them in each
+  task. krewlyzer alone resolves them now; <code>--asset_dir</code> serves only <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> anchors. A folder of
+  uncompressed targets laid out as the pipeline looked for them is no longer read: name its
+  file in the row's <code>targets</code> or <code>--targets</code>.</p>
 <ul>
 <li>
 <p><strong>Every scoring tool refuses a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built for another assay, as run-all did.</strong> A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s
@@ -4101,7 +4175,8 @@ where it wrote a <abbr title="Panel of Normals - Reference model from healthy pl
 <code>build-pon</code> held a donor it does not extract, a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> or a <code>--from-outputs</code> folder, to the
   build's blacklist and read filters only: a donor run on another genome, for another assay or
   with another panel's target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> entered the baseline, exit 0. Its record must now name the
-  build's genome and target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (by content, <code>target_regions_sha256</code>, never by path or name),
+  build's genome and target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (by its intervals, <code>target_regions_sha256</code>, never by path or
+  name),
   and a <code>--from-outputs</code> donor the build's assay; a donor made with another, or whose record
   does not name one, is refused by name with both values. A record from before the target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s
   digest is refused, and must be rerun. run-all's E1 setting (<code>fsc_e1_aggregation</code>), which made
@@ -4184,8 +4259,10 @@ fresh folders.</p>
   it was not asked to run (without targets it recorded <code>mds_z_ontarget</code> as <code>not_requested</code>;
   run-all records it, and <code>motif_ontarget</code>, every run), and run-all reuses its cached motif tables only when the
   record and the folder agree: an on-target table beside a record that says the step wrote none
-  is another run's, and the step runs again. The record also holds the target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s SHA-256
-  (<code>target_regions_sha256</code>), and a rerun is checked against it as well as against the file name:
+  is another run's, and the step runs again. The record also holds the SHA-256 of the target
+  <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s intervals (<code>target_regions_sha256</code>), as the one targets reader reads them: sorted, contig
+  without <code>chr</code>, so the same targets plain or gzipped, reordered, or with or without <code>chr</code> give
+  one value. A rerun is checked against it as well as against the file name:
   another <code>targets.bed</code> under the same name, the way into #143, is refused with the other
   settings, while the same file at another path is accepted. A record from before the field
   that names a target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> cannot show which one split the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>: run-all extracts the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> again,
