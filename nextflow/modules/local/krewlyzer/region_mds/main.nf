@@ -18,9 +18,10 @@ process KREWLYZER_REGION_MDS {
     publishDir path: { "${params.outdir}/${meta.id}" }, mode: 'copy', saveAs: { filename -> filename == 'versions.yml' ? null : filename }
 
     input:
-    // The sample's PON, resolved once by INPUT_CHECK as run-all's is ([] if none). The assay,
-    // which picks the bundled gene BED, comes from meta as it does for run-all.
-    tuple val(meta), path(bam), path(bai), path(pon)
+    // The sample's PON and targets, resolved once by INPUT_CHECK as run-all's are ([] if none):
+    // the PON is compared with the targets, which select no fragments. The assay, which picks
+    // the bundled gene BED, comes from meta as it does for run-all.
+    tuple val(meta), path(bam), path(bai), path(pon), path(targets)
     path fasta
 
     output:
@@ -38,6 +39,8 @@ process KREWLYZER_REGION_MDS {
     def genome_arg = params.genome ? "--genome ${params.genome}" : "--genome hg19"
     def assay_arg = meta.assay && meta.assay != 'UNKNOWN' && meta.assay != 'WGS' ? "--assay ${meta.assay.toLowerCase()}" : ""
     def pon_arg = pon ? "--pon-model ${pon}" : ""
+    def targets_arg = targets ? "--target-regions ${targets}" : ""
+    def skip_targets_arg = params.skip_target_regions ? "--skip-target-regions" : ""
     def pon_variant_arg = params.pon_variant != 'all_unique' ? "--pon-variant ${params.pon_variant}" : ""
     // run-all's read filters, which it applies to Region-MDS.
     def mapq_arg = params.mapq != 20 ? "--mapq ${params.mapq}" : ""
@@ -58,6 +61,8 @@ process KREWLYZER_REGION_MDS {
         --threads $task.cpus \\
         $genome_arg \\
         $assay_arg \\
+        $targets_arg \\
+        $skip_targets_arg \\
         $pon_arg \\
         $skip_pon_arg \\
         $pon_variant_arg \\

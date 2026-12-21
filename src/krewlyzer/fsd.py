@@ -20,6 +20,7 @@ from typing import Optional
 import logging
 
 from rich.console import Console
+from rich.markup import escape
 from .core.logging import configure_logging
 
 console = Console(stderr=True)
@@ -123,9 +124,6 @@ def fsd(
     if arms_file and arms_file.exists():
         logger.debug(f"Validating user-provided arms file: {arms_file}")
         validate_file(arms_file, FileSchema.ARMS_BED)
-    if target_regions and target_regions.exists():
-        logger.debug(f"Validating user-provided target regions: {target_regions}")
-        validate_file(target_regions, FileSchema.BED3)
 
     # Derive sample name
     if sample_name is None:
@@ -210,7 +208,7 @@ def fsd(
     except (
         ConfigurationMismatch
     ) as e:  # before any work: other settings than the folder's
-        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
     except FileNotFoundError as e:
         logger.error(str(e))

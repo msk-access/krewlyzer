@@ -108,6 +108,14 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+- **`krewlyzer.pon.calculate_on_target_rate`.** No command called it. It was a sixth reader of
+  the targets file, with its own rule (a fragment on-target by its midpoint). With it go
+  `ValidationResult.on_target_rate`, which nothing set, and the `on_target_rate` key the JSON
+  output docs showed in `metadata`, which `features.json` never held.
+
+- **`krewlyzer._core.fsd.calculate_fsd`.** No command called it: FSD runs in the single pass. It
+  read the targets file with a loader of its own.
+
 - **`krewlyzer extract --chromosomes`.** It was parsed and the result discarded, so
   `--chromosomes chr1` wrote a whole-genome BED, and a sample whose record looked complete. It is
   now refused as an unknown option (exit 2) rather than ignored. Passing it through was not an
@@ -564,33 +572,90 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A malformed targets file is refused on every route, before any work.** Each tool checked an
+  explicit `--target-regions` by its first 10 lines, and the bundled targets an assay resolves to
+  not at all; `build-gc-reference` read its `--target-regions` only after its genome-wide steps,
+  minutes in; `krewlyzer validate --genome ... --assay ...` recorded a bundled gene or targets
+  file that failed its check as not available. Every route now resolves its targets through one
+  check, by the one targets reader (`rust/src/targets.rs`) that the digest uses: a line with fewer
+  than 3 tab-separated fields, a coordinate that is not a non-negative integer or is above
+  2147483647, an end before its start, or a file with no interval is an error naming the file and
+  the line. Blank, `#`, `track` and `browser` lines are skipped; a zero-length entry is counted
+  and covers no base. The startup banners of run-all and build-pon count the targets' intervals by
+  that reader; they counted lines not starting with `#`, and showed no count on an error.
+
+- **A fragment is on-target by one rule in every table.** FSD, FSC, OCF, region entropy,
+  extraction's off-target GC model, the on-target GC regions and the WPS edge mask each read the
+  targets file with their own code, and they disagreed on a zero-length entry (`start == end`; the
+  bundled XS1 targets hold four). FSD, FSC, OCF and the edge mask took one as a base; extraction,
+  region entropy and the on-target GC regions as a point that a fragment spanning it overlapped. A
+  fragment beside one was on-target in some tables and off-target in others. All of them now read
+  the targets through the one reader, by one rule: a fragment is on-target when it shares at least
+  one base with a target, and a zero-length entry covers none. Every reader of fragments, regions
+  and targets also names a contig by one rule, without its leading `chr`: some dropped every
+  leading `chr` and some only the first, so a contig named `chrchr1` was `1` to the fragment
+  reader and `chr1` to the targets reader, and no fragment on it was on-target. The on-target GC
+  regions also dropped one when they read a region and another when they matched it, so they
+  kept none on such a contig. No contig of hg19, GRCh37 or hg38 is named so. The
+  edge mask also keeps every contig; it kept only 1-22, X and Y. WPS reads anchors only on those contigs, from any anchors
+  file, so no WPS value changes.
+
+- **Scoring refuses a PON built on other targets than the run's.** A PON records the targets
+  its donors were run on, but no route compared them with the run's: a panel sample was z-scored
+  against a PON built on other targets, a WGS PON or none at all, under `pon_applied=True`, and
+  run-all only warned when one side had targets and the other did not. Every route that scores
+  (run-all, the fragment tools, region entropy, motif and region MDS), and
+  `check-pon`, now compares the PON's targets digest with the run's before any work, and refuses
+  a difference with an error naming the PON and both targets files. The digest is of the parsed intervals, so the same targets gzipped,
+  `chr`-named or in another order agree. A panel PON that records no digest is refused on every
+  run, a WGS run included, by an error that opens with that reason. **Every bundled PON records
+  none, so every run that resolves one is refused until they are rebuilt,** and the pipeline's
+  PON check stops a launch with such a row before any sample starts; `--skip-pon` (`--skip_pon`
+  in the pipeline) writes the features unscored meanwhile, and no setting lifts the refusal.
+  `region-mds` takes `-T` and `--skip-target-regions` for this, resolved as every tool resolves
+  them and, when it scores, compared with the sample folder's record as every tool compares
+  them, and the pipeline's tool-level Region-MDS is given the sample's targets, as the PON check
+  is. The targets select no fragments: Region MDS still counts every fragment. Run-all and the
+  fragment tools print this error with each name as it is named, as run-all prints every
+  refusal on loading a PON and the fragment tools their refusal of other settings than the
+  sample folder's: a name with brackets lost them.
+
 - **A PON the samples would refuse stops the pipeline before any sample starts.** Each sample
   resolves and loads its PON before any work, and stops on one it cannot score against: a
-  `--pon-model` that is not there, one it cannot load, one older than the version floor, or one
-  built for another assay. Under the institutional profile's policy, three retries and then
-  `ignore`, that refusal, made by every sample, became a run that ended 0 with no samples. The
-  new `krewlyzer check-pon` takes run-all's PON options (`-P`, `-A`, `--pon-variant`, `-G`),
-  resolves and loads the PON by the code the samples use, and exits 1 on a refusal. The pipeline
-  runs it once for each setting a scored row runs with, its assay and its PON (a row's `pon` or
-  `--pon_model`), given as the modules give them, with `--pon_variant` and `--genome`, so an
-  assay's bundled PON is checked as the samples will load it. An XS1 or XS2 row with no PON of
-  its own on hg38, where none is bundled (they are GRCh37 only), runs unscored, as before: its
-  check passes, and says so only in the check task's output. Only a row with a BAM or a BED is
+  `--pon-model` that is not there, one it cannot load, one older than the version floor, one
+  built for another assay, or one built on other targets than the run's; and, scored or not, on
+  targets it cannot resolve, such as an XS1 or XS2 row's on hg38. Under the institutional
+  profile's policy, three retries and then `ignore`, that refusal, made by every sample, became a
+  run that ended 0 with no samples. The new `krewlyzer check-pon` takes run-all's PON and targets
+  options (`-P`, `-A`, `--pon-variant`, `-G`, `-T`, `--skip-target-regions`, `--skip-pon`), resolves them as
+  the samples do, the targets with a PON or without, loads the PON by the code the samples use,
+  and exits 1 on a refusal. The pipeline
+  runs it once for each setting a row with a BAM or a BED runs with, its assay, its PON (a row's
+  `pon` or `--pon_model`) and its targets (a row's `targets` or `--targets`), given as the modules
+  give them, with `--pon_variant`, `--genome`, `--skip_target_regions` and `--skip_pon`, so an assay's bundled PON
+  and targets are checked as the samples will load them. An XS1 or XS2 row on hg38, where no PON
+  or targets are bundled (they are GRCh37 only), stops the launch at its check unless it names
+  targets of its own (its `targets` or `--targets`), where each of its samples refused them;
+  with them and no PON of its own it runs unscored, which its check says only in the task's
+  output. Only a row with a BAM or a BED is
   scored: a `meth_bam`-only row's `pon` is not checked. Every sample waits until each check has
   finished. A refusal of any one setting stops the whole run with its reason, the samples with
   other settings included: `KREWLYZER_CHECK_PON` is `terminate` in `nextflow.config`, as
   `SPLIT_MAF` is, and a check that a site's own `withName` policy ignores
   instead still holds every sample, as the run counts the checks that finished. With
-  `--skip_pon`, or rows with neither a PON nor an assay, nothing is checked. `validate-pon` is
+  `--skip_pon` no PON is checked, and the targets still are, as each sample still resolves them;
+  a row with no assay, PON or targets is not checked. `validate-pon` is
   unchanged: it reports how a PON was built and never stops a run. Container runs use the last
-  release's image, which has no `check-pon`, so until the next release a container run with a PON
-  or an assay stops at the check.
+  release's image, which has no `check-pon`, so until the next release a container run with a PON,
+  an assay or targets stops at the check, under `--skip_pon` too.
 
-  The pipeline no longer looks up an assay's PON under `--asset_dir`. It looked for
+  The pipeline no longer looks up an assay's PON or targets under `--asset_dir`. It looked for
   `pon/GRCh37/<assay>.pon.parquet`, a name the shipped PONs do not have, and ignored
-  `--pon_variant`: with the shipped data it found none, warned, and krewlyzer resolved the
-  bundled PON in each task. krewlyzer alone resolves it now; `--asset_dir` still serves targets
-  and WPS anchors.
+  `--pon_variant`, and for `targets/GRCh37/<assay>.targets.bed`, where the shipped targets are
+  `.bed.gz`: with the shipped data it found neither, warned, and krewlyzer resolved them in each
+  task. krewlyzer alone resolves them now; `--asset_dir` serves only WPS anchors. A folder of
+  uncompressed targets laid out as the pipeline looked for them is no longer read: name its
+  file in the row's `targets` or `--targets`.
 
 - **Every scoring tool refuses a PON built for another assay, as run-all did.** A PON's
   baselines are fitted to donors of one assay, so a sample of another scored against it is
@@ -833,7 +898,8 @@ All notable changes to this project will be documented in this file.
   `build-pon` held a donor it does not extract, a BED or a `--from-outputs` folder, to the
   build's blacklist and read filters only: a donor run on another genome, for another assay or
   with another panel's target BED entered the baseline, exit 0. Its record must now name the
-  build's genome and target BED (by content, `target_regions_sha256`, never by path or name),
+  build's genome and target BED (by its intervals, `target_regions_sha256`, never by path or
+  name),
   and a `--from-outputs` donor the build's assay; a donor made with another, or whose record
   does not name one, is refused by name with both values. A record from before the target BED's
   digest is refused, and must be rerun. run-all's E1 setting (`fsc_e1_aggregation`), which made
@@ -913,8 +979,10 @@ All notable changes to this project will be documented in this file.
   it was not asked to run (without targets it recorded `mds_z_ontarget` as `not_requested`;
   run-all records it, and `motif_ontarget`, every run), and run-all reuses its cached motif tables only when the
   record and the folder agree: an on-target table beside a record that says the step wrote none
-  is another run's, and the step runs again. The record also holds the target BED's SHA-256
-  (`target_regions_sha256`), and a rerun is checked against it as well as against the file name:
+  is another run's, and the step runs again. The record also holds the SHA-256 of the target
+  BED's intervals (`target_regions_sha256`), as the one targets reader reads them: sorted, contig
+  without `chr`, so the same targets plain or gzipped, reordered, or with or without `chr` give
+  one value. A rerun is checked against it as well as against the file name:
   another `targets.bed` under the same name, the way into #143, is refused with the other
   settings, while the same file at another path is accepted. A record from before the field
   that names a target BED cannot show which one split the BED: run-all extracts the BED again,

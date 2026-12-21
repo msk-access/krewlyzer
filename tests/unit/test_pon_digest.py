@@ -41,7 +41,11 @@ def _scored_against(tmp_path, pon_path):
     out.mkdir(exist_ok=True)
     pd.DataFrame([{"sample_id": "s"}]).to_parquet(out / "s.metadata.parquet")
     stamp_metadata(
-        out, "s", pon=load_pon_model(pon_path, assay=None), pon_path=pon_path, **_FORMAT
+        out,
+        "s",
+        pon=load_pon_model(pon_path, assay=None, targets=None),
+        pon_path=pon_path,
+        **_FORMAT,
     )
     return out
 
@@ -52,7 +56,7 @@ def test_a_pon_rebuilt_from_the_same_donors_is_not_the_same_pon(tmp_path):
     rebuilt = _pon(tmp_path / "rebuilt", [3.0, 4.1, 7.2, 5.8, 6.5])
     assert old.name == rebuilt.name
     out = _scored_against(tmp_path, old)
-    new_model = load_pon_model(rebuilt, assay=None)
+    new_model = load_pon_model(rebuilt, assay=None, targets=None)
 
     assert not record_names_pon(out, "s", new_model, rebuilt, **_FORMAT)
     with pytest.raises(UnusablePonError):
@@ -62,7 +66,7 @@ def test_a_pon_rebuilt_from_the_same_donors_is_not_the_same_pon(tmp_path):
 def test_the_same_pon_is_still_the_same_pon(tmp_path):
     pon = _pon(tmp_path / "p", [4.0, 5.1, 6.2, 4.8, 5.5])
     out = _scored_against(tmp_path, pon)
-    model = load_pon_model(pon, assay=None)
+    model = load_pon_model(pon, assay=None, targets=None)
     assert record_names_pon(out, "s", model, pon, **_FORMAT)
     refuse_a_second_pon(out, "s", model, pon, **_FORMAT)
 
@@ -73,22 +77,22 @@ def test_restamping_a_pon_keeps_its_digest(tmp_path):
     from krewlyzer.validate.pon_stamp import stamp_release
 
     pon = _pon(tmp_path / "p", [4.0, 5.1, 6.2, 4.8, 5.5])
-    before = load_pon_model(pon, assay=None).pon_digest
+    before = load_pon_model(pon, assay=None, targets=None).pon_digest
     later = format_version(MIN_PON_VERSION[:2] + (MIN_PON_VERSION[2] + 9,))
     stamp_release(pon, later)
-    assert load_pon_model(pon, assay=None).krewlyzer_version == later
-    assert load_pon_model(pon, assay=None).pon_digest == before
+    assert load_pon_model(pon, assay=None, targets=None).krewlyzer_version == later
+    assert load_pon_model(pon, assay=None, targets=None).pon_digest == before
     assert len(before) == 64
 
 
 def test_a_column_empty_in_every_baseline_row_does_not_change_the_digest(tmp_path):
     """`stamp-pon` backfills a missing `krewlyzer_version` column with "" on every row."""
     pon = _pon(tmp_path / "p", [4.0, 5.1, 6.2, 4.8, 5.5])
-    before = load_pon_model(pon, assay=None).pon_digest
+    before = load_pon_model(pon, assay=None, targets=None).pon_digest
     frame = pd.read_parquet(pon)
     frame["unused_column"] = ""
     frame.to_parquet(pon)
-    assert load_pon_model(pon, assay=None).pon_digest == before
+    assert load_pon_model(pon, assay=None, targets=None).pon_digest == before
 
 
 def test_a_record_without_a_digest_is_never_reused_by_the_cache(tmp_path):
@@ -98,7 +102,7 @@ def test_a_record_without_a_digest_is_never_reused_by_the_cache(tmp_path):
     record = out / "s.metadata.parquet"
     pd.read_parquet(record).drop(columns=["pon_digest"]).to_parquet(record)
     assert not record_names_pon(
-        out, "s", load_pon_model(pon, assay=None), pon, **_FORMAT
+        out, "s", load_pon_model(pon, assay=None, targets=None), pon, **_FORMAT
     )
 
 
@@ -113,10 +117,12 @@ def test_the_two_pon_check_falls_back_to_the_name_without_a_digest(tmp_path):
     record = out / "s.metadata.parquet"
     pd.read_parquet(record).drop(columns=["pon_digest"]).to_parquet(record)
 
-    refuse_a_second_pon(out, "s", load_pon_model(pon, assay=None), pon, **_FORMAT)
+    refuse_a_second_pon(
+        out, "s", load_pon_model(pon, assay=None, targets=None), pon, **_FORMAT
+    )
     with pytest.raises(UnusablePonError):
         refuse_a_second_pon(
-            out, "s", load_pon_model(other, assay=None), other, **_FORMAT
+            out, "s", load_pon_model(other, assay=None, targets=None), other, **_FORMAT
         )
 
 

@@ -496,7 +496,8 @@ def test_run_all_names_the_shipped_samplesheet_s_bed_row(nextflow, inputs, tmp_p
 # Each sample loads its PON before any work and stops on one it cannot score against. Refused by
 # every sample under the institutional profile's policy, three retries then `ignore`, that was a
 # run that ended 0 with no samples. `KREWLYZER_CHECK_PON` makes the refusal once for each setting
-# a scored row runs with, its assay argument and its PON, before any sample starts.
+# a row with a BAM or a BED runs with, its assay argument, its PON and its targets, before any
+# sample starts.
 #
 # A stand-in launch, not `-stub`: a stub check always succeeds, so no refusal could be seen.
 # `krewlyzer` on `PATH` is a script whose `check-pon` refuses when the file name of any of its
@@ -520,23 +521,29 @@ case "$1" in
 esac
 """
 
-#: Two samples on one PON and a third on another, each PON named on its row; two more of one
-#: assay, spelled two ways, with no PON: krewlyzer resolves the bundled PON for them.
+#: Two samples on one PON and a third on another, each PON named on its row; a fourth on the
+#: first PON and targets of its own; two more of one assay, spelled two ways, with no PON:
+#: krewlyzer resolves the bundled PON and targets for them.
 _PON_SHEET = [
     _HEADER,
     "S_ONE,{i}/s.bam,,,,,,,,{i}/a.pon.parquet,",
     "S_TWO,{i}/m.bam,,,,,,,,{i}/a.pon.parquet,",
     "S_THREE,{i}/k.bam,,,,,,,,{i}/b.pon.parquet,",
+    "S_SIX,{i}/k.bam,,,,,,,,{i}/a.pon.parquet,{i}/t.targets.bed",
     "S_FOUR,{i}/s.bam,,,,,,,XS1,,",
     "S_FIVE,{i}/m.bam,,,,,,,xs1,,",
 ]
-_PON_SAMPLES = {"S_ONE", "S_TWO", "S_THREE", "S_FOUR", "S_FIVE"}
+_PON_SAMPLES = {"S_ONE", "S_TWO", "S_THREE", "S_SIX", "S_FOUR", "S_FIVE"}
 _CHECK = "KREWLYZER_CHECK_PON"
-#: Each check's tag on `_PON_SHEET`, by the word its refusal names.
+#: The tags of the checks on `_PON_SHEET` whose command lines hold each word a refusal names.
 _CHECK_TAGS = {
-    "a.pon.parquet": "no assay, a.pon.parquet",
-    "b.pon.parquet": "no assay, b.pon.parquet",
-    "xs1": "xs1, no PON named",
+    "a.pon.parquet": (
+        "no assay, a.pon.parquet, no targets named",
+        "no assay, a.pon.parquet, t.targets.bed",
+    ),
+    "b.pon.parquet": ("no assay, b.pon.parquet, no targets named",),
+    "t.targets.bed": ("no assay, a.pon.parquet, t.targets.bed",),
+    "xs1": ("xs1, no PON named, no targets named",),
 }
 
 #: A config whose own `withName` outranks the pipeline's for the check, as a site's might.
@@ -569,7 +576,14 @@ def pon_outranked(tmp_path_factory) -> Path:
 
 @pytest.fixture(scope="module")
 def pons(inputs) -> Path:
-    for name in ("a.pon.parquet", "b.pon.parquet", "c.pon.parquet", "d.pon.parquet"):
+    for name in (
+        "a.pon.parquet",
+        "b.pon.parquet",
+        "c.pon.parquet",
+        "d.pon.parquet",
+        "t.targets.bed",
+        "u.targets.bed",
+    ):
         (inputs / name).write_bytes(b"")
     return inputs
 
@@ -619,23 +633,27 @@ def _check_words(run: "Launch", tag: str) -> List[str]:
     [
         ("pipeline", "stand-in: {refuse} is refused"),
         # The check ignored after its retries: the count still holds every sample.
-        ("outranked", "1 of 3 PON checks failed, so no sample starts"),
+        ("outranked", "{n} of 4 PON checks failed, so no sample starts"),
     ],
 )
 def test_a_refused_pon_setting_stops_the_run_before_any_sample(
     nextflow, pons, pon_stand_in, pon_outranked, tmp_path, mode, refuse, policy, says
 ):
     """Any one setting refused stops every sample, those with other settings included: `b`
-    is one row's PON. `xs1` is the default ACCESS launch: XS rows, no `pon`, no
-    `--asset_dir`, each sample given `--assay xs1` and the bundled PON krewlyzer resolves
-    for it."""
+    is one row's PON, and `t` one row's targets. `xs1` is the default ACCESS launch: XS rows,
+    no `pon`, no `targets`, no `--asset_dir`, each sample given `--assay xs1` and the bundled
+    PON and targets krewlyzer resolves for it."""
     folder = pon_stand_in if policy == "pipeline" else pon_outranked
     run = _checked_run(
         nextflow, pons, folder, tmp_path / "run", refuse=refuse, mode=mode
     )
     assert run.exit != 0, run.log[-3000:]
-    assert says.format(refuse=refuse) in run.log, run.log[-3000:]
-    assert f"{_CHECK} ({_CHECK_TAGS[refuse]})" in run.tasks, sorted(run.tasks)
+    assert says.format(refuse=refuse, n=len(_CHECK_TAGS[refuse])) in run.log, run.log[
+        -3000:
+    ]
+    assert any(f"{_CHECK} ({tag})" in run.tasks for tag in _CHECK_TAGS[refuse]), sorted(
+        run.tasks
+    )
     assert not _started(run), sorted(run.tasks)
 
 
@@ -646,11 +664,13 @@ def test_each_pon_setting_is_checked_once_and_then_the_samples_start(
     """With the test above, invariant 1: the same run with a setting refused and with none
     refused differs, in whether any sample starts. One check per setting, counted by work
     folder: `XS1` and `xs1` rows are both given `--assay xs1`, so two checks of them would
-    share one name. The xs1 check is given what those samples are: no PON, the assay."""
+    share one name. A row's own targets are another setting: `a` is checked on each. The xs1
+    check is given what those samples are: no PON, no targets, the assay."""
     run = _checked_run(nextflow, pons, pon_stand_in, tmp_path / "run", mode=mode)
     checks = {t: n for t, n in run.folders.items() if t.startswith(_CHECK)}
-    assert checks == {f"{_CHECK} ({tag})": 1 for tag in _CHECK_TAGS.values()}, checks
-    assert _check_words(run, "xs1, no PON named") == [
+    tags = {tag for of_word in _CHECK_TAGS.values() for tag in of_word}
+    assert checks == {f"{_CHECK} ({tag})": 1 for tag in tags}, checks
+    assert _check_words(run, "xs1, no PON named, no targets named") == [
         "--assay",
         "xs1",
         "--genome",
@@ -659,30 +679,89 @@ def test_each_pon_setting_is_checked_once_and_then_the_samples_start(
     assert _PON_SAMPLES <= _started(run), sorted(run.tasks)
 
 
-@pytest.mark.parametrize("assay", ["XS2", "wgs"])
-def test_the_check_is_given_what_run_all_is_given(
-    nextflow, pons, pon_stand_in, tmp_path, assay
+@pytest.mark.parametrize("mode", ["runall", "tool"])
+@pytest.mark.parametrize(
+    "assay, row_targets, params, targets",
+    [
+        pytest.param("XS2", "", {}, None, id="xs2"),
+        pytest.param("wgs", "", {}, None, id="wgs"),
+        pytest.param("XS2", "t.targets.bed", {}, "t.targets.bed", id="row-targets"),
+        pytest.param(
+            "XS2", "", {"targets": "u.targets.bed"}, "u.targets.bed", id="run-targets"
+        ),
+        pytest.param(
+            "XS2",
+            "t.targets.bed",
+            {"skip_target_regions": True},
+            None,
+            id="skip-targets",
+        ),
+        pytest.param("XS2", "", {"skip_pon": True}, None, id="skip-pon"),
+    ],
+)
+def test_the_check_is_given_what_each_sample_is_given(
+    nextflow, pons, pon_stand_in, tmp_path, mode, assay, row_targets, params, targets
 ):
-    """`--pon_model` and `--pon_variant` reach the check as they reach run-all, and the row's
-    assay as run-all gets it: `XS2` as `--assay xs2`, `wgs` (read as `WGS`) as no assay.
+    """`--pon_model`, `--pon_variant` and the targets reach the check as they reach run-all, or
+    under `--use_runall false` every tool that scores, and the row's assay as they get it:
+    `XS2` as `--assay xs2`, `wgs` (read as `WGS`) as no assay. The targets are the row's
+    `targets`, else `--targets`, and none under `--skip_target_regions`; with neither,
+    krewlyzer resolves the assay's own, and an `--asset_dir` laid out as the pipeline once
+    read it is not read for them. A tool given fewer than the check compares its PON with
+    other targets, and refuses the sample the check passed. Under `--skip_pon` no PON is
+    given, and `--skip-pon` is: the targets are still resolved.
     """
+    assets = tmp_path / "assets"
+    (assets / "targets" / "GRCh37").mkdir(parents=True)
+    (assets / "targets" / "GRCh37" / "xs2.targets.bed").write_text("1\t100\t200\n")
+    row = f"S_ONE,{{i}}/s.bam,,,,,,,{assay},,{'{i}/' + row_targets if row_targets else ''}"
     run = _checked_run(
         nextflow,
         pons,
         pon_stand_in,
         tmp_path / "run",
-        [_HEADER, f"S_ONE,{{i}}/s.bam,,,,,,,{assay},,"],
-        params={"pon_model": str(pons / "c.pon.parquet"), "pon_variant": "duplex"},
+        [_HEADER, row],
+        mode=mode,
+        params={
+            "pon_model": str(pons / "c.pon.parquet"),
+            "pon_variant": "duplex",
+            "asset_dir": str(assets),
+            **{k: str(pons / v) if k == "targets" else v for k, v in params.items()},
+        },
     )
-    options = ("--pon-model", "--assay", "--pon-variant", "--genome")
+    options = (
+        "--pon-model",
+        "--assay",
+        "--pon-variant",
+        "--genome",
+        "--target-regions",
+    )
 
     def given(words):
-        return {w: words[i + 1] for i, w in enumerate(words) if w in options}
+        named = {w: words[i + 1] for i, w in enumerate(words) if w in options}
+        flags = ("--skip-target-regions", "--skip-pon")
+        return {**named, **{flag: flag in words for flag in flags}}
 
-    runall = [t for t in run.commands if t.startswith("KREWLYZER_RUNALL")]
-    assert runall, sorted(run.tasks)
-    tag = f"{'xs2' if assay == 'XS2' else 'no assay'}, c.pon.parquet"
-    assert given(_check_words(run, tag)) == given(list(run.commands[runall[0]]))
+    checks = [t for t in run.commands if t.startswith(_CHECK)]
+    scoring = {
+        t: given(list(words))
+        for t, words in run.commands.items()
+        if ("--pon-model" in words or "--skip-pon" in words)
+        and not t.startswith(_CHECK)
+    }
+    if mode == "runall":
+        assert list(scoring) == ["KREWLYZER_RUNALL (S_ONE)"], sorted(run.tasks)
+    elif (
+        assay == "XS2"
+    ):  # Region-MDS runs only for a sample with an assay, as in run-all
+        assert "KREWLYZER_REGION_MDS (S_ONE)" in scoring, sorted(run.tasks)
+    assert len(checks) == 1, sorted(run.tasks)
+    to_check = given(_check_words(run, checks[0].split("(", 1)[1][:-1]))
+    assert to_check.get("--target-regions") == targets, to_check
+    assert to_check["--skip-target-regions"] == bool(params.get("skip_target_regions"))
+    assert to_check["--skip-pon"] == bool(params.get("skip_pon"))
+    differs = {t: to_tool for t, to_tool in scoring.items() if to_tool != to_check}
+    assert not differs, f"the check is given {to_check}; {differs}"
 
 
 def test_only_rows_that_are_scored_have_their_pon_checked(
@@ -704,13 +783,30 @@ def test_only_rows_that_are_scored_have_their_pon_checked(
         mode="tool",
     )
     checks = sorted(t for t in run.tasks if t.startswith(_CHECK))
-    assert checks == [f"{_CHECK} (no assay, d.pon.parquet)"], run.log[-3000:]
+    assert checks == [f"{_CHECK} (no assay, d.pon.parquet, no targets named)"], run.log[
+        -3000:
+    ]
     assert "KREWLYZER_UXM (S_METH)" in run.tasks, sorted(run.tasks)
 
 
-def test_a_run_without_a_pon_checks_none(nextflow, pons, pon_stand_in, tmp_path):
+def test_under_skip_pon_each_setting_is_checked_for_its_targets(
+    nextflow, pons, pon_stand_in, tmp_path
+):
+    """Under `--skip_pon` no sample is scored, but each resolves its targets before any work and
+    stops on targets it cannot resolve (an XS1 row's on hg38, a targets file it cannot read).
+    So each setting a row with a BAM or a BED names, its assay or its targets, is checked with
+    `--skip-pon` and no PON, as run-all is given them; a row whose only setting was its PON
+    names none.
+    """
     run = _checked_run(
         nextflow, pons, pon_stand_in, tmp_path / "run", params={"skip_pon": True}
     )
-    assert not [t for t in run.tasks if t.startswith(_CHECK)], sorted(run.tasks)
+    checks = sorted(t for t in run.tasks if t.startswith(_CHECK))
+    assert checks == [
+        f"{_CHECK} (no assay, no PON named, t.targets.bed)",
+        f"{_CHECK} (xs1, no PON named, no targets named)",
+    ], sorted(run.tasks)
+    for check in checks:
+        words = _check_words(run, check.split("(", 1)[1][:-1])
+        assert "--skip-pon" in words and "--pon-model" not in words, words
     assert _PON_SAMPLES <= _started(run), sorted(run.tasks)

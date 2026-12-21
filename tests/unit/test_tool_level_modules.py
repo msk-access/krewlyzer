@@ -236,6 +236,11 @@ def _last_list(expression: str) -> str:
 
 def _channel_size(subworkflow: str, argument: str) -> int:
     """The tuple size of the channel `argument` names, or builds inline."""
+    filtered = re.fullmatch(r"(\w+)\s*\.filter\s*\{[^{}]*\}", argument.strip())
+    if (
+        filtered
+    ):  # A filter passes each row on unchanged: the size is the input channel's.
+        return _channel_size(subworkflow, filtered.group(1))
     if "-> [" in argument:
         return _items(_last_list(argument))
     defined = re.search(

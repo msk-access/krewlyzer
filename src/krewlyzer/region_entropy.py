@@ -145,9 +145,6 @@ def region_entropy(
     if atac_regions and atac_regions.exists():
         logger.debug(f"Validating user-provided ATAC regions: {atac_regions}")
         validate_file(atac_regions, FileSchema.REGION_BED)
-    if target_regions and target_regions.exists():
-        logger.debug(f"Validating user-provided target regions: {target_regions}")
-        validate_file(target_regions, FileSchema.BED3)
 
     # Derive sample name
     if sample_name is None:
@@ -171,25 +168,6 @@ def region_entropy(
             variant=pon_variant,
             log=logger,
         )
-        # Before any work: an unusable PON, or one other than the PON this sample's record
-        # names, stops the run before a table is written. Rust reads the PON path itself and
-        # never checks the version, so without this a refused model still z-scored TFBS/ATAC.
-        from .core.pon_integration import (
-            load_requested_pon,
-            refuse_uncorrected_scoring,
-        )
-
-        requested_pon = load_requested_pon(
-            resolved_pon_path,
-            record_dir=output,
-            sample=sample_name,
-            assay=assay,
-            output_format=output_format,
-            compress=compress,
-        )
-        refuse_uncorrected_scoring(
-            requested_pon, gc_correct=gc_correct, skip_pon=skip_pon
-        )
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
@@ -201,6 +179,27 @@ def region_entropy(
             skip_target_regions=skip_target_regions,
             assets=assets,
             log=logger,
+        )
+        # Before any work: an unusable PON, one other than the PON this sample's record names,
+        # or one built on other targets stops the run before a table is written. Rust reads the
+        # PON path itself and never checks the version, so without this a refused model still
+        # z-scored TFBS/ATAC.
+        from .core.pon_integration import (
+            load_requested_pon,
+            refuse_uncorrected_scoring,
+        )
+
+        requested_pon = load_requested_pon(
+            resolved_pon_path,
+            record_dir=output,
+            sample=sample_name,
+            targets=resolved_target_path,
+            assay=assay,
+            output_format=output_format,
+            compress=compress,
+        )
+        refuse_uncorrected_scoring(
+            requested_pon, gc_correct=gc_correct, skip_pon=skip_pon
         )
         # Before any work: other settings than the folder's record would leave the first run's
         # extra tables looking current, and a BED from another folder may hold other fragments.
@@ -231,7 +230,7 @@ def region_entropy(
             compress=compress,
         )
     except ValueError as e:
-        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
 
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()

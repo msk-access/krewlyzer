@@ -145,11 +145,11 @@ workflow TOOL_LEVEL {
 
     // REGION_MDS - Per-gene/exon Motif Diversity Score (BAM-based; the assay comes from meta).
     // Only for a sample with an assay, as run-all: its gene BED is the assay's. Without one the
-    // tool falls back to the WGS gene BED and wrote tables run-all never writes.
+    // tool falls back to the WGS gene BED and wrote tables run-all never writes. Given the
+    // sample's targets as MOTIF is: its PON is compared with them, as the PON check compares it.
     KREWLYZER_REGION_MDS(
-        ch_extract
-            .filter { meta, bam, bai, pon, targets, anchors -> meta.assay && !(meta.assay in ['UNKNOWN', 'WGS']) }
-            .map { meta, bam, bai, pon, targets, anchors -> [meta, bam, bai, pon] },
+        ch_bam_settings
+            .filter { meta, bam, bai, pon, targets -> meta.assay && !(meta.assay in ['UNKNOWN', 'WGS']) },
         fasta
     )
     ch_versions = ch_versions.mix(KREWLYZER_REGION_MDS.out.versions)

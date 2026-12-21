@@ -90,3 +90,25 @@ class TestAssetManagerAssayMethods:
             assert path.exists()
         except FileNotFoundError:
             pytest.skip("PON for xs2 not bundled")
+
+
+@pytest.mark.parametrize("broken", ["gene_bed", "target_bed"])
+def test_validate_refuses_a_malformed_bundled_assay_file(tmp_path, monkeypatch, broken):
+    """`krewlyzer validate --genome --assay` recorded a bundled gene or targets file that failed
+    its check as not available, so a malformed one passed."""
+    import gzip
+
+    files = {
+        "gene_bed": tmp_path / "genes" / "GRCh37" / "xs2.genes.bed.gz",
+        "target_bed": tmp_path / "targets" / "GRCh37" / "xs2.targets.bed.gz",
+    }
+    for name, path in files.items():
+        path.parent.mkdir(parents=True)
+        body = b"chr1\t100\n" if name == broken else b"chr1\t100\t200\tTP53\n"
+        path.write_bytes(gzip.compress(body))
+    monkeypatch.setenv("KREWLYZER_DATA_DIR", str(tmp_path))
+
+    with pytest.raises(
+        ValueError, match=f"Bundled asset '{broken}_xs2' has invalid format"
+    ):
+        AssetManager("hg19").validate(assay="xs2")

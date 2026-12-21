@@ -12,6 +12,7 @@ use indicatif::{ProgressBar, ProgressStyle};
 use std::time::Duration;
 
 use crate::bed::{Fragment, ChromosomeMap};
+use crate::contigs::norm_chrom;
 
 /// Trait for any consumer that wants to process fragments
 /// 
@@ -162,9 +163,8 @@ fn parse_line(line: &str, chrom_map: &mut ChromosomeMap) -> Option<Fragment> {
     
     let length = end.saturating_sub(start);
     
-    // Normalize chromosome (remove "chr" if needed? Or let Consumer handle logic?)
-    // Best to normalize globally here.
-    let chrom_norm = chrom_str.trim_start_matches("chr");
+    // The contig by the rule every region and targets reader names it with.
+    let chrom_norm = norm_chrom(chrom_str);
     
     let chrom_id = chrom_map.get_id(chrom_norm);
     

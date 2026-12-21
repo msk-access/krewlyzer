@@ -8,7 +8,8 @@ Validates user-provided files BEFORE calling Rust code.
 This module provides:
 1. FileSchema enum defining all supported file types
 2. validate_file() - validates a single file
-3. validate_assets() - validates all files for a run
+3. validate_targets() - validates a targets file, with the reader every on/off-target
+   decision uses
 4. get_format_hint() - returns example format for error messages
 
 Usage:
@@ -18,11 +19,13 @@ Usage:
     # Validate before calling Rust
     validate_file(gene_bed_path, FileSchema.GENE_BED)
 
-    # Validate all assets for a run
-    validate_assets(gene_bed=path1, targets=path2, ...)
+    # A targets file: the number of intervals, or ValueError naming the file and line
+    n = validate_targets(targets_path)
 
-All validation happens in Python at the orchestration layer.
-Rust code assumes files are already validated.
+Validation happens at the orchestration layer, before the Rust code that reads a file
+runs. A targets file is checked by Rust itself: `validate_targets` calls the targets reader
+(`_core.targets`, rust/src/targets.rs) that every on/off-target decision and the targets
+digest read it with, so a file it passes is one they can read.
 """
 
 import gzip
@@ -30,7 +33,7 @@ import logging
 import re
 from enum import Enum
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Dict, Any
 
 logger = logging.getLogger("krewlyzer.asset_validation")
 
@@ -57,7 +60,6 @@ class FileSchema(Enum):
     WPS_ANCHORS = "wps_anchors"
     REGION_BED = "region_bed"  # OCF, TFBS, ATAC regions
     GC_FACTORS_TSV = "gc_factors_tsv"
-    TARGETS_BED = "targets_bed"
 
 
 # Schema specifications with validation rules and examples
@@ -111,13 +113,6 @@ SCHEMA_SPECS: Dict[FileSchema, Dict[str, Any]] = {
         "example": "length_bin_min\tlength_bin_max\tgc_percent\tobserved\texpected\tcorrection_factor\n170\t175\t50\t100\t90\t1.25",
         "doc_url": "https://msk-access.github.io/krewlyzer/advanced/input-formats/#gc-factors-tsv",
         "has_header": True,
-    },
-    FileSchema.TARGETS_BED: {
-        "min_cols": 4,
-        "description": "Target regions BED format",
-        "columns": ["chrom", "start", "end", "name"],
-        "example": "chr1\t1000\t2000\tTP53_target_01",
-        "doc_url": "https://msk-access.github.io/krewlyzer/advanced/input-formats/#bed3",
     },
 }
 
@@ -219,6 +214,21 @@ def validate_file(path: Path, schema: FileSchema, max_lines: int = 10) -> int:
     return valid_lines
 
 
+def validate_targets(path: Path) -> int:
+    """The number of intervals in a targets file, read by the one targets reader
+    (`_core.targets`) that every on/off-target decision and the targets digest use.
+
+    Raises `ValueError` naming the file (not its directory) and, for a malformed line, the line:
+    fewer than 3 fields, a coordinate that is not a non-negative integer or is above 2147483647,
+    an end before its start, or a file with no interval.
+    """
+    from krewlyzer import _core
+
+    _, n = _core.targets.summary(str(path))
+    logger.debug(f"Targets {Path(path).name}: {n} intervals")
+    return int(n)
+
+
 def _validate_columns(fields: list, schema: FileSchema, line_num: int, path: Path):
     """
     Validate column values for a specific schema.
@@ -232,7 +242,6 @@ def _validate_columns(fields: list, schema: FileSchema, line_num: int, path: Pat
         FileSchema.ARMS_BED,
         FileSchema.WPS_ANCHORS,
         FileSchema.REGION_BED,
-        FileSchema.TARGETS_BED,
     ):
         # Column 2: start must be numeric
         try:
@@ -359,61 +368,3 @@ def get_format_hint(schema: FileSchema) -> str:
     for line in spec["example"].split("\n"):
         hint += f"  {line}\n"
     return hint
-
-
-# =============================================================================
-# BATCH VALIDATION
-# =============================================================================
-
-
-def validate_assets(
-    gene_bed: Optional[Path] = None,
-    targets_bed: Optional[Path] = None,
-    arms_bed: Optional[Path] = None,
-    wps_anchors: Optional[Path] = None,
-    gc_factors: Optional[Path] = None,
-    ocf_regions: Optional[Path] = None,
-    tfbs_regions: Optional[Path] = None,
-    atac_regions: Optional[Path] = None,
-) -> Dict[str, int]:
-    """
-    Validate multiple asset files. Fails on first error.
-
-    Args:
-        gene_bed: Path to gene BED file
-        targets_bed: Path to targets BED file
-        arms_bed: Path to chromosome arms BED file
-        wps_anchors: Path to WPS anchors BED file
-        gc_factors: Path to GC correction factors TSV
-        ocf_regions: Path to OCF regions BED file
-        tfbs_regions: Path to TFBS regions BED file
-        atac_regions: Path to ATAC regions BED file
-
-    Returns:
-        Dictionary mapping file type to number of valid lines
-
-    Raises:
-        ValueError: On first validation error
-    """
-    logger.info("Validating input assets...")
-
-    results = {}
-
-    validation_map = [
-        (gene_bed, FileSchema.GENE_BED, "gene_bed"),
-        (targets_bed, FileSchema.TARGETS_BED, "targets_bed"),
-        (arms_bed, FileSchema.ARMS_BED, "arms_bed"),
-        (wps_anchors, FileSchema.WPS_ANCHORS, "wps_anchors"),
-        (gc_factors, FileSchema.GC_FACTORS_TSV, "gc_factors"),
-        (ocf_regions, FileSchema.REGION_BED, "ocf_regions"),
-        (tfbs_regions, FileSchema.REGION_BED, "tfbs_regions"),
-        (atac_regions, FileSchema.REGION_BED, "atac_regions"),
-    ]
-
-    for path, schema, name in validation_map:
-        if path is not None:
-            n_lines = validate_file(Path(path), schema)
-            results[name] = n_lines
-
-    logger.info(f"✓ All {len(results)} asset files validated successfully")
-    return results

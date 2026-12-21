@@ -32,6 +32,8 @@ use rayon::prelude::*;
 
 // GC correction support 
 use crate::gc_correction::CorrectionFactors;
+use crate::contigs::norm_chrom;
+use crate::targets::Targets;
 
 /// Configuration for WPS dual-stream analysis
 /// 
@@ -157,7 +159,7 @@ pub fn parse_regions_with_window(bed_path: &Path, window_bp: u64) -> Result<Vec<
             // fields[4] is score (ignored)
             let strand = fields[5].to_string();
             
-            let chrom_norm = chrom_raw.trim_start_matches("chr").to_string();
+            let chrom_norm = norm_chrom(chrom_raw).to_string();
             
             if !valid_chroms.iter().any(|c| c == &chrom_norm) {
                 continue;
@@ -190,7 +192,7 @@ pub fn parse_regions_with_window(bed_path: &Path, window_bp: u64) -> Result<Vec<
             let end: u64 = fields[3].parse::<f64>().unwrap_or(0.0) as u64;
             let strand = fields[4].to_string();
             
-            let chrom_norm = chrom_raw.trim_start_matches("chr").to_string();
+            let chrom_norm = norm_chrom(chrom_raw).to_string();
             
             if !valid_chroms.iter().any(|c| c == &chrom_norm) {
                 continue;
@@ -354,47 +356,19 @@ pub struct BaitMask {
 }
 
 impl BaitMask {
-    /// Create BaitMask from target regions BED file
-    pub fn from_bed(bed_path: &Path, trim_bp: u64) -> Result<Self> {
-        use std::io::BufRead;
-        
-        let reader = crate::bed::get_reader(bed_path)?;
+    /// The mask of `targets`: every interval that covers a base, on every contig, half-open.
+    pub fn new(targets: &Targets, trim_bp: u64) -> Self {
         let mut nodes_by_chrom: HashMap<String, Vec<IntervalNode<(u64, u64), u32>>> = HashMap::new();
-        
-        let valid_chroms: Vec<String> = (1..=22).map(|i| i.to_string()).chain(vec!["X".to_string(), "Y".to_string()]).collect();
-        
-        for line in reader.lines() {
-            let line = line.with_context(|| {
-                format!("{} cannot be read to the end", crate::bed::shown(bed_path))
-            })?;
-            if line.trim().is_empty() || line.starts_with('#') { continue; }
-            
-            let fields: Vec<&str> = line.split('\t').collect();
-            if fields.len() < 3 { continue; }
-            
-            let chrom_raw = fields[0];
-            let start: u64 = fields[1].parse().unwrap_or(0);
-            let end: u64 = fields[2].parse().unwrap_or(0);
-            
-            let chrom_norm = chrom_raw.trim_start_matches("chr");
-            if !valid_chroms.iter().any(|c| c == chrom_norm) { continue; }
-            
-            let end_closed = if end > start { end - 1 } else { start };
-            
-            nodes_by_chrom.entry(chrom_norm.to_string()).or_default().push(
-                IntervalNode::new(start as i32, end_closed as i32, (start, end))
+        for (contig, start, end) in targets.covering() {
+            // `Targets::read` caps coordinates at `i32::MAX`, so these casts cannot wrap.
+            nodes_by_chrom.entry(contig.to_string()).or_default().push(
+                IntervalNode::new(start as i32, (end - 1) as i32, (start, end))
             );
         }
-        
-        let mut tree = HashMap::new();
-        let total_baits: usize = nodes_by_chrom.values().map(|v| v.len()).sum();
-        for (chrom_name, nodes) in nodes_by_chrom {
-            tree.insert(chrom_name, COITree::new(&nodes));
-        }
-        
-        info!("BaitMask: Loaded {} target regions, trim_bp={}", total_baits, trim_bp);
-        
-        Ok(Self { tree, trim_bp })
+        let n: usize = nodes_by_chrom.values().map(Vec::len).sum();
+        let tree = nodes_by_chrom.into_iter().map(|(contig, nodes)| (contig, COITree::new(&nodes))).collect();
+        info!("BaitMask: {} target intervals, trim_bp={}", n, trim_bp);
+        Self { tree, trim_bp }
     }
     
     /// Check if a genomic position is in a reliable (non-edge) region of a bait
@@ -406,10 +380,10 @@ impl BaitMask {
     /// Adaptive Safety: effective_trim = min(user_trim, bait_length / 4)
     /// This ensures we never mask more than 50% of a small exon (25% per side)
     pub fn check_position(&self, chrom: &str, pos: u64) -> (bool, bool) {
-        // Normalise here as well as in from_bed: anchors BEDs use "1" and
-        // reference FASTAs often "chr1", and a mismatch would silently mark
-        // every position off-target -- the failure this call site already had.
-        let chrom = chrom.trim_start_matches("chr");
+        // Normalised as the targets are: anchors BEDs use "1" and reference
+        // FASTAs often "chr1", and a mismatch would silently mark every
+        // position off-target -- the failure this call site already had.
+        let chrom = norm_chrom(chrom);
         if let Some(tree) = self.tree.get(chrom) {
             let mut is_on_target = false;
             let mut is_reliable = false;
@@ -827,7 +801,7 @@ impl WpsConsumer {
         
         for (i, region) in regions.iter().enumerate() {
             // Map chromosome (handle both chr-prefixed and non-prefixed)
-            let chrom_norm = region.chrom.trim_start_matches("chr");
+            let chrom_norm = norm_chrom(&region.chrom);
             let chrom_id = chrom_map.get_id(chrom_norm);
             
             // The fragments to offer the region: every one whose protection window reaches
@@ -1439,7 +1413,7 @@ pub fn parse_alu_regions(bed_path: &Path) -> Result<Vec<AluRegion>> {
         let fields: Vec<&str> = line.split('\t').collect();
         if fields.len() < 7 { continue; }
         
-        let chrom = fields[0].trim_start_matches("chr").to_string();
+        let chrom = norm_chrom(fields[0]).to_string();
         if !valid_chroms.contains(&chrom) { continue; }
         
         let start: u64 = fields[1].parse().unwrap_or(0);
@@ -3038,7 +3012,7 @@ mod bait_mask_tests {
         writeln!(fh, "chr7\t1000000\t1000400").unwrap(); // "chr" prefix, same coords
         writeln!(fh, "X\t2000000\t2000400").unwrap();
         drop(fh);
-        let mask = BaitMask::from_bed(&bed, 100).unwrap();
+        let mask = BaitMask::new(&Targets::read(&bed).unwrap(), 100);
         (dir, mask)
     }
 
@@ -3070,6 +3044,19 @@ mod bait_mask_tests {
         assert!(mask.check_position("chr7", 1_000_200).1);
         assert!(mask.check_position("7", 1_000_200).1);
         assert!(mask.check_position("chr1", 1_000_200).1);
+    }
+
+    #[test]
+    fn reads_the_targets_as_every_route_does() {
+        // One reader, one rule: a zero-length entry covers no base, and a contig outside 1-22, X
+        // and Y is kept (MSK-ACCESS BAMs name GL000220.1). WPS writes the mask in 10 bp bins,
+        // which no single base changes, so this is tested here and not through the output.
+        let dir = tempfile::tempdir().unwrap();
+        let bed = dir.path().join("baits.bed");
+        std::fs::write(&bed, "1\t5000\t5000\nGL000220.1\t1000000\t1000400\n").unwrap();
+        let mask = BaitMask::new(&Targets::read(&bed).unwrap(), 100);
+        assert_eq!(mask.check_position("1", 5000), (false, false), "a zero-length entry covers no base");
+        assert!(mask.check_position("GL000220.1", 1_000_200).1, "a contig outside 1-22, X and Y is kept");
     }
 
     #[test]

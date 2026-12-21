@@ -116,7 +116,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | `n_samples` | The donors the PON was built from: not one it refused, or one that failed under `--allow-failures` |
 | `baseline_donors` | Per baseline, how many of those donors it was built from and why it left out any of the rest, as JSON: `{"fsc_gene_baseline": {"used": 20, "excluded": {"gene_fsc failed (KeyError)": 1}}, ...}`. `validate-pon` holds each baseline to the floor `n_samples` is held to |
 | `build_date`, `assay`, `panel_mode` | As named |
-| `target_regions_file`, `target_regions_sha256` | The target BED the PON was built for, by name and by content (`""` without one). Its donors were run with that content; a sample scored against the PON should be too |
+| `target_regions_file`, `target_regions_sha256` | The target BED the PON was built for, by name and by its intervals (`""` without one). Its donors were run with those intervals; a run on other targets is refused (see [Targets compatibility](#targets-compatibility)) |
 
 ### Version compatibility
 
@@ -135,9 +135,29 @@ the new WPS coordinate convention raises it, and every bundled PON is rebuilt wi
 KREWLYZER_ALLOW_OLD_PON=1 krewlyzer run-all ...
 ```
 
+It lifts the version check only. A panel PON built before the targets digest is still
+refused by the [targets check](#targets-compatibility) below.
+
 The escape hatch exists on purpose. Without a documented way out, someone who
 genuinely wants an old model for comparison edits the Parquet instead, and then
 the version stops meaning anything.
+
+### Targets compatibility
+
+**A PON built on other targets than the run's is refused, and the run stops** before any
+work. Its baselines are fitted to the regions its donors were measured on, so a sample measured
+on other targets, or on none, would be compared with regions it was not measured on. Every route
+that scores compares `target_regions_sha256` with the digest of the run's targets; a WGS PON
+records `""` and matches only a WGS run. The digest is of the parsed intervals, so the same
+targets gzipped, `chr`-named or in another order agree.
+
+A panel PON that records no digest cannot show its targets and is refused on every run. That
+includes every PON built before the interval digest: rebuild it with `build-pon` on the run's
+targets, or pass `--skip-pon` to write the features unscored.
+
+There is no override, unlike the version check's `KREWLYZER_ALLOW_OLD_PON`, on purpose: a
+z-score against baselines fitted to other regions measures nothing, and `--skip-pon` already
+writes everything else.
 
 ### σ that is not a measurement
 
@@ -162,7 +182,7 @@ This enables:
 
 - **GC model trained on off-target only** — Avoids capture bias
 - **Separate on/off-target baselines** — FSD, MDS, OCF each get on-target variants
-- **Panel mode detection** — Sample processing auto-detects matching PON mode
+- **A targets check** — Scoring refuses a PON built on other targets than the run's ([Targets compatibility](#targets-compatibility))
 
 Panel mode generates these additional baselines:
 
@@ -265,7 +285,7 @@ The record must name the read filters too (the `filters_*` fields), and they
 must be the build's own: the mapq, length range and duplicate filter it extracts
 BAM donors with, and `--require-proper-pair`. So must its `genome`, `assay` and
 target BED (`--genome`, `--assay` and the target BED the build resolves), the
-target BED by content (`target_regions_sha256`), never by path or name: Nextflow
+target BED by its intervals (`target_regions_sha256`), never by path or name: Nextflow
 stages it at a new path in every task, and another panel's BED can share its
 name. A donor made with another, or whose record does not name one (one written
 before it was recorded), is refused by name, so the donors also agree with each

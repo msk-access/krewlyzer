@@ -806,7 +806,9 @@ def test_cached_motif_tables_are_redone_when_the_record_names_the_pon_but_mds_wa
     record_pon_used(
         out,
         "S",
-        load_requested_pon(pon_path, assay=None, output_format="tsv", compress=False),
+        load_requested_pon(
+            pon_path, targets=None, assay=None, output_format="tsv", compress=False
+        ),
         pon_path,
         output_format="tsv",
         compress=False,

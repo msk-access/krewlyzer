@@ -38,6 +38,7 @@ pub mod mfsd;
 pub mod uxm;
 pub mod extract_motif;
 pub mod contigs;         // One BAM-to-FASTA contig-name rule
+pub mod targets;         // The one reader of a targets file
 pub mod inputs;          // One way to open a BAM or reference FASTA
 pub mod engine;
 pub mod pipeline;
@@ -105,7 +106,6 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // FSD submodule
     let fsd_mod = PyModule::new(m.py(), "fsd")?;
-    fsd_mod.add_function(wrap_pyfunction!(fsd::calculate_fsd, &fsd_mod)?)?;
     fsd_mod.add_function(wrap_pyfunction!(fsd::apply_pon_logratio, &fsd_mod)?)?;
     m.add_submodule(&fsd_mod)?;
 
@@ -136,7 +136,12 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let extract_motif_mod = PyModule::new(m.py(), "extract_motif")?;
     extract_motif_mod.add_function(wrap_pyfunction!(extract_motif::process_bam_parallel, &extract_motif_mod)?)?;
     m.add_submodule(&extract_motif_mod)?;
-    
+
+    // Targets: the one reader of a targets file (digest and entry count)
+    let targets_mod = PyModule::new(m.py(), "targets")?;
+    targets_mod.add_function(wrap_pyfunction!(targets::summary, &targets_mod)?)?;
+    m.add_submodule(&targets_mod)?;
+
     // Unified Pipeline (FSC/FSD/WPS/OCF)
     m.add_function(wrap_pyfunction!(pipeline::run_unified_pipeline, m)?)?;
     

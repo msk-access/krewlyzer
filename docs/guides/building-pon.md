@@ -201,7 +201,8 @@ Both BAM/CRAM and BED.gz inputs are supported:
     record is missing or cannot be read, says no blacklist was applied, names another blacklist
     than the build's, does not name one of these settings (a record written before it was
     recorded), or names another value of one than the build's. The target BED is compared by
-    content (`target_regions_sha256`), not by path or name. The build stops, or with
+    its intervals (`target_regions_sha256`), not by path or name: the same intervals gzipped,
+    reordered, or with or without `chr` are the same targets. The build stops, or with
     `--allow-failures` builds without it. This is the rule `--from-outputs` holds a donor folder
     to. A BED.gz given as a link is judged by the record beside the BED it reaches, where its GC
     factor tables are found too. Extract BED donors with the blacklist, read filters, genome and

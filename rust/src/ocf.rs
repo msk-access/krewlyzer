@@ -61,6 +61,8 @@ use std::path::Path;
 use anyhow::{Result, Context};
 use coitrees::{COITree, IntervalNode, IntervalTree};
 use crate::gc_correction::CorrectionFactors;
+use crate::targets::TargetsById;
+use crate::contigs::norm_chrom;
 
 #[derive(Clone, Default)]
 struct LabelStats {
@@ -130,7 +132,7 @@ fn parse_ocr_line(
     };
     
     // Map Chrom
-    let chrom_norm = chrom.trim_start_matches("chr");
+    let chrom_norm = norm_chrom(chrom);
     let chrom_id = chrom_map.get_id(chrom_norm);
     
     // Store Region Info
@@ -162,7 +164,7 @@ pub struct OcfConsumer {
     factors: Option<Arc<CorrectionFactors>>,
     
     // Target regions for on/off-target split (panel data)
-    target_tree: Option<Arc<HashMap<u32, COITree<(), u32>>>>,
+    targets: Option<Arc<TargetsById>>,
     
     // Thread-local state - Indexed by LabelID
     // ALL fragments (primary output, WGS-comparable)
@@ -178,7 +180,7 @@ impl OcfConsumer {
         ocr_path: &Path, 
         chrom_map: &mut ChromosomeMap, 
         factors: Option<Arc<CorrectionFactors>>,
-        target_regions: Option<Arc<HashMap<u32, COITree<(), u32>>>>,
+        target_regions: Option<Arc<TargetsById>>,
     ) -> Result<Self> {
         // 1. Parse OCR File
         // Format: chrom start end label
@@ -215,25 +217,11 @@ impl OcfConsumer {
             region_infos: Arc::new(region_infos),
             labels: Arc::new(labels),
             factors,
-            target_tree: target_regions,
+            targets: target_regions,
             stats_all,
             stats_off,
             stats_on,
         })
-    }
-    
-    /// Check if a fragment overlaps any target region
-    fn is_on_target(&self, fragment: &Fragment) -> bool {
-        if let Some(ref target_tree) = self.target_tree {
-            if let Some(tree) = target_tree.get(&fragment.chrom_id) {
-                let start = fragment.start as i32;
-                let end = if fragment.end > fragment.start { (fragment.end - 1) as i32 } else { start };
-                let mut found = false;
-                tree.query(start, end, |_| { found = true; });
-                return found;
-            }
-        }
-        false
     }
     
     /// Write OCF output (TSV format — delegates to write_output_format).
@@ -425,7 +413,7 @@ impl OcfConsumer {
         // otherwise every file this pass would have written for it is removed from this pass's
         // folder, so each is this pass's or absent (#143). Python says why, once, in the
         // stage's own words (`STAGE_UNAVAILABLE`).
-        if self.target_tree.is_some() {
+        if self.targets.is_some() {
             for (stats, side, summary_name, sync_name) in [
                 (&self.stats_on, "on-target", "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv"),
                 (&self.stats_off, "off-target", "all.ocf.offtarget.tsv", "all.sync.offtarget.tsv"),
@@ -476,8 +464,8 @@ impl FragmentConsumer for OcfConsumer {
 
     fn consume(&mut self, fragment: &Fragment) {
         // Check if fragment overlaps target regions (panel mode routing)
-        let is_panel_mode = self.target_tree.is_some();
-        let on_target = if is_panel_mode { self.is_on_target(fragment) } else { false };
+        let is_panel_mode = self.targets.is_some();
+        let on_target = if is_panel_mode { self.targets.as_ref().is_some_and(|t| t.covers(fragment)) } else { false };
         
         if let Some(tree) = self.trees.get(&fragment.chrom_id) {
             let start = fragment.start as i32;
@@ -776,7 +764,7 @@ mod split_table_tests {
         let tree = targets.map(|line| {
             let bed = dir.join("targets.bed");
             std::fs::write(&bed, line).unwrap();
-            Arc::new(crate::fsd::load_target_regions(&bed, &mut chrom_map).unwrap())
+            Arc::new(crate::targets::Targets::read(&bed).unwrap().by_id(&mut chrom_map))
         });
         let c = OcfConsumer::new(&ocr, &mut chrom_map, None, tree).unwrap();
         (c, chrom_map)

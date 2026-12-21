@@ -32,6 +32,8 @@ use std::io::Write;
 use crate::bed::{Region, Fragment, ChromosomeMap};
 use crate::engine::{FragmentConsumer, FragmentAnalyzer};
 use crate::gc_correction::CorrectionFactors;
+use crate::targets::TargetsById;
+use crate::contigs::norm_chrom;
 use crate::output_utils::remove_if_present;
 
 /// Smallest and largest fragment length carried by any channel.
@@ -159,12 +161,12 @@ pub struct FscConsumer {
     factors: Option<Arc<CorrectionFactors>>,
     
     // Target regions for on/off-target split (panel data)
-    target_tree: Option<Arc<HashMap<u32, COITree<(), u32>>>>,
+    targets: Option<Arc<TargetsById>>,
     
     // Thread-local state
     // Off-target counts (default output - unbiased)
     counts: Vec<BinResult>,
-    // On-target counts (only populated if target_tree is Some)
+    // On-target counts (only populated if targets is Some)
     on_target_counts: Vec<BinResult>,
 }
 
@@ -173,7 +175,7 @@ impl FscConsumer {
         regions: &[Region], 
         chrom_map: &mut ChromosomeMap, 
         factors: Option<Arc<CorrectionFactors>>,
-        target_regions: Option<Arc<HashMap<u32, COITree<(), u32>>>>
+        target_regions: Option<Arc<TargetsById>>
     ) -> Self {
         let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
         let mut counts = Vec::with_capacity(regions.len());
@@ -196,7 +198,7 @@ impl FscConsumer {
             });
             
             // Normalize chromosome
-            let chrom_norm = region.chrom.trim_start_matches("chr");
+            let chrom_norm = norm_chrom(&region.chrom);
             let chrom_id = chrom_map.get_id(chrom_norm);
             
             // COITree uses closed intervals [start, end]. BED uses semi-open [start, end).
@@ -218,29 +220,10 @@ impl FscConsumer {
         Self {
             trees: Arc::new(trees),
             factors,
-            target_tree: target_regions,
+            targets: target_regions,
             counts,
             on_target_counts,
         }
-    }
-    
-    /// Check if fragment overlaps any target region
-    fn is_on_target(&self, fragment: &Fragment) -> bool {
-        if let Some(ref target_tree) = self.target_tree {
-            if let Some(tree) = target_tree.get(&fragment.chrom_id) {
-                let start = fragment.start as i32;
-                let end_closed = if fragment.end > fragment.start { 
-                    (fragment.end - 1) as i32 
-                } else { 
-                    start 
-                };
-                
-                let mut found = false;
-                tree.query(start, end_closed, |_| { found = true; });
-                return found;
-            }
-        }
-        false
     }
     
     /// Write counts to file.
@@ -287,7 +270,7 @@ impl FscConsumer {
         
         // On-target, in panel mode: written when some on-target fragment was counted; otherwise
         // an earlier run's copy is removed, so the file is this pass's or absent (#143).
-        if self.target_tree.is_some() {
+        if self.targets.is_some() {
             let stem = path.file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("output");
@@ -316,7 +299,7 @@ impl FragmentConsumer for FscConsumer {
 
     fn consume(&mut self, fragment: &Fragment) {
         // Check if this fragment is on-target (for routing to correct count vector)
-        let on_target = self.is_on_target(fragment);
+        let on_target = self.targets.as_ref().is_some_and(|t| t.covers(fragment));
         
         if let Some(tree) = self.trees.get(&fragment.chrom_id) {
             let start = fragment.start as u32;
@@ -659,7 +642,7 @@ impl GeneFscConsumer {
                 ..Default::default()
             });
             // Normalize chromosome (strip chr prefix) consistent with engine.rs
-            let chrom_norm = region.chrom.trim_start_matches("chr");
+            let chrom_norm = norm_chrom(&region.chrom);
             let chrom_id = chrom_map.get_id(chrom_norm);
             let start = region.start as i32;
             let end = (region.end.saturating_sub(1)) as i32;
@@ -949,10 +932,10 @@ mod tests {
     use super::*;
 
     /// The production loader, on a one-interval BED no test fragment reaches.
-    fn far_targets(dir: &Path, chrom_map: &mut ChromosomeMap) -> Option<Arc<HashMap<u32, COITree<(), u32>>>> {
+    fn far_targets(dir: &Path, chrom_map: &mut ChromosomeMap) -> Option<Arc<TargetsById>> {
         let bed = dir.join("far_targets.bed");
         std::fs::write(&bed, "chr1\t1\t2\n").unwrap();
-        Some(Arc::new(crate::fsd::load_target_regions(&bed, chrom_map).unwrap()))
+        Some(Arc::new(crate::targets::Targets::read(&bed).unwrap().by_id(chrom_map)))
     }
 
     /// #143: a panel pass with no on-target fragment writes no on-target counts, and removes

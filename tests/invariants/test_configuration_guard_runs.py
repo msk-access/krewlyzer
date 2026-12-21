@@ -11,12 +11,16 @@ setting for every one of them, and the code that made the folder for every one b
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
 from conftest import OWN_COMMIT, plain, requires_data
 from krewlyzer import identity
 from krewlyzer.cli import app
+from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 
 from .runall import record, synth_run_all, write_vcf
 from .synth import BASELINE, make_sample
@@ -439,6 +443,84 @@ def test_a_tool_into_a_folder_another_commit_made_is_refused(
     assert _files(out) == before, "a refused run wrote into the folder"
 
 
+def _pon_on(targets: Path, path: Path) -> Path:
+    """A PON the loader accepts, built in panel mode on ``targets``, with no baselines."""
+    from krewlyzer.core.output_provenance import target_regions_digest
+
+    row = {
+        "table": "metadata",
+        "schema_version": "1.0",
+        "assay": "",
+        "n_samples": 21.0,
+        "krewlyzer_version": format_version(MIN_PON_VERSION),
+        "panel_mode": True,
+        "target_regions_file": targets.name,
+        "target_regions_sha256": target_regions_digest(targets),
+    }
+    pd.DataFrame([row]).to_parquet(path)
+    return path
+
+
+def _targets(sample, tmp_path: Path, case: str) -> Path:
+    """The targets a tool is given after run-all made the folder on ``targets.bed``."""
+    if case == "same":
+        return sample.assets.targets
+    path = {
+        "other-name": tmp_path / "other.targets.bed",
+        "other-intervals": tmp_path / "elsewhere" / "targets.bed",
+    }[case]
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("".join(sample.assets.targets.read_text().splitlines(True)[:2]))
+    return path
+
+
+#: What the refusal names: the file, or, under the same name, its intervals.
+_NAMED = {
+    "other-name": "target_regions=targets.bed there, other.targets.bed here",
+    "other-intervals": "target_regions_sha256=",
+}
+
+
+@pytest.mark.parametrize("case", ["same", "other-name", "other-intervals"])
+@pytest.mark.parametrize(
+    "tool", ["fsc", "motif", "region-entropy", "region-mds", "region-mds-unscored"]
+)
+def test_a_tool_is_held_to_the_folder_s_targets_where_they_change_what_it_writes(
+    sample, tmp_path, tool, case
+):
+    """fsc, motif and region-entropy split their tables by the targets, and region-mds compares
+    its PON with them: scored on other targets than the folder's, it would score the sample
+    against donors on other targets. Each compares them with the folder's record, the file and
+    its intervals. Unscored, region-mds writes nothing that depends on them (they select no
+    fragments), and is not held to them, as fsc is not held to an E1 setting where it writes no
+    gene FSC.
+    """
+    out = tmp_path / "out"
+    assert (
+        synth_run_all(
+            sample, out, skip_target_regions=False, target_regions=sample.assets.targets
+        )
+        is None
+    )
+    before = _files(out)
+    targets = _targets(sample, tmp_path, case)
+    adder = ADDERS[tool.removesuffix("-unscored")](sample, out, tmp_path)
+    args = [a for a in adder if a != "--skip-target-regions"]
+    if tool == "region-mds":  # Scored, against a PON built on the targets it is given.
+        pon = _pon_on(targets, tmp_path / "t.pon.parquet")
+        args = [a for a in args if a != "--skip-pon"] + ["-P", pon]
+    result = _cli(*args, "-T", targets)
+
+    if case == "same" or tool == "region-mds-unscored":
+        assert result.exit_code == 0, result.output
+        return
+    assert result.exit_code == EXIT.get(tool, 1), result.output
+    said = plain(result.output)
+    assert _NAMED[case] in said, said
+    assert "Traceback" not in result.output
+    assert _files(out) == before, "a refused run wrote into the folder"
+
+
 def test_the_record_says_the_format_it_was_written_in(sample, tmp_path):
     """Invariant #1: two formats, two recorded values."""
     assert synth_run_all(sample, tmp_path / "p") is None
@@ -470,3 +552,82 @@ def test_extract_records_its_own_format(sample, tmp_path):
     assert result.exit_code == 0, result.output
     row = pd.read_csv(out / "S.metadata.tsv.gz", sep="\t").iloc[0]
     assert row["table_formats"] == ".tsv.gz"
+
+
+def _fragment_file(directory):
+    """A fragment file in extract's format, for the tools that read one."""
+    import pysam
+
+    text = directory / "S.bed"
+    with text.open("w") as fh:
+        for i in range(200):
+            start = 50_000 + i * 100
+            fh.write(f"chr1\t{start}\t{start + 167}\t0.45\n")
+    pysam.tabix_compress(str(text), str(directory / "S.bed.gz"), force=True)
+    return directory / "S.bed.gz"
+
+
+_TARGETS_ROUTES = ["run-all", "fsd", "motif", "extract"]
+
+
+@pytest.mark.parametrize(
+    "route, case, named",
+    [(r, "empty-file", "empty.targets.bed") for r in _TARGETS_ROUTES]
+    # No targets are bundled for xs1 on GRCh38: a named panel assay is never WGS.
+    + [(r, "assay-without-bundled-targets", "xs1") for r in _TARGETS_ROUTES]
+    # build-gc-reference takes targets but no assay.
+    + [("build-gc-reference", "empty-file", "empty.targets.bed")],
+)
+def test_a_panel_run_without_usable_targets_stops(
+    sample, tmp_path, caplog, route, case, named
+):
+    """A panel run whose targets cannot be read is refused, naming the file or the assay, before
+    any table is written. Measured without them, the sample would be WGS under a panel record.
+    """
+    out = tmp_path / "out"
+    empty = tmp_path / "empty.targets.bed"
+    empty.write_text("")
+    targets = {
+        "empty-file": ["-T", empty],
+        "assay-without-bundled-targets": ["--assay", "xs1", "--genome", "hg38"],
+    }[case]
+    unscored = [] if route in ("extract", "build-gc-reference") else ["--skip-pon"]
+    # Outside the output folder: without one, build-gc-reference writes an empty one there.
+    exclude = tmp_path / "exclude.bed"
+    exclude.write_text("chr1\t0\t10\n")
+    args = {
+        "run-all": ["run-all", "-i", sample.bam, "-r", sample.reference, "-o", out],
+        "motif": ["motif", "-i", sample.bam, "-r", sample.reference, "-o", out],
+        "extract": [
+            "extract",
+            "-i",
+            sample.bam,
+            "--reference",
+            sample.reference,
+            "--output",
+            out,
+            "--sample-name",
+            "S",
+        ],
+        "fsd": ["fsd", "-i", _fragment_file(tmp_path), "-s", "S", "-o", out],
+        "build-gc-reference": [
+            "build-gc-reference",
+            sample.reference,
+            "-e",
+            exclude,
+            "-o",
+            out,
+        ],
+    }[route]
+
+    result = _cli(*args, *targets, *unscored)
+    # What a user sees: build-gc-reference reports through the log alone, whose handler the
+    # program's entry point installs and an in-process runner does not.
+    text = plain(result.output + caplog.text)
+    assert result.exit_code == 1, text[-800:]
+    assert named in text and "target" in text.lower(), text[-800:]
+    assert "Traceback" not in text
+    written = (
+        sorted(p.name for p in out.rglob("*") if p.is_file()) if out.exists() else []
+    )
+    assert not written, f"{route} wrote {written}"

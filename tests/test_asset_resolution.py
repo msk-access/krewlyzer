@@ -5,9 +5,9 @@ Tests the centralized asset resolution functions:
 - resolve_target_regions()
 - resolve_pon_model()
 - resolve_exclude_regions()
-- get_target_region_count()
 """
 
+import gzip
 import pytest
 from pathlib import Path
 from unittest.mock import Mock
@@ -17,7 +17,6 @@ from krewlyzer.core.asset_resolution import (
     resolve_target_regions,
     resolve_pon_model,
     resolve_exclude_regions,
-    get_target_region_count,
 )
 
 
@@ -107,10 +106,30 @@ class TestResolveTargetRegions:
         assert source == "skipped"
         mock_assets.get_target_bed.assert_not_called()
 
+    @pytest.mark.parametrize("source", ["explicit", "bundled"])
+    def test_a_malformed_targets_file_is_refused(
+        self, mock_assets, mock_logger, tmp_path, source
+    ):
+        """Every route resolves its targets here, so every route refuses them here, before any
+        work: an explicit file was checked by its first 10 lines, and a bundled one not at all.
+        """
+        targets = tmp_path / "xs2.targets.bed"
+        targets.write_text("chr1\t100\t200\nchr1\t300\n")
+        mock_assets.get_target_bed.return_value = targets
+
+        with pytest.raises(ValueError, match=r"^xs2\.targets\.bed line 2: "):
+            resolve_target_regions(
+                targets if source == "explicit" else None,
+                "xs2",
+                False,
+                mock_assets,
+                mock_logger,
+            )
+
     def test_bundled_asset_from_assay(self, mock_assets, mock_logger, tmp_path):
         """--assay should load bundled targets."""
         bundled_file = tmp_path / "xs2.targets.bed.gz"
-        bundled_file.write_text("")
+        bundled_file.write_bytes(gzip.compress(b"chr1\t100\t200\n"))
         mock_assets.get_target_bed.return_value = bundled_file
 
         path, source = resolve_target_regions(
@@ -364,44 +383,6 @@ class TestResolvePonModel:
         assert path == explicit_file
         assert source == "explicit"
         mock_assets.get_pon.assert_not_called()
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# get_target_region_count tests
-# ═══════════════════════════════════════════════════════════════════════════════
-
-
-class TestGetTargetRegionCount:
-    """Tests for get_target_region_count function."""
-
-    def test_counts_bed_lines(self, tmp_path):
-        """Should count non-empty lines in BED file."""
-        bed_file = tmp_path / "test.bed"
-        bed_file.write_text("chr1\t100\t200\nchr1\t300\t400\nchr2\t500\t600\n")
-
-        count = get_target_region_count(bed_file)
-        assert count == 3
-
-    def test_returns_none_for_missing_file(self):
-        """Should return None if file doesn't exist."""
-        count = get_target_region_count(Path("/nonexistent/file.bed"))
-        assert count is None
-
-    def test_returns_none_for_none_path(self):
-        """Should return None if path is None."""
-        count = get_target_region_count(None)
-        assert count is None
-
-    def test_handles_gzip_files(self, tmp_path):
-        """Should handle .bed.gz files."""
-        import gzip
-
-        bed_file = tmp_path / "test.bed.gz"
-        with gzip.open(bed_file, "wt") as f:
-            f.write("chr1\t100\t200\nchr1\t300\t400\n")
-
-        count = get_target_region_count(bed_file)
-        assert count == 2
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

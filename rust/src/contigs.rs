@@ -11,7 +11,7 @@
 //!
 //! Resolution, per BAM contig (name and `@SQ` length):
 //! 1. the exact name, if the FASTA has it;
-//! 2. otherwise the name without a leading `chr`, matched against FASTA names without one;
+//! 2. otherwise the name without its leading `chr`, matched against FASTA names without theirs;
 //! 3. the FASTA length must equal the BAM length -- a match by name with another length is a
 //!    different sequence, which no name rule can detect. On a primary contig (1-22, X, Y) that
 //!    means another assembly (hg38 against hg19) and is refused; on any other contig (a chrM
@@ -24,12 +24,16 @@
 
 use std::collections::HashMap;
 
-/// A contig name without a leading `chr`, so `chr1` and `1` compare equal.
+/// A contig name without its leading `chr`, so `chr1` and `1` compare equal.
+/// Every reader of fragments, regions and targets names a contig by this, so a fragment and a
+/// region on one contig always share its id. It drops every leading `chr`, not only the first, so
+/// a name it has already given comes back unchanged: the on-target GC regions name a region's
+/// contig when they read it and again when they match it to the targets.
 pub fn norm_chrom(c: &str) -> &str {
-    c.strip_prefix("chr").unwrap_or(c)
+    c.trim_start_matches("chr")
 }
 
-/// True for 1-22, X and Y in either spelling: the contigs a reference must have for the sample.
+/// True for 1-22, X and Y in any spelling: the contigs a reference must have for the sample.
 pub fn is_primary(name: &str) -> bool {
     let k = norm_chrom(name);
     k == "X" || k == "Y" || k.parse::<u8>().is_ok_and(|n| (1..=22).contains(&n))

@@ -206,6 +206,24 @@ chr1    27022522    27022622    ARID1A_exon1
 - Standard BED format (0-based, half-open)
 - Optional 4th column for region names
 
+Every route reads the file with one reader (`rust/src/targets.rs`), before any work:
+
+- A line needs at least 3 tab-separated fields, with non-negative integer coordinates and an end
+  no smaller than its start. Anything else is an error naming the file and the line, as is a file
+  with no interval at all.
+- Blank lines and `#`, `track` and `browser` lines are skipped.
+- A zero-length entry (`start == end`) is counted, and covers no base.
+- Contigs are compared with every leading `chr` removed, so `chr1` targets match a BAM whose
+  contig is `1`, and every contig is kept.
+- Plain and gzipped (bgzip included) files are read alike.
+
+**A fragment is on-target when it shares at least one base with a target**, by this one rule in
+every table: FSD, FSC, OCF, region entropy, the GC models and the WPS edge mask.
+
+The run records the targets by name and by a digest of their parsed intervals
+(`target_regions_sha256`): the same targets gzipped, `chr`-named or in another order give one
+digest.
+
 
 ## Gene-Centric FSC (MSK-ACCESS)
 
@@ -269,7 +287,7 @@ krewlyzer wps -i sample.bed.gz -o out/ \
 
 ## PON Compatibility
 
-The PON model stores whether it was built in panel mode:
+The PON model stores whether it was built in panel mode, and on which targets:
 
 ```python
 from krewlyzer.pon.model import PonModel
@@ -277,6 +295,12 @@ from krewlyzer.pon.model import PonModel
 pon = PonModel.load("msk-access.pon.parquet")
 print(f"Panel mode: {pon.panel_mode}")
 print(f"Target file: {pon.target_regions_file}")
+print(f"Targets digest: {pon.target_regions_sha256}")
 ```
 
-For best results, use a PON built with the same `--target-regions` as sample processing.
+**Scoring refuses a PON built on other targets than the run's**, before any work, with an error
+naming both targets files. The digests are compared, so the same targets gzipped or `chr`-named
+are accepted. A WGS PON matches only a WGS run, and a panel PON that records no digest is
+refused on every run. That includes every PON built before the interval digest, the bundled ones
+among them: rebuild it with `build-pon` on the run's targets, or pass `--skip-pon` to write the
+features unscored. See [PON Models](../reference/pon-models.md#targets-compatibility).

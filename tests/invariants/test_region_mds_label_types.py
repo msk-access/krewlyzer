@@ -97,6 +97,7 @@ def _run(sample, gene_bed: Path, out: Path, pon=None):
         skip_pon=pon is None,
         output_format="parquet",
         silent=True,
+        target_regions=None,
         compress=False,
     )
 

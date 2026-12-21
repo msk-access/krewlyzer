@@ -193,18 +193,6 @@ def motif(
             variant=pon_variant,
             log=logger,
         )
-        # Before any work: an unusable PON, or one other than the PON this sample's record
-        # names, stops the run before a table is written.
-        from .core.pon_integration import load_requested_pon
-
-        requested_pon = load_requested_pon(
-            resolved_pon_path,
-            record_dir=output,
-            sample=sample_name,
-            assay=assay,
-            output_format=output_format,
-            compress=compress,
-        )
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
@@ -216,6 +204,19 @@ def motif(
             skip_target_regions=skip_target_regions,
             assets=assets,
             log=logger,
+        )
+        # Before any work: an unusable PON, one other than the PON this sample's record names,
+        # or one built on other targets stops the run before a table is written.
+        from .core.pon_integration import load_requested_pon
+
+        requested_pon = load_requested_pon(
+            resolved_pon_path,
+            record_dir=output,
+            sample=sample_name,
+            targets=resolved_target_path,
+            assay=assay,
+            output_format=output_format,
+            compress=compress,
         )
         # The blacklist before the check, which compares it with the one the BED was made with.
         resolved_exclude_path, exclude_source = resolve_exclude_regions(
@@ -266,7 +267,7 @@ def motif(
             compress=compress,
         )
     except ValueError as e:
-        console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
 
     is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()

@@ -4,6 +4,8 @@ Integration tests for PON (Panel of Normals) functionality.
 Tests PON model loading, application, and z-score calculations.
 """
 
+import gzip
+
 import pytest
 import pandas as pd
 from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
@@ -27,7 +29,16 @@ def sample_pon_parquet(tmp_path):
 
     Column names verified against
     `src/krewlyzer/data/pon/GRCh37/all_unique/xs1.all_unique.pon.parquet`.
+
+    It records the digest of its targets' intervals, which no bundled PON does: every run
+    compares it with its own targets' (`refuse_other_targets`), and refuses a panel PON
+    without one. The targets are `xs1.targets.bed.gz` beside it.
     """
+    from krewlyzer.core.output_provenance import target_regions_digest
+
+    targets = tmp_path / "xs1.targets.bed.gz"
+    with gzip.open(targets, "wt") as fh:
+        fh.write("1\t1000\t2000\n2\t500\t900\n")
     metadata = pd.DataFrame(
         {
             "table": ["metadata"],
@@ -37,7 +48,8 @@ def sample_pon_parquet(tmp_path):
             "n_samples": [10.0],
             "reference": ["Homo_sapiens_assembly19"],
             "panel_mode": [True],
-            "target_regions_file": ["xs1.targets.bed.gz"],
+            "target_regions_file": [targets.name],
+            "target_regions_sha256": [target_regions_digest(targets)],
             # `load_pon_model` refuses anything below MIN_PON_VERSION, so a
             # fixture standing in for a *valid* PON has to carry a version.
             # Recording one is now part of what valid means.
@@ -108,7 +120,11 @@ def test_pon_integration_load_model(tmp_path, sample_pon_parquet):
     """
     from krewlyzer.core.pon_integration import load_pon_model
 
-    model = load_pon_model(sample_pon_parquet, assay=None)
+    model = load_pon_model(
+        sample_pon_parquet,
+        assay=None,
+        targets=sample_pon_parquet.parent / "xs1.targets.bed.gz",
+    )
 
     assert model is not None
     assert model.assay, "assay is unset; the metadata row was not parsed"
@@ -132,7 +148,7 @@ def test_an_unreadable_pon_stops_the_run(tmp_path):
     junk = tmp_path / "pon.parquet"
     junk.write_bytes(b"not a parquet file")
     with pytest.raises(UnusablePonError, match="pon.parquet"):
-        load_pon_model(junk, assay=None)
+        load_pon_model(junk, assay=None, targets=None)
 
 
 @pytest.mark.unit

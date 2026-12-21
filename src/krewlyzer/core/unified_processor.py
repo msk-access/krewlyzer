@@ -276,6 +276,7 @@ def run_features(
         resolved_pon_model,
         record_dir=None if owns_sample_record else output_dir,
         sample=sample_name,
+        targets=resolved_target_regions,
         assay=resolved_assay,
         output_format=resolved_output_format,
         compress=resolved_compress,

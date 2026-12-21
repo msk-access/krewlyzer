@@ -14,7 +14,7 @@ Example:
 
 from pathlib import Path
 from enum import Enum
-from typing import Optional, Dict
+from typing import Callable, Dict, List, Optional, Tuple
 import logging
 import os
 
@@ -490,7 +490,7 @@ class AssetManager:
         Raises:
             ValueError: If any bundled file has invalid format (with details)
         """
-        from .core.asset_validation import validate_file, FileSchema
+        from .core.asset_validation import FileSchema, validate_file, validate_targets
 
         results: Dict[str, Optional[bool]] = {}
 
@@ -518,26 +518,28 @@ class AssetManager:
             else:
                 results[name] = None  # Not available
 
-        # Validate assay-specific assets if requested
+        # Validate assay-specific assets if requested. The getters refuse a file the assay
+        # does not have; one it has that fails its check is an error, as the genome's are. It
+        # was recorded as not available, so a malformed bundled targets file passed.
         if assay:
-            assay_assets = [
-                (f"gene_bed_{assay}", self.get_gene_bed(assay), FileSchema.GENE_BED),
+            assay_checks: List[Tuple[str, Path, Callable[[Path], int]]] = [
                 (
-                    f"target_bed_{assay}",
-                    self.get_target_bed(assay),
-                    FileSchema.TARGETS_BED,
+                    f"gene_bed_{assay}",
+                    self.get_gene_bed(assay),
+                    lambda p: validate_file(p, FileSchema.GENE_BED),
                 ),
+                (f"target_bed_{assay}", self.get_target_bed(assay), validate_targets),
             ]
 
-            for name, path, schema in assay_assets:
+            for name, path, check in assay_checks:
                 try:
-                    if path and path.exists():
-                        validate_file(path, schema)
-                        results[name] = True
-                    else:
-                        results[name] = None
-                except Exception:
-                    results[name] = None
+                    check(path)
+                except ValueError as e:
+                    logger.error(f"Bundled asset validation failed: {name}")
+                    raise ValueError(
+                        f"Bundled asset '{name}' has invalid format: {e}"
+                    ) from e
+                results[name] = True
 
         passed = sum(1 for v in results.values() if v is True)
         skipped = sum(1 for v in results.values() if v is None)

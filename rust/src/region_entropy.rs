@@ -29,6 +29,8 @@ use rayon::prelude::*;
 use crate::bed::{Fragment, ChromosomeMap};
 use crate::engine::{FragmentConsumer, FragmentAnalyzer};
 use crate::gc_correction::CorrectionFactors;
+use crate::targets::{Targets, TargetsById};
+use crate::contigs::norm_chrom;
 
 // Maximum fragment length to track for entropy (covers cfDNA signal 65-400bp, extended to 1000bp)
 const MAX_LEN: usize = 1000;
@@ -143,7 +145,7 @@ impl RegionEntropyConsumer {
                 continue;
             }
 
-            let chrom = cols[0].trim_start_matches("chr");
+            let chrom = norm_chrom(cols[0]);
             let start: i32 = cols[1].parse().unwrap_or(0);
             let end: i32 = cols[2].parse().unwrap_or(0);
             let label = cols[3].to_string();
@@ -468,12 +470,11 @@ pub fn run_region_entropy(
     // Load target regions for panel mode (on/off-target split)
     // -------------------------------------------------------------------------
     let is_panel_mode = target_regions_path.is_some();
-    let target_tree: Option<HashMap<u32, COITree<(), u32>>> = if let Some(ref p) = target_regions_path {
-        let trees = load_target_tree(Path::new(p), &mut chrom_map)
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{:#}", e)))?;
-        let n_regions: usize = trees.values().map(|t| t.len()).sum();
-        log::info!("RegionEntropy: Panel mode enabled - {} target regions loaded", n_regions);
-        Some(trees)
+    let targets: Option<Arc<TargetsById>> = if let Some(ref p) = target_regions_path {
+        let targets = Targets::read(Path::new(p))
+            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+        log::info!("RegionEntropy: panel mode, {} target intervals", targets.len());
+        Some(Arc::new(targets.by_id(&mut chrom_map)))
     } else {
         None
     };
@@ -527,7 +528,7 @@ pub fn run_region_entropy(
         all: consumer_all,
         on_target: consumer_on,
         off_target: consumer_off,
-        target_tree,
+        targets,
     };
 
     // Process fragments
@@ -629,8 +630,8 @@ struct TripleRegionEntropyConsumer {
     on_target: Option<RegionEntropyConsumer>,
     /// Off-target fragments only (panel mode)
     off_target: Option<RegionEntropyConsumer>,
-    /// Target region interval trees for on/off-target routing
-    target_tree: Option<HashMap<u32, COITree<(), u32>>>,
+    /// The targets, for on/off-target routing
+    targets: Option<Arc<TargetsById>>,
 }
 
 impl FragmentConsumer for TripleRegionEntropyConsumer {
@@ -643,19 +644,7 @@ impl FragmentConsumer for TripleRegionEntropyConsumer {
         self.all.consume(frag);
         
         // Determine if fragment overlaps target regions (panel mode)
-        let is_on_target = if let Some(ref trees) = self.target_tree {
-            if let Some(tree) = trees.get(&frag.chrom_id) {
-                let start = frag.start as i32;
-                let end = (frag.end - 1) as i32;
-                let mut overlaps = false;
-                tree.query(start, end, |_| { overlaps = true; });
-                overlaps
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+        let is_on_target = self.targets.as_ref().is_some_and(|t| t.covers(frag));
 
         // Route to on_target or off_target based on overlap
         if is_on_target {
@@ -898,74 +887,10 @@ pub fn apply_pon_zscore(
     Ok(n_matched)
 }
 
-/// The target regions of a panel, for the on/off-target split: one interval tree per contig, names
-/// without `chr`.
-///
-/// Not `fsd::load_target_regions`, which FSC, FSD and OCF use: the two read a zero-length entry
-/// (`start == end`) differently, and the bundled xs1 targets have four.
-///
-/// A BED that cannot be opened, or read to its end, is an error naming it. This used to skip the
-/// first and stop quietly at the second, keeping the regions before the damage.
-fn load_target_tree(path: &Path, chrom_map: &mut ChromosomeMap) -> Result<HashMap<u32, COITree<(), u32>>> {
-    let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<(), u32>>> = HashMap::new();
-    let reader = crate::bed::get_reader(path)?;
-    for line in reader.lines() {
-        let line = line.with_context(|| format!("Failed to read target BED: {:?}", path))?;
-        if line.starts_with('#') { continue; }
-        let cols: Vec<&str> = line.split('\t').collect();
-        if cols.len() >= 3 {
-            let chrom = cols[0].trim_start_matches("chr");
-            let start: i32 = cols[1].parse().unwrap_or(0);
-            let end: i32 = cols[2].parse().unwrap_or(0);
-            let chrom_id = chrom_map.get_id(chrom);
-            nodes_by_chrom.entry(chrom_id).or_default()
-                .push(IntervalNode::new(start, end - 1, ()));
-        }
-    }
-    Ok(nodes_by_chrom.into_iter().map(|(k, v)| (k, COITree::new(&v))).collect())
-}
-
 #[cfg(test)]
-mod target_tests {
+mod region_bed_tests {
     use super::*;
     use crate::bed::test_beds::{self, N_REGIONS};
-
-    fn n_regions(trees: &HashMap<u32, COITree<(), u32>>) -> usize {
-        trees.values().map(|t| t.len()).sum()
-    }
-
-    #[test]
-    fn load_target_tree_reads_every_line_of_a_valid_bed() {
-        let dir = tempfile::tempdir().unwrap();
-        for path in test_beds::valid(dir.path()) {
-            let mut chrom_map = ChromosomeMap::new();
-            let trees = load_target_tree(&path, &mut chrom_map).unwrap();
-            assert_eq!(n_regions(&trees), N_REGIONS, "{}", test_beds::name(&path));
-            // `chr1` and `chr2` are keyed without `chr`, as the fragments' contigs are.
-            let one = trees.get(&chrom_map.get_id("1")).expect("contig 1");
-            assert_eq!(one.query_count(0, 149), 1);
-            assert_eq!(one.query_count(150, 1999), 0);
-        }
-    }
-
-    /// A target BED read short puts the fragments of the regions it lost off-target, in every
-    /// TFBS and ATAC on/off-target table; one that cannot be opened did the same to all of them
-    /// (panel mode stayed on, with no targets). Both used to happen without a message.
-    #[test]
-    fn load_target_tree_refuses_a_bed_it_cannot_read_to_the_end() {
-        let dir = tempfile::tempdir().unwrap();
-        let wrong: Vec<String> = test_beds::damaged(dir.path()).iter().filter_map(|path| {
-            let name = test_beds::name(path);
-            match load_target_tree(path, &mut ChromosomeMap::new()) {
-                Ok(trees) => Some(format!("{}: read as {} of {} regions, without an error",
-                                          name, n_regions(&trees), N_REGIONS)),
-                Err(e) if !format!("{:#}", e).contains(name) =>
-                    Some(format!("{}: the error does not name the file: {:#}", name, e)),
-                Err(_) => None,
-            }
-        }).collect();
-        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
-    }
 
     /// The TFBS/ATAC region BED already stopped at a read error, but the error did not say
     /// which file it was.

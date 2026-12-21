@@ -156,10 +156,10 @@ def test_an_empty_escape_hatch_does_not_count(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _pon(tmp_path, version, fitted=1.0, assay="xs1", name="t.pon.parquet"):
+def _pon(tmp_path, version, fitted=1.0, assay="xs1", name="t.pon.parquet", **metadata):
     """A minimal PON. ``fitted`` stands for its baselines: two PONs that differ in it are two
     PONs, whatever they are called (`pon_digest` hashes the baseline rows). ``assay`` is the
-    assay it records, ``""`` for none."""
+    assay it records, ``""`` for none; ``metadata`` adds to its metadata row."""
     frame = pd.DataFrame(
         [
             {
@@ -168,6 +168,7 @@ def _pon(tmp_path, version, fitted=1.0, assay="xs1", name="t.pon.parquet"):
                 "assay": assay,
                 "n_samples": 21.0,
                 "krewlyzer_version": version,
+                **metadata,
             },
             {"table": "test_baseline", "fitted": fitted},
         ]
@@ -183,13 +184,13 @@ def test_the_loader_refuses_an_old_model(tmp_path):
     from krewlyzer.core.pon_integration import UnusablePonError, load_pon_model
 
     with pytest.raises(UnusablePonError, match="0.8.3"):
-        load_pon_model(_pon(tmp_path, "0.8.3"), assay=None)
+        load_pon_model(_pon(tmp_path, "0.8.3"), assay=None, targets=None)
 
 
 def test_the_loader_accepts_a_current_model(tmp_path):
     from krewlyzer.core.pon_integration import load_pon_model
 
-    assert load_pon_model(_pon(tmp_path, CURRENT), assay=None) is not None
+    assert load_pon_model(_pon(tmp_path, CURRENT), assay=None, targets=None) is not None
 
 
 @pytest.mark.parametrize(
@@ -212,10 +213,10 @@ def test_the_loader_refuses_a_pon_built_for_another_assay(
 
     path = _pon(tmp_path, CURRENT, assay=pon_assay)
     if not refused:
-        assert load_pon_model(path, assay=run_assay).assay == pon_assay
+        assert load_pon_model(path, assay=run_assay, targets=None).assay == pon_assay
         return
     with pytest.raises(UnusablePonError) as e:
-        load_pon_model(path, assay=run_assay)
+        load_pon_model(path, assay=run_assay, targets=None)
     assert all(
         word in str(e.value) for word in ("t.pon.parquet", "xs1", "xs2", "--skip-pon")
     ), str(e.value)
@@ -295,8 +296,8 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
             str(out),
             *untargeted,
         ],
-        "region-mds": ["region-mds", bam, ref, str(out), *scored],
-        "check-pon": ["check-pon", *scored],
+        "region-mds": ["region-mds", bam, ref, str(out), *untargeted],
+        "check-pon": ["check-pon", *untargeted],
     }[route]
 
     result = CliRunner().invoke(app, args)
@@ -325,26 +326,97 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
 @pytest.mark.parametrize(
     "pon, args, exit_code, says",
     [
-        ("current", [], 0, "t.pon.parquet: usable"),
+        (
+            "current",
+            [],
+            0,
+            f"t.pon.parquet: usable (xs1, n=21, built for {CURRENT}, targets none (WGS))",
+        ),
         ("old", [], 1, "0.8.3"),
         ("unreadable", [], 1, "cannot be loaded"),
         ("missing", [], 1, "no such file"),
         ("no-assay", [], 0, "t.pon.parquet: usable (no assay recorded, n=21"),
         (None, [], 0, "No PON resolved"),
-        ("no data folder", ["-A", "xs1"], 0, "there is no data folder at"),
+        # The targets are resolved as run-all resolves them, with a PON or without: an assay with
+        # none bundled for this genome or data folder is refused, as each sample refuses it.
+        (
+            "no data folder",
+            ["-A", "xs1"],
+            1,
+            "No bundled target regions for assay 'xs1'",
+        ),
+        (
+            None,
+            ["-A", "xs1", "-G", "hg38"],
+            1,
+            "No bundled target regions for assay 'xs1'",
+        ),
+        # Named, they resolve, and with no PON for the assay the run is not scored.
+        (
+            "no data folder",
+            ["-A", "xs1", "-T", "own.targets.bed"],
+            0,
+            "there is no data folder at",
+        ),
+        (
+            None,
+            ["-A", "xs1", "-G", "hg38", "-T", "own.targets.bed"],
+            0,
+            "No PON resolved (no bundled all_unique PON for assay 'xs1' on hg38)",
+        ),
         (None, ["-G", "hg99"], 1, "Unsupported genome: hg99"),
+        # Under --skip-pon, as run-all is given it, no PON is resolved and the run is not scored;
+        # its targets are resolved still, and refused as each sample refuses them.
+        (
+            None,
+            ["-A", "xs1", "-G", "hg38", "--skip-pon"],
+            1,
+            "No bundled target regions for assay 'xs1'",
+        ),
+        (
+            None,
+            ["-A", "xs1", "-G", "hg38", "-T", "own.targets.bed", "--skip-pon"],
+            0,
+            "No PON resolved (--skip-pon)",
+        ),
+        ("current", ["--skip-pon"], 1, "Cannot use both --pon-model and --skip-pon"),
+        # A bundled PON records no digest of its targets, so it cannot show they are the run's.
         pytest.param(
             None,
             ["-A", "xs1"],
-            0,
-            "xs1.all_unique.pon.parquet: usable",
+            1,
+            "PON xs1.all_unique.pon.parquet records no digest of its targets' intervals",
             marks=requires_data,
         ),
         pytest.param(
             None,
             ["-A", "xs1", "--pon-variant", "duplex"],
+            1,
+            "PON xs1.duplex.pon.parquet records no digest of its targets' intervals",
+            marks=requires_data,
+        ),
+        # Under --skip-pon that bundled PON is not loaded: the run is not scored, so it is not
+        # refused, and its bundled targets resolve.
+        pytest.param(
+            None,
+            ["-A", "xs1", "--skip-pon"],
             0,
-            "xs1.duplex.pon.parquet: usable",
+            "No PON resolved (--skip-pon)",
+            marks=requires_data,
+        ),
+        # The assay's bundled targets are the run's, as run-all resolves them; skipped, none are.
+        pytest.param(
+            "on-xs1-targets",
+            ["-A", "xs1"],
+            0,
+            "t.pon.parquet: usable (xs1, n=21",
+            marks=requires_data,
+        ),
+        pytest.param(
+            "on-xs1-targets",
+            ["-A", "xs1", "--skip-target-regions"],
+            1,
+            "this run's are none (WGS)",
             marks=requires_data,
         ),
     ],
@@ -356,9 +428,13 @@ def test_check_pon_refuses_the_pon_every_run_would(
     it before any sample: refused by each sample instead, a retry-then-ignore policy turned it
     into a run that finished with no samples. It takes run-all's PON options and resolves them
     as run-all does: a `--pon-model` that is not there is refused, an assay picks its bundled
-    PON of the variant asked for, and with neither no PON is resolved and nothing is refused.
-    With no data folder, no bundled PON is resolved and it says why. A genome no run accepts
-    is refused as run-all refuses it, with exit 1. Through the CLI, as the pipeline calls it.
+    PON of the variant asked for, and with neither, or under `--skip-pon`, no PON is resolved
+    and the PON refuses nothing. The run's targets are resolved as run-all resolves them, the
+    assay's bundled targets included, whether or not a PON is: targets a run cannot resolve
+    are refused (on hg38, or
+    with no data folder, none are bundled), and a PON built on others is refused. With no
+    bundled PON for the assay, it says why. A genome no run accepts is refused as run-all
+    refuses it, with exit 1. Through the CLI, as the pipeline calls it.
     """
     from typer.testing import CliRunner
 
@@ -373,7 +449,13 @@ def test_check_pon_refuses_the_pon_every_run_would(
         _pon(tmp_path, CURRENT, assay="")
     elif pon == "no data folder":
         request.getfixturevalue("dataless_package")
+    elif pon == "on-xs1-targets":
+        from krewlyzer.assets import AssetManager
+
+        _panel_pon(tmp_path, AssetManager("hg19").get_target_bed("xs1"))
     named = [] if pon in (None, "no data folder") else ["-P", str(path)]
+    (tmp_path / "own.targets.bed").write_text("1\t100\t200\n")
+    args = [str(tmp_path / a) if a == "own.targets.bed" else a for a in args]
     result = CliRunner().invoke(app, ["check-pon", *named, *args])
     assert result.exit_code == exit_code, result.output
     assert says in " ".join(result.output.split())
@@ -523,7 +605,9 @@ def test_a_single_tool_refuses_to_score_a_sample_against_a_second_pon(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     pd.DataFrame([{"sample_id": "s"}]).to_parquet(out / "s.metadata.parquet")
-    model_x = load_requested_pon(pon_x, assay=None, output_format="tsv", compress=False)
+    model_x = load_requested_pon(
+        pon_x, targets=None, assay=None, output_format="tsv", compress=False
+    )
     stamp_metadata(
         out, "s", pon=model_x, pon_path=pon_x, output_format="parquet", compress=False
     )
@@ -533,6 +617,7 @@ def test_a_single_tool_refuses_to_score_a_sample_against_a_second_pon(tmp_path):
             pon_x,
             record_dir=out,
             sample="s",
+            targets=None,
             assay=None,
             output_format="tsv",
             compress=False,
@@ -547,6 +632,7 @@ def test_a_single_tool_refuses_to_score_a_sample_against_a_second_pon(tmp_path):
             pon_y,
             record_dir=out,
             sample="s",
+            targets=None,
             assay=None,
             output_format="tsv",
             compress=False,
@@ -573,7 +659,9 @@ def test_the_refusal_reads_the_record_this_run_writes_not_a_stale_copy(tmp_path)
     stamp_metadata(
         out,
         "s",
-        pon=load_requested_pon(pon_x, assay=None, output_format="tsv", compress=False),
+        pon=load_requested_pon(
+            pon_x, targets=None, assay=None, output_format="tsv", compress=False
+        ),
         pon_path=pon_x,
         output_format="tsv",
         compress=False,
@@ -582,7 +670,9 @@ def test_the_refusal_reads_the_record_this_run_writes_not_a_stale_copy(tmp_path)
     stamp_metadata(
         out,
         "s",
-        pon=load_requested_pon(pon_y, assay=None, output_format="tsv", compress=False),
+        pon=load_requested_pon(
+            pon_y, targets=None, assay=None, output_format="tsv", compress=False
+        ),
         pon_path=pon_y,
         output_format="parquet",
         compress=False,
@@ -591,7 +681,9 @@ def test_the_refusal_reads_the_record_this_run_writes_not_a_stale_copy(tmp_path)
     refuse_a_second_pon(
         out,
         "s",
-        load_requested_pon(pon_y, assay=None, output_format="tsv", compress=False),
+        load_requested_pon(
+            pon_y, targets=None, assay=None, output_format="tsv", compress=False
+        ),
         pon_y,
         output_format="parquet",
         compress=False,
@@ -627,7 +719,7 @@ def test_the_same_pon_is_accepted_again_on_a_tsv_record_with_no_cohort_digest(tm
 
     pon_path = _pon(tmp_path, CURRENT)
     model = load_requested_pon(
-        pon_path, assay=None, output_format="tsv", compress=False
+        pon_path, targets=None, assay=None, output_format="tsv", compress=False
     )
     model.cohort_digest = None
     out = tmp_path / "out"
@@ -669,7 +761,9 @@ def test_a_pon_recorded_by_a_standalone_scorer_stops_a_later_tool_using_another(
     record_pon_used(
         out,
         "s",
-        load_requested_pon(pon_a, assay=None, output_format="tsv", compress=False),
+        load_requested_pon(
+            pon_a, targets=None, assay=None, output_format="tsv", compress=False
+        ),
         pon_a,
         output_format="tsv",
         compress=False,
@@ -679,6 +773,7 @@ def test_a_pon_recorded_by_a_standalone_scorer_stops_a_later_tool_using_another(
             pon_b,
             record_dir=out,
             sample="s",
+            targets=None,
             assay=None,
             output_format="tsv",
             compress=False,
@@ -701,7 +796,9 @@ def test_an_empty_pon_applied_cell_is_not_read_as_applied(tmp_path):
     refuse_a_second_pon(
         out,
         "s",
-        load_requested_pon(pon, assay=None, output_format="tsv", compress=False),
+        load_requested_pon(
+            pon, targets=None, assay=None, output_format="tsv", compress=False
+        ),
         pon,
         output_format="tsv",
         compress=False,
@@ -717,7 +814,7 @@ def test_a_digit_only_cohort_digest_survives_a_tsv_round_trip(tmp_path):
 
     pon_path = _pon(tmp_path, CURRENT)
     model = load_requested_pon(
-        pon_path, assay=None, output_format="tsv", compress=False
+        pon_path, targets=None, assay=None, output_format="tsv", compress=False
     )
     model.cohort_digest = "0123456789012345"
     out = tmp_path / "out"
@@ -740,3 +837,219 @@ def test_the_standalone_scorers_record_only_what_they_scored():
     assert "n_scored" in inspect.getsource(region_entropy)
     src = inspect.getsource(region_mds)
     assert "if scored" in src or "requested_pon if scored" in src
+
+
+# ---------------------------------------------------------------------------
+# the targets
+# ---------------------------------------------------------------------------
+
+_TARGETS_A = "1\t1000\t2000\n2\t500\t900\n"
+
+
+def _targets(directory, name, text=_TARGETS_A):
+    """A targets file ``name`` holding ``text``, gzipped when the name ends in .gz."""
+    import gzip
+
+    path = directory / name
+    if name.endswith(".gz"):
+        with gzip.open(path, "wt") as fh:
+            fh.write(text)
+    else:
+        path.write_text(text)
+    return path
+
+
+def _panel_pon(tmp_path, targets, *, digest=True):
+    """`_pon` built in panel mode on ``targets``; with ``digest=False`` it records no targets
+    digest, as a PON built before the digest existed."""
+    from krewlyzer.core.output_provenance import target_regions_digest
+
+    return _pon(
+        tmp_path,
+        CURRENT,
+        panel_mode=True,
+        target_regions_file=targets.name,
+        target_regions_sha256=target_regions_digest(targets) if digest else "",
+    )
+
+
+@pytest.mark.parametrize(
+    "pon_on,run_on,refused",
+    [
+        pytest.param("a", "b", True, id="other-targets"),
+        pytest.param("a", None, True, id="wgs-run-panel-pon"),
+        pytest.param(None, "a", True, id="panel-run-wgs-pon"),
+        pytest.param("a-without-digest", None, True, id="panel-pon-with-no-digest"),
+        pytest.param(
+            "a-without-digest",
+            "a",
+            True,
+            id="panel-pon-with-no-digest-on-its-own-targets",
+        ),
+        pytest.param("a", "a-again", False, id="same-targets"),
+        pytest.param(None, None, False, id="wgs"),
+    ],
+)
+def test_a_pon_scores_only_a_run_on_its_own_targets(tmp_path, pon_on, run_on, refused):
+    """A baseline is fitted to the regions its donors were measured on, so a sample measured on
+    other targets is compared with other regions, under `pon_applied=True`. The targets are
+    their intervals: the same ones gzipped, `chr`-named and in another order are the same
+    targets. A panel PON that records no digest cannot show its targets and is refused even on
+    a WGS run, where a bare comparison of two empty digests would let it through, and on the
+    targets it names; the message opens with that cause. Every bundled PON records none and
+    names the run's own file, so an opening that compared the two names read as a contradiction.
+    """
+    from krewlyzer.core.output_provenance import ConfigurationMismatch
+    from krewlyzer.core.pon_integration import load_requested_pon
+
+    a = _targets(tmp_path, "a.targets.bed")
+    files = {
+        "a": a,
+        "a-without-digest": a,
+        "b": _targets(tmp_path, "b.targets.bed", "1\t5000\t6000\n"),
+        "a-again": _targets(
+            tmp_path, "a.again.bed.gz", "chr2\t500\t900\nchr1\t1000\t2000\n"
+        ),
+    }
+    if pon_on is None:
+        pon = _pon(tmp_path, CURRENT)
+    else:
+        pon = _panel_pon(tmp_path, files[pon_on], digest=pon_on != "a-without-digest")
+    run_targets = files.get(run_on)
+
+    def load():
+        return load_requested_pon(
+            pon, targets=run_targets, assay=None, output_format="tsv", compress=False
+        )
+
+    if not refused:
+        assert load() is not None
+        return
+    with pytest.raises(ConfigurationMismatch) as excinfo:
+        load()
+    message = str(excinfo.value)
+    for side in (pon_on, run_on):
+        assert (files[side].name if side else "none") in message, message
+    assert "intervals" in message, "does not say what the digest is of"
+    assert "build-pon" in message, "does not say what to do"
+    if pon_on == "a-without-digest":
+        assert "records no digest" in message.split(". ")[0], message
+
+
+def _fragments(directory):
+    """A fragment file in extract's format, on contig 1."""
+    import pysam
+
+    text = directory / "s.bed"
+    with text.open("w") as fh:
+        for i in range(200):
+            start = 1_000_000 + i * 100
+            fh.write(f"1\t{start}\t{start + 167}\t0.45\n")
+    gz = directory / "s.bed.gz"
+    pysam.tabix_compress(str(text), str(gz), force=True)
+    return gz
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        pytest.param("run-all", marks=requires_data),
+        "fsd",
+        "region-entropy",
+        pytest.param("motif", marks=requires_data),
+        pytest.param("region-mds", marks=requires_data),
+        "check-pon",
+    ],
+)
+@pytest.mark.parametrize(
+    "refused", [True, False], ids=["other-targets", "same-targets"]
+)
+def test_every_scoring_route_compares_its_targets_with_the_pon(
+    route, refused, tmp_path, caplog
+):
+    """Every route that scores passes its own targets to the check, before any work: a route
+    that left them out would score every panel sample against whichever PON it was given. The
+    check compares intervals, so the PON's targets gzipped, `chr`-named and in another order
+    are scored; a route comparing names or bytes would refuse them. run-all's region MDS
+    compares them again in its own stage, whose refusal run-all would log and carry on past:
+    it must have run. `check-pon`, which the pipeline runs before any sample, compares them as
+    the samples do. The other targets' name has brackets, which rich reads as markup unless
+    the message is escaped: the refusal names them as they are named. region-mds reports the
+    refusal as a usage error, as it does a PON it cannot use.
+    """
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    pon = _panel_pon(tmp_path, _targets(tmp_path, "a.targets.bed"))
+    other = (
+        _targets(tmp_path, "b[red].targets.bed", "1\t5000\t6000\n")
+        if refused
+        else _targets(tmp_path, "a.again.bed.gz", "chr2\t500\t900\nchr1\t1000\t2000\n")
+    )
+    out = tmp_path / "out"
+    bam, ref = str(FIXTURES_DIR / "test_sample.bam"), str(
+        FIXTURES_DIR / "test_genome.fa"
+    )
+    scored = ["-T", str(other), "-P", str(pon)]
+    args = {
+        # An assay, so run-all's region MDS runs: a stage of its own that loads the PON again.
+        "run-all": [
+            "run-all",
+            "-i",
+            bam,
+            "-r",
+            ref,
+            "-o",
+            str(out),
+            "-A",
+            "xs1",
+            *scored,
+        ],
+        "motif": ["motif", "-i", bam, "-r", ref, "-o", str(out), *scored],
+        "fsd": [
+            "fsd",
+            "-i",
+            str(_fragments(tmp_path)),
+            "-s",
+            "S",
+            "-o",
+            str(out),
+            *scored,
+        ],
+        "region-entropy": [
+            "region-entropy",
+            "-i",
+            str(_fragments(tmp_path)),
+            "-s",
+            "S",
+            "-o",
+            str(out),
+            *scored,
+        ],
+        "region-mds": ["region-mds", bam, ref, str(out), *scored],
+        "check-pon": ["check-pon", *scored],
+    }[route]
+
+    caplog.set_level("INFO", logger="core.pon_integration")
+    result = CliRunner().invoke(app, args)
+    output = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", result.output).split())
+    if not refused:
+        assert result.exit_code == 0, output[-800:]
+        assert "PON targets match this run's: a.targets.bed" in caplog.text, output[
+            -800:
+        ]
+        if route == "run-all":
+            from krewlyzer.core.output_provenance import recorded_status
+
+            status = recorded_status(
+                out, "test_sample", "region_mds", output_format="tsv", compress=False
+            )
+            assert status == "ran", f"region MDS {status}: {caplog.text[-800:]}"
+        return
+    assert result.exit_code == (2 if route == "region-mds" else 1), output[-800:]
+    assert "a.targets.bed" in output and other.name in output, output[-800:]
+    written = (
+        sorted(p.name for p in out.rglob("*") if p.is_file()) if out.exists() else []
+    )
+    assert not written, f"{route} wrote {written}"

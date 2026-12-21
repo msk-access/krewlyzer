@@ -50,7 +50,7 @@ def _old(tmp_path):
 
 def test_the_run_loader_refuses_it_with_the_pon_remedy(tmp_path):
     with pytest.raises(UnusablePonError) as refused:
-        load_pon_model(_old(tmp_path), assay=None)
+        load_pon_model(_old(tmp_path), assay=None, targets=None)
     message = str(refused.value)
     assert isinstance(refused.value.__cause__, NamesStoredAsNumbersError)
     assert message.count("t.pon.parquet") == 1, message
@@ -62,7 +62,7 @@ def test_the_run_loader_refuses_it_with_the_pon_remedy(tmp_path):
 def test_a_pon_whose_names_are_text_is_loaded_and_scores_a_sample_gene(tmp_path):
     """Control: the same PON with its names as text loads, and the sample's gene, read as text,
     finds its baseline."""
-    pon = load_pon_model(_pon(tmp_path, _GENES), assay=None)
+    pon = load_pon_model(_pon(tmp_path, _GENES), assay=None, targets=None)
     assert pon.fsc_gene_baseline.compute_zscore("7157", 1.5) is not None
 
 

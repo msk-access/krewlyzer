@@ -30,6 +30,7 @@ use log::{info, debug, warn};
 
 use crate::motif_utils::{reverse_complement, kmer4_to_index, calculate_mds};
 use crate::inputs::{open_bam, undecodable_read};
+use crate::contigs::norm_chrom;
 
 // =============================================================================
 // DATA STRUCTURES
@@ -154,7 +155,7 @@ fn parse_gene_bed(
             info!("Gene BED format detected: {:?}", detected_format);
         }
 
-        let chrom = cols[0].trim_start_matches("chr").to_string();
+        let chrom = norm_chrom(cols[0]).to_string();
         let start: u64 = cols[1].parse().unwrap_or(0);
         let end: u64 = cols[2].parse().unwrap_or(0);
 
@@ -436,7 +437,7 @@ pub fn run_region_mds(
     let mut tid_to_chrom_id: HashMap<u32, u32> = HashMap::new();
     for (tid, name_bytes) in header.target_names().iter().enumerate() {
         let name = String::from_utf8_lossy(name_bytes);
-        let name_stripped = name.trim_start_matches("chr");
+        let name_stripped = norm_chrom(&name);
         if let Some(&chrom_id) = chrom_map.get(name_stripped) {
             tid_to_chrom_id.insert(tid as u32, chrom_id);
         }
@@ -449,7 +450,7 @@ pub fn run_region_mds(
     for (tid, name_bytes) in header.target_names().iter().enumerate() {
         let tid = tid as u32;
         let name = String::from_utf8_lossy(name_bytes).to_string();
-        let name_stripped = name.trim_start_matches("chr").to_string();
+        let name_stripped = norm_chrom(&name).to_string();
 
         if let Some(&chrom_id) = chrom_map.get(&name_stripped) {
             let len = header.target_len(tid).unwrap_or(0);

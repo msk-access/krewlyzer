@@ -346,15 +346,17 @@ appear.
 
 Every run resolves its PON and loads it before any work, and stops on one it cannot score
 against: a `--pon-model` that is not there, a PON it cannot load, one older than the version
-floor ([Version compatibility](../reference/pon-models.md#version-compatibility)), or one built
-for another assay. `check-pon` takes run-all's PON options, resolves and loads the PON by the
-same code, and makes that refusal once, so a pipeline can make it before any sample starts: the
+floor ([Version compatibility](../reference/pon-models.md#version-compatibility)), one built
+for another assay, or one built on other targets than the run's. `check-pon` takes run-all's PON
+and targets options, resolves them and loads the PON by the same code, and makes that refusal
+once, so a pipeline can make it before any sample starts: the
 Nextflow pipeline runs it before any sample, and a refusal stops the run. Refused by each sample
 instead, a retry-then-ignore policy turned it into a run that finished with no samples.
 
 ```bash
 krewlyzer check-pon -P model.pon.parquet -A xs1   # this PON, for an xs1 run
-krewlyzer check-pon -A xs1                        # the bundled xs1 PON
+krewlyzer check-pon -A xs1                        # the bundled xs1 PON, on the xs1 targets
+krewlyzer check-pon -P model.pon.parquet -T panel.bed   # this PON, for a run on these targets
 ```
 
 | Option | As in run-all |
@@ -362,11 +364,18 @@ krewlyzer check-pon -A xs1                        # the bundled xs1 PON
 | `--pon-model` / `-P` | The PON to check |
 | `--assay` / `-A` | The run's assay: picks the bundled PON when `-P` is not given, and is compared with the PON's |
 | `--pon-variant` | `all_unique` (default) or `duplex`: which bundled PON |
-| `--genome` / `-G` | `hg19` (default) or `hg38`: which bundled PONs |
+| `--genome` / `-G` | `hg19` (default) or `hg38`: which bundled PONs and targets |
+| `--target-regions` / `-T` | The run's targets, compared with the PON's. Without it, the bundled targets for `--assay`, as in run-all |
+| `--skip-target-regions` | A run without targets (WGS), even when `--assay` has bundled targets |
+| `--skip-pon` | A run that is not scored: no PON is resolved, and the targets still are |
 
-Exit codes: `0` the PON is usable, or no PON is resolved (neither `-P` nor a bundled PON for
-the assay, so a run with these options is not scored; it says why); `1` refused, with the reason
-a run gives, an unsupported `--genome` included, as run-all refuses it; `2` a usage error, such
+The targets are resolved as run-all resolves them, with a PON or without: an assay with no
+bundled targets for `--genome`, such as `xs1` on hg38, is refused unless `-T` names them.
+
+Exit codes: `0` the PON is usable, or no PON is resolved (`--skip-pon`, or neither `-P` nor a
+bundled PON for the assay, so a run with these options is not scored; it says why); `1` refused, with the reason
+a run gives, an unsupported `--genome` or targets a run cannot resolve included, as run-all
+refuses them; `2` a usage error, such
 as an option it does not know. `validate-pon` is a different check: how a PON was built, reported rather
 than refused.
 
@@ -907,6 +916,7 @@ lib.rs
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
+| `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
 | `extract_motif.rs` | BAM parsing, fragment + motif extraction |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS, GC utils |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
@@ -2045,9 +2055,9 @@ written.
 tool has written into: a new BED would leave the tables made from the old one looking current, and
 replacing that record would drop its provenance and stage columns. Rerunning `extract` over a
 folder it wrote alone is allowed, with the same genome, assay, targets, format and filters; other
-filters are refused like any other setting. The targets are compared by file name and by content
-(`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same file at
-another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
+filters are refused like any other setting. The targets are compared by file name and by their
+intervals (`target_regions_sha256`): another `targets.bed` of the same name is refused, and the same
+file at another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
 filters match; with others it is refused. It also reuses one only when the record names this run's
 commit and neither run had uncommitted changes (`krewlyzer_commit`, `krewlyzer_dirty`); otherwise
 it extracts the BED again, with its GC factor and motif tables, so the record never names code
@@ -4074,8 +4084,7 @@ This generates `{sample}.features.json` alongside the standard TSV/Parquet outpu
   "metadata": {
     "genome": "hg19",
     "assay": "xs2",
-    "panel_mode": true,
-    "on_target_rate": 0.45
+    "panel_mode": true
   },
   "features": {
     "fsc": { ... },
@@ -5779,6 +5788,8 @@ krewlyzer region-mds sample.bam ref.fa output/ --gene-bed custom.bed
 | `--gene-bed` | `-g` | PATH | | Custom gene/exon BED file |
 | `--genome` | `-G` | TEXT | hg19 | Genome build (hg19/hg38) |
 | `--assay` | `-a` | TEXT | | Assay code (xs1, xs2, wgs) for bundled gene BED |
+| `--target-regions` | `-T` | PATH | | Targets BED the PON is compared with (default: the assay's bundled targets). Selects no fragments |
+| `--skip-target-regions` | | FLAG | | Compare the PON with no targets (WGS), even when `--assay` has bundled targets |
 | `--e1-only` | | FLAG | | Only output E1 (first exon) results |
 | `--mapq` | | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
@@ -5969,6 +5980,13 @@ When `--pon-model` is provided, z-scores enable comparison against healthy basel
 krewlyzer region-mds sample.bam ref.fa output/ --assay xs2 \
     --pon-model healthy_cohort.pon.parquet
 ```
+
+The PON is compared with the run's targets before any work, as every tool compares them: `-T`,
+else none under `--skip-target-regions`, else the assay's bundled targets. A PON built on other
+targets is refused, as a usage error (exit 2). Scored, the targets must also be those the sample
+folder's record names, as every tool's must; unscored (`--skip-pon`, or no PON for the assay),
+they are not compared, since no table it writes depends on them. The targets select no
+fragments: Region MDS counts every fragment in the gene BED's regions.
 
 ### Z-Score Formula
 
@@ -7285,7 +7303,8 @@ Both BAM/CRAM and BED.gz inputs are supported:
     record is missing or cannot be read, says no blacklist was applied, names another blacklist
     than the build's, does not name one of these settings (a record written before it was
     recorded), or names another value of one than the build's. The target BED is compared by
-    content (`target_regions_sha256`), not by path or name. The build stops, or with
+    its intervals (`target_regions_sha256`), not by path or name: the same intervals gzipped,
+    reordered, or with or without `chr` are the same targets. The build stops, or with
     `--allow-failures` builds without it. This is the rule `--from-outputs` holds a donor folder
     to. A BED.gz given as a link is judged by the record beside the BED it reaches, where its GC
     factor tables are found too. Extract BED donors with the blacklist, read filters, genome and
@@ -8058,8 +8077,18 @@ ACCESS_003,/data/sample3.bam,,,,,false,XS2,,
 When `assay=XS2` is set:
 - PON: krewlyzer's bundled `xs2.all_unique.pon.parquet` (`xs2.duplex.pon.parquet` with
   `--pon_variant duplex`), unless the row's `pon` or `--pon_model` names one. Both are GRCh37
-  (the default `--genome hg19`): with `--genome hg38` none is bundled, and the row runs unscored
-- Targets: `{asset_dir}/targets/GRCh37/xs2.targets.bed`
+  (the default `--genome hg19`): with `--genome hg38` none is bundled, and a row that names its
+  own targets runs unscored
+- Targets: krewlyzer's bundled `xs2.targets.bed.gz` (GRCh37), unless the row's `targets` or
+  `--targets` names a file. None are bundled for hg38: there a row without its own stops the run
+  at its PON check
+- Scoring: the bundled PONs record no targets digest, so until they are rebuilt every run that
+  resolves one is refused, and the pipeline stops at its PON check before any sample starts.
+  Meanwhile, `--skip_pon` writes the features unscored; to score them, name a PON built with this
+  version on the same targets in the row's `pon` or `--pon_model`
+  ([Building Your Own PON](#building-your-own-pon)).
+  Container runs use the last release's image, which has no `check-pon`, so until the next release
+  this example stops at that check in a container, under `--skip_pon` too
 
 ---
 
@@ -8313,6 +8342,24 @@ chr1    27022522    27022622    ARID1A_exon1
 - Standard BED format (0-based, half-open)
 - Optional 4th column for region names
 
+Every route reads the file with one reader (`rust/src/targets.rs`), before any work:
+
+- A line needs at least 3 tab-separated fields, with non-negative integer coordinates and an end
+  no smaller than its start. Anything else is an error naming the file and the line, as is a file
+  with no interval at all.
+- Blank lines and `#`, `track` and `browser` lines are skipped.
+- A zero-length entry (`start == end`) is counted, and covers no base.
+- Contigs are compared with every leading `chr` removed, so `chr1` targets match a BAM whose
+  contig is `1`, and every contig is kept.
+- Plain and gzipped (bgzip included) files are read alike.
+
+**A fragment is on-target when it shares at least one base with a target**, by this one rule in
+every table: FSD, FSC, OCF, region entropy, the GC models and the WPS edge mask.
+
+The run records the targets by name and by a digest of their parsed intervals
+(`target_regions_sha256`): the same targets gzipped, `chr`-named or in another order give one
+digest.
+
 
 ## Gene-Centric FSC (MSK-ACCESS)
 
@@ -8376,7 +8423,7 @@ krewlyzer wps -i sample.bed.gz -o out/ \
 
 ## PON Compatibility
 
-The PON model stores whether it was built in panel mode:
+The PON model stores whether it was built in panel mode, and on which targets:
 
 ```python
 from krewlyzer.pon.model import PonModel
@@ -8384,9 +8431,15 @@ from krewlyzer.pon.model import PonModel
 pon = PonModel.load("msk-access.pon.parquet")
 print(f"Panel mode: {pon.panel_mode}")
 print(f"Target file: {pon.target_regions_file}")
+print(f"Targets digest: {pon.target_regions_sha256}")
 ```
 
-For best results, use a PON built with the same `--target-regions` as sample processing.
+**Scoring refuses a PON built on other targets than the run's**, before any work, with an error
+naming both targets files. The digests are compared, so the same targets gzipped or `chr`-named
+are accepted. A WGS PON matches only a WGS run, and a panel PON that records no digest is
+refused on every run. That includes every PON built before the interval digest, the bundled ones
+among them: rebuild it with `build-pon` on the run's targets, or pass `--skip-pon` to write the
+features unscored. See [PON Models](../reference/pon-models.md#targets-compatibility).
 
 ---
 
@@ -9085,8 +9138,8 @@ or `false` too.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--outdir` | `./results` | Output directory |
-| `--asset_dir` | | Base directory for an assay's targets and WPS anchors (enables their assay resolution); a PON is not read from it. One that does not exist stops the run at launch |
-| `--targets` | | Global target BED (fallback if not in samplesheet). One that does not exist stops the run at launch, unless `--skip_target_regions` |
+| `--asset_dir` | | Base directory for an assay's WPS anchors (enables their assay resolution); a PON or targets are not read from it. One that does not exist stops the run at launch |
+| `--targets` | | Targets for every row whose `targets` is empty. With neither, an `XS1` or `XS2` row uses krewlyzer's bundled targets for `--genome`, and stops the run at its check on hg38, where none are bundled; a `WGS` row, or one with no assay, runs without targets. One that does not exist stops the run at launch, unless `--skip_target_regions` |
 | `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
 | `--verbose` | `false` | Enable verbose logging |
@@ -9102,9 +9155,9 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay, `--pon_variant` and `--genome`; one is bundled only for `XS1` and `XS2` on GRCh37 (`hg19`), so any other row with neither runs unscored. An `XS1` or `XS2` row on hg38 passes its check, which says so only in the check task's output. Each setting a scored row (one with a `bam` or a `bed`) runs with, its assay and its PON, is checked once with `krewlyzer check-pon` before any sample starts; a refusal of any one stops the whole run with the reason |
+| `--pon_model` | | PON for every row whose `pon` is empty. With neither, krewlyzer uses its bundled PON for the row's assay, `--pon_variant` and `--genome`; one is bundled only for `XS1` and `XS2` on GRCh37 (`hg19`), so any other row with neither runs unscored if its targets resolve. None are bundled for hg38 either: an `XS1` or `XS2` row there needs its own `targets` or `--targets`, or its check stops the run; with them it runs unscored, which its check says only in the check task's output. Each setting a row with a `bam` or a `bed` runs with, its assay, its PON and its targets, is checked once with `krewlyzer check-pon` before any sample starts, under `--skip_pon` too; a refusal of any one stops the whole run with the reason. A bundled PON is refused on every run until it is rebuilt: it records no digest of its targets |
 | `--pon_variant` | `all_unique` | PON variant: `all_unique` or `duplex` |
-| `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. |
+| `--skip_pon` | `false` | Skip PON z-score normalization. Overrides every PON source: the samplesheet's `pon` column, the assay's bundled PON and `--pon_model` are all ignored, and no PON is checked or validated. Each row's targets are still checked before any sample starts, as each sample resolves them unscored: targets that cannot be resolved stop the run. |
 
 ## Panel & WPS Parameters
 
@@ -9325,17 +9378,31 @@ is recognised from the file's contents.
 
 A row's PON is its `pon`, else `--pon_model`. With neither, krewlyzer uses its bundled PON for
 the row's assay, `--pon_variant` and `--genome`. One is bundled only for `XS1` and `XS2` on
-GRCh37 (`--genome hg19` or `GRCh37`), so any other row with neither runs unscored: a `WGS` row
-is not checked, and an `XS1` or `XS2` row on hg38 passes its PON check, which says so only in
-the check task's output.
-`--asset_dir` is not read for a PON. Targets come from `--asset_dir` when `assay` is
-set and it is provided.
+GRCh37 (`--genome hg19` or `GRCh37`), so any other row with neither runs unscored if its targets
+resolve: a `WGS` row is checked only when it has targets, its own or `--targets`, and then for
+those alone, and an `XS1` or `XS2` row on hg38, where no targets are bundled either, needs its
+own `targets` or `--targets`, or its check stops the run; with them it runs unscored, which its
+check says only in the check task's output.
+A row's targets are its `targets`, else `--targets`. With neither, an `XS1` or `XS2` row uses
+krewlyzer's bundled targets for `--genome`, and stops the run at its check on hg38, where none are
+bundled; a `WGS` row, or one with no assay, runs without targets. Each
+setting a row with a `bam` or a `bed` runs with, its assay, its PON and its targets, is checked
+once before any sample starts, under `--skip_pon` too, and a PON built on other targets than the
+row's, or targets that cannot be resolved, stop the run. `--asset_dir` is
+read for WPS anchors only, not for a PON or targets.
 
-| Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Targets (`--asset_dir`) | Genes |
+| Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Bundled targets (GRCh37) | Genes |
 |-------|-----|---------|:-----:|
-| `XS1` | `xs1.all_unique.pon.parquet` | `xs1.targets.bed` | 128 |
-| `XS2` | `xs2.all_unique.pon.parquet` | `xs2.targets.bed` | 146 |
+| `XS1` | `xs1.all_unique.pon.parquet` | `xs1.targets.bed.gz` | 128 |
+| `XS2` | `xs2.all_unique.pon.parquet` | `xs2.targets.bed.gz` | 146 |
 | `WGS` | None | None | - |
+
+The bundled PONs record no targets digest, so until they are rebuilt each is refused, and a row
+that resolves one (an `XS1` or `XS2` row on GRCh37 with no `pon` of its own and no `--pon_model`)
+stops the run at its check, before any sample starts. Meanwhile, `--skip_pon` writes its features
+unscored; to score them, name a PON built with this version on the row's targets. Container runs
+use the last release's image, which has no `check-pon`, so until the next release a container run
+with a PON, an assay or targets stops at the check, under `--skip_pon` too.
 
 ## Example
 
@@ -11644,7 +11711,7 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `assay` | str | Assay name (or empty for WGS) |
 | `panel_mode` | bool | Whether target regions were supplied |
 | `target_regions` | str | Path to the target BED, when in panel mode |
-| `target_regions_sha256` | str | The SHA-256 of that target BED, by its bytes: the same file at another path gives the same value, another file of the same name another. A rerun into the folder is refused when it differs, as for `target_regions`. Empty without targets. New in this release: a record without it that names a target BED is compared by name, with a WARNING, and run-all extracts its BED again ([extract](../features/core/extract.md)) |
+| `target_regions_sha256` | str | The SHA-256 of that target BED's intervals, as the one targets reader reads them (sorted, contig without `chr`): the same intervals at another path, gzipped, reordered, or with or without `chr` give the same value; other intervals under the same name another. A rerun into the folder is refused when it differs, as for `target_regions`. Empty without targets. New in this release: a record without it that names a target BED is compared by name, with a WARNING, and run-all extracts its BED again ([extract](../features/core/extract.md)) |
 | `extraction_time_seconds` | float | Wall-clock extraction time |
 | `mds_score` | float | Genome-wide motif diversity score |
 | `filters_mapq` | int | The minimum MAPQ the extraction applied (`--mapq`). Before this release every record said 20, whatever the run used |
@@ -11953,7 +12020,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | `n_samples` | The donors the PON was built from: not one it refused, or one that failed under `--allow-failures` |
 | `baseline_donors` | Per baseline, how many of those donors it was built from and why it left out any of the rest, as JSON: `{"fsc_gene_baseline": {"used": 20, "excluded": {"gene_fsc failed (KeyError)": 1}}, ...}`. `validate-pon` holds each baseline to the floor `n_samples` is held to |
 | `build_date`, `assay`, `panel_mode` | As named |
-| `target_regions_file`, `target_regions_sha256` | The target BED the PON was built for, by name and by content (`""` without one). Its donors were run with that content; a sample scored against the PON should be too |
+| `target_regions_file`, `target_regions_sha256` | The target BED the PON was built for, by name and by its intervals (`""` without one). Its donors were run with those intervals; a run on other targets is refused (see [Targets compatibility](#targets-compatibility)) |
 
 ### Version compatibility
 
@@ -11972,9 +12039,29 @@ the new WPS coordinate convention raises it, and every bundled PON is rebuilt wi
 KREWLYZER_ALLOW_OLD_PON=1 krewlyzer run-all ...
 ```
 
+It lifts the version check only. A panel PON built before the targets digest is still
+refused by the [targets check](#targets-compatibility) below.
+
 The escape hatch exists on purpose. Without a documented way out, someone who
 genuinely wants an old model for comparison edits the Parquet instead, and then
 the version stops meaning anything.
+
+### Targets compatibility
+
+**A PON built on other targets than the run's is refused, and the run stops** before any
+work. Its baselines are fitted to the regions its donors were measured on, so a sample measured
+on other targets, or on none, would be compared with regions it was not measured on. Every route
+that scores compares `target_regions_sha256` with the digest of the run's targets; a WGS PON
+records `""` and matches only a WGS run. The digest is of the parsed intervals, so the same
+targets gzipped, `chr`-named or in another order agree.
+
+A panel PON that records no digest cannot show its targets and is refused on every run. That
+includes every PON built before the interval digest: rebuild it with `build-pon` on the run's
+targets, or pass `--skip-pon` to write the features unscored.
+
+There is no override, unlike the version check's `KREWLYZER_ALLOW_OLD_PON`, on purpose: a
+z-score against baselines fitted to other regions measures nothing, and `--skip-pon` already
+writes everything else.
 
 ### σ that is not a measurement
 
@@ -11999,7 +12086,7 @@ This enables:
 
 - **GC model trained on off-target only** — Avoids capture bias
 - **Separate on/off-target baselines** — FSD, MDS, OCF each get on-target variants
-- **Panel mode detection** — Sample processing auto-detects matching PON mode
+- **A targets check** — Scoring refuses a PON built on other targets than the run's ([Targets compatibility](#targets-compatibility))
 
 Panel mode generates these additional baselines:
 
@@ -12102,7 +12189,7 @@ The record must name the read filters too (the `filters_*` fields), and they
 must be the build's own: the mapq, length range and duplicate filter it extracts
 BAM donors with, and `--require-proper-pair`. So must its `genome`, `assay` and
 target BED (`--genome`, `--assay` and the target BED the build resolves), the
-target BED by content (`target_regions_sha256`), never by path or name: Nextflow
+target BED by its intervals (`target_regions_sha256`), never by path or name: Nextflow
 stages it at a new path in every task, and another panel's BED can share its
 name. A donor made with another, or whose record does not name one (one written
 before it was recorded), is refused by name, so the donors also agree with each

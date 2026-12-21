@@ -1475,7 +1475,7 @@ def test_feature_table_suffixes_are_the_tables_made_from_fragments():
     assert set(MOTIF_TABLES) <= suffixes
 
 
-# ── The target BED is compared by its bytes (#143) ────────────────────────────────────────────
+# ── The target BED is compared by its intervals (#143) ────────────────────────────────────────
 
 
 def _targets_named_alike(sample, tmp_path):
@@ -1540,18 +1540,44 @@ def test_the_same_target_bed_at_another_path_is_accepted(sample, tmp_path):
     assert _with_targets(sample, out, c) is None
 
 
-def test_two_target_beds_give_two_digests(sample, tmp_path):
-    """Invariant #1: the recorded digest varies with the BED, and is empty without one."""
+def _flip_chr(line: str) -> str:
+    contig, rest = line.split("\t", 1)
+    return f"{contig[3:] if contig.startswith('chr') else 'chr' + contig}\t{rest}"
+
+
+@pytest.mark.parametrize(
+    "variant, same",
+    [
+        ("other-intervals", False),
+        ("gzipped", True),
+        ("reordered", True),
+        ("chr-prefix-flipped", True),
+    ],
+)
+def test_target_digests_follow_the_intervals(sample, tmp_path, variant, same):
+    """Invariant #1: the recorded digest varies with the intervals, and only with them. The
+    pipeline stages a `.bed` and the package ships a `.bed.gz`; a byte digest called the same
+    targets two panels. It is empty without targets."""
     from krewlyzer.core.output_provenance import target_regions_digest
 
     a, b = _targets_named_alike(sample, tmp_path)
-    assert target_regions_digest(a) != target_regions_digest(b)
+    lines = a.read_text().splitlines(keepends=True)
+    v = tmp_path / "V" / ("targets.bed.gz" if variant == "gzipped" else "targets.bed")
+    v.parent.mkdir()
+    if variant == "other-intervals":
+        shutil.copyfile(b, v)
+    elif variant == "gzipped":
+        v.write_bytes(gzip.compress(a.read_bytes()))
+    elif variant == "reordered":
+        v.write_text("".join(reversed(lines)))
+    else:
+        v.write_text("".join(_flip_chr(line) for line in lines))
+
+    assert (target_regions_digest(v) == target_regions_digest(a)) is same
     assert target_regions_digest(None) == ""
-    out_a, out_b = tmp_path / "out_a", tmp_path / "out_b"
-    assert _with_targets(sample, out_a, a) is None
-    assert _with_targets(sample, out_b, b) is None
-    assert record(out_a)["target_regions_sha256"] == target_regions_digest(a)
-    assert record(out_b)["target_regions_sha256"] == target_regions_digest(b)
+    out = tmp_path / "out"
+    assert _with_targets(sample, out, v) is None
+    assert record(out)["target_regions_sha256"] == target_regions_digest(v)
 
 
 #: The target-split stages, which a record from before #143's fix does not hold.

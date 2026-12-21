@@ -359,12 +359,6 @@ def run_all(
         logger.debug(f"Validating user-provided WPS background: {wps_background}")
         validate_file(Path(wps_background), FileSchema.WPS_ANCHORS)
 
-    if resolved_target_regions and resolved_target_regions.exists():
-        logger.debug(
-            f"Validating user-provided target regions: {resolved_target_regions}"
-        )
-        validate_file(resolved_target_regions, FileSchema.BED3)
-
     # Derive sample name (use provided or derive from BAM filename)
     if sample_name is None:
         sample = bam_input.stem.replace(".bam", "")
@@ -499,14 +493,12 @@ def run_all(
     if resolved_bisulfite_bam and resolved_bisulfite_bam.exists():
         enabled_features.append("UXM")
 
-    # Count target regions for detail (if available)
+    # The targets' interval count for the banner, by the reader the resolver checked them with
     target_count_detail = ""
-    if resolved_target_path and resolved_target_path.exists():
-        from .core.asset_resolution import get_target_region_count
+    if resolved_target_path:
+        from .core.asset_validation import validate_targets
 
-        n_regions = get_target_region_count(resolved_target_path)
-        if n_regions:
-            target_count_detail = f"{n_regions} regions"
+        target_count_detail = f"{validate_targets(resolved_target_path)} intervals"
 
     # Log startup banner
     inputs_dict = {
@@ -541,24 +533,24 @@ def run_all(
     # ═══════════════════════════════════════════════════════════════════
     pon = None
     if resolved_pon_path and resolved_pon_path.exists():
-        from .core.pon_integration import UnusablePonError, load_pon_model
-
-        try:
-            pon = load_pon_model(resolved_pon_path, assay=resolved_assay)
-        except UnusablePonError as e:
-            console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
-            raise typer.Exit(1)
         from .core.output_provenance import ConfigurationMismatch
-        from .core.pon_integration import refuse_uncorrected_scoring
+        from .core.pon_integration import (
+            UnusablePonError,
+            load_pon_model,
+            refuse_uncorrected_scoring,
+        )
 
         try:  # before any work, as run_features checks again after extraction
+            pon = load_pon_model(
+                resolved_pon_path, assay=resolved_assay, targets=resolved_target_path
+            )
             refuse_uncorrected_scoring(
                 pon,
                 gc_correct=resolved_gc_correct,
                 skip_pon=_resolve_bool(skip_pon, False),
             )
-        except ConfigurationMismatch as e:
-            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+        except (UnusablePonError, ConfigurationMismatch) as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
             raise typer.Exit(1)
         logger.debug(f"PON model loaded: {pon.assay} (n={pon.n_samples})")
         # Log component availability
@@ -574,10 +566,6 @@ def run_all(
         if pon.mds_baseline:
             components.append("MDS")
         logger.debug(f"  Components: {', '.join(components) if components else 'none'}")
-
-        # Panel compatibility check
-        if hasattr(pon, "check_panel_compatibility"):
-            pon.check_panel_compatibility(is_panel_mode)
 
         # PON/sample panel mode validation
         from .pon.validation import validate_panel_config, print_validation_warnings
@@ -1241,6 +1229,7 @@ def run_all(
                     threads=threads,
                     verbose=debug,
                     silent=not debug,
+                    target_regions=resolved_target_path,
                     output_format=resolved_output_format,
                     compress=resolved_compress,
                 )

@@ -102,6 +102,26 @@ def test_every_entry_explains_itself():
         assert len(entry.why) > 30, f"{entry.id}: 'why' is too thin to be useful"
 
 
+def test_the_targets_reader_names_the_coordinate_limit_it_applies():
+    """The targets reader refuses a coordinate above `MAX_COORD` with an error that spells the
+    limit out, because the error's reason is a static string. `targets.max_coord` and
+    `targets.max_coord_in_error` pin each; this pins that they are one value, so a new limit with
+    the old number in its error fails here.
+    """
+    import re
+    from pathlib import Path
+
+    rust = (Path(__file__).resolve().parents[2] / "rust/src/targets.rs").read_text()
+    limit = re.search(r"const MAX_COORD: u64 = ([iu])(8|16|32|64)::MAX as u64;", rust)
+    assert limit, "MAX_COORD is no longer an integer type's MAX: read its value here"
+    bits = int(limit.group(2))
+    value = 2 ** (bits - 1) - 1 if limit.group(1) == "i" else 2**bits - 1
+    named = re.search(r"a coordinate is larger than (\d+)", rust)
+    assert named, "the targets reader's coordinate error is gone from targets.rs"
+    said = int(named.group(1))
+    assert said == value, f"MAX_COORD is {value}; its error names {said}"
+
+
 def test_the_python_sigma_floor_matches_the_rust_one():
     """One rule, two languages, and nothing else keeps them equal.
 

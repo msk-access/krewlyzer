@@ -72,6 +72,8 @@ krewlyzer region-mds sample.bam ref.fa output/ --gene-bed custom.bed
 | `--gene-bed` | `-g` | PATH | | Custom gene/exon BED file |
 | `--genome` | `-G` | TEXT | hg19 | Genome build (hg19/hg38) |
 | `--assay` | `-a` | TEXT | | Assay code (xs1, xs2, wgs) for bundled gene BED |
+| `--target-regions` | `-T` | PATH | | Targets BED the PON is compared with (default: the assay's bundled targets). Selects no fragments |
+| `--skip-target-regions` | | FLAG | | Compare the PON with no targets (WGS), even when `--assay` has bundled targets |
 | `--e1-only` | | FLAG | | Only output E1 (first exon) results |
 | `--mapq` | | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
@@ -262,6 +264,13 @@ When `--pon-model` is provided, z-scores enable comparison against healthy basel
 krewlyzer region-mds sample.bam ref.fa output/ --assay xs2 \
     --pon-model healthy_cohort.pon.parquet
 ```
+
+The PON is compared with the run's targets before any work, as every tool compares them: `-T`,
+else none under `--skip-target-regions`, else the assay's bundled targets. A PON built on other
+targets is refused, as a usage error (exit 2). Scored, the targets must also be those the sample
+folder's record names, as every tool's must; unscored (`--skip-pon`, or no PON for the assay),
+they are not compared, since no table it writes depends on them. The targets select no
+fragments: Region MDS counts every fragment in the gene BED's regions.
 
 ### Z-Score Formula
 

@@ -182,7 +182,6 @@ impl ChromosomeMap {
 // Note: Fragment counting functions are implemented in:
 //   - fsc.rs: calc_fsc() - fragment size coverage with GC correction
 //   - fsr.rs: calc_fsr() - fragment size ratios
-//   - fsd.rs: calculate_fsd() - fragment size distributions
 
 #[cfg(test)]
 mod tests {

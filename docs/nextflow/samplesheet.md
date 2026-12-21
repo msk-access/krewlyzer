@@ -120,17 +120,31 @@ is recognised from the file's contents.
 
 A row's PON is its `pon`, else `--pon_model`. With neither, krewlyzer uses its bundled PON for
 the row's assay, `--pon_variant` and `--genome`. One is bundled only for `XS1` and `XS2` on
-GRCh37 (`--genome hg19` or `GRCh37`), so any other row with neither runs unscored: a `WGS` row
-is not checked, and an `XS1` or `XS2` row on hg38 passes its PON check, which says so only in
-the check task's output.
-`--asset_dir` is not read for a PON. Targets come from `--asset_dir` when `assay` is
-set and it is provided.
+GRCh37 (`--genome hg19` or `GRCh37`), so any other row with neither runs unscored if its targets
+resolve: a `WGS` row is checked only when it has targets, its own or `--targets`, and then for
+those alone, and an `XS1` or `XS2` row on hg38, where no targets are bundled either, needs its
+own `targets` or `--targets`, or its check stops the run; with them it runs unscored, which its
+check says only in the check task's output.
+A row's targets are its `targets`, else `--targets`. With neither, an `XS1` or `XS2` row uses
+krewlyzer's bundled targets for `--genome`, and stops the run at its check on hg38, where none are
+bundled; a `WGS` row, or one with no assay, runs without targets. Each
+setting a row with a `bam` or a `bed` runs with, its assay, its PON and its targets, is checked
+once before any sample starts, under `--skip_pon` too, and a PON built on other targets than the
+row's, or targets that cannot be resolved, stop the run. `--asset_dir` is
+read for WPS anchors only, not for a PON or targets.
 
-| Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Targets (`--asset_dir`) | Genes |
+| Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Bundled targets (GRCh37) | Genes |
 |-------|-----|---------|:-----:|
-| `XS1` | `xs1.all_unique.pon.parquet` | `xs1.targets.bed` | 128 |
-| `XS2` | `xs2.all_unique.pon.parquet` | `xs2.targets.bed` | 146 |
+| `XS1` | `xs1.all_unique.pon.parquet` | `xs1.targets.bed.gz` | 128 |
+| `XS2` | `xs2.all_unique.pon.parquet` | `xs2.targets.bed.gz` | 146 |
 | `WGS` | None | None | - |
+
+The bundled PONs record no targets digest, so until they are rebuilt each is refused, and a row
+that resolves one (an `XS1` or `XS2` row on GRCh37 with no `pon` of its own and no `--pon_model`)
+stops the run at its check, before any sample starts. Meanwhile, `--skip_pon` writes its features
+unscored; to score them, name a PON built with this version on the row's targets. Container runs
+use the last release's image, which has no `check-pon`, so until the next release a container run
+with a PON, an assay or targets stops at the check, under `--skip_pon` too.
 
 ## Example
 

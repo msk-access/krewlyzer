@@ -17,7 +17,7 @@ import logging
 logger = logging.getLogger("krewlyzer.region_mds")
 
 # Import asset resolution and startup banner
-from .core.asset_resolution import resolve_pon_model
+from .core.asset_resolution import resolve_pon_model, resolve_target_regions
 from .core.logging import log_startup_banner, ResolvedAsset
 from .core.output_provenance import Outcome, record_stage_outcomes
 from .core.output_utils import (
@@ -132,6 +132,7 @@ def region_mds_stage(
     verbose: bool = False,
     silent: bool = False,
     *,
+    target_regions: Optional[Path],
     output_format: str,
     compress: bool,
     owns_sample_record: bool = False,
@@ -144,8 +145,12 @@ def region_mds_stage(
     The body of the `region-mds` command, with plain arguments. run-all called the typer command
     as a function and passed no `pon_variant`, so a typer `OptionInfo` reached the PON resolver in
     its place. Named `region_mds_stage` because `run_region_mds` is the Rust entry point.
-    ``owns_sample_record`` is set by run-all, which owns the sample's record: it skips the
-    second-PON check.
+    ``owns_sample_record`` is set by run-all, which owns the sample's record and has checked it:
+    it skips the checks of the folder's settings and of a second PON. ``target_regions`` are the
+    targets the PON is checked against (`refuse_other_targets`), resolved by the caller as every
+    tool resolves them: run-all's, or the command's. When it scores, they are also compared with
+    the folder's record. They select no fragments: Region MDS counts every fragment in the gene
+    BED's regions.
     """
     from krewlyzer import _core
     from krewlyzer.assets import AssetManager
@@ -247,20 +252,30 @@ def region_mds_stage(
             filter_settings,
             refuse_a_different_configuration,
             refuse_tables_of_unrecorded_filters,
+            target_regions_digest,
         )
         from krewlyzer.validate.contract import STAGE_TABLES
 
         try:
             # The filters it takes: it reads the BAM, so with other ones its tables would come
             # from fragments the sample's BED does not hold.
+            settings = {
+                "genome": genome,
+                "assay": assay,
+                **filter_settings(mapq=mapq, minlen=minlen, maxlen=maxlen),
+            }
+            if resolved_pon_path is not None:
+                # The targets only when it scores: they select no fragments, and are what its
+                # PON is compared with, so on other ones it would score against donors on other
+                # targets.
+                settings["target_regions"] = target_regions
+                settings["target_regions_sha256"] = target_regions_digest(
+                    target_regions
+                )
             refuse_a_different_configuration(
                 output,
                 sample_name,
-                {
-                    "genome": genome,
-                    "assay": assay,
-                    **filter_settings(mapq=mapq, minlen=minlen, maxlen=maxlen),
-                },
+                settings,
                 output_format=output_format,
                 compress=compress,
             )
@@ -281,6 +296,7 @@ def region_mds_stage(
             resolved_pon_path,
             record_dir=None if owns_sample_record else output,
             sample=sample_name,
+            targets=target_regions,
             assay=assay,
             output_format=output_format,
             compress=compress,
@@ -518,6 +534,18 @@ def region_mds(
     assay: Optional[str] = typer.Option(
         None, "--assay", "-a", help="Assay code (xs1, xs2, wgs) for bundled gene BED"
     ),
+    target_regions: Optional[Path] = typer.Option(
+        None,
+        "--target-regions",
+        "-T",
+        help="Targets BED the PON is compared with (default: the --assay's bundled targets). "
+        "Selects no fragments",
+    ),
+    skip_target_regions: bool = typer.Option(
+        False,
+        "--skip-target-regions",
+        help="Compare the PON with no targets (WGS), even when --assay has bundled targets",
+    ),
     sample_name: Optional[str] = typer.Option(
         None,
         "--sample-name",
@@ -584,7 +612,20 @@ def region_mds(
         # Custom gene BED
         krewlyzer region-mds sample.bam ref.fa out/ --gene-bed custom.bed
     """
+    from krewlyzer.assets import AssetManager
+
     try:
+        # An unsupported genome exits 1, as the stage reports it.
+        assets = AssetManager(genome)
+        try:
+            # The targets the PON is compared with, resolved as every tool resolves them: -T,
+            # else none under --skip-target-regions, else the assay's bundled ones.
+            resolved_targets, _source = resolve_target_regions(
+                target_regions, assay, skip_target_regions, assets, log=logger
+            )
+        except ValueError as e:
+            # -T with --skip-target-regions, targets it cannot read, or none bundled: exit 2.
+            raise _usage(e)
         _, _, z_outcome = region_mds_stage(
             bam_input,
             reference,
@@ -603,6 +644,7 @@ def region_mds(
             threads=threads,
             verbose=verbose,
             silent=silent,
+            target_regions=resolved_targets,
             output_format=output_format,
             compress=compress,
         )
