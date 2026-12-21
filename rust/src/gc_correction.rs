@@ -1,7 +1,10 @@
 //! GC Bias Correction Module
 //!
-//! Provides LOESS-based GC bias correction for cfDNA fragment counts.
-//! Supports both within-sample correction and PON-based correction.
+//! Fits a sample's GC model for each fragment population (`compute_gcfix_factors`): the
+//! off-target model against the genome's GC reference, the on-target one against the fragments
+//! its targets could yield (`extract_motif::on_target_expected`). Every feature weights each
+//! fragment by its own population's model (`PopulationModels::weight`). A PON takes no part: its
+//! baselines are fitted to donors corrected the same way.
 //!
 //! ## Output format
 //! Correction factors can be written as tab-separated TSV (`.correction_factors.tsv`)
@@ -465,14 +468,17 @@ impl PopulationModels {
 /// Computes GCfix-style correction factors
 /// 
 /// # Algorithm
-/// 1. For each length bin (60-400bp):
-///    - Calculate ratio = observed_count / expected_count (from reference)
+/// 1. For each length bin:
+///    - Each GC percent where both counts exceed 50 is a point, ratio = observed / expected;
+///      a bin with fewer than 10 points is not fitted
 ///    - Fit LOESS curve to (gc, ratio) points
-///    - factor = mean_ratio / smoothed_ratio
+///    - factor = mean_ratio / smoothed_ratio, for each point only: a cell without a factor
+///      weighs 1 (`CorrectionFactors::get_factor`)
 /// 
 /// # Arguments
 /// * `observed` - Map of (LengthBin, gc) -> count
-/// * `reference` - Loaded reference counts
+/// * `reference` - The expected counts: the genome's GC reference (off-target) or the
+///   targets' (on-target)
 /// * `config` - LOESS configuration
 pub fn compute_gcfix_factors(
     observed: &HashMap<(LengthBin, u8), u64>,

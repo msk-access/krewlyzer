@@ -16,39 +16,31 @@ Without correction, fragment counts are confounded by GC content, obscuring biol
 
 ## How It Works
 
-### LOESS Regression
+Extraction fits one GC model per fragment population: the off-target one, and on a panel the
+on-target one. Every feature then weights each fragment by its own population's model
+(`gc_correction.rs`, `compute_gcfix_factors`):
 
-Krewlyzer uses **Locally Estimated Scatterplot Smoothing (LOESS)** to model the relationship between GC content and fragment count:
+1. **Observe.** Each fragment extraction keeps is counted by length bin and GC percent. The bins
+   are 5 bp wide from 60 bp, 68 of them, the last holding every length from 395 bp. A fragment's
+   GC is its G and C bases over its A, C, G and T bases (an N is neither), rounded to a whole
+   percent.
+2. **Expect.** The same cells, counted over the fragments the population could have produced:
+   the genome's GC reference for the off-target model, the fragments its targets could yield for
+   the on-target one ([below](#panel-data-target-regions)).
+3. **Fit.** In each length bin, every GC percent where both counts exceed 50 gives a point,
+   observed over expected. A bin with fewer than 10 points is not fitted. LOESS smooths the
+   points across GC.
+4. **Factor.** At each point, the bin's mean ratio over the smoothed ratio. A fragment's weight is
+   its cell's factor. A cell without one (too few fragments there, or a length of 400 bp or more)
+   weighs 1: those fragments are not corrected.
 
-```
-For each fragment type (short, intermediate, long):
-1. Bin fragments by GC content (0.00-1.00 in 0.01 steps)
-2. Fit LOESS curve: count = f(gc)
-3. Compute correction factor: factor[gc] = median(count) / loess_fit[gc]
-4. Apply: corrected_count = raw_count × factor[gc]
-```
+### LOESS settings
 
-### Configuration
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| LOESS fraction | 0.3 | Fraction of data for local fitting |
-| LOESS iterations | 3 | Robustness iterations |
-| Delta | 0.01 | Smoothing delta |
-
----
-
-## Fragment Length Bins
-
-GC correction is applied per fragment length bin (17 bins, 20bp width):
-
-| Bin | Range | Fragment Type |
-|-----|-------|---------------|
-| 0 | 60-79bp | Ultra-short |
-| 1 | 80-99bp | Ultra-short |
-| 2-4 | 100-159bp | Short |
-| 5-7 | 160-219bp | Intermediate |
-| 8-16 | 220-400bp | Long |
+| Parameter | Value | Meaning |
+|-----------|-------|---------|
+| Fraction | 0.3 | Share of a bin's points each local fit uses |
+| Iterations | 3 | Robustness iterations, which down-weight outlying points |
+| Delta | 0.01 | A point within this GC distance of the last one fitted is interpolated, not fitted |
 
 ---
 
@@ -248,66 +240,47 @@ length_bin_min	length_bin_max	gc_percent	observed	expected	correction_factor
 | `length_bin_min` | Fragment length bin lower bound (bp) |
 | `length_bin_max` | Fragment length bin upper bound (bp) |
 | `gc_percent` | GC content percentage (0–100) |
-| `observed` | Raw fragment count |
+| `observed` | Fragments extraction counted in the cell |
 | `expected` | Expected count: the genome's GC reference (off-target table) or the fragments the targets could yield (`.ontarget` table) |
-| `correction_factor` | `expected / observed` — multiply raw counts by this |
+| `correction_factor` | The fragment's weight: the bin's mean observed/expected ratio over the smoothed ratio at this GC ([How It Works](#how-it-works)) |
 
 ---
 
-## PON-based Hybrid Correction
+## GC Correction and the PON
 
-When a PON model is provided, correction uses a **hybrid approach**:
-
-```mermaid
-flowchart LR
-    obs[Observed Counts] --> pon[PON Correction]
-    pon --> |"observed / pon_expected"| res[Residual LOESS]
-    res --> |"pon_corrected / residual"| final[Final Counts]
-```
-
-**Algorithm:**
-1. **PON correction**: Divide by assay-specific expected coverage
-2. **Residual LOESS**: Fit sample-specific residual bias
-3. **Final**: Divide PON-corrected counts by residual
-
-This removes both assay-wide and sample-specific GC effects.
+A PON corrects nothing. Each sample is corrected with its own models, and a PON's baselines are
+fitted to donors corrected the same way: that is why uncorrected features, or a population
+without a model, are not scored against one ([above](#disable-gc-correction)). FSC divides each
+channel by the PON's baseline for it, from its `gc_bias` block (`gc_bias_ontarget` on target),
+for its `*_log2` columns. FSR divides its short and long counts by the `gc_bias` baselines before
+taking their ratio.
 
 ---
 
 ## Implementation Details
 
-### Rust Module: `gc_correction.rs`
+### Rust
 
-Key structures:
-
-```rust
-/// Fragment length bins (17 bins, 60-400bp)
-pub struct LengthBin(u8);
-
-/// GC correction factors lookup
-pub struct CorrectionFactors {
-    factors: HashMap<(LengthBin, u8), f64>,
-    stats: HashMap<(LengthBin, u8), CorrectionBinStats>,
-}
-
-/// Apply LOESS-based correction
-pub fn correct_gc_bias(
-    gc_values: &[f64],
-    counts: &[f64],
-    config: Option<GcCorrectionConfig>
-) -> Result<Vec<f64>>
-```
+- `gc_correction.rs::compute_gcfix_factors` fits one population's model ([How It Works](#how-it-works)).
+- `gc_correction.rs::PopulationModels` holds a run's two models; `PopulationModels::weight` gives
+  a fragment its population's factor in FSC, FSD, OCF and WPS, and `PopulationModels::factor` in
+  mFSD. Region entropy weights every fragment of a run by one table
+  (`CorrectionFactors::get_factor`), as [above](#panel-data-target-regions).
+- `extract_motif.rs::on_target_expected` counts the on-target model's expected cells, from the
+  reference, the targets and the blacklist extraction applied.
 
 ### Python Interface
 
 ```python
 from krewlyzer import _core
 
-# Fit and write a sample's correction factors: extraction does this, and no other step fits one.
-# Returns the number of bins written (0, and no file, when none could be fitted).
+# Fit and write one population's factors: extraction does this, and no other step fits one.
+# Returns the number of cells written (0, and no file, when none could be fitted).
 _core.gc.compute_and_write_gc_factors(
     observations,                  # {(length_bin, gc_percent): count}, from extraction
-    "ref_genome_GC_hg19.parquet",  # the genome's GC reference
+    expected,                      # the genome's GC reference (a path) for the off-target
+                                   # model, or {(length_bin, gc_percent): count} for the
+                                   # on-target one: extraction's targets' counts
     "sample.correction_factors",   # base path; the format sets the extension
     output_format="both",   # "tsv", "parquet", or "both"
     compress=True,           # gzip-compress TSV output
@@ -318,10 +291,6 @@ _core.gc.compute_and_write_gc_factors(
 
 ## When to Disable
 
-Disable GC correction (`--no-gc-correct`) when:
-
-- Comparing raw signal across samples with known GC differences
-- Validating uncorrected patterns
-- Working with very small regions where LOESS may be unstable
-
-For most applications, **keep correction enabled** (default).
+Disable GC correction (`--no-gc-correct`) only to see uncorrected signal, for instance what the
+correction changes. Uncorrected features cannot be scored against a PON
+([above](#disable-gc-correction)). Otherwise **keep correction enabled** (the default).

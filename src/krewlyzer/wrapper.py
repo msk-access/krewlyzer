@@ -182,7 +182,10 @@ def run_all(
         help="Bait edge padding in bp (default 50, use 15-20 for small exon panels)",
     ),
     pon_model: Optional[Path] = typer.Option(
-        None, "--pon-model", "-P", help="PON model for GC correction and z-scores"
+        None,
+        "--pon-model",
+        "-P",
+        help="PON model to normalise against and z-score with",
     ),
     pon_variant: str = typer.Option(
         "all_unique",

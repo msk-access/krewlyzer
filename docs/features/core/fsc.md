@@ -181,7 +181,7 @@ krewlyzer fsc -i sample.bed.gz -o output/ --bin-input custom_bins.bed
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
 | `--bin-input` | `-b` | PATH | | Custom bin file (default: 100kb genome-wide) |
-| `--pon-model` | `-P` | PATH | | PON model for hybrid GC correction |
+| `--pon-model` | `-P` | PATH | | PON model whose baselines the counts are normalised against |
 | `--pon-variant` | | TEXT | all_unique | PON variant: `all_unique` or `duplex` |
 | `--skip-pon` | | FLAG | | Skip PON z-score normalization |
 | `--target-regions` | `-T` | PATH | | Target BED (for on/off-target FSC split) |

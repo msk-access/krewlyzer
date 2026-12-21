@@ -10,7 +10,7 @@ When using targeted capture panels, two key issues affect cfDNA analysis:
 2. **Coverage Splitting**: On-target fragments behave differently than off-target fragments
 
 Panel mode addresses both by:
-- Training the GC model on **off-target fragments only** (unbiased by capture)
+- Correcting each fragment with its own population's GC model: off-target fragments with one fitted on them against the genome's GC, on-target fragments with one fitted on them against the targets' GC
 - Computing **dual baselines** for on-target and off-target regions separately
 
 ## Enabling Panel Mode

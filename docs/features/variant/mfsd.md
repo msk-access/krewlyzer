@@ -457,5 +457,5 @@ chr1   12345  A    T    ALT       142   2
 
 ## See Also
 
-- [PON Models](../../reference/pon-models.md) – GC correction factors
+- [PON Models](../../reference/pon-models.md) – the baselines features are scored against
 - [Citation](../../resources/citation.md#mfsd) – Scientific references

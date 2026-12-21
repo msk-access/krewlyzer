@@ -53,7 +53,10 @@ def fsc(
         None, "--bin-input", "-b", help="Path to bin file"
     ),
     pon_model: Optional[Path] = typer.Option(
-        None, "--pon-model", "-P", help="PON model for hybrid GC correction"
+        None,
+        "--pon-model",
+        "-P",
+        help="PON model whose baselines the counts are normalised against",
     ),
     pon_variant: str = typer.Option(
         "all_unique",

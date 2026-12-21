@@ -609,6 +609,14 @@ All notable changes to this project will be documented in this file.
   its own GC) and fits the on-target model against them; the off-target model keeps the genome's.
   The `expected` column of `.correction_factors.ontarget.*` holds these counts. Every on-target
   feature changes, so every PON is rebuilt before the release that ships this.
+- **The help and the GC guide no longer say a PON corrects GC.** `--pon-model` on `fsc`, `fsr`,
+  `run-all` and `check-pon` read "for hybrid GC correction" or "for GC correction and z-scores",
+  and the guide described a PON correction followed by a residual LOESS: no code does either. A
+  PON's baselines are fitted to donors corrected the same way, and FSC and FSR divide by them.
+  The guide's description of the fit was also of another one (17 bins of 20 bp, a LOESS of
+  counts, `expected / observed`): it now gives the fit as the code runs it, with every number it
+  quotes asserted against the code, and the extract, panel-mode and JSON output pages say each
+  population's model is fitted against its own expected counts.
 - **mFSD weights each fragment by its own population's GC model, at the fragment's GC.** run-all
   gave mFSD one table for the whole run (the on-target one on a panel), and a fragment whose
   right-hand read carried the evidence was looked up at that read's GC instead of the fragment's.

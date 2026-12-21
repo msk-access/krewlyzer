@@ -9,8 +9,9 @@ On the synthetic sample, panel and WGS: run-all once, then each tool as `tool_le
 stages it (`tool_level.py`), keeping only the files its module declares (what Nextflow
 publishes).
 
-Blind to mFSD's GC correction: run-all corrects mFSD with extract's factors and tool-level does
-not (`docs/nextflow/outputs.md`), but on the synthetic sample the correction changes nothing.
+Blind to GC correction: BASELINE fits no GC model, so every table is uncorrected on both routes.
+`test_gc_correct_switch.py::test_tool_level_equals_run_all` holds the parity on a sample that fits
+both models.
 """
 
 from __future__ import annotations

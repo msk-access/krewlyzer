@@ -316,7 +316,10 @@ def validate_pon(
 
 def check_pon_for_run(
     pon_model: Optional[Path] = typer.Option(
-        None, "--pon-model", "-P", help="PON model for GC correction and z-scores"
+        None,
+        "--pon-model",
+        "-P",
+        help="PON model to normalise against and z-score with",
     ),
     assay: Optional[str] = typer.Option(
         None,

@@ -446,13 +446,16 @@ def test_a_panel_without_an_on_target_model_leaves_on_target_tables_uncorrected(
         assert not _same(on[name], off[name]), f"{name} was not corrected"
 
 
+@pytest.mark.parametrize("gc_correct", [True, False], ids=["gc-on", "gc-off"])
 @pytest.mark.parametrize("layout", LAYOUTS)
-def test_without_gc_correction_tool_level_equals_run_all(sample, tmp_path, layout):
-    """Invariant #6 under the other setting: `test_tool_level_matches_runall.py` holds it with
-    GC correction on."""
+def test_tool_level_equals_run_all(sample, tmp_path, layout, gc_correct):
+    """Invariant #6 under both settings, on a sample that fits both GC models: each population's
+    table corrects its own fragments on both routes. `test_tool_level_matches_runall.py` holds it
+    on BASELINE, which fits no GC model, so there it holds whatever the routes correct with.
+    """
     s, vcf = sample
-    runall = _tables(_run("run-all", layout, False, tmp_path / "r", s, vcf))
-    tools = _tables(_run("tool-level", layout, False, tmp_path / "t", s, vcf))
+    runall = _tables(_run("run-all", layout, gc_correct, tmp_path / "r", s, vcf))
+    tools = _tables(_run("tool-level", layout, gc_correct, tmp_path / "t", s, vcf))
     differ = []
     for name, frame in sorted(tools.items()):
         if name not in runall:
@@ -463,9 +466,7 @@ def test_without_gc_correction_tool_level_equals_run_all(sample, tmp_path, layou
             )
         except AssertionError:
             differ.append(name)
-    assert (
-        not differ
-    ), f"tool-level differs from run-all without GC correction: {differ}"
+    assert not differ, f"tool-level differs from run-all: {differ}"
 
 
 def test_the_record_says_whether_gc_correction_ran(sample, tmp_path):
