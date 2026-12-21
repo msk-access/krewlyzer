@@ -52,6 +52,7 @@ def check_bam(path: str) -> None:
 def run_unified_pipeline(
     bed_path: str,
     correction_input_path: str | None,
+    correction_ontarget_path: str | None,
     fsc_bins: str | None,
     fsc_output: str | None,
     wps_regions: str | None,
@@ -69,7 +70,9 @@ def run_unified_pipeline(
     compress: bool,
     silent: bool,
 ) -> None:
-    """Single-pass Rust engine: Extract → GC-correct → FSC → WPS → FSD → OCF."""
+    """Single-pass Rust engine: FSC, WPS, FSD and OCF over the fragment BED, each fragment
+    weighted by its own population's GC table (the on-target one when the targets cover it, else
+    the off-target one); a population without a table runs uncorrected."""
     ...
 
 def aggregate_by_gene(

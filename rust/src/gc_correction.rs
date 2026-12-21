@@ -82,6 +82,7 @@ impl LengthBin {
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::fs::File;
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use parquet::record::RowAccessor;
@@ -413,6 +414,40 @@ impl CorrectionFactors {
         } else {
             Self::load_tsv(p)
         }
+    }
+}
+
+/// The GC model of each fragment population, for a consumer that sees fragments of both. An
+/// on-target fragment is weighted by the on-target model and every other fragment by the
+/// off-target one, which in a WGS run (no targets, so no on-target fragment) is the genome-wide
+/// model. A population without a model runs uncorrected: its fragments are never weighted by the
+/// other population's model, whose GC bias is not theirs.
+#[derive(Clone, Default)]
+pub struct PopulationModels {
+    off_target: Option<Arc<CorrectionFactors>>,
+    on_target: Option<Arc<CorrectionFactors>>,
+}
+
+impl PopulationModels {
+    /// Each population's table, as extraction fitted it beside the BED, or none. A table that
+    /// cannot be read is an error naming its population, never "uncorrected".
+    pub fn load(off_target: Option<&Path>, on_target: Option<&Path>) -> Result<Self> {
+        let load = |path: Option<&Path>, population: &str| {
+            path.map(|p| {
+                let model = CorrectionFactors::load(p)
+                    .with_context(|| format!("cannot load the {} GC model", population))?;
+                info!("gc_correction: {} GC model, {} bins, from {}",
+                      population, model.data.len(), crate::bed::shown(p));
+                Ok::<_, anyhow::Error>(Arc::new(model))
+            }).transpose()
+        };
+        Ok(Self { off_target: load(off_target, "off-target")?, on_target: load(on_target, "on-target")? })
+    }
+
+    /// The weight of `fragment` by its population's model: on-target when `on_target`.
+    pub fn weight(&self, fragment: &crate::bed::Fragment, on_target: bool) -> f64 {
+        let model = if on_target { &self.on_target } else { &self.off_target };
+        model.as_ref().map_or(1.0, |m| m.get_factor(fragment.length, (fragment.gc * 100.0).round() as u8))
     }
 }
 

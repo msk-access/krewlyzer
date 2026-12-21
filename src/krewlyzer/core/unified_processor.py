@@ -34,7 +34,11 @@ import time
 
 from ..assets import AssetManager
 from .asset_resolution import is_wgs_assay
-from .gc_assets import report_gc_tables, resolve_feature_gc_tables
+from .gc_assets import (
+    gc_populations_needed,
+    report_gc_tables,
+    resolve_feature_gc_tables,
+)
 from .fsc_processor import process_fsc, read_fsc_counts
 from .fsr_processor import process_fsr
 from .fsd_processor import process_fsd
@@ -358,21 +362,14 @@ def run_features(
     if not owns_sample_record:
         from .output_provenance import refuse_a_different_gc_choice
 
-        # Before any work: the record names the tables this sample's features correct with. The
-        # Rust pass corrects every table it writes, its on-target ones too, with the off-target
-        # table; only gene FSC, panel WPS, TFBS and ATAC read the on-target one.
-        reads_on_target = bool(
-            is_panel_mode
-            and resolved_assay
-            and (enable_fsc or enable_wps or enable_tfbs or enable_atac)
-        )
+        # Before any work: the record names the tables this sample's features correct with. Over
+        # a panel's targets the unified pass corrects on-target fragments with the on-target
+        # table, so both are compared; a WGS run has the off-target (genome-wide) one only.
         refuse_a_different_gc_choice(
             output_dir,
             sample_name,
             {"off_target": gc_off, "on_target": gc_on},
-            populations=(
-                ("off_target", "on_target") if reads_on_target else ("off_target",)
-            ),
+            populations=gc_populations_needed(bool(is_panel_mode)),
             output_format=resolved_output_format,
             compress=resolved_compress,
         )
@@ -385,8 +382,8 @@ def run_features(
         panel_mode=bool(is_panel_mode),
         off_effect="Every feature that corrects with it runs without GC correction.",
         on_effect=(
-            "on-target features fall back to the off-target table and gene FSC runs "
-            "uncorrected."
+            "on-target fragments run without GC correction in the unified pass and gene "
+            "FSC, and the panel TFBS and ATAC sites fall back to the off-target table."
         ),
         log=logger,
     )
@@ -505,8 +502,10 @@ def run_features(
     try:
         _core.run_unified_pipeline(
             str(bed_path),
-            # GC correction: extraction's off-target table, or None (uncorrected)
+            # GC models: extraction's off-target and on-target tables. Each fragment is weighted
+            # by its own population's; a population without a table runs uncorrected.
             gc_str,
+            gc_ontarget_str,
             # FSC
             str(res_bins) if need_fsc_bins else None,
             str(out_fsc_counts) if need_fsc_bins else None,
@@ -983,10 +982,9 @@ def run_features(
                 logger.info(f"Running panel WPS ({resolved_assay})...")
                 _core.run_unified_pipeline(
                     str(bed_path),
-                    # Use on-target GC factors for panel WPS: anchors overlap
-                    # capture regions, so on-target correction is more accurate.
-                    # Falls back to off-target if on-target factors unavailable.
-                    gc_ontarget_str or gc_str,
+                    # GC models, as the main pass: each fragment by its own population's
+                    gc_str,
+                    gc_ontarget_str,
                     None,
                     None,  # No FSC
                     str(panel_anchors),

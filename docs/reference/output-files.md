@@ -195,14 +195,17 @@ can leave an earlier run's copy beside the new record, where `validate-output` r
 
 ### GC Correction and On-Target
 
-GC correction is trained on **off-target reads only**, then applied to both pools:
+Extraction fits one GC model per pool:
 
 ```
-Off-target reads → GC model training → correction_factors.tsv
-On-target reads  → correction_factors.ontarget.tsv (separate model)
+Off-target reads → correction_factors.tsv
+On-target reads  → correction_factors.ontarget.tsv
 ```
 
-The on-target GC model accounts for probe-specific capture bias. It is used internally when generating `FSC.gene.tsv` and `FSC.regions.tsv` — you do not need to apply it manually.
+The on-target model accounts for probe-specific capture bias. Each fragment is corrected with its
+own pool's model in every table of the unified pipeline (FSC, FSR, FSD, OCF, WPS); `FSC.gene.tsv`,
+`FSC.regions.tsv` and the panel TFBS and ATAC sites use the on-target model. You do not need to
+apply either manually.
 
 ---
 

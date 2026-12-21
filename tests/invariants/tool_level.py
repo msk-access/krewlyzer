@@ -47,18 +47,10 @@ def gc_options(module: str, gc_correct: bool) -> List[str]:
     return ["--no-gc-correct"]
 
 
-def run_tools(
-    s: SynthSample,
-    root: Path,
-    fmt: List[str],
-    panel: bool,
-    vcf: Path,
-    gc_correct: bool = True,
-) -> Dict[str, Path]:
-    """``{module: the folder its task wrote}``, extract's included."""
-    mode = mode_options(s, panel)
-    arms = write_arms(s.directory / "arms.validated.bed", s)
-    folders = {"extract": root / "extract"}
+def run_extract(
+    s: SynthSample, folder: Path, fmt: List[str], panel: bool, gc_correct: bool = True
+) -> Path:
+    """`extract` into ``folder``, as tool-level mode's first task runs it. Returns ``folder``."""
     run(
         "extract",
         "-i",
@@ -66,16 +58,30 @@ def run_tools(
         "-r",
         s.reference,
         "-o",
-        folders["extract"],
+        folder,
         "-s",
         SAMPLE,
         "-x",
         s.assets.blacklist,
-        *mode,
+        *mode_options(s, panel),
         *fmt,
         *gc_options("extract", gc_correct),
     )
+    return folder
 
+
+def run_bed_tools(
+    s: SynthSample,
+    extracted: Path,
+    root: Path,
+    fmt: List[str],
+    panel: bool,
+    gc_correct: bool = True,
+) -> Dict[str, Path]:
+    """``{module: the folder its task wrote}`` for each tool that reads the BED in ``extracted``,
+    each task holding the BED and its factor tables."""
+    mode = mode_options(s, panel)
+    arms = write_arms(s.directory / "arms.validated.bed", s)
     bed_tools = {
         "fsc": ["fsc", "-b", s.assets.bins],
         "fsr": ["fsr", "-b", s.assets.bins],
@@ -84,9 +90,10 @@ def run_tools(
         "wps": ["wps", "--wps-anchors", s.assets.anchors, "-B", s.assets.alu],
         "region_entropy": ["region-entropy"],
     }
+    folders = {}
     for module, (command, *args) in bed_tools.items():
         folder = folders[module] = root / module
-        _stage(folders["extract"], folder)
+        _stage(extracted, folder)
         run(
             command,
             "-i",
@@ -101,6 +108,21 @@ def run_tools(
             *fmt,
             *gc_options(module, gc_correct),
         )
+    return folders
+
+
+def run_tools(
+    s: SynthSample,
+    root: Path,
+    fmt: List[str],
+    panel: bool,
+    vcf: Path,
+    gc_correct: bool = True,
+) -> Dict[str, Path]:
+    """``{module: the folder its task wrote}``, extract's included."""
+    mode = mode_options(s, panel)
+    folders = {"extract": run_extract(s, root / "extract", fmt, panel, gc_correct)}
+    folders.update(run_bed_tools(s, folders["extract"], root, fmt, panel, gc_correct))
 
     bam_tools = {
         "motif": [

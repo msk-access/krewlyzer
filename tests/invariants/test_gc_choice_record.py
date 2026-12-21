@@ -154,12 +154,14 @@ def test_motif_first_does_not_cost_the_sample_its_gc_record(dense, chr1, tmp_pat
         ("fsd", ("--no-gc-correct",), None, "off-target"),
         ("region-entropy", ("--no-gc-correct",), None, "off-target"),
         ("wps", (), "off_target", "off-target"),
+        ("fsd", (), "on_target", "on-target"),
         ("region-entropy", (), "on_target", "on-target"),
     ],
     ids=[
         "fsd-no-gc",
         "region-entropy-no-gc",
         "wps-table-removed",
+        "fsd-on-target-table-removed",
         "split-table-removed",
     ],
 )
@@ -168,7 +170,9 @@ def test_a_tool_that_would_correct_otherwise_stops_before_any_work(
 ):
     """A tool whose tables differ from the ones the record names would leave features corrected two
     ways under one record. It stops with a message, before writing anything, as a tool with other
-    settings does. region-entropy's split corrects its on-target half with the on-target table.
+    settings does. A panel's on-target fragments are corrected with the on-target table, in the
+    Rust pass's tables (FSD's) and region-entropy's split alike: FSD once read only the off-target
+    table, and ran on when the on-target one was gone.
     """
     sample, _ = dense
     out = tmp_path / "out"
@@ -184,28 +188,15 @@ def test_a_tool_that_would_correct_otherwise_stops_before_any_work(
     assert _record_path(out).read_bytes() == before
 
 
-def test_fsd_does_not_compare_an_on_target_table_it_never_reads(dense, chr1, tmp_path):
-    """The Rust pass corrects every table it writes, its on-target ones included, with the
-    off-target table; FSD reads no other. A missing on-target table is no reason to stop it.
-    """
-    sample, _ = dense
-    out = tmp_path / "out"
-    bed = _extracted(sample, out, chr1)
-    _remove(out, "on_target")
-    result = _tool(sample, "fsd", bed, out, chr1)
-    assert result.exit_code == 0, result.output
-    assert _written(out, "fsd")
-
-
 @pytest.mark.parametrize("tool", ["fsd", "region-entropy"])
 def test_a_table_in_the_output_folder_is_never_used(dense, chr1, tmp_path, tool):
     """Only a table beside the BED corrects it: one in the folder a tool writes to may be another
     extraction's, fitted from other fragments, and the output folder was once searched by sample
     name too. `out/` holds both fitted tables named for the sample, the BED has none beside it, and
     every table written there equals the one written into an empty folder, through both call sites
-    that resolve tables: run_features (`fsd`) and `region-entropy` (genome-wide TFBS). Both tools
-    correct with the off-target table here; without `--assay` no published table reads the on-target
-    one, and the bundled assays' targets lie off the synthetic contigs."""
+    that resolve tables: run_features (`fsd`, whose on-target table reads the on-target model) and
+    `region-entropy` (genome-wide TFBS, the off-target one: without `--assay` it writes no panel
+    table, and the bundled assays' targets lie off the synthetic contigs)."""
     sample, _ = dense
     fitted, plain = tmp_path / "fitted", tmp_path / "plain"
     _extracted(sample, fitted, chr1)

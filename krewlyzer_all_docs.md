@@ -7722,6 +7722,10 @@ When `--target-regions` is provided to `extract`:
 - GC model is built from **off-target** fragments only
 - Avoids capture bias contamination
 - Generates both `.correction_factors.*` (off-target) and `.correction_factors.ontarget.*` (on-target), in the run's `--output-format`
+- Each fragment is corrected with its own population's table in every table of the unified
+  pipeline (FSC, FSR, FSD, OCF, WPS, panel WPS): an on-target fragment with the on-target one,
+  any other with the off-target one. Gene FSC and the panel TFBS and ATAC sites use the on-target
+  table for all their fragments, the genome-wide TFBS and ATAC the off-target one
 
 **Which table a feature uses.** Every consumer finds its table through one resolver
 (`core.gc_assets.resolve_gc_factors`): beside the BED only, where extraction wrote it with the
@@ -7734,8 +7738,8 @@ almost every fragment), or the table is not beside the BED, no feature step fits
 tools on the unified pipeline (`fsc`, `fsr`, `fsd`, `wps`, `ocf`) and `region-entropy` run the
 features that correct with it uncorrected, and warn, saying whether re-extracting can give one; a
 single tool whose sample record names a table stops instead (below). A panel with no on-target
-table corrects panel WPS, TFBS and ATAC with the off-target one, runs gene FSC uncorrected, and
-warns. Extraction records it (`gc_correction_applied_offtarget=False`). Extraction never goes on
+table leaves its on-target fragments uncorrected in the unified pipeline's tables and gene FSC
+runs uncorrected, while the panel TFBS and ATAC sites correct with the off-target one; it warns. Extraction records it (`gc_correction_applied_offtarget=False`). Extraction never goes on
 without a table it could not write, or without the genome's GC reference: either fails it, and a
 rerun's earlier files stay as they were ([extract](../features/core/extract.md)). A table
 that cannot be read stops the run before any feature that corrects with it is computed. A table
@@ -7755,16 +7759,15 @@ is computed. A single tool never writes these fields. One whose tables differ fr
 table on one side only, or two kinds) exits 1 before writing anything, as `wps --no-gc-correct`
 does over a corrected extraction, or `wps` once the table is removed; rerun it with the GC setting
 the record names, restore the table, or use a fresh output folder. Two runs without a table agree,
-whatever the reasons. A tool compares only the tables it corrects with: the on-target one only for
-gene FSC, for WPS, TFBS or ATAC over a panel's targets (`--assay`), or for region-entropy's target
-split. A record without these fields, as 0.9.x wrote, stays without them, and `build-pon`
+whatever the reasons. A tool compares only the tables it corrects with: over a panel's targets
+both, since its on-target fragments are corrected with the on-target one; otherwise the
+off-target one. A record without these fields, as 0.9.x wrote, stays without them, and `build-pon`
 refuses it, in a `--from-outputs` folder or beside a BED.gz donor.
 
 So `gc_correction_applied_*` says how a population's features are corrected by run-all, the tools
-on the unified pipeline and `region-entropy`, with three exceptions. The main pass corrects every
-table it writes, its `.ontarget` tables included, with the off-target table. A panel with no
-on-target table records `gc_correction_applied_ontarget=False`, yet corrects panel WPS, TFBS and
-ATAC, and the on-target half of region-entropy's target split, with the off-target one (above). The
+on the unified pipeline and `region-entropy`, with two exceptions. A panel with no on-target table
+records `gc_correction_applied_ontarget=False`, yet corrects the panel TFBS and ATAC sites, and the
+on-target half of region-entropy's target split, with the off-target one (above). The
 single `mfsd` corrects with whatever `--correction-factors` names, which the record does not
 describe.
 
@@ -8307,8 +8310,9 @@ In panel mode, each feature outputs two files:
 | MDS | `.MDS.tsv` | `.MDS.ontarget.tsv` |
 
 !!! note
-    On-target outputs use **on-target GC correction factors** (`.correction_factors.ontarget.*`, any format)
-    when available, providing better accuracy for capture-biased data.
+    Each fragment is corrected with its own population's GC table: on-target fragments with
+    `.correction_factors.ontarget.*` (any format), every other fragment with
+    `.correction_factors.*`. See [GC correction](gc-correction.md#panel-data-target-regions).
 
 **Note on OCF ontarget**: OCF.ontarget uses **both** on-target fragments **AND** panel-filtered OCR regions. This dual-filter approach maximizes signal-to-noise for panel-specific tissue-of-origin detection. See [OCF Feature](../features/regulatory/ocf.md#panel-mode) for details.
 
@@ -10700,14 +10704,17 @@ can leave an earlier run's copy beside the new record, where `validate-output` r
 
 ### GC Correction and On-Target
 
-GC correction is trained on **off-target reads only**, then applied to both pools:
+Extraction fits one GC model per pool:
 
 ```
-Off-target reads → GC model training → correction_factors.tsv
-On-target reads  → correction_factors.ontarget.tsv (separate model)
+Off-target reads → correction_factors.tsv
+On-target reads  → correction_factors.ontarget.tsv
 ```
 
-The on-target GC model accounts for probe-specific capture bias. It is used internally when generating `FSC.gene.tsv` and `FSC.regions.tsv` — you do not need to apply it manually.
+The on-target model accounts for probe-specific capture bias. Each fragment is corrected with its
+own pool's model in every table of the unified pipeline (FSC, FSR, FSD, OCF, WPS); `FSC.gene.tsv`,
+`FSC.regions.tsv` and the panel TFBS and ATAC sites use the on-target model. You do not need to
+apply either manually.
 
 ---
 

@@ -254,6 +254,7 @@ def _pipeline(bed, targets, out, **features):
     _core.run_unified_pipeline(
         str(bed),
         None,
+        None,
         args["fsc_bins"],
         args["fsc_output"],
         args["wps_regions"],

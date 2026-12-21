@@ -15,10 +15,12 @@ from __future__ import annotations
 import dataclasses
 import fnmatch
 import logging
+import shutil
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Iterator, Tuple
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -27,10 +29,12 @@ from conftest import clean_commit, requires_data
 from krewlyzer.assets import AssetManager
 from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 from krewlyzer.core import gene_bed as gene_bed_module
+from krewlyzer.core.gc_assets import POPULATIONS
 
+from .pon_donor import factor_tables
 from .runall import SAMPLE, record, synth_run_all, write_vcf
 from .synth import GC_FIT, make_sample
-from .tool_level import run_tools
+from .tool_level import run_bed_tools, run_extract, run_tools
 
 pytestmark = [pytest.mark.invariant, pytest.mark.slow, requires_data]
 
@@ -209,7 +213,6 @@ def _run(
             gc_correct=gc_correct,
         )
         return {f.name: out for f in out.iterdir() if f.is_file()}
-    published: Dict[str, Path] = {}
     with _layout(s, layout) as (s, _):
         folders = run_tools(
             s,
@@ -219,6 +222,12 @@ def _run(
             vcf,
             gc_correct=gc_correct,
         )
+    return _published(folders)
+
+
+def _published(folders: Dict[str, Path]) -> Dict[str, Path]:
+    """``{file name: the folder holding it}``: what each module's task publishes."""
+    published: Dict[str, Path] = {}
     for module, folder in folders.items():
         declared = nf.outputs(module)
         for f in folder.iterdir():
@@ -308,6 +317,84 @@ def test_the_switch_moves_nothing_else(on_and_off):
     for name in on:
         if any(fnmatch.fnmatchcase(name, g) for g in globs):
             pd.testing.assert_frame_equal(on[name], off[name], check_dtype=False)
+
+
+#: Tables both populations' fragments reach, until each holds one: their fragments are corrected
+#: each with its own population's model, so both models move them. Checked, so an entry goes
+#: stale when its table holds one population.
+POOLED = {
+    "*.OCF.parquet": "every fragment at a genome-wide region, until the main OCF is off-target",
+    "*.OCF.sync.parquet": "as the main OCF",
+    "*.WPS.parquet": "every fragment near an anchor, until the main WPS is off-target by reach",
+    "*.WPS.panel.parquet": "every fragment near a panel anchor, until it is on-target",
+}
+
+#: Name parts of the tables of on-target fragments, chosen by their regions (panel genes, panel
+#: anchors, sites a target overlaps): every other table, each main one included, is off-target.
+#: Gene FSC and the panel TFBS/ATAC sites also count off-target fragments still, and the main
+#: TFBS/ATAC on-target ones, each with its table's model, until each table holds its own
+#: population only.
+ON_TARGET_TABLES = (".ontarget.", ".gene.", ".regions.", ".panel.")
+
+#: The corrected tables tool-level mode writes from the BED.
+BY_MODEL = tuple(g for g in CORRECTED if g not in NOT_WRITTEN["tool-level"])
+
+
+def _models(name: str) -> set:
+    """The populations whose model corrects some fragment of the table ``name``."""
+    if any(fnmatch.fnmatchcase(name, g) for g in POOLED):
+        return set(POPULATIONS)
+    on_target = any(k in name for k in ON_TARGET_TABLES)
+    return {"on_target" if on_target else "off_target"}
+
+
+def _perturb(folder: Path, population: str) -> None:
+    """Multiply each of ``population``'s factors by its own number between 0.5 and 2. A constant
+    would not do: every proportion, ratio and entropy cancels it."""
+    (name,) = factor_tables(folder, population)
+    assert name.endswith(".parquet"), name
+    table = pd.read_parquet(folder / name)
+    rng = np.random.default_rng(0)
+    table["correction_factor"] *= rng.uniform(0.5, 2.0, len(table))
+    table.to_parquet(folder / name, index=False)
+
+
+@pytest.fixture(scope="module")
+def by_model(sample, tmp_path_factory):
+    """``{"fitted" | population: {table name: table}}``: the panel layout's BED tools over one
+    extraction, and over copies of it with that population's factor table perturbed."""
+    s, _ = sample
+    root = tmp_path_factory.mktemp("by_model")
+    fmt = ["--output-format", "parquet"]
+    runs = ("fitted",) + POPULATIONS
+    with _layout(s, "panel") as (s, _):
+        extracted = run_extract(s, root / "fitted" / "extract", fmt, panel=True)
+        fitted = factor_tables(extracted, *POPULATIONS)
+        assert len(fitted) == 2, f"both populations' tables, not {fitted}: void"
+        for population in POPULATIONS:
+            shutil.copytree(extracted, root / population / "extract")
+            _perturb(root / population / "extract", population)
+        return {
+            run: _tables(
+                _published(
+                    run_bed_tools(s, root / run / "extract", root / run, fmt, True)
+                )
+            )
+            for run in runs
+        }
+
+
+@pytest.mark.parametrize("table", BY_MODEL, ids=lambda g: g[2 : -len(".parquet")])
+def test_each_table_reads_only_its_population_model(by_model, table):
+    """Each fragment is corrected with its own population's GC model: an on-target one with the
+    on-target model, any other with the off-target one. So perturbing one model moves exactly
+    the tables whose fragments it corrects. The single pass corrected every fragment with the
+    off-target model, and the panel WPS every fragment with the on-target one."""
+    (name,) = fnmatch.filter(by_model["fitted"], table)
+    fitted = by_model["fitted"][name]
+    assert not fitted.empty, f"{name} holds no rows: void"
+    moved = {p for p in POPULATIONS if not _same(fitted, by_model[p][name])}
+    assert moved == _models(name), f"{name} moved with {sorted(moved)}"
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)

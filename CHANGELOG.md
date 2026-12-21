@@ -572,6 +572,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Each fragment is corrected with its own population's GC model.** The unified pipeline (FSC,
+  FSR, FSD, OCF, WPS) corrected every fragment with the off-target model, its `.ontarget` tables
+  included, so a panel's on-target fragments were weighted for the off-target fragments' GC bias,
+  and panel WPS corrected every fragment with the on-target model. Each fragment is now weighted
+  by its own population's model: an on-target one by the on-target table, any other by the
+  off-target one (a WGS run's genome-wide table). A population without a table runs uncorrected,
+  never with the other's. A tool on the unified pipeline over a panel's targets now holds the
+  on-target table to the sample's record too, and stops before any work when they differ: `fsd`
+  ran on when the on-target table was gone. Gene FSC and the panel TFBS and ATAC sites still use
+  the on-target table for all their fragments, and the genome-wide TFBS and ATAC the off-target
+  one.
 - **A malformed targets file is refused on every route, before any work.** Each tool checked an
   explicit `--target-regions` by its first 10 lines, and the bundled targets an assay resolves to
   not at all; `build-gc-reference` read its `--target-regions` only after its genome-wide steps,
