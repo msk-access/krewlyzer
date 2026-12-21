@@ -33,7 +33,7 @@ from krewlyzer.core.gc_assets import POPULATIONS
 
 from .pon_donor import factor_tables
 from .runall import SAMPLE, record, synth_run_all, write_arms, write_vcf
-from .synth import GC_FIT, make_sample
+from .synth import GC_FIT, PANEL_GENE_HEADER, make_sample
 from .tool_level import mode_options, run_bed_tools, run_extract, run_tools
 
 pytestmark = [pytest.mark.invariant, pytest.mark.slow, requires_data]
@@ -131,14 +131,6 @@ def _tables(folder_of: Dict[str, Path]) -> Dict[str, pd.DataFrame]:
         and ".metadata." not in name
         and ".correction_factors" not in name  # written only with it on: the first test
     }
-
-
-#: The panel's gene BED in the bundled layout (`data/genes/GRCh37/xs1.genes.bed.gz`): the
-#: synthetic `genes.bed` is the WGS layout, in which the panel parser finds no gene.
-PANEL_GENE_HEADER = (
-    "#chrom\tstart\tend\tgene\tname\ttranscript_id\texon_number\tstrand"
-    "\tis_e1\tis_alt_e1\tis_first_captured"
-)
 
 
 @contextmanager
@@ -329,8 +321,6 @@ POOLED = {
 
 #: Name parts of the tables of on-target fragments, chosen by their regions (panel genes, panel
 #: anchors, sites a target overlaps): every other table, each main one included, is off-target.
-#: Gene FSC also counts off-target fragments still, with the on-target model, until it holds its
-#: own population only.
 ON_TARGET_TABLES = (".ontarget.", ".gene.", ".regions.", ".panel.")
 
 #: The corrected tables tool-level mode writes from the BED. mFSD's, from the BAM, is

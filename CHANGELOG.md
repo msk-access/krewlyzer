@@ -638,8 +638,15 @@ All notable changes to this project will be documented in this file.
   off-target one (a WGS run's genome-wide table). A population without a table runs uncorrected,
   never with the other's. A tool on the unified pipeline over a panel's targets now holds the
   on-target table to the sample's record too, and stops before any work when they differ: `fsd`
-  ran on when the on-target table was gone. Gene FSC still uses the on-target table for all its
-  fragments.
+  ran on when the on-target table was gone.
+- **A panel's gene FSC counts its on-target fragments only.** `FSC.gene`, `FSC.regions` and
+  `FSC.regions.e1only` counted every fragment whose midpoint fell in a gene, off-target ones
+  included, corrected them all with the on-target GC model, and divided each gene's
+  `normalized_depth` by all of the run's fragments. They now count only the fragments that share a
+  base with a target, and normalize by those. Without targets every fragment still counts.
+  > **Output change:** a panel's gene and region FSC counts, ratios and `normalized_depth` change.
+  > Rebuild the PON: its `fsc_gene_baseline` and `fsc_region_baseline` were built from the old
+  > counts.
 - **No GC model stands in for the other population's.** A panel with no on-target table (too few
   on-target fragments to fit one) corrected the panel TFBS and ATAC sites, and the on-target half
   of region-entropy's target split, with the off-target table, whose GC bias is not theirs. They

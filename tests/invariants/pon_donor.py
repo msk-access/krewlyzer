@@ -25,6 +25,7 @@ from conftest import pin_own_commit
 from .runall import SAMPLE
 from .synth import (
     DEFAULT_CONTIGS,
+    PANEL_GENE_HEADER,
     AssetBundle,
     Contig,
     SynthProfile,
@@ -205,10 +206,7 @@ def _write_data_dir(data: Path, assets: AssetBundle, panel: bool) -> None:
     # Region-MDS genes: one exon per target block, two blocks per gene.
     _write_gz(
         folder("genes") / "xs2.genes.bed.gz",
-        [
-            "#chrom\tstart\tend\tgene\tname\ttranscript_id\texon_number\tstrand\t"
-            "is_e1\tis_alt_e1\tis_first_captured\n"
-        ]
+        [PANEL_GENE_HEADER + "\n"]
         + [
             f"{chrom}\t{start}\t{end}\tGENE{i // 2:02d}\tGENE{i // 2:02d}_target_{i % 2 + 1:02d}\t"
             f"ENST{i // 2:05d}.1\t{i % 2 + 1}\t+\t{int(i % 2 == 0)}\t0\t{int(i % 2 == 0)}\n"

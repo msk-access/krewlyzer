@@ -770,8 +770,8 @@ def run_features(
             )
             logger.debug(f"fsc_counts.ontarget format conversion: {fsc_counts_on.name}")
 
-    # Gene-centric FSC (if assay provided)
-    # Uses on-target GC correction factors for accurate copy number analysis
+    # Gene-centric FSC (if assay provided): a panel's gene regions are read from its on-target
+    # fragments only, corrected with the on-target GC table; without targets, every fragment.
     if resolved_assay and enable_fsc:
         try:
             from .fsc_processor import (
@@ -793,6 +793,7 @@ def run_features(
             # Gene regions are on-target: use the on-target table (resolved in section 2). Rust
             # loads it from the path; the Python dict path it replaces loaded zero factors.
             gene_fsc_factors = gc_ontarget_str
+            gene_fsc_targets = resolved_target_regions if is_panel_mode else None
             if gene_fsc_factors:
                 logger.info(
                     f"Gene FSC: on-target GC factors ({Path(gene_fsc_factors).name})"
@@ -807,6 +808,7 @@ def run_features(
                 aggregate_by="gene",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
+                target_regions=gene_fsc_targets,
             )
 
             # Apply FSC gene PON z-score normalization (unless --skip-pon)
@@ -853,6 +855,7 @@ def run_features(
                 aggregate_by="region",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
+                target_regions=gene_fsc_targets,
             )
 
             # Apply FSC region PON z-score normalization (unless --skip-pon)

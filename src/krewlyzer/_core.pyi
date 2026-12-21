@@ -81,10 +81,13 @@ def aggregate_by_gene(
     bed_path: str,
     gene_bed_path: str,
     output_path: str,
-    gc_factors_path: str | None,
-    aggregate_by: str,
+    gc_factors_path: str | None = None,
+    aggregate_by: str = "gene",
+    target_regions_path: str | None = None,
 ) -> int:
-    """Aggregate fragment counts by gene region from FSC BED output.
+    """Aggregate fragment counts by gene region from FSC BED output. With
+    ``target_regions_path`` (a panel run), only fragments that share a base with a target are
+    counted, normalization included.
 
     Returns:
         Number of gene regions written.

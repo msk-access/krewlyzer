@@ -25,11 +25,19 @@ import pytest
 from typer.testing import CliRunner
 
 from conftest import clean_commit, requires_data
+from krewlyzer.assets import AssetManager
 from krewlyzer.cli import app
+from krewlyzer.core import gene_bed as gene_bed_module
 
 from .pon_donor import dense_panel, extract, factor_tables
 from .runall import SAMPLE, outcomes, synth_run_all, write_vcf
-from .synth import Contig, FragmentSpec, write_bam, write_factor_table
+from .synth import (
+    PANEL_GENE_HEADER,
+    Contig,
+    FragmentSpec,
+    write_bam,
+    write_factor_table,
+)
 
 pytestmark = [pytest.mark.invariant, requires_data]
 
@@ -231,6 +239,39 @@ def test_run_all_mfsd_takes_both_models_and_repeats_no_gc_warning(
     assert len(about_on_target) == 1, about_on_target
     assert _mfsd_models(caplog) == [f"off-target {off}, on-target none (uncorrected)"]
     assert outcomes(out)["mfsd"] == ("ran", "")
+
+
+@clean_commit
+def test_gene_fsc_counts_only_on_target_fragments(dense, chr1, tmp_path, monkeypatch):
+    """A panel's gene tables hold its on-target fragments only. Gene FSC counted every fragment
+    whose midpoint fell in a gene, so a gene no target covers held off-target fragments, and
+    every gene's depth was normalized by all of the run's fragments.
+
+    One gene is the targets (all of chr1), the other is chr2, which no target covers. GC
+    correction is off, so a total is a fragment count: the on-target gene holds every fragment
+    the table counts, and its depth (per base, per billion counted fragments) is 1e9 / bp.
+    """
+    sample, _ = dense
+    genes = tmp_path / "genes.bed"
+    rows = [
+        f"{chrom}\t0\t300000\t{gene}\t{gene}_1\tENST_{gene}\t1\t+\t1\t0\t1"
+        for chrom, gene in (("chr1", "ON_TARGET"), ("chr2", "OFF_TARGET"))
+    ]
+    genes.write_text("\n".join([PANEL_GENE_HEADER, *rows]) + "\n")
+    monkeypatch.setattr(gene_bed_module, "get_bundled_gene_bed", lambda *a, **k: genes)
+    monkeypatch.setattr(
+        AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes
+    )
+    out = tmp_path / "out"
+    options = dict(skip_target_regions=False, target_regions=chr1, assay="xs1")
+    assert synth_run_all(sample, out, gc_correct=False, **options) is None
+
+    table = pd.read_parquet(out / f"{SAMPLE}.FSC.gene.parquet").set_index("gene")
+    assert table.loc["ON_TARGET", "total"] > 0, "no on-target fragment counted: void"
+    assert (
+        table.loc["OFF_TARGET", "total"] == 0
+    ), "off-target fragments counted in a gene"
+    assert table.loc["ON_TARGET", "normalized_depth"] == pytest.approx(1e9 / 300_000)
 
 
 def _mfsd_models(caplog):
