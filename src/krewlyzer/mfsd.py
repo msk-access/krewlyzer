@@ -220,16 +220,16 @@ def mfsd(
         "--correction-factors",
         "-F",
         help=(
-            "extract's off-target (genome-wide) GC model, {sample}.correction_factors.*: "
-            "weights every fragment not on a target"
+            "extract's off-target (genome-wide) GC table: weights every fragment not on a "
+            "target"
         ),
     ),
     correction_factors_ontarget: Optional[Path] = typer.Option(
         None,
         "--correction-factors-ontarget",
         help=(
-            "extract's on-target GC model on a panel, {sample}.correction_factors.ontarget.*: "
-            "weights the fragments on a target (needs targets)"
+            "extract's on-target GC table on a panel: weights the fragments on a target "
+            "(needs targets)"
         ),
     ),
     genome: str = typer.Option(
