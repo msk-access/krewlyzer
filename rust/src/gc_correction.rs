@@ -647,22 +647,31 @@ pub fn correct_gc_bias_wps(
 use pyo3::prelude::*;
 use pyo3::exceptions::PyRuntimeError;
 
+/// What a GC model is fitted against: a GC reference file (the genome's, for off-target
+/// fragments) or expected counts keyed as the observations are (the targets', for on-target ones,
+/// from `extract_motif::on_target_expected`). Each call names its population's: none defaults to
+/// the genome's.
+#[derive(FromPyObject)]
+pub enum Expected {
+    #[pyo3(transparent, annotation = "str")]
+    Reference(std::path::PathBuf),
+    #[pyo3(transparent, annotation = "dict[tuple[int, int], int]")]
+    Counts(HashMap<(u8, u8), u64>),
+}
+
 /// Compute GC correction factors from fragment observations and write to TSV and/or Parquet.
 ///
-/// Python-exposed function called during the extract step to produce
-/// `*.correction_factors.tsv` / `*.correction_factors.parquet`.
-///
-/// Called from Python for **both** the off-target path (via `pipeline.rs`) and the
-/// on-target path (from `sample_processor.py` with
-/// `*.correction_factors.ontarget.tsv`).
+/// Called by extraction (`sample_processor.write_gc_factor_table`) once per population, to write
+/// `*.correction_factors.*` (off-target, against the genome's GC reference) and
+/// `*.correction_factors.ontarget.*` (on-target, against its targets' expected counts).
 ///
 /// # Arguments
 /// * `observations` - `HashMap<(u8, u8), u64>` from `extract_motif`
 ///   where the key is `(length_bin_index, gc_percent_0_100)` and the value is the
 ///   fragment count.
-/// * `gc_ref_path` - Path to the pre-computed GC reference Parquet file. The valid regions it
-///   was built from are not an argument: the fit never read them, and once a GC reference was
-///   required, a reserved path to them made a data folder without them fail.
+/// * `expected` - What the model is fitted against ([`Expected`]): the path to a GC reference
+///   Parquet file, or counts keyed as `observations` are. The valid regions a reference was built
+///   from are not an argument: the fit never read them.
 /// * `output_path` - Base output path **without** extension.  Extensions are appended
 ///   automatically based on `output_format`/`compress`.
 /// * `output_format` - `"tsv"`, `"parquet"`, or `"both"`.  Defaults to `"tsv"`.
@@ -671,10 +680,10 @@ use pyo3::exceptions::PyRuntimeError;
 /// # Returns
 /// Number of correction factor bins written.
 #[pyfunction]
-#[pyo3(signature = (observations, gc_ref_path, output_path, output_format="tsv", compress=false))]
+#[pyo3(signature = (observations, expected, output_path, output_format="tsv", compress=false))]
 pub fn compute_and_write_gc_factors(
     observations: HashMap<(u8, u8), u64>,
-    gc_ref_path: &str,
+    expected: Expected,
     output_path: &str,
     output_format: &str,
     compress: bool,
@@ -692,9 +701,13 @@ pub fn compute_and_write_gc_factors(
         obs_converted.insert((LengthBin(len_bin), gc_pct), count);
     }
 
-    // Load reference data
-    let ref_data = load_gc_reference(Path::new(gc_ref_path)).map_err(PyRuntimeError::new_err)?;
-    debug!("gc_correction: GC reference loaded ({} entries)", ref_data.counts.len());
+    let ref_data = match expected {
+        Expected::Reference(path) => load_gc_reference(&path).map_err(PyRuntimeError::new_err)?,
+        Expected::Counts(counts) => ReferenceData {
+            counts: counts.into_iter().map(|((bin, gc), n)| ((LengthBin(bin), gc), n)).collect(),
+        },
+    };
+    debug!("gc_correction: {} expected cells", ref_data.counts.len());
 
     // Compute factors
     let factors = compute_gcfix_factors(&obs_converted, &ref_data, None)

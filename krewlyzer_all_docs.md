@@ -7739,8 +7739,10 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 ### Panel Data (--target-regions)
 
 When `--target-regions` is provided to `extract`:
-- GC model is built from **off-target** fragments only
-- Avoids capture bias contamination
+- Two GC models: the off-target one from **off-target** fragments only, so capture bias does not
+  enter it, and the on-target one from on-target fragments
+- Each is fitted against its own expected counts: the off-target model against the genome's GC
+  reference, the on-target model against the fragments its targets could yield (below)
 - Generates both `.correction_factors.*` (off-target) and `.correction_factors.ontarget.*` (on-target), in the run's `--output-format`
 - Each fragment is corrected with its own population's table in every table of the unified
   pipeline (FSC, FSR, FSD, OCF, WPS, panel WPS): an on-target fragment with the on-target one,
@@ -7748,6 +7750,15 @@ When `--target-regions` is provided to `extract`:
   table for all their fragments, the genome-wide TFBS and ATAC the off-target one
 - No table stands in for another: a population without its table runs uncorrected wherever its
   fragments are counted, and is not scored against a PON (below)
+
+**What each model is fitted against.** A model's factors are its observed counts over its
+expected counts, by length bin and GC. The targets' GC is not the genome's, so the on-target
+model's expected counts are the fragments extraction could have counted on-target: for each
+length bin, at its midpoint length, every fragment that overlaps a target, lies inside its contig
+and misses the blacklist, at extraction's own GC. Fitted against the genome-wide reference
+instead, the on-target model took the targets' own GC composition for bias and removed it too; on
+the PON donors' panels that inverted the on-target GC bias rather than flattening it. Fitted
+against its targets, it corrects capture's GC bias and leaves their composition alone.
 
 **Which table a feature uses.** Every consumer finds its table through one resolver
 (`core.gc_assets.resolve_gc_factors`): beside the BED only, where extraction wrote it with the
@@ -7820,7 +7831,7 @@ krewlyzer build-gc-reference hg19.fa -o data/gc/ -T msk_targets.bed
 | Standard | `valid_regions_{genome}.bed.gz` | 100kb bins for GC estimation |
 | Standard | `ref_genome_GC_{genome}.parquet` | Expected fragment counts |
 | Panel | `valid_regions_{genome}.ontarget.bed.gz` | Bins overlapping targets |
-| Panel | `ref_genome_GC_{genome}.ontarget.parquet` | On-target expected counts |
+| Panel | `ref_genome_GC_{genome}.ontarget.parquet` | Expected counts over the 100 kb bins that overlap targets; no model is fitted against it (the on-target model is fitted against its targets at extraction) |
 
 ### Options
 
@@ -7849,7 +7860,7 @@ length_bin_min	length_bin_max	gc_percent	observed	expected	correction_factor
 | `length_bin_max` | Fragment length bin upper bound (bp) |
 | `gc_percent` | GC content percentage (0–100) |
 | `observed` | Raw fragment count |
-| `expected` | Expected count from LOESS model |
+| `expected` | Expected count: the genome's GC reference (off-target table) or the fragments the targets could yield (`.ontarget` table) |
 | `correction_factor` | `expected / observed` — multiply raw counts by this |
 
 ---

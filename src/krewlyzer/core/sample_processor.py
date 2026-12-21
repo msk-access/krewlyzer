@@ -21,7 +21,7 @@ sharing the expensive extraction logic.
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Dict, Any, Tuple
+from typing import Optional, Dict, Any, Tuple, Union
 import logging
 import os
 import shutil
@@ -72,7 +72,7 @@ logger = logging.getLogger("krewlyzer.core.sample_processor")
 
 def write_gc_factor_table(
     observations: Dict[Any, Any],
-    assets: Any,
+    expected: Union[Path, Dict[Any, Any]],
     output_dir: Path,
     sample: str,
     population: str,
@@ -89,9 +89,13 @@ def write_gc_factor_table(
     with no observations, or none Rust can fit (it returns 0 and writes nothing), is warned about
     with that reason: the only two ways to write no table.
 
-    Anything else raises, failing the extraction: ``assets`` (an `AssetManager` or a genome name)
-    without a GC reference the fit can read (`require_gc_reference`, which `extract_to_folder`
-    checks before its pass over the BAM), a table Rust cannot write (a full disk). Each was warned about and the run went on: a rerun exited 0
+    ``expected`` is what the population's model is fitted against: the genome's GC reference
+    (`require_gc_reference`) for the off-target model, the fragments its targets could yield
+    (`ExtractionResult.gc_expected_ontarget`) for the on-target one. Fitted against the genome, the
+    on-target model removed the targets' own GC composition and inverted the bias.
+
+    Anything else raises, failing the extraction: a GC reference Rust cannot read, a table Rust
+    cannot write (a full disk). Each was warned about and the run went on: a rerun exited 0
     without its tables, having removed the earlier run's, and every feature ran uncorrected. A
     failed extraction leaves the earlier run's files as they were (`extract_to_folder`).
 
@@ -108,7 +112,7 @@ def write_gc_factor_table(
         return False
     n_factors = _core.gc.compute_and_write_gc_factors(
         observations,
-        str(require_gc_reference(assets)),
+        str(expected) if isinstance(expected, Path) else expected,
         str(factor_table_path(output_dir, sample, population)),
         output_format=output_format,
         compress=compress,
@@ -151,6 +155,8 @@ class ExtractionResult:
         em_counts_ontarget: End motif counts from on-target fragments
         bpm_counts_ontarget: Breakpoint motif counts from on-target
         gc_observations_ontarget: On-target GC observations
+        gc_expected_ontarget: What the on-target GC model is fitted against: the fragments the
+            targets could yield, keyed as the observations are (empty without targets)
 
         # Derived data (computed from em_counts)
         mds_score: Motif Diversity Score (Shannon entropy)
@@ -176,6 +182,7 @@ class ExtractionResult:
     em_counts_ontarget: Dict[str, int] = field(default_factory=dict)
     bpm_counts_ontarget: Dict[str, int] = field(default_factory=dict)
     gc_observations_ontarget: Dict[Any, Any] = field(default_factory=dict)
+    gc_expected_ontarget: Dict[Any, Any] = field(default_factory=dict)
 
     # Contig guard counts from extract (fragments_on_missing_contig, gc_fetch_failed)
     contig_guard: Dict[str, int] = field(default_factory=dict)
@@ -457,6 +464,7 @@ def extract_sample(
         bpm_counts_on_raw,
         gc_obs_on,
         contig_guard,
+        gc_expected_on,
     ) = result
 
     # Fragments on contigs the reference lacks (decoys, alts) and failed fetches have no GC and
@@ -513,6 +521,7 @@ def extract_sample(
         em_counts_ontarget=em_counts_ontarget,
         bpm_counts_ontarget=bpm_counts_ontarget,
         gc_observations_ontarget=gc_observations_ontarget,
+        gc_expected_ontarget=dict(gc_expected_on),
         contig_guard=contig_guard,
         mds_score=mds_score,
         kmer_frequencies=kmer_frequencies,
@@ -966,7 +975,7 @@ def write_extraction_outputs(
     # was written (`write_gc_factor_table`).
     if compute_gc_factors and write_gc_factor_table(
         result.gc_observations,
-        genome,
+        require_gc_reference(genome),
         output_dir,
         sample,
         "off_target",
@@ -981,7 +990,7 @@ def write_extraction_outputs(
         and result.is_panel_mode
         and write_gc_factor_table(
             result.gc_observations_ontarget,
-            genome,
+            result.gc_expected_ontarget,
             output_dir,
             sample,
             "on_target",

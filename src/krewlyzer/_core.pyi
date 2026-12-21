@@ -119,12 +119,17 @@ class extract_motif:
         dict[str, int],  # bp_motifs_on (on-target)
         dict[tuple[int, int], int],  # gc_observations_ontarget (on-target)
         dict[str, int],  # contig guard: fragments_on_missing_contig, gc_fetch_failed
+        dict[
+            tuple[int, int], int
+        ],  # gc_expected_ontarget: what the on-target model is fitted against
     ]:
         """Extract fragments and motifs from a BAM in parallel.
 
-        Returns an 8-tuple of (fragment_count, end_motifs, bp_motifs, gc_obs, end_motifs_on,
-        bp_motifs_on, gc_obs_on, contig_guard). Target regions match with or without a
-        leading `chr`.
+        Returns a 9-tuple of (fragment_count, end_motifs, bp_motifs, gc_obs, end_motifs_on,
+        bp_motifs_on, gc_obs_on, contig_guard, gc_expected_on). ``gc_expected_on`` counts the
+        fragments the targets could yield (each bin's midpoint length, inside the contig, clear of
+        the blacklist), keyed as ``gc_obs_on``; empty without targets or without the BED. Target
+        regions match with or without a leading `chr`.
         """
         ...
 
@@ -136,12 +141,16 @@ class gc:
     @staticmethod
     def compute_and_write_gc_factors(
         observations: dict[tuple[int, int], int],
-        gc_ref_path: str,
+        expected: str | dict[tuple[int, int], int],
         output_path: str,
         output_format: str = "tsv",
         compress: bool = False,
     ) -> int:
         """Compute LOESS GC correction factors and write TSV/Parquet output.
+
+        ``expected`` is what the model is fitted against: a GC reference file (the genome's, for
+        the off-target model) or counts keyed as ``observations`` are (the targets', for the
+        on-target one).
 
         Every format the call asks for is written, or none: when one fails (``"both"``), the
         tables it had already written are removed before the error is raised.

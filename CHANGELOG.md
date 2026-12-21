@@ -594,6 +594,14 @@ All notable changes to this project will be documented in this file.
   `pon_applied=True`. run-all (after extraction, before any table is scored), the tools on the
   unified pipeline and `region-entropy` now refuse a PON for such a run, naming the population, as
   they refuse one under `--no-gc-correct`; `--skip-pon` writes the features unscored.
+- **The on-target GC model is fitted against its targets, not the genome.** Its expected counts
+  were the genome-wide reference's, so it took the targets' own GC composition for bias and
+  removed it too: on the PON donors' panels it inverted the on-target GC bias instead of flattening
+  it, AT-rich targets corrected far above GC-rich ones. Extraction now counts the fragments its
+  targets could yield (each length bin's midpoint, inside the contig, clear of the blacklist, at
+  its own GC) and fits the on-target model against them; the off-target model keeps the genome's.
+  The `expected` column of `.correction_factors.ontarget.*` holds these counts. Every on-target
+  feature changes, so every PON is rebuilt before the release that ships this.
 - **mFSD weights each fragment by its own population's GC model, at the fragment's GC.** run-all
   gave mFSD one table for the whole run (the on-target one on a panel), and a fragment whose
   right-hand read carried the evidence was looked up at that read's GC instead of the fragment's.

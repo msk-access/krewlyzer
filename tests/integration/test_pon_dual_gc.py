@@ -17,8 +17,9 @@ class TestDualGcObservations:
     """Tests for dual GC observation collection in Rust."""
 
     def test_extract_signature(self):
-        """process_bam_parallel takes the documented parameters (it returns an 8-tuple: counts,
-        motifs and GC observations off/on target, and the contig-guard counts)."""
+        """process_bam_parallel takes the documented parameters (it returns a 9-tuple: counts,
+        motifs and GC observations off/on target, the contig-guard counts, and the counts the
+        on-target model is fitted against)."""
         # This is a signature test - actual BAM processing needs real data
         from krewlyzer import _core
 

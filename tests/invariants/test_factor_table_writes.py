@@ -294,6 +294,99 @@ def test_process_sample_writes_no_table_its_extraction_could_not_fit(tmp_path):
     assert factor_tables(out, "off_target") == []
 
 
+#: Two target sets on chr1 with different GC: the whole contig, its CpG block included; and pieces
+#: around that block, two closer than a fragment, one over the blacklist window, one ending at the
+#: contig's end.
+TARGET_LAYOUTS = {
+    "whole-contig": "chr1\t0\t300000\n",
+    "split": "chr1\t0\t95000\nchr1\t95100\t96000\nchr1\t125000\t200000\nchr1\t200150\t300000\n",
+}
+
+
+def _bed_intervals(path, contig):
+    return [
+        (int(fields[1]), int(fields[2]))
+        for fields in (line.split("\t") for line in path.read_text().splitlines())
+        if fields[0] == contig
+    ]
+
+
+def _target_expected(reference, contig, targets, blacklist, bins):
+    """``{(length_bin_min, gc_percent): count}``, by brute force over the reference: at each bin's
+    midpoint length, every fragment on ``contig`` that overlaps a target and misses the blacklist,
+    at extraction's GC percent (GC over ACGT, rounded half away from zero)."""
+    import numpy as np
+
+    seq = np.frombuffer(
+        pysam.FastaFile(str(reference)).fetch(contig).upper().encode(), dtype=np.uint8
+    )
+    gc = np.concatenate([[0], np.cumsum(np.isin(seq, list(b"GC")))])
+    acgt = np.concatenate([[0], np.cumsum(np.isin(seq, list(b"ACGT")))])
+    counts = {}
+    for low, high in bins:
+        length = (low + high) // 2
+        starts = np.arange(len(seq) - length + 1)
+        ends = starts + length
+        keep = np.zeros(len(starts), dtype=bool)
+        for a, b in _bed_intervals(targets, contig):
+            keep |= (starts < b) & (ends > a)
+        for a, b in _bed_intervals(blacklist, contig):
+            keep &= ~((starts < b) & (ends > a))
+        s = starts[keep]
+        g, v = gc[s + length] - gc[s], acgt[s + length] - acgt[s]
+        x = np.where(v > 0, g / np.maximum(v, 1), 0.0) * 100.0
+        pct = (np.floor(x) + (x - np.floor(x) >= 0.5)).astype(int)
+        for p, n in zip(*np.unique(pct, return_counts=True)):
+            counts[(low, int(p))] = int(n)
+    return counts
+
+
+def _table(out, population):
+    from krewlyzer.core.gc_assets import factor_table_base
+
+    return pd.read_parquet(f"{factor_table_base(out, SAMPLE, population)}.parquet")
+
+
+@pytest.mark.parametrize("layout", sorted(TARGET_LAYOUTS))
+def test_each_population_model_is_fitted_against_its_own_expected(tmp_path, layout):
+    """The on-target model's expected counts are the fragments extraction could have counted
+    on-target, and the off-target model's the genome's. Fitted against the genome, the on-target
+    model removed the targets' own GC composition and inverted the bias: on the PON donors' panels
+    the median on-target GC dependence went from 1.85 raw to 0.46. Two target sets of different GC
+    give two different expected columns, each the brute-force count for its own targets.
+    """
+    from krewlyzer.core.gc_assets import require_gc_reference
+
+    dense, _ = dense_panel(tmp_path)
+    targets = tmp_path / "targets.bed"
+    targets.write_text(TARGET_LAYOUTS[layout])
+    out = tmp_path / "out"
+    result = extract(dense, out, targets)
+    assert result.exit_code == 0, result.output
+
+    on = _table(out, "on_target")
+    bins = set(zip(on.length_bin_min, on.length_bin_max))
+    want = _target_expected(
+        dense.reference, "chr1", targets, dense.assets.blacklist, bins
+    )
+    got = {
+        (int(r.length_bin_min), int(r.gc_percent)): int(r.expected)
+        for r in on.itertuples()
+    }
+    assert got == {k: want.get(k) for k in got}
+
+    genome = pd.read_parquet(require_gc_reference("GRCh37"))
+    genome = dict(
+        zip(zip(genome.length_bin_min, genome.gc_percent), genome.expected_count)
+    )
+    off = _table(out, "off_target")
+    assert len(off) > 0
+    assert all(
+        int(r.expected) == genome[(int(r.length_bin_min), int(r.gc_percent))]
+        for r in off.itertuples()
+    )
+
+
 def _arms(sample):
     return sample.directory / "arms.validated.bed"  # written by synth_run_all
 

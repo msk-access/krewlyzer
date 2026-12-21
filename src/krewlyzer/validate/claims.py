@@ -449,17 +449,15 @@ KNOWN_DIVERGENCES: Tuple[Divergence, ...] = (
         "gc.length_bin_ceiling",
         left=RustConst("gc_correction.rs", "NUM_BINS"),
         left_value="188",
-        right=RustPattern(
-            "extract_motif.rs", r"/\s*5\)\.min\((\d+)\)", "GC length-bin cap"
-        ),
-        right_value="67",
+        right=RustConst("extract_motif.rs", "GC_LENGTH_BINS"),
+        right_value="68",
         why=(
-            "extract_motif.rs caps the GC-observation length bin at 67 (400bp) "
-            "with a comment claiming it matches gc_correction.rs, which "
-            "declares 188 bins spanning 60-999bp. Every fragment of 400bp or "
-            "more therefore collapses into a single bin when GC observations "
-            "are accumulated, while the correction model expects the full "
-            "range. The ultra_long channel (401-1000bp) was added deliberately "
+            "extract_motif.rs observes GC in GC_LENGTH_BINS (68) length bins, "
+            "60-399bp, while gc_correction.rs declares 188 spanning 60-999bp. "
+            "Every fragment of 395bp or more therefore collapses into the last "
+            "bin (395-399bp) when GC observations are accumulated, while the "
+            "expected counts (genome and targets) hold 397bp there and the "
+            "correction model expects the full range. The ultra_long channel (401-1000bp) was added deliberately "
             "for necrosis detection, so this silently under-resolves exactly "
             "the fragments it was added to measure."
         ),
