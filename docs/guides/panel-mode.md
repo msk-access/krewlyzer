@@ -15,16 +15,12 @@ Panel mode addresses both by:
 
 ## Enabling Panel Mode
 
-### Building GC Reference Assets (One-time)
+### GC Reference Assets
 
-For panel mode, generate panel-specific GC reference assets:
-
-```bash
-krewlyzer build-gc-reference hg19.fa -o data/gc/ \
-    --target-regions msk_access_baits.bed
-```
-
-This generates both standard and on-target GC reference files.
+A panel needs no GC assets of its own. The genome's GC reference, shipped for GRCh37 and GRCh38
+(`build-gc-reference` makes one for another genome), is what the off-target model is fitted
+against; the on-target model is fitted at extraction, against the fragments the panel's targets
+could yield. A new panel needs only its targets BED.
 
 ### At PON Build Time
 

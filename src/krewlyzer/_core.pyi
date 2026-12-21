@@ -196,19 +196,6 @@ class gc:
         ...
 
     @staticmethod
-    def generate_valid_regions_ontarget(
-        valid_regions_path: str,
-        target_regions_path: str,
-        output_path: str,
-    ) -> int:
-        """Filter valid regions to those overlapping target regions.
-
-        Returns:
-            Number of on-target valid regions written.
-        """
-        ...
-
-    @staticmethod
     def generate_ref_genome_gc(
         reference_path: str,
         valid_regions_path: str,

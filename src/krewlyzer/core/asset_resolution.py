@@ -156,8 +156,8 @@ def resolve_target_regions(
 def check_explicit_targets(path: Path) -> None:
     """Refuse a targets file given with `--target-regions` that the one targets reader cannot
     use: missing, a directory, a Git LFS pointer, or malformed (`validate_targets`). Raises
-    ValueError. The resolver calls it, and so does build-gc-reference, which takes targets but
-    no assay: before any work, on every route that reads them."""
+    ValueError. The resolver calls it, before any work, on every route that reads them.
+    """
     # One that does not exist is an error. It was warned about and returned for the caller to
     # check, and every caller took `path.exists()` as panel mode: a typo in -T ran the sample
     # as WGS, exit 0.

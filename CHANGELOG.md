@@ -108,6 +108,13 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+- **`build-gc-reference --target-regions` (`-T`).** It wrote
+  `ref_genome_GC_{genome}.ontarget.parquet`: the expected counts over the 100 kb genome bins that
+  touch a target, whose GC is the genome's, not the targets'. Nothing read it. The on-target GC
+  model is now fitted at extraction against the fragments its targets could yield, so the panel
+  mode is gone with its two outputs and `_core.gc.generate_valid_regions_ontarget`; `-T` is
+  refused as an unknown option (exit 2). The genome's GC reference is unchanged.
+
 - **`krewlyzer.pon.calculate_on_target_rate`.** No command called it. It was a sixth reader of
   the targets file, with its own rule (a fragment on-target by its midpoint). With it go
   `ValidationResult.on_target_rate`, which nothing set, and the `on_target_rate` key the JSON
