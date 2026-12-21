@@ -444,7 +444,9 @@ Fragment size entropy at ATAC-seq accessible regions. Includes sync (per-tissue 
 
 ### GC Factors (Diagnostic)
 
-GC bias correction factors used internally during processing.
+Each population's GC factor table, as extraction wrote it: `off_target` fitted against the
+genome's GC reference, `on_target` (panel only) against the fragments its targets could yield. A
+population without a table has no key.
 
 !!! note
     **Not recommended for ML features.** The GC correction is already applied to FSC/FSR/FSD. Use those corrected values instead. GC factors are useful for QC, batch effect detection, and panel development.
@@ -452,7 +454,8 @@ GC bias correction factors used internally during processing.
 ```json
 "gc_factors": {
   "off_target": [
-    { "len_bin": 100, "gc_pct": 45, "correction_factor": 1.12 }
+    { "length_bin_min": 165, "length_bin_max": 170, "gc_percent": 45,
+      "observed": 1520, "expected": 1384211, "correction_factor": 1.12 }
   ],
   "on_target": [ ... ]
 }

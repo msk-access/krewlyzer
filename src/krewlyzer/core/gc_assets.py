@@ -56,13 +56,14 @@ GC_REFERENCE_WAYS_OUT = (
 
 
 def require_gc_reference(assets) -> Path:
-    """The genome's GC reference, which extraction fits its factor tables against: present, not
-    a Git LFS pointer, and one the fit can read (`_core.gc.validate_gc_reference`, the fit's own
-    loader, so the two cannot disagree). ``assets`` is an `AssetManager` or a genome name.
+    """The genome's GC reference, which extraction fits its off-target factor table against
+    (the on-target one is fitted against its targets): present, not a Git LFS pointer, and one the
+    fit can read (`_core.gc.validate_gc_reference`, the fit's own loader, so the two cannot
+    disagree). ``assets`` is an `AssetManager` or a genome name.
 
     Checked by `extract_to_folder` before its pass over the BAM, as the blacklist is
-    (`require_blacklist_file`), and by `write_gc_factor_table` where it is used. Found only there,
-    a reference that could not be used failed each sample after the whole pass, and a parallel
+    (`require_blacklist_file`), and by `write_extraction_outputs` for the off-target fit. Found
+    only there, a reference that could not be used failed each sample after the whole pass, and a parallel
     `build-pon` every donor's; an LFS pointer failed as a corrupt Parquet file.
 
     Raises:

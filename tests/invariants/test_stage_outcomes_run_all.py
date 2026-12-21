@@ -27,7 +27,7 @@ from krewlyzer.assets import AssetManager
 from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 
 from .runall import lfs_pointer, outcomes, record, synth_run_all, write_vcf
-from .synth import BASELINE, make_sample
+from .synth import BASELINE, GC_FIT, make_sample
 
 pytestmark = [pytest.mark.invariant, requires_data]
 
@@ -37,6 +37,14 @@ ASSET_STAGES = ("region_mds", "gene_fsc", "panel_wps", "tfbs", "atac")
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
     return make_sample(tmp_path_factory.mktemp("stage_in"), BASELINE)
+
+
+@pytest.fixture(scope="module")
+def fitted_sample(tmp_path_factory):
+    """A sample extraction fits a GC model for. A run is scored against a PON only with every
+    population's model (`refuse_uncorrected_scoring`); BASELINE fits none, so its PON runs stop.
+    """
+    return make_sample(tmp_path_factory.mktemp("stage_fit"), GC_FIT)
 
 
 def _run(sample, out, patches=(), **overrides):
@@ -409,16 +417,16 @@ def _pon_without_mds_baseline(path: Path) -> Path:
     return path
 
 
-def test_a_pon_without_an_mds_baseline_gives_mds_z_unavailable(sample, tmp_path):
+def test_a_pon_without_an_mds_baseline_gives_mds_z_unavailable(fitted_sample, tmp_path):
     """No MDS baseline is not a failed z-score."""
     pon = _pon_without_mds_baseline(tmp_path / "no_mds.pon.parquet")
-    result = _run(sample, tmp_path / "out", pon_model=pon, skip_pon=False)
+    result = _run(fitted_sample, tmp_path / "out", pon_model=pon, skip_pon=False)
     assert result["mds_z"] == ("unavailable", "")
     assert result["region_mds_z"] == ("not_requested", ""), "no assay, so no Region-MDS"
 
 
 @clean_commit
-def test_a_cached_motif_step_leaves_the_motif_records_alone(sample, tmp_path):
+def test_a_cached_motif_step_leaves_the_motif_records_alone(fitted_sample, tmp_path):
     """A rerun that reuses the motif tables (same PON) neither wrote nor z-scored them; their
     record stands, failures included: `motif` says the run that wrote them counted motifs.
 
@@ -430,12 +438,12 @@ def test_a_cached_motif_step_leaves_the_motif_records_alone(sample, tmp_path):
 
     out = tmp_path / "out"
     pon = _pon_without_mds_baseline(tmp_path / "no_mds.pon.parquet")
-    _run_tsv(sample, out, pon_model=pon, skip_pon=False)
+    _run_tsv(fitted_sample, out, pon_model=pon, skip_pon=False)
     path = out / "S.metadata.tsv"
     row = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
     row["mds_z_status"], row["mds_z_error"] = "failed", "OSError"
     row.to_csv(path, sep="\t", index=False)
-    _run_tsv(sample, out, pon_model=pon, skip_pon=False)
+    _run_tsv(fitted_sample, out, pon_model=pon, skip_pon=False)
     assert _outcomes_tsv(out)["mds_z"] == ("failed", "OSError")
     assert _outcomes_tsv(out)["motif"] == ("ran", "")
     assert _outcomes_tsv(out)["uxm"] == ("not_requested", ""), "the rest is rewritten"
@@ -659,10 +667,10 @@ def test_a_table_run_all_cannot_remove_stops_it_with_the_whole_record_written(
     assert (held["tfbs"], held["mfsd"]) == (("unavailable", ""), ("no_variants", ""))
 
 
-def test_no_mds_baseline_is_not_a_missing_z_score(sample, tmp_path):
+def test_no_mds_baseline_is_not_a_missing_z_score(fitted_sample, tmp_path):
     out = tmp_path / "out"
     pon = _pon_without_mds_baseline(tmp_path / "no_mds.pon.parquet")
-    _run(sample, out, pon_model=pon, skip_pon=False)
+    _run(fitted_sample, out, pon_model=pon, skip_pon=False)
     about_mds_z = [
         f
         for f in _validation(out)["findings"]
@@ -773,24 +781,27 @@ def _mds_pon(path: Path) -> Path:
 
 
 def test_cached_motif_tables_made_without_the_pon_now_in_use_are_redone(
-    sample, tmp_path
+    fitted_sample, tmp_path
 ):
     """The motif cache skipped the step whatever the PON: a run without one, then with one,
     shipped `pon_applied=True` with an unscored MDS."""
     import pandas as pd
 
     out = tmp_path / "out"
-    _run_tsv(sample, out)
+    _run_tsv(fitted_sample, out)
     assert _outcomes_tsv(out)["mds_z"] == ("not_requested", "")
     _run_tsv(
-        sample, out, pon_model=_mds_pon(tmp_path / "mds.pon.parquet"), skip_pon=False
+        fitted_sample,
+        out,
+        pon_model=_mds_pon(tmp_path / "mds.pon.parquet"),
+        skip_pon=False,
     )
     assert _outcomes_tsv(out)["mds_z"] == ("ran", "")
     assert "mds_z" in pd.read_csv(out / "S.MDS.tsv", sep="\t", comment="#").columns
 
 
 def test_cached_motif_tables_are_redone_when_the_record_names_the_pon_but_mds_was_not_scored(
-    sample, tmp_path
+    fitted_sample, tmp_path
 ):
     """A single tool can raise `pon_applied` and name the PON (it scored its own tables), while
     the motif tables from the earlier run were never scored. A later run-all with that PON must
@@ -801,7 +812,7 @@ def test_cached_motif_tables_are_redone_when_the_record_names_the_pon_but_mds_wa
     from krewlyzer.core.pon_integration import load_requested_pon
 
     out = tmp_path / "out"
-    _run_tsv(sample, out)
+    _run_tsv(fitted_sample, out)
     pon_path = _mds_pon(tmp_path / "mds.pon.parquet")
     record_pon_used(
         out,
@@ -815,7 +826,7 @@ def test_cached_motif_tables_are_redone_when_the_record_names_the_pon_but_mds_wa
     )
     assert _outcomes_tsv(out)["mds_z"] == ("not_requested", "")
 
-    _run_tsv(sample, out, pon_model=pon_path, skip_pon=False)
+    _run_tsv(fitted_sample, out, pon_model=pon_path, skip_pon=False)
     assert _outcomes_tsv(out)["mds_z"] == ("ran", "")
     assert "mds_z" in pd.read_csv(out / "S.MDS.tsv", sep="\t", comment="#").columns
 
@@ -842,17 +853,21 @@ def test_a_parquet_run_reuses_its_own_motif_tables(sample, tmp_path):
 
 
 def test_a_parquet_run_with_a_pon_does_not_reuse_unscored_motif_tables(
-    sample, tmp_path
+    fitted_sample, tmp_path
 ):
     """Guard: a format-aware cache must still check the PON."""
     import pandas as pd
 
     out = tmp_path / "out"
-    assert synth_run_all(sample, out, output_format="parquet") is None
+    assert synth_run_all(fitted_sample, out, output_format="parquet") is None
     pon_path = _mds_pon(tmp_path / "mds.pon.parquet")
     assert (
         synth_run_all(
-            sample, out, output_format="parquet", pon_model=pon_path, skip_pon=False
+            fitted_sample,
+            out,
+            output_format="parquet",
+            pon_model=pon_path,
+            skip_pon=False,
         )
         is None
     )
@@ -875,14 +890,14 @@ def _mds_z_findings(out: Path) -> list:
 
 
 def test_motif_without_a_pon_after_a_scored_run_records_its_mds_z_as_not_requested(
-    sample, tmp_path
+    fitted_sample, tmp_path
 ):
     """`motif --skip-pon` rewrites `MDS` with no `mds_z`. Its `not_requested` was dropped as
     "not attempted", so run-all's `mds_z=ran` stayed and the gate required the missing column.
     """
     out = tmp_path / "out"
     pon = _mds_pon(tmp_path / "mds.pon.parquet")
-    assert synth_run_all(sample, out, pon_model=pon, skip_pon=False) is None
+    assert synth_run_all(fitted_sample, out, pon_model=pon, skip_pon=False) is None
     assert outcomes(out)["mds_z"] == ("ran", "")
 
     from typer.testing import CliRunner
@@ -894,9 +909,9 @@ def test_motif_without_a_pon_after_a_scored_run_records_its_mds_z_as_not_request
         [
             "motif",
             "-i",
-            str(sample.bam),
+            str(fitted_sample.bam),
             "--reference",
-            str(sample.reference),
+            str(fitted_sample.reference),
             "-o",
             str(out),
             "--sample-name",
@@ -906,7 +921,7 @@ def test_motif_without_a_pon_after_a_scored_run_records_its_mds_z_as_not_request
             # run-all's blacklist: with the bundled one, motif would count other fragments than
             # the folder's BED holds, and is refused.
             "-x",
-            str(sample.assets.blacklist),
+            str(fitted_sample.assets.blacklist),
             "--output-format",
             "parquet",
         ],

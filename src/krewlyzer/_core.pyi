@@ -52,6 +52,7 @@ def check_bam(path: str) -> None:
 def run_unified_pipeline(
     bed_path: str,
     correction_input_path: str | None,
+    correction_ontarget_path: str | None,
     fsc_bins: str | None,
     fsc_output: str | None,
     wps_regions: str | None,
@@ -69,7 +70,9 @@ def run_unified_pipeline(
     compress: bool,
     silent: bool,
 ) -> None:
-    """Single-pass Rust engine: Extract → GC-correct → FSC → WPS → FSD → OCF."""
+    """Single-pass Rust engine: FSC, WPS, FSD and OCF over the fragment BED, each fragment
+    weighted by its own population's GC table (the on-target one when the targets cover it, else
+    the off-target one); a population without a table runs uncorrected."""
     ...
 
 def aggregate_by_gene(
@@ -107,6 +110,7 @@ class extract_motif:
         skip_duplicates: bool,
         require_proper_pair: bool,
         silent: bool,
+        gc_correct: bool = True,
     ) -> tuple[
         int,  # fragment count
         dict[str, int],  # end_motifs (off-target)
@@ -116,12 +120,18 @@ class extract_motif:
         dict[str, int],  # bp_motifs_on (on-target)
         dict[tuple[int, int], int],  # gc_observations_ontarget (on-target)
         dict[str, int],  # contig guard: fragments_on_missing_contig, gc_fetch_failed
+        dict[
+            tuple[int, int], int
+        ],  # gc_expected_ontarget: what the on-target model is fitted against
     ]:
         """Extract fragments and motifs from a BAM in parallel.
 
-        Returns an 8-tuple of (fragment_count, end_motifs, bp_motifs, gc_obs, end_motifs_on,
-        bp_motifs_on, gc_obs_on, contig_guard). Target regions match with or without a
-        leading `chr`.
+        Returns a 9-tuple of (fragment_count, end_motifs, bp_motifs, gc_obs, end_motifs_on,
+        bp_motifs_on, gc_obs_on, contig_guard, gc_expected_on). ``gc_expected_on`` counts the
+        fragments the targets could yield (each bin's midpoint length, inside the contig, clear of
+        the blacklist), keyed as ``gc_obs_on``; empty without targets, without the BED, or when
+        ``gc_correct`` is false and no model is to be fitted against them. Target
+        regions match with or without a leading `chr`.
         """
         ...
 
@@ -133,12 +143,16 @@ class gc:
     @staticmethod
     def compute_and_write_gc_factors(
         observations: dict[tuple[int, int], int],
-        gc_ref_path: str,
+        expected: str | dict[tuple[int, int], int],
         output_path: str,
         output_format: str = "tsv",
         compress: bool = False,
     ) -> int:
         """Compute LOESS GC correction factors and write TSV/Parquet output.
+
+        ``expected`` is what the model is fitted against: a GC reference file (the genome's, for
+        the off-target model) or counts keyed as ``observations`` are (the targets', for the
+        on-target one).
 
         Every format the call asks for is written, or none: when one fails (``"both"``), the
         tables it had already written are removed before the error is raised.
@@ -184,19 +198,6 @@ class gc:
         ...
 
     @staticmethod
-    def generate_valid_regions_ontarget(
-        valid_regions_path: str,
-        target_regions_path: str,
-        output_path: str,
-    ) -> int:
-        """Filter valid regions to those overlapping target regions.
-
-        Returns:
-            Number of on-target valid regions written.
-        """
-        ...
-
-    @staticmethod
     def generate_ref_genome_gc(
         reference_path: str,
         valid_regions_path: str,
@@ -224,16 +225,23 @@ class mfsd:
         min_frag_len: int,
         max_frag_len: int,
         output_distributions: bool,
-        reference_path: str | None,
-        correction_factors_path: str | None,
-        require_proper_pair: bool,
-        duplex_mode: bool,
+        reference_path: str | None = None,
+        correction_factors_path: str | None = None,
+        correction_ontarget_path: str | None = None,
+        target_regions_path: str | None = None,
+        require_proper_pair: bool = False,
+        duplex_mode: bool = False,
         silent: bool = False,
-        *,
         min_baseq: int = 20,
         skip_duplicates: bool = True,
     ) -> None:
-        """Compute mutant Fragment Size Distribution statistics from BAM + MAF/VCF."""
+        """Compute mutant Fragment Size Distribution statistics from BAM + MAF/VCF.
+
+        Each fragment's GC weight is its own population's factor at the fragment's GC, both from
+        the fragment's span as extraction computes them: on-target (sharing a base with a target
+        in ``target_regions_path``) from ``correction_ontarget_path``, any other from
+        ``correction_factors_path``. A population without its table weighs 1.0, never the other's.
+        """
         ...
 
     @staticmethod

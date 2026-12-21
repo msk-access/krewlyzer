@@ -14,6 +14,7 @@ from typing import Optional
 import logging
 
 from rich.console import Console
+from rich.markup import escape
 from .core.logging import configure_logging
 
 from .core.output_utils import (
@@ -55,6 +56,8 @@ def mfsd_stage(
     sample_name: Optional[str] = None,
     reference: Optional[Path] = None,
     correction_factors: Optional[Path] = None,
+    correction_factors_ontarget: Optional[Path] = None,
+    target_regions: Optional[Path] = None,
     mapq: int = 20,
     minlen: int = 65,
     maxlen: int = 1000,
@@ -76,6 +79,11 @@ def mfsd_stage(
     this instead, and so can record the real class.
 
     ``skip_duplicates`` and ``require_proper_pair`` are the run's, as the record holds them.
+
+    Each fragment is weighted by its own population's GC model: one sharing a base with a target
+    in ``target_regions`` by ``correction_factors_ontarget``, any other by ``correction_factors``
+    (the off-target, genome-wide one). A population without its table runs uncorrected, never
+    with the other's. An on-target table without targets is refused: it would correct nothing.
     """
     # Set log level based on verbose flag
     if verbose:
@@ -109,9 +117,13 @@ def mfsd_stage(
     if reference and not reference.exists():
         raise FileNotFoundError(f"Reference FASTA not found: {reference}")
 
-    if correction_factors and not correction_factors.exists():
-        raise FileNotFoundError(
-            f"Correction factors file not found: {correction_factors}"
+    for table in (correction_factors, correction_factors_ontarget):
+        if table and not table.exists():
+            raise FileNotFoundError(f"Correction factors file not found: {table}")
+    if correction_factors_ontarget and not target_regions:
+        raise ValueError(
+            f"an on-target GC table ({correction_factors_ontarget.name}) was given without "
+            "target regions: no fragment would be on target, so it would correct nothing"
         )
 
     # Create output directory
@@ -126,11 +138,21 @@ def mfsd_stage(
     input_type = _input_type(input_file)
     logger.info(f"Detected input type: {input_type}")
 
-    # Log GC correction status
-    if correction_factors:
-        logger.info(f"GC correction enabled using: {correction_factors}")
+    # Which model weights which fragments: the tables were checked, and any missing one warned
+    # about, by the caller (run-all's feature pass, or the command).
+    if not (correction_factors or correction_factors_ontarget):
+        logger.info("GC correction disabled (no factor table given)")
     else:
-        logger.info("GC correction disabled (no --correction-factors provided)")
+        populations = ("off-target", "on-target") if target_regions else ("off-target",)
+        tables = (correction_factors, correction_factors_ontarget)
+        logger.info(
+            "GC models: "
+            + ", ".join(
+                f"{population} {table.name if table else 'none (uncorrected)'}"
+                for population, table in zip(populations, tables)
+            )
+            + ("" if target_regions else " (no targets: every fragment is off-target)")
+        )
 
     # Log duplex mode
     if duplex:
@@ -149,9 +171,13 @@ def mfsd_stage(
         maxlen,
         output_distributions,
         str(reference) if reference else None,
-        str(correction_factors) if correction_factors else None,
-        require_proper_pair,
-        duplex,
+        correction_factors_path=str(correction_factors) if correction_factors else None,
+        correction_ontarget_path=(
+            str(correction_factors_ontarget) if correction_factors_ontarget else None
+        ),
+        target_regions_path=str(target_regions) if target_regions else None,
+        require_proper_pair=require_proper_pair,
+        duplex_mode=duplex,
         min_baseq=min_baseq,
         skip_duplicates=skip_duplicates,
     )
@@ -193,7 +219,41 @@ def mfsd(
         None,
         "--correction-factors",
         "-F",
-        help="Pre-computed correction_factors.tsv (from extract/run-all)",
+        help=(
+            "extract's off-target (genome-wide) GC table: weights every fragment not on a "
+            "target"
+        ),
+    ),
+    correction_factors_ontarget: Optional[Path] = typer.Option(
+        None,
+        "--correction-factors-ontarget",
+        help=(
+            "extract's on-target GC table on a panel: weights the fragments on a target "
+            "(needs targets)"
+        ),
+    ),
+    genome: str = typer.Option(
+        "hg19", "--genome", "-G", help="Genome build (hg19/GRCh37/hg38/GRCh38)"
+    ),
+    target_regions: Optional[Path] = typer.Option(
+        None,
+        "-T",
+        "--target-regions",
+        help=(
+            "Target regions BED (panel data): a fragment sharing a base with a target is "
+            "weighted by the on-target GC model"
+        ),
+    ),
+    skip_target_regions: bool = typer.Option(
+        False,
+        "--skip-target-regions",
+        help="Disable panel mode even when --assay has bundled targets",
+    ),
+    assay: Optional[str] = typer.Option(
+        None,
+        "--assay",
+        "-A",
+        help="Assay code (xs1/xs2) for auto-loading bundled targets",
     ),
     mapq: int = typer.Option(20, "--mapq", "-q", help="Minimum mapping quality"),
     minlen: int = typer.Option(
@@ -267,38 +327,62 @@ def mfsd(
     - N: Contains N at variant position (low quality)
 
     GC Correction:
-    - If --correction-factors is provided, fragment counts are weighted by GC correction factors
-    - These factors can be computed automatically by run-all or standalone tools
+    - Each fragment's weighted counts use its own population's model from extract: a fragment
+      on a target (--target-regions or --assay) the on-target one
+      (--correction-factors-ontarget), any other the off-target one (--correction-factors)
+    - A population without its table runs uncorrected, never with the other's
 
     Input: BAM file and VCF/MAF file with variants
     Output:
     - {sample}.mFSD.tsv: Summary statistics (46 columns)
     - {sample}.mFSD.distributions.tsv: Per-size fragment counts (optional, with -d)
     """
-    # Before any work: mFSD's tables depend on no assay or targets, but a run in another format
-    # than the folder's leaves its earlier tables beside the new ones, and downstream reads the
-    # Parquet. The filters too: mFSD reads the BAM, and run-all gives it the sample's five read
-    # filters (`--mfsd-bam` included), so other ones would put a second fragment set under the
-    # record. run-all checks its own folder; it calls `mfsd_stage`, not this command.
+    # Before any work: mFSD's weights depend on the targets (each fragment by its population's
+    # GC model), and a run in another format than the folder's leaves its earlier tables beside
+    # the new ones, and downstream reads the Parquet. The filters too: mFSD reads the BAM, and
+    # run-all gives it the sample's five read filters (`--mfsd-bam` included), so other ones would
+    # put a second fragment set under the record. run-all checks its own folder; it calls
+    # `mfsd_stage`, not this command.
+    from .assets import AssetManager
+    from .core.asset_resolution import resolve_target_regions
     from .core.output_provenance import (
         ConfigurationMismatch,
         filter_settings,
         refuse_a_different_configuration,
         refuse_tables_of_unrecorded_filters,
+        target_regions_digest,
     )
     from .validate.contract import STAGE_TABLES
+
+    try:  # ValueError: an unknown genome, or targets the reader refuses
+        resolved_target_path, _ = resolve_target_regions(
+            explicit_path=target_regions,
+            assay=assay,
+            skip_target_regions=skip_target_regions,
+            assets=AssetManager(genome),
+            log=logger,
+        )
+    except ValueError as e:
+        console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
+        raise typer.Exit(1)
 
     try:
         refuse_a_different_configuration(
             output,
             _sample_name(bam_input, sample_name),
-            filter_settings(
-                mapq=mapq,
-                minlen=minlen,
-                maxlen=maxlen,
-                skip_duplicates=skip_duplicates,
-                require_proper_pair=require_proper_pair,
-            ),
+            {
+                "genome": genome,
+                "assay": assay,
+                "target_regions": resolved_target_path,
+                "target_regions_sha256": target_regions_digest(resolved_target_path),
+                **filter_settings(
+                    mapq=mapq,
+                    minlen=minlen,
+                    maxlen=maxlen,
+                    skip_duplicates=skip_duplicates,
+                    require_proper_pair=require_proper_pair,
+                ),
+            },
             output_format=output_format,
             compress=compress,
         )
@@ -326,6 +410,19 @@ def mfsd(
         console=console,
     )
 
+    # A panel's population without its table runs uncorrected, never with the other's: say so.
+    # run-all's feature pass says it for run-all, with the remedy.
+    if resolved_target_path and (correction_factors or correction_factors_ontarget):
+        for population, table, option in (
+            ("off-target", correction_factors, "--correction-factors"),
+            ("on-target", correction_factors_ontarget, "--correction-factors-ontarget"),
+        ):
+            if not table:
+                logger.warning(
+                    f"mFSD: no {population} GC table ({option}): {population} fragments run "
+                    "without GC correction, never with the other population's table"
+                )
+
     try:
         mfsd_stage(
             bam_input,
@@ -334,6 +431,8 @@ def mfsd(
             sample_name,
             reference=reference,
             correction_factors=correction_factors,
+            correction_factors_ontarget=correction_factors_ontarget,
+            target_regions=resolved_target_path,
             mapq=mapq,
             minlen=minlen,
             maxlen=maxlen,

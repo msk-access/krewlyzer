@@ -70,9 +70,12 @@ This module quantifies this difference using high-depth targeted sequencing data
 # Basic usage with VCF
 krewlyzer mfsd -i sample.bam -V variants.vcf -o output_dir/
 
-# With MAF file and GC correction
-krewlyzer mfsd -i sample.bam -V variants.maf -o output/ \
-    -r hg19.fa --correction-factors factors.tsv
+# With MAF file and GC correction, on a panel: each fragment is weighted by its own
+# population's model from extract, on-target fragments by the on-target one
+krewlyzer mfsd -i sample.bam -V variants.maf -o output/ -g hg19.fa \
+    --correction-factors extract/sample.correction_factors.parquet \
+    --correction-factors-ontarget extract/sample.correction_factors.ontarget.parquet \
+    --assay xs2
 
 # With per-variant distributions
 krewlyzer mfsd -i sample.bam -V variants.vcf -o output/ \
@@ -125,8 +128,13 @@ ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,,/path/to
 | `--variants` | `-V` | PATH | *required* | VCF or MAF file with variants, plain or gzipped (`.vcf.gz` / bgzip) |
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
-| `--reference` | `-r` | PATH | | Reference FASTA for GC correction |
-| `--correction-factors` | `-F` | PATH | | Pre-computed correction factors CSV |
+| `--reference` | `-g` | PATH | | Reference FASTA for GC correction |
+| `--correction-factors` | `-F` | PATH | | extract's off-target (genome-wide) GC table: weights every fragment not on a target |
+| `--correction-factors-ontarget` | | PATH | | extract's on-target GC table on a panel: weights the fragments on a target. Refused without targets |
+| `--target-regions` | `-T` | PATH | | Target BED: a fragment sharing a base with a target is on target |
+| `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for its bundled targets |
+| `--genome` | `-G` | TEXT | hg19 | Genome build, for `--assay`'s bundled targets |
+| `--skip-target-regions` | | FLAG | | No targets even when `--assay` has bundled ones |
 | `--duplex` | `-D` | FLAG | | Enable duplex consensus weighting (fgbio/Marianas) |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
@@ -449,5 +457,5 @@ chr1   12345  A    T    ALT       142   2
 
 ## See Also
 
-- [PON Models](../../reference/pon-models.md) – GC correction factors
+- [PON Models](../../reference/pon-models.md) – the baselines features are scored against
 - [Citation](../../resources/citation.md#mfsd) – Scientific references

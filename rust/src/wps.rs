@@ -31,9 +31,9 @@ use log::{info, debug, warn, error};
 use rayon::prelude::*;
 
 // GC correction support 
-use crate::gc_correction::CorrectionFactors;
+use crate::gc_correction::PopulationModels;
 use crate::contigs::norm_chrom;
-use crate::targets::Targets;
+use crate::targets::{Targets, TargetsById};
 
 /// Configuration for WPS dual-stream analysis
 /// 
@@ -313,7 +313,7 @@ pub fn calculate_wps(
 
     // 3. Setup Engine
     let mut chrom_map = ChromosomeMap::default();
-    let consumer = WpsConsumer::new(regions, &mut chrom_map, None); // No pre-loaded factors for legacy API
+    let consumer = WpsConsumer::new(regions, &mut chrom_map, PopulationModels::default(), None); // No GC models or targets for the legacy API
     let analyzer = FragmentAnalyzer::new(consumer, 100_000); // 100k chunk size
     
     // 4. Process
@@ -772,8 +772,10 @@ pub struct WpsConsumer {
     trees: Arc<HashMap<u32, COITree<usize, u32>>>,
     // Store regions metadata (start/end/strand/id) to generate output
     regions: Arc<Vec<Region>>,
-    // GC Correction factors
-    factors: Option<Arc<CorrectionFactors>>,
+    // Each population's GC model: a fragment is weighted by its own population's
+    models: PopulationModels,
+    // The targets, which decide a fragment's population (none in WGS: every fragment is off-target)
+    targets: Option<Arc<TargetsById>>,
     // WPS configuration for dual-stream weighted analysis
     config: Arc<WpsConfig>,
     // Bait mask for panel edge detection (optional)
@@ -787,12 +789,12 @@ pub struct WpsConsumer {
 }
 
 impl WpsConsumer {
-    pub fn new(regions: Vec<Region>, chrom_map: &mut ChromosomeMap, factors: Option<Arc<CorrectionFactors>>) -> Self {
-        Self::with_config(regions, chrom_map, factors, WpsConfig::default())
+    pub fn new(regions: Vec<Region>, chrom_map: &mut ChromosomeMap, models: PopulationModels, targets: Option<Arc<TargetsById>>) -> Self {
+        Self::with_config(regions, chrom_map, models, targets, WpsConfig::default())
     }
     
     /// Create WpsConsumer with custom configuration
-    pub fn with_config(regions: Vec<Region>, chrom_map: &mut ChromosomeMap, factors: Option<Arc<CorrectionFactors>>, config: WpsConfig) -> Self {
+    pub fn with_config(regions: Vec<Region>, chrom_map: &mut ChromosomeMap, models: PopulationModels, targets: Option<Arc<TargetsById>>, config: WpsConfig) -> Self {
         let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
         
         info!("WPS: Initializing with {} regions", regions.len());
@@ -826,7 +828,8 @@ impl WpsConsumer {
             trees: Arc::new(trees),
             regions: Arc::new(regions),
             accumulators: HashMap::new(),
-            factors,
+            models,
+            targets,
             config: Arc::new(config),
             bait_mask: None,
             nuc_fragments: 0,
@@ -1323,13 +1326,9 @@ impl FragmentConsumer for WpsConsumer {
                 return;
             }
             
-            // GC correction weight
-            let gc_weight = if let Some(ref factors) = self.factors {
-                let gc_pct = (fragment.gc * 100.0).round() as u8;
-                factors.get_factor(fragment.length, gc_pct)
-            } else {
-                1.0
-            };
+            // The GC weight of the fragment's population's model
+            let on_target = self.targets.as_ref().is_some_and(|t| t.covers(fragment));
+            let gc_weight = self.models.weight(fragment, on_target);
             
             // Track fragment counts
             if nuc_len_weight > 0.0 {

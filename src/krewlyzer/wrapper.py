@@ -109,7 +109,7 @@ def run_all(
         None,
         "--target-regions",
         "-T",
-        help="Target regions BED (for panel data: GC model from off-target reads only)",
+        help="Target regions BED (panel data: on- and off-target fragments each get their own GC model)",
     ),
     assay: Optional[str] = typer.Option(
         None,
@@ -182,7 +182,10 @@ def run_all(
         help="Bait edge padding in bp (default 50, use 15-20 for small exon panels)",
     ),
     pon_model: Optional[Path] = typer.Option(
-        None, "--pon-model", "-P", help="PON model for GC correction and z-scores"
+        None,
+        "--pon-model",
+        "-P",
+        help="PON model to normalise against and z-score with",
     ),
     pon_variant: str = typer.Option(
         "all_unique",
@@ -610,7 +613,7 @@ def run_all(
         # resolved_target_path is guaranteed non-None when is_panel_mode=True
         assert resolved_target_path is not None
         logger.info(
-            f"Panel mode: GC model will use off-target reads only (targets: {resolved_target_path.name})"
+            f"Panel mode: one GC model per population (targets: {resolved_target_path.name})"
         )
 
     # Determine which optional tools will run, and record what each optional stage did.
@@ -947,6 +950,31 @@ def run_all(
                         genome=genome,
                     )
 
+                if pon is not None:
+                    # Before any table is scored: a population without a model (too few of its
+                    # fragments to fit one) runs uncorrected, and is not z-scored against the
+                    # PON's corrected baselines. Only now are the models known; the feature pass
+                    # checks again, but after the motif tables would be scored.
+                    from .core.gc_assets import (
+                        gc_populations_needed,
+                        resolve_feature_gc_tables,
+                    )
+                    from .core.pon_integration import refuse_uncorrected_scoring
+
+                    gc_off, gc_on = resolve_feature_gc_tables(
+                        bedgz_file,
+                        gc_correct=resolved_gc_correct,
+                        panel_mode=is_panel_mode,
+                    )
+                    refuse_uncorrected_scoring(
+                        pon,
+                        gc_correct=resolved_gc_correct,
+                        skip_pon=_resolve_bool(skip_pon, False),
+                        choices={"off_target": gc_off, "on_target": gc_on},
+                        populations=gc_populations_needed(is_panel_mode),
+                        bed_path=bedgz_file,
+                    )
+
                 # Write motif outputs (EDM, BPM, MDS with z-score)
                 _, motif_outcomes = write_motif_tables(
                     result=extraction_result,
@@ -964,6 +992,16 @@ def run_all(
                     completed=100,
                 )
 
+            except (
+                ConfigurationMismatch
+            ) as e:  # a refusal, not a failure: say it as one
+                progress.update(
+                    task_extract,
+                    description="[1/5] Extract + Motif  ✗ Refused",
+                    completed=100,
+                )
+                console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
+                raise typer.Exit(1)
             except Exception as e:
                 progress.update(
                     task_extract,
@@ -1115,26 +1153,15 @@ def run_all(
             try:
                 from .mfsd import mfsd_stage
 
-                # The tables the feature pass found, checked, reported and recorded for this BED:
-                # the on-target one where there is one (variants sit in captured regions, whose GC
-                # bias differs from off-target), else the off-target one, as panel WPS, TFBS and
-                # ATAC do (gene FSC runs uncorrected instead). Looking again here skipped the
-                # check and repeated the feature pass's warnings without their remedy.
+                # The tables the feature pass found, checked, reported and recorded for this BED,
+                # both of them, with the run's targets: each fragment is weighted by its own
+                # population's model, as in every other table, and a population without one runs
+                # uncorrected (the feature pass warned, with the remedy). Looking again here
+                # skipped the check and repeated those warnings without the remedy. mfsd_stage
+                # logs which model weights which fragments.
                 tables = feature_outputs.gc_factors_choice
                 # Set by run_features before any feature runs; its failure ended run-all above.
                 assert tables is not None, "the feature pass chose no GC factor tables"
-                population = "on_target" if tables["on_target"].found else "off_target"
-                gc_choice = tables[population]
-                if gc_choice.found:
-                    logger.info(
-                        f"mFSD: GC factors ({population.replace('_', '-')}): "
-                        f"{gc_choice.path.name} [{gc_choice.kind}]"
-                    )
-                else:
-                    logger.info(
-                        "mFSD: no GC factors; runs without GC correction (warned above)"
-                    )
-                correction_factors_path = gc_choice.path
 
                 # Resolve which BAM to use for mFSD. A --mfsd-bam that does not exist fails
                 # the stage (mfsd_stage raises FileNotFoundError): it used to fall back to the
@@ -1164,11 +1191,9 @@ def run_all(
                     output=output,
                     sample_name=sample,
                     reference=reference,
-                    correction_factors=(
-                        correction_factors_path
-                        if correction_factors_path and correction_factors_path.exists()
-                        else None
-                    ),
+                    correction_factors=tables["off_target"].path,
+                    correction_factors_ontarget=tables["on_target"].path,
+                    target_regions=resolved_target_path,
                     mapq=mapq,
                     minlen=minlen,
                     maxlen=maxlen,

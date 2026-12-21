@@ -222,9 +222,23 @@ def test_the_loader_refuses_a_pon_built_for_another_assay(
     ), str(e.value)
 
 
-def _fragments(directory):
-    """A fragment file in extract's format, on contig 1."""
+#: `_fragments` without the record extraction writes beside its BED.
+NO_RECORD = object()
+#: A record beside the BED that cannot be read.
+UNREADABLE = object()
+
+
+def _fragments(directory, record=None):
+    """A fragment file in extract's format, on contig 1, with both populations' GC factor tables
+    beside it, as extraction leaves them: a PON scores only GC-corrected tables, and only those
+    its record shows a release at the floor fitted. The record's columns are ``record``'s, by
+    default the release this one (`EXTRACTION_VERSION`); `NO_RECORD` writes none."""
     import pysam
+
+    from krewlyzer import __version__
+    from krewlyzer.core.gc_assets import POPULATIONS, factor_table_path
+    from krewlyzer.core.output_provenance import EXTRACTION_VERSION
+    from tests.invariants.synth import write_factor_table
 
     text = directory / "s.bed"
     with text.open("w") as fh:
@@ -233,7 +247,24 @@ def _fragments(directory):
             fh.write(f"1\t{start}\t{start + 167}\t0.45\n")
     gz = directory / "s.bed.gz"
     pysam.tabix_compress(str(text), str(gz), force=True)
+    for population in POPULATIONS:
+        write_factor_table(factor_table_path(directory, "s", population))
+    if record is not NO_RECORD:
+        columns = {EXTRACTION_VERSION: __version__} if record is None else record
+        pd.DataFrame([{"sample_id": "s", **columns}]).to_csv(
+            directory / "s.metadata.tsv", sep="\t", index=False
+        )
     return gz
+
+
+def _run_all_input(directory):
+    """``(bam, reference, blacklist, sample)`` for run-all: a sample whose extraction fits a GC
+    model in each population, since a PON scores only GC-corrected tables. The fixture BAM, 3,142
+    reads, fits none."""
+    from tests.invariants.synth import GC_FIT, make_sample
+
+    s = make_sample(directory / "s", GC_FIT)
+    return str(s.bam), str(s.reference), str(s.assets.blacklist), s.bam.stem
 
 
 @pytest.mark.parametrize(
@@ -270,11 +301,20 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
     bam, ref = str(FIXTURES_DIR / "test_sample.bam"), str(
         FIXTURES_DIR / "test_genome.fa"
     )
+    # Only run-all's entry is used for run-all; building its sample costs seconds.
+    run_bam, run_ref, blacklist, run_sample = (
+        _run_all_input(tmp_path) if route == "run-all" else (None,) * 4
+    )
     pon = _pon(tmp_path, CURRENT, name="t[red].pon.parquet")
     scored = ["-P", str(pon), "--assay", run_assay]
     untargeted = [*scored, "--skip-target-regions"]
     args = {
-        "run-all": ["run-all", "-i", bam, "-r", ref, "-o", str(out), *untargeted],
+        "run-all": [
+            "run-all",
+            *("-i", run_bam, "-r", run_ref, "-x", blacklist),
+            *("-o", str(out)),
+            *untargeted,
+        ],
         "motif": ["motif", "-i", bam, "-r", ref, "-o", str(out), *untargeted],
         "fsd": [
             "fsd",
@@ -317,6 +357,78 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
         # An error line on the console, not a traceback.
         assert isinstance(result.exception, SystemExit), repr(result.exception)
         assert f"ERROR: PON {pon.name} was built for assay 'xs1'" in printed, printed
+    written = (
+        sorted(p.name for p in out.rglob("*") if p.is_file()) if out.exists() else []
+    )
+    assert not written, f"{route} wrote {written}"
+
+
+@pytest.mark.parametrize("route", ["fsd", "region-entropy"])
+@pytest.mark.parametrize(
+    "release, allow, says",
+    [
+        (NO_RECORD, False, ("recorded no release", CURRENT, ALLOW_OLD_PON_ENV)),
+        ({}, False, ("recorded no release", CURRENT, ALLOW_OLD_PON_ENV)),
+        ("0.0.1", False, ("krewlyzer 0.0.1", CURRENT, ALLOW_OLD_PON_ENV)),
+        ("0.0.1", True, None),
+        (UNREADABLE, True, ("cannot be read",)),
+        (CURRENT, False, None),
+    ],
+    ids=[
+        "no-record",
+        "no-release",
+        "older",
+        "older-allowed",
+        "unreadable-allowed",
+        "at-the-floor",
+    ],
+)
+def test_scoring_refuses_gc_tables_an_extraction_below_the_floor_fitted(
+    route, release, allow, says, tmp_path, monkeypatch
+):
+    """A GC factor table says nothing of how it was fitted, and a PON's donors were corrected as
+    the extraction of its release fits. Before the on-target model counted only the fragments its
+    targets could yield, it counted those of the whole genome: a table fitted so, scored against
+    a PON rebuilt since, reads the difference as signal under `pon_applied=True`. So the floor
+    that refuses an older PON refuses such tables, by the release extraction recorded beside the
+    BED; a BED whose record names none, every extraction before it was recorded, is refused too.
+    The PON's escape hatch lifts it, and not a record that cannot be read, which says nothing of
+    the release. run-all is not a route here: it extracts, or reuses a BED
+    only that very code extracted, so its record always names this release."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+    from krewlyzer.core.output_provenance import EXTRACTION_VERSION
+
+    if allow:
+        monkeypatch.setenv(ALLOW_OLD_PON_ENV, "1")
+    else:
+        monkeypatch.delenv(ALLOW_OLD_PON_ENV, raising=False)
+    if release is UNREADABLE:  # a damaged Parquet, read before the TSV beside it
+        bed = _fragments(tmp_path)
+        (tmp_path / "s.metadata.parquet").write_bytes(b"not a parquet file")
+    else:
+        record = (
+            release if not isinstance(release, str) else {EXTRACTION_VERSION: release}
+        )
+        bed = _fragments(tmp_path, record=record)
+    out = tmp_path / "out"
+    pon = _pon(tmp_path, CURRENT)
+    args = [route, "-i", str(bed), "-s", "S", "-o", str(out), "-P", str(pon)]
+    result = CliRunner().invoke(app, args + ["--assay", "xs1", "--skip-target-regions"])
+
+    said = " ".join(
+        re.sub(
+            r"\x1b\[[0-9;]*m", "", f"{result.output} {result.exception or ''}"
+        ).split()
+    )
+    if says is None:
+        assert result.exit_code == 0, said[-800:]
+        return
+    assert result.exit_code == 1, said[-800:]
+    assert "Traceback" not in said
+    for named in ("GC factor tables", "--skip-pon", *says):
+        assert named in said, (named, said[-800:])
     written = (
         sorted(p.name for p in out.rglob("*") if p.is_file()) if out.exists() else []
     )
@@ -843,7 +955,10 @@ def test_the_standalone_scorers_record_only_what_they_scored():
 # the targets
 # ---------------------------------------------------------------------------
 
-_TARGETS_A = "1\t1000\t2000\n2\t500\t900\n"
+#: The whole of the synthetic chr1, so run-all's sample fits an on-target GC model.
+_TARGETS_A = "1\t0\t300000\n2\t500\t900\n"
+#: The same intervals, `chr`-named and in another order.
+_TARGETS_A_AGAIN = "chr2\t500\t900\nchr1\t0\t300000\n"
 
 
 def _targets(directory, name, text=_TARGETS_A):
@@ -907,9 +1022,7 @@ def test_a_pon_scores_only_a_run_on_its_own_targets(tmp_path, pon_on, run_on, re
         "a": a,
         "a-without-digest": a,
         "b": _targets(tmp_path, "b.targets.bed", "1\t5000\t6000\n"),
-        "a-again": _targets(
-            tmp_path, "a.again.bed.gz", "chr2\t500\t900\nchr1\t1000\t2000\n"
-        ),
+        "a-again": _targets(tmp_path, "a.again.bed.gz", _TARGETS_A_AGAIN),
     }
     if pon_on is None:
         pon = _pon(tmp_path, CURRENT)
@@ -934,20 +1047,6 @@ def test_a_pon_scores_only_a_run_on_its_own_targets(tmp_path, pon_on, run_on, re
     assert "build-pon" in message, "does not say what to do"
     if pon_on == "a-without-digest":
         assert "records no digest" in message.split(". ")[0], message
-
-
-def _fragments(directory):
-    """A fragment file in extract's format, on contig 1."""
-    import pysam
-
-    text = directory / "s.bed"
-    with text.open("w") as fh:
-        for i in range(200):
-            start = 1_000_000 + i * 100
-            fh.write(f"1\t{start}\t{start + 167}\t0.45\n")
-    gz = directory / "s.bed.gz"
-    pysam.tabix_compress(str(text), str(gz), force=True)
-    return gz
 
 
 @pytest.mark.parametrize(
@@ -985,25 +1084,23 @@ def test_every_scoring_route_compares_its_targets_with_the_pon(
     other = (
         _targets(tmp_path, "b[red].targets.bed", "1\t5000\t6000\n")
         if refused
-        else _targets(tmp_path, "a.again.bed.gz", "chr2\t500\t900\nchr1\t1000\t2000\n")
+        else _targets(tmp_path, "a.again.bed.gz", _TARGETS_A_AGAIN)
     )
     out = tmp_path / "out"
     bam, ref = str(FIXTURES_DIR / "test_sample.bam"), str(
         FIXTURES_DIR / "test_genome.fa"
+    )
+    # Only run-all's entry is used for run-all; building its sample costs seconds.
+    run_bam, run_ref, blacklist, run_sample = (
+        _run_all_input(tmp_path) if route == "run-all" else (None,) * 4
     )
     scored = ["-T", str(other), "-P", str(pon)]
     args = {
         # An assay, so run-all's region MDS runs: a stage of its own that loads the PON again.
         "run-all": [
             "run-all",
-            "-i",
-            bam,
-            "-r",
-            ref,
-            "-o",
-            str(out),
-            "-A",
-            "xs1",
+            *("-i", run_bam, "-r", run_ref, "-x", blacklist),
+            *("-o", str(out), "-A", "xs1"),
             *scored,
         ],
         "motif": ["motif", "-i", bam, "-r", ref, "-o", str(out), *scored],
@@ -1043,7 +1140,7 @@ def test_every_scoring_route_compares_its_targets_with_the_pon(
             from krewlyzer.core.output_provenance import recorded_status
 
             status = recorded_status(
-                out, "test_sample", "region_mds", output_format="tsv", compress=False
+                out, run_sample, "region_mds", output_format="tsv", compress=False
             )
             assert status == "ran", f"region MDS {status}: {caplog.text[-800:]}"
         return

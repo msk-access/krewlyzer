@@ -362,7 +362,7 @@ def test_a_variant_file_read_short_fails_mfsd(broken, inputs, tmp_path):
 @requires_data
 @pytest.mark.parametrize(
     "route",
-    ["wps_targets", "gc_reference_exclude", "gc_reference_targets", "mfsd_factors"],
+    ["wps_targets", "gc_reference_exclude", "mfsd_factors"],
 )
 def test_a_side_input_cut_short_is_named_with_why(
     route, inputs, fragment_files, tmp_path
@@ -385,8 +385,6 @@ def test_a_side_input_cut_short_is_named_with_why(
     cut = _broken_bgzf(text, suffix)["cut_short"]
     out = tmp_path / "out"
     ref = str(inputs["ref"])
-    exclude = side / "exclude.bed"
-    exclude.write_text("1\t0\t10\n")
     cli = (
         ["-m", "krewlyzer.cli"]
         + {
@@ -399,14 +397,6 @@ def test_a_side_input_cut_short_is_named_with_why(
                 str(cut),
             ],
             "gc_reference_exclude": ["build-gc-reference", ref, "-e", str(cut)],
-            "gc_reference_targets": [
-                "build-gc-reference",
-                ref,
-                "-e",
-                str(exclude),
-                "--target-regions",
-                str(cut),
-            ],
             "mfsd_factors": [
                 "mfsd",
                 "-i",

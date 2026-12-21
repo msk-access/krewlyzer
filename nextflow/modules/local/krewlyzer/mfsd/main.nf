@@ -5,8 +5,9 @@
     Mutant Fragment Size Distribution - variant-level fragment profiles.
     Compares fragment sizes near somatic variants vs. background.
     
-    Supports GC correction via --reference or --correction-factors.
-    Supports duplex weighting for consensus BAMs.
+    GC correction: each fragment is weighted by its own population's model from extract, an
+    on-target fragment by the on-target table and any other by the off-target one, as run-all's
+    mFSD is. Supports duplex weighting for consensus BAMs.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
@@ -20,9 +21,10 @@ process KREWLYZER_MFSD {
     publishDir path: { "${params.outdir}/${meta.id}" }, mode: 'copy', saveAs: { filename -> filename == 'versions.yml' ? null : filename }
 
     input:
-    tuple val(meta), path(bam), path(bai), path(variants)
-    path fasta                    // Optional: reference FASTA for GC correction
-    path correction_factors       // Optional: pre-computed GC correction factors
+    // extract's factor tables ([] if none) and the sample's targets, resolved once by INPUT_CHECK
+    // as run-all's are ([] if none).
+    tuple val(meta), path(bam), path(bai), path(variants), path(correction_factors), path(targets)
+    path fasta                    // Reference FASTA: each fragment's GC, for GC correction
 
     output:
     // In params.output_format: krewlyzer leaves only the run's formats, not Rust's raw TSV.
@@ -41,8 +43,22 @@ process KREWLYZER_MFSD {
     
     // GC correction: factors are looked up by each fragment's GC, which mFSD computes from the
     // reference, so the reference goes with them (without it, factors were silently ignored).
-    def gc_factors_arg = correction_factors ? "--correction-factors ${correction_factors}" : ""
+    // extract names each population's table (gc_assets.factor_table_base); in more than one
+    // format, the Parquet is read first, as the resolver reads it (FACTOR_KINDS). Each is told by
+    // how its name ends: a sample ID may hold `.correction_factors.ontarget.` itself.
+    def tables = (correction_factors instanceof Collection ? correction_factors : [correction_factors])
+        .findAll { it }
+        .sort { it.name.endsWith('.parquet') ? 0 : 1 }
+    def ontarget = tables.find { it.name ==~ /.*\.correction_factors\.ontarget\.(parquet|tsv\.gz|tsv)/ }
+    def offtarget = tables.find { it.name ==~ /.*\.correction_factors\.(parquet|tsv\.gz|tsv)/ }
+    def gc_factors_arg = offtarget ? "--correction-factors ${offtarget}" : ""
+    def gc_ontarget_arg = ontarget ? "--correction-factors-ontarget ${ontarget}" : ""
     def ref_arg = fasta ? "--reference ${fasta}" : ""
+    // The targets decide which fragments are on target, as for MOTIF.
+    def assay_arg = meta.assay && meta.assay != 'UNKNOWN' && meta.assay != 'WGS' ? "--assay ${meta.assay.toLowerCase()}" : ""
+    def genome_arg = params.genome ? "--genome ${params.genome}" : ""
+    def targets_arg = targets ? "--target-regions ${targets}" : ""
+    def skip_targets_arg = params.skip_target_regions ? "--skip-target-regions" : ""
     
     // Filter and algorithm settings (use pipeline params with defaults)
     def mapq_arg = params.mapq != 20 ? "--mapq ${params.mapq}" : ""
@@ -65,7 +81,12 @@ process KREWLYZER_MFSD {
         --sample-name $prefix \\
         --threads $task.cpus \\
         $gc_factors_arg \\
+        $gc_ontarget_arg \\
         $ref_arg \\
+        $assay_arg \\
+        $genome_arg \\
+        $targets_arg \\
+        $skip_targets_arg \\
         $mapq_arg \\
         $minlen_arg \\
         $maxlen_arg \\

@@ -294,6 +294,127 @@ def test_process_sample_writes_no_table_its_extraction_could_not_fit(tmp_path):
     assert factor_tables(out, "off_target") == []
 
 
+#: Two target sets on chr1 with different GC: the whole contig, its CpG block included; and pieces
+#: around that block, two closer than a fragment, one over the blacklist window, one ending at the
+#: contig's end.
+TARGET_LAYOUTS = {
+    "whole-contig": "chr1\t0\t300000\n",
+    "split": "chr1\t0\t95000\nchr1\t95100\t96000\nchr1\t125000\t200000\nchr1\t200150\t300000\n",
+}
+
+
+def _bed_intervals(path, contig):
+    return [
+        (int(fields[1]), int(fields[2]))
+        for fields in (line.split("\t") for line in path.read_text().splitlines())
+        if fields[0] == contig
+    ]
+
+
+def _target_expected(reference, contig, targets, blacklist, bins):
+    """``{(length_bin_min, gc_percent): count}``, by brute force over the reference: at each bin's
+    midpoint length, every fragment on ``contig`` that overlaps a target and misses the blacklist,
+    at extraction's GC percent (GC over ACGT, rounded half away from zero)."""
+    import numpy as np
+
+    seq = np.frombuffer(
+        pysam.FastaFile(str(reference)).fetch(contig).upper().encode(), dtype=np.uint8
+    )
+    gc = np.concatenate([[0], np.cumsum(np.isin(seq, list(b"GC")))])
+    acgt = np.concatenate([[0], np.cumsum(np.isin(seq, list(b"ACGT")))])
+    counts = {}
+    for low, high in bins:
+        length = (low + high) // 2
+        starts = np.arange(len(seq) - length + 1)
+        ends = starts + length
+        keep = np.zeros(len(starts), dtype=bool)
+        for a, b in _bed_intervals(targets, contig):
+            keep |= (starts < b) & (ends > a)
+        for a, b in _bed_intervals(blacklist, contig):
+            keep &= ~((starts < b) & (ends > a))
+        s = starts[keep]
+        g, v = gc[s + length] - gc[s], acgt[s + length] - acgt[s]
+        x = np.where(v > 0, g / np.maximum(v, 1), 0.0) * 100.0
+        pct = (np.floor(x) + (x - np.floor(x) >= 0.5)).astype(int)
+        for p, n in zip(*np.unique(pct, return_counts=True)):
+            counts[(low, int(p))] = int(n)
+    return counts
+
+
+def _table(out, population):
+    from krewlyzer.core.gc_assets import factor_table_base
+
+    return pd.read_parquet(f"{factor_table_base(out, SAMPLE, population)}.parquet")
+
+
+@pytest.mark.parametrize("layout", sorted(TARGET_LAYOUTS))
+def test_each_population_model_is_fitted_against_its_own_expected(tmp_path, layout):
+    """The on-target model's expected counts are the fragments extraction could have counted
+    on-target, and the off-target model's the genome's. Fitted against the genome, the on-target
+    model removed the targets' own GC composition and inverted the bias: on the PON donors' panels
+    the median on-target GC dependence went from 1.85 raw to 0.46. Two target sets of different GC
+    give two different expected columns, each the brute-force count for its own targets.
+    """
+    from krewlyzer.core.gc_assets import require_gc_reference
+
+    dense, _ = dense_panel(tmp_path)
+    targets = tmp_path / "targets.bed"
+    targets.write_text(TARGET_LAYOUTS[layout])
+    out = tmp_path / "out"
+    result = extract(dense, out, targets)
+    assert result.exit_code == 0, result.output
+
+    on = _table(out, "on_target")
+    bins = set(zip(on.length_bin_min, on.length_bin_max))
+    want = _target_expected(
+        dense.reference, "chr1", targets, dense.assets.blacklist, bins
+    )
+    got = {
+        (int(r.length_bin_min), int(r.gc_percent)): int(r.expected)
+        for r in on.itertuples()
+    }
+    assert got == {k: want.get(k) for k in got}
+
+    genome = pd.read_parquet(require_gc_reference("GRCh37"))
+    genome = dict(
+        zip(zip(genome.length_bin_min, genome.gc_percent), genome.expected_count)
+    )
+    off = _table(out, "off_target")
+    assert len(off) > 0
+    assert all(
+        int(r.expected) == genome[(int(r.length_bin_min), int(r.gc_percent))]
+        for r in off.itertuples()
+    )
+
+
+@pytest.mark.parametrize("gc_correct", [True, False], ids=["gc-on", "gc-off"])
+def test_a_panel_extraction_logs_only_the_gc_fits_it_makes(
+    tmp_path, caplog, gc_correct
+):
+    """A panel extraction fits a GC model for each population, so no line says the model uses
+    off-target fragments only. The on-target model's expected counts are made, and logged, only
+    when that model is fitted: under `--no-gc-correct` they were counted and reported for nothing.
+    With correction on the line is there, which shows this test can see the engine's log at all.
+    """
+    dense, _ = dense_panel(tmp_path)
+    targets = tmp_path / "targets.bed"
+    targets.write_text(TARGET_LAYOUTS["split"])
+    with caplog.at_level(logging.INFO):
+        result = extract(
+            dense,
+            tmp_path / "out",
+            targets,
+            *([] if gc_correct else ["--no-gc-correct"]),
+        )
+    assert result.exit_code == 0, result.output
+    log = [r.getMessage() for r in caplog.records]
+    assert not [
+        m for m in log if "off-target reads only" in m or "off-target GC from" in m
+    ]
+    expected = [m for m in log if "fragments its targets could yield" in m]
+    assert bool(expected) == gc_correct, expected
+
+
 def _arms(sample):
     return sample.directory / "arms.validated.bed"  # written by synth_run_all
 
@@ -431,7 +552,9 @@ def test_a_run_all_rerun_does_not_take_an_earlier_builds_refit_for_extractions(
 
 
 def test_run_all_says_how_to_get_the_on_target_table_it_lacks(sample, tmp_path, caplog):
-    """The on-target warning names the remedy, as the off-target one does."""
+    """The on-target warning names the remedy, as the off-target one does, and what runs without
+    the table: its fragments, uncorrected. It said panel TFBS and ATAC fell back to the
+    off-target table, which no table does now."""
     out = tmp_path / "out"
     with caplog.at_level(logging.WARNING, logger="krewlyzer.core.unified_processor"):
         code = synth_run_all(
@@ -448,7 +571,11 @@ def test_run_all_says_how_to_get_the_on_target_table_it_lacks(sample, tmp_path, 
     ]
     assert warned, "a missing on-target table went unsaid"
     assert all(
-        "re-extract with GC correction" in m and "nothing to fit" in m for m in warned
+        "re-extract with GC correction" in m
+        and "nothing to fit" in m
+        and "without GC correction" in m
+        and "fall back" not in m
+        for m in warned
     ), warned
 
 

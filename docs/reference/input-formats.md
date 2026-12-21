@@ -346,7 +346,7 @@ length_bin_min	length_bin_max	gc_percent	observed	expected	correction_factor
 
 - Every feature step that corrects (`run-all`, the tools on the unified pipeline, and
   `region-entropy`): the tables `extract` wrote beside the BED. No option names another.
-- `--correction-factors` (`mfsd`).
+- `--correction-factors` and `--correction-factors-ontarget` (`mfsd`).
 - `--gc-factors` (`validate`): checks a table.
 
 ---

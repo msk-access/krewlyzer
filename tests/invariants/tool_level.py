@@ -1,9 +1,9 @@
 """Run each tool on the synthetic sample the way tool-level Nextflow mode runs it.
 
 `tool_level/main.nf` runs `extract`, then each tool in its own task. A BED-reading tool's task
-holds the BED and extract's GC factor tables, staged as links. The tools get the sample's mode
-and the format options, and `extract` and `motif`, which read the BAM, the synthetic blacklist
-that run-all is given. Shared by the tests that hold tool-level mode to its declarations
+holds the BED and extract's GC factor tables, staged as links; `mfsd`, which reads the BAM, is
+given those tables by name. The tools get the sample's mode and the format options, and `extract`
+and `motif`, which read the BAM, the synthetic blacklist that run-all is given. Shared by the tests that hold tool-level mode to its declarations
 (`test_tool_level_outputs.py`) and to run-all (`test_tool_level_matches_runall.py`).
 """
 
@@ -39,6 +39,21 @@ def _stage(extracted: Path, folder: Path) -> None:
             (folder / f.name).symlink_to(f)
 
 
+def mfsd_gc_options(extracted: Path) -> List[str]:
+    """extract's tables, as the mfsd module passes them: the on-target one by its name, the other
+    as the off-target one, the Parquet first."""
+    tables = sorted(
+        extracted.glob("*.correction_factors*"),
+        key=lambda f: not f.name.endswith(".parquet"),
+    )
+    on = [f for f in tables if ".correction_factors.ontarget." in f.name]
+    off = [f for f in tables if ".correction_factors.ontarget." not in f.name]
+    return [
+        *(["-F", off[0]] if off else []),
+        *(["--correction-factors-ontarget", on[0]] if on else []),
+    ]
+
+
 def gc_options(module: str, gc_correct: bool) -> List[str]:
     """What the module passes under `--gc_correct`: read from the module, so a module that drops
     the flag is run here without it, as Nextflow would run it."""
@@ -47,18 +62,10 @@ def gc_options(module: str, gc_correct: bool) -> List[str]:
     return ["--no-gc-correct"]
 
 
-def run_tools(
-    s: SynthSample,
-    root: Path,
-    fmt: List[str],
-    panel: bool,
-    vcf: Path,
-    gc_correct: bool = True,
-) -> Dict[str, Path]:
-    """``{module: the folder its task wrote}``, extract's included."""
-    mode = mode_options(s, panel)
-    arms = write_arms(s.directory / "arms.validated.bed", s)
-    folders = {"extract": root / "extract"}
+def run_extract(
+    s: SynthSample, folder: Path, fmt: List[str], panel: bool, gc_correct: bool = True
+) -> Path:
+    """`extract` into ``folder``, as tool-level mode's first task runs it. Returns ``folder``."""
     run(
         "extract",
         "-i",
@@ -66,16 +73,30 @@ def run_tools(
         "-r",
         s.reference,
         "-o",
-        folders["extract"],
+        folder,
         "-s",
         SAMPLE,
         "-x",
         s.assets.blacklist,
-        *mode,
+        *mode_options(s, panel),
         *fmt,
         *gc_options("extract", gc_correct),
     )
+    return folder
 
+
+def run_bed_tools(
+    s: SynthSample,
+    extracted: Path,
+    root: Path,
+    fmt: List[str],
+    panel: bool,
+    gc_correct: bool = True,
+) -> Dict[str, Path]:
+    """``{module: the folder its task wrote}`` for each tool that reads the BED in ``extracted``,
+    each task holding the BED and its factor tables."""
+    mode = mode_options(s, panel)
+    arms = write_arms(s.directory / "arms.validated.bed", s)
     bed_tools = {
         "fsc": ["fsc", "-b", s.assets.bins],
         "fsr": ["fsr", "-b", s.assets.bins],
@@ -84,9 +105,10 @@ def run_tools(
         "wps": ["wps", "--wps-anchors", s.assets.anchors, "-B", s.assets.alu],
         "region_entropy": ["region-entropy"],
     }
+    folders = {}
     for module, (command, *args) in bed_tools.items():
         folder = folders[module] = root / module
-        _stage(folders["extract"], folder)
+        _stage(extracted, folder)
         run(
             command,
             "-i",
@@ -101,6 +123,21 @@ def run_tools(
             *fmt,
             *gc_options(module, gc_correct),
         )
+    return folders
+
+
+def run_tools(
+    s: SynthSample,
+    root: Path,
+    fmt: List[str],
+    panel: bool,
+    vcf: Path,
+    gc_correct: bool = True,
+) -> Dict[str, Path]:
+    """``{module: the folder its task wrote}``, extract's included."""
+    mode = mode_options(s, panel)
+    folders = {"extract": run_extract(s, root / "extract", fmt, panel, gc_correct)}
+    folders.update(run_bed_tools(s, folders["extract"], root, fmt, panel, gc_correct))
 
     bam_tools = {
         "motif": [
@@ -114,7 +151,17 @@ def run_tools(
             "--skip-pon",
             *mode,
         ],
-        "mfsd": ["mfsd", "-i", s.bam, "-V", vcf, "-g", s.reference],
+        "mfsd": [
+            "mfsd",
+            "-i",
+            s.bam,
+            "-V",
+            vcf,
+            "-g",
+            s.reference,
+            *mfsd_gc_options(folders["extract"]),
+            *mode,
+        ],
         "uxm": ["uxm", "-i", s.bisulfite_bam],
     }
     for module, args in bam_tools.items():

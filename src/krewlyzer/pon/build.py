@@ -601,7 +601,7 @@ def build_pon(
 
     For panel data (--target-regions):
     - Builds DUAL baselines for on-target and off-target regions
-    - GC model trained on off-target only (unbiased by capture)
+    - Each donor's on- and off-target fragments GC-corrected with their own models
     - FSD/WPS include separate on-target stats
 
     Every donor is read with the same filters. BAM/CRAM donors are extracted with the build's

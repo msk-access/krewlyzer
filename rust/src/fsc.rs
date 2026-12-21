@@ -31,7 +31,7 @@ use std::io::Write;
 
 use crate::bed::{Region, Fragment, ChromosomeMap};
 use crate::engine::{FragmentConsumer, FragmentAnalyzer};
-use crate::gc_correction::CorrectionFactors;
+use crate::gc_correction::{CorrectionFactors, PopulationModels};
 use crate::targets::TargetsById;
 use crate::contigs::norm_chrom;
 use crate::output_utils::remove_if_present;
@@ -158,7 +158,8 @@ fn parse_bed_line_to_region(line: &str) -> Option<Region> {
 pub struct FscConsumer {
     // Read-only shared state
     trees: Arc<HashMap<u32, COITree<usize, u32>>>, // ChromID -> (IntervalTree<Data=usize, Coords=u32>)
-    factors: Option<Arc<CorrectionFactors>>,
+    // Each population's GC model: a fragment is weighted by its own population's
+    models: PopulationModels,
     
     // Target regions for on/off-target split (panel data)
     targets: Option<Arc<TargetsById>>,
@@ -174,7 +175,7 @@ impl FscConsumer {
     pub fn new(
         regions: &[Region], 
         chrom_map: &mut ChromosomeMap, 
-        factors: Option<Arc<CorrectionFactors>>,
+        models: PopulationModels,
         target_regions: Option<Arc<TargetsById>>
     ) -> Self {
         let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
@@ -219,7 +220,7 @@ impl FscConsumer {
         
         Self {
             trees: Arc::new(trees),
-            factors,
+            models,
             targets: target_regions,
             counts,
             on_target_counts,
@@ -312,12 +313,7 @@ impl FragmentConsumer for FscConsumer {
                 
                 // Accept fragments in 65-1000bp range (extended for ultra-long analysis)
                 if fragment.length >= MIN_FRAGMENT_LEN && fragment.length <= MAX_FRAGMENT_LEN {
-                    let gc_pct = (fragment.gc * 100.0).round() as u8;
-                    let weight = if let Some(ref factors) = self.factors {
-                         factors.get_factor(fragment.length, gc_pct)
-                    } else {
-                         1.0
-                    };
+                    let weight = self.models.weight(fragment, on_target);
 
                     // Route to correct vector (on-target or off-target)
                     // SAFETY: bin_idx comes from initialization, guaranteed valid.
@@ -427,7 +423,7 @@ pub fn count_fragments_by_bins(
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
         
     let mut chrom_map = ChromosomeMap::new();
-    let consumer = FscConsumer::new(&regions, &mut chrom_map, None, None);  // No target_regions for legacy API
+    let consumer = FscConsumer::new(&regions, &mut chrom_map, PopulationModels::default(), None);  // No target_regions for legacy API
     
     // 2. Run Engine (Using logic similar to Unified Pipeline but for single consumer)
     let engine = FragmentAnalyzer::new(consumer, 100_000); // 100k chunks
@@ -948,7 +944,7 @@ mod tests {
         std::fs::write(&on, "earlier run\n").unwrap();
         let mut chrom_map = ChromosomeMap::new();
         let targets = far_targets(dir.path(), &mut chrom_map);
-        FscConsumer::new(&[], &mut chrom_map, None, targets).write_output(&path).unwrap();
+        FscConsumer::new(&[], &mut chrom_map, PopulationModels::default(), targets).write_output(&path).unwrap();
         assert!(path.exists());
         assert!(!on.exists(), "the earlier run's on-target counts survived a pass that wrote none");
     }
@@ -960,7 +956,7 @@ mod tests {
         let path = dir.path().join("S.fsc_counts.tsv");
         let on = dir.path().join("S.fsc_counts.ontarget.tsv");
         std::fs::write(&on, "earlier run\n").unwrap();
-        FscConsumer::new(&[], &mut ChromosomeMap::new(), None, None).write_output(&path).unwrap();
+        FscConsumer::new(&[], &mut ChromosomeMap::new(), PopulationModels::default(), None).write_output(&path).unwrap();
         assert_eq!(std::fs::read_to_string(&on).unwrap(), "earlier run\n");
     }
 
@@ -1142,7 +1138,7 @@ mod tests {
             .collect();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("S.fsc_counts.tsv");
-        FscConsumer::new(&[], &mut ChromosomeMap::new(), None, None)
+        FscConsumer::new(&[], &mut ChromosomeMap::new(), PopulationModels::default(), None)
             .write_counts(&bins, &path)
             .unwrap();
 

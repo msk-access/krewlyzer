@@ -239,6 +239,20 @@ def write_bam(
     return path
 
 
+def write_factor_table(path: Path, base: float = 1.0) -> Path:
+    """A factor table in extraction's TSV layout whose factor at GC g% is ``base + g/100``, in
+    every length bin: a weight then names both the table and the GC it was looked up at.
+    """
+    header = "length_bin_min\tlength_bin_max\tgc_percent\tobserved\texpected\tcorrection_factor"
+    rows = [
+        f"{low}\t{low + 5}\t{gc}\t100\t100\t{base + gc / 100}"
+        for low in range(60, 1000, 5)
+        for gc in range(101)
+    ]
+    path.write_text("\n".join([header, *rows]) + "\n")
+    return path
+
+
 def write_truth_bed(path: Path, fragments: Sequence[FragmentSpec]) -> Path:
     """The intervals extraction *should* emit: leftmost to rightmost base of
     the pair, 0-based half-open, independent of which mate is R1."""

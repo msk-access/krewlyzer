@@ -54,7 +54,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--genome` | `-G` | TEXT | hg19 | Genome build for bundled assets (targets, blacklist, GC reference); an unknown build is an error, and so is a bundled file the run needs that is missing (see `--assay` and `--exclude-regions`) |
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for auto-loading bundled targets. A named assay whose bundled targets are missing is an error, not WGS; `wgs` has none by design |
-| `--target-regions` | `-T` | PATH | | Target BED (panel mode: GC from off-target) |
+| `--target-regions` | `-T` | PATH | | Target BED (panel mode: one GC model per population) |
 | `--skip-target-regions` | | FLAG | | Disable panel mode even when --assay is specified |
 | `--gc-correct` | | FLAG | True | Compute GC correction factors. The genome's GC reference must then be in the data folder (`KREWLYZER_DATA_DIR`, or the copy in the package): a missing one, an unfetched LFS pointer, or a file the fit cannot read, fails the run before the pass over the BAM. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
 | `--exclude-regions` | `-x` | PATH | bundled blacklist | BED file of regions to exclude (default: the genome's bundled blacklist, with or without `--gc-correct`; if it is missing, that is an error). To exclude nothing, pass an empty file or `/dev/null`. A directory is refused, and so is anything else not a regular file (a pipe, as process substitution gives, or a device): its bytes are read for the record's digest and again by the filter |
@@ -185,18 +185,21 @@ flowchart TB
 
 **Problem**: On-target fragments have GC bias from hybridization probes. Using all fragments for GC modeling contaminates the correction factors.
 
-**Solution**: With `--target-regions`, only **off-target** fragments are used to compute GC correction factors, producing unbiased normalization for downstream analysis.
+**Solution**: With `--target-regions`, extraction fits two GC models, each from its own population's fragments: the off-target one against the genome's GC reference, the on-target one against the fragments its targets could yield. Every table weights each fragment by its own population's model ([GC correction](../../guides/gc-correction.md#panel-data-target-regions)).
 
 ### Outputs in Panel Mode
 
 | Output | Description |
 |--------|-------------|
 | `correction_factors.tsv` | GC factors from **off-target only** (unbiased) |
-| `correction_factors.ontarget.tsv` | GC factors from **on-target only** (for mFSD) |
+| `correction_factors.ontarget.tsv` | GC factors from **on-target only**, fitted against the targets' GC (for on-target fragments) |
 | `sample.bed.gz` | All fragments (on + off-target) |
 
 !!! tip
-    Use `.correction_factors.ontarget.tsv` with `krewlyzer mfsd --correction-factors` for panel variant calling—it's trained on the same capture regions as your variants.
+    Every table weights each fragment by its own population's model. For `krewlyzer mfsd`, give
+    both: `--correction-factors` the off-target table, `--correction-factors-ontarget` the
+    on-target one, with the panel's targets (`--target-regions` or `--assay`). run-all passes
+    them itself.
 
 !!! important
     The BED file contains all fragments. Target filtering happens **per-tool** using the same `--target-regions` flag in FSC, FSD, WPS, etc.

@@ -12,7 +12,7 @@ Output Files:
     - {sample}.metadata.{tsv,tsv.gz,parquet}: The sample's record (filters, GC status)
 
 GC Correction: Computes per-fragment GC weights for all downstream tools.
-Panel Mode: GC model trained on off-target reads only for unbiased correction.
+Panel Mode: on- and off-target fragments are each corrected with their own GC model.
 
 BAM Compatibility: Auto-detects duplex BAMs and warns to use --no-require-proper-pair.
 """
@@ -66,7 +66,7 @@ def extract(
         None,
         "-T",
         "--target-regions",
-        help="Target regions BED (for panel data: GC model computed on off-target reads only)",
+        help="Target regions BED (panel data: on- and off-target fragments each get their own GC model)",
     ),
     assay: Optional[str] = typer.Option(
         None,
@@ -283,7 +283,7 @@ def extract(
 
         if resolved_target_path:
             logger.info(
-                f"Panel mode: GC model will use off-target reads only (targets: {resolved_target_path.name})"
+                f"Panel mode: one GC model per population (targets: {resolved_target_path.name})"
             )
 
         # The BED, its index, the record and the GC factor tables (on-target ones too, for a

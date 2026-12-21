@@ -184,10 +184,7 @@ def region_entropy(
         # or one built on other targets stops the run before a table is written. Rust reads the
         # PON path itself and never checks the version, so without this a refused model still
         # z-scored TFBS/ATAC.
-        from .core.pon_integration import (
-            load_requested_pon,
-            refuse_uncorrected_scoring,
-        )
+        from .core.pon_integration import load_requested_pon
 
         requested_pon = load_requested_pon(
             resolved_pon_path,
@@ -197,9 +194,6 @@ def region_entropy(
             assay=assay,
             output_format=output_format,
             compress=compress,
-        )
-        refuse_uncorrected_scoring(
-            requested_pon, gc_correct=gc_correct, skip_pon=skip_pon
         )
         # Before any work: other settings than the folder's record would leave the first run's
         # extra tables looking current, and a BED from another folder may hold other fragments.
@@ -241,18 +235,19 @@ def region_entropy(
     # extraction's, and the sample's record holds one choice). Before any work, so an unreadable
     # table, or tables other than the ones the record names, stop the run before a table is
     # written.
+    # The populations this run corrects: genome-wide TFBS and ATAC with the off-target table, and
+    # a panel's split its on-target half with the on-target one.
+    gc_populations = gc_populations_needed(is_panel_mode) if (tfbs or atac) else ()
     try:
         gc_off, gc_on = resolve_feature_gc_tables(
             bedgz_input, gc_correct=gc_correct, panel_mode=is_panel_mode
         )
-        # The record names the tables this sample's features correct with: genome-wide TFBS and
-        # ATAC correct with the off-target table, and a panel's split its on-target half with
-        # the on-target one.
+        # The record names the tables this sample's features correct with.
         refuse_a_different_gc_choice(
             output,
             sample_name,
             {"off_target": gc_off, "on_target": gc_on},
-            populations=gc_populations_needed(is_panel_mode) if (tfbs or atac) else (),
+            populations=gc_populations,
             output_format=output_format,
             compress=compress,
         )
@@ -267,10 +262,26 @@ def region_entropy(
         off_effect="Genome-wide TFBS and ATAC run without GC correction.",
         on_effect=(
             "the on-target half of the target split, and with --assay the panel TFBS and "
-            "ATAC, fall back to the off-target table."
+            "ATAC, run without GC correction, never with the off-target table."
         ),
         log=logger,
     )
+    # Before any work: uncorrected fragments, every one under --no-gc-correct or a population's
+    # without its model, are not z-scored against corrected baselines.
+    from .core.pon_integration import refuse_uncorrected_scoring
+
+    try:
+        refuse_uncorrected_scoring(
+            requested_pon,
+            gc_correct=gc_correct,
+            skip_pon=skip_pon,
+            choices={"off_target": gc_off, "on_target": gc_on},
+            populations=gc_populations,
+            bed_path=bedgz_input,
+        )
+    except ValueError as e:  # a `ConfigurationMismatch` is a ValueError
+        console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
+        raise typer.Exit(1)
     gc_str = str(gc_off.path) if gc_off.found else None
     gc_ontarget_str = str(gc_on.path) if gc_on.found else None
 
@@ -379,7 +390,7 @@ def region_entropy(
                         str(bedgz_input),
                         str(tfbs_path_panel),
                         str(out_raw_ont),
-                        gc_ontarget_str or gc_str,  # on-target table, as run-all
+                        gc_ontarget_str,  # on-target model, as run-all; none: uncorrected
                         None,  # gc_correction_ontarget_path
                         None,  # target_regions_path (no split for panel-specific)
                         not verbose,
@@ -454,7 +465,7 @@ def region_entropy(
                         str(bedgz_input),
                         str(atac_path_panel),
                         str(out_raw_ont),
-                        gc_ontarget_str or gc_str,  # on-target table, as run-all
+                        gc_ontarget_str,  # on-target model, as run-all; none: uncorrected
                         None,  # gc_correction_ontarget_path
                         None,  # target_regions_path (no split for panel-specific)
                         not verbose,

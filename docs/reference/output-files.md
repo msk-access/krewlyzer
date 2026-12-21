@@ -195,14 +195,17 @@ can leave an earlier run's copy beside the new record, where `validate-output` r
 
 ### GC Correction and On-Target
 
-GC correction is trained on **off-target reads only**, then applied to both pools:
+Extraction fits one GC model per pool:
 
 ```
-Off-target reads → GC model training → correction_factors.tsv
-On-target reads  → correction_factors.ontarget.tsv (separate model)
+Off-target reads → correction_factors.tsv
+On-target reads  → correction_factors.ontarget.tsv
 ```
 
-The on-target GC model accounts for probe-specific capture bias. It is used internally when generating `FSC.gene.tsv` and `FSC.regions.tsv` — you do not need to apply it manually.
+The on-target model accounts for probe-specific capture bias. Each fragment is corrected with its
+own pool's model in every table of the unified pipeline (FSC, FSR, FSD, OCF, WPS); `FSC.gene.tsv`,
+`FSC.regions.tsv` and the panel TFBS and ATAC sites use the on-target model. You do not need to
+apply either manually.
 
 ---
 
@@ -1155,7 +1158,9 @@ features = {
 
 **File:** `{sample}.correction_factors.tsv` / `{sample}.correction_factors.ontarget.tsv`
 
-GC-bias correction weights per (fragment length bin, GC content) pair.
+GC-bias correction weights per (fragment length bin, GC content) pair, one table per fragment
+population: the off-target model fitted against the genome's GC reference, the `.ontarget` one
+against the fragments its targets could yield ([GC correction](../guides/gc-correction.md#how-it-works)).
 
 #### Columns
 
@@ -1164,15 +1169,15 @@ GC-bias correction weights per (fragment length bin, GC content) pair.
 | `length_bin_min` | Fragment length bin lower bound (bp) |
 | `length_bin_max` | Fragment length bin upper bound (bp) |
 | `gc_percent` | GC content percentage (0–100) |
-| `observed` | Observed fragment count |
-| `expected` | Expected count from GC model |
-| `correction_factor` | `expected / observed` — multiply raw counts by this |
+| `observed` | Fragments extraction counted in the cell |
+| `expected` | The cell's expected count: the genome's GC reference (off-target table) or the fragments the targets could yield (`.ontarget` table) |
+| `correction_factor` | The fragment's weight: the bin's mean observed/expected ratio over the smoothed ratio at this GC |
 
 #### Purpose & Use Cases
 
 - **Library QC**: Values far from 1.0 indicate GC bias in sequencing/capture
 - **Batch effect debugging**: Compare correction factors across runs to detect systematic issues
-- **Input to GC model PON**: Used to build PON correction factor baselines
+- **PON donors**: `build-pon` refuses a donor without them, since every baseline is fitted to corrected donors; it does not read the factors
 
 !!! note "Not for ML features"
     GC correction is already applied to FSC, FSR, FSD, and WPS outputs. Use those corrected values. `correction_factors.tsv` is diagnostic data.
@@ -1219,6 +1224,7 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `fragments_on_missing_contig` | int | Fragments on contigs the reference FASTA lacks under either `chr` spelling, such as decoys and alts; their GC is unresolved and they enter no GC model. A non-primary contig at another length counts here too. Warned about above 1% of fragments. A primary contig the reference lacks, or has at another length, is refused before extraction |
 | `gc_fetch_failed` | int | Fragments whose reference sequence could not be fetched; they enter no GC model, and any is warned about |
 | `timestamp` | str | ISO timestamp of the run |
+| `extraction_krewlyzer_version` | str | The release that extracted the sample: its BED, and the GC factor tables fitted with it. A run scored against a PON refuses tables whose extraction recorded no release, or one below the PON's floor ([Version compatibility](pon-models.md#version-compatibility)). Absent from a record written before it was recorded |
 
 **Provenance, since 0.9.0.** Which build wrote this sample, and what it was
 scored against. Absent from any directory produced by an earlier release — and

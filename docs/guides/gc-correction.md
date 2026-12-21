@@ -16,39 +16,31 @@ Without correction, fragment counts are confounded by GC content, obscuring biol
 
 ## How It Works
 
-### LOESS Regression
+Extraction fits one GC model per fragment population: the off-target one, and on a panel the
+on-target one. Every feature then weights each fragment by its own population's model
+(`gc_correction.rs`, `compute_gcfix_factors`):
 
-Krewlyzer uses **Locally Estimated Scatterplot Smoothing (LOESS)** to model the relationship between GC content and fragment count:
+1. **Observe.** Each fragment extraction keeps is counted by length bin and GC percent. The bins
+   are 5 bp wide from 60 bp, 68 of them, the last holding every length from 395 bp. A fragment's
+   GC is its G and C bases over its A, C, G and T bases (an N is neither), rounded to a whole
+   percent.
+2. **Expect.** The same cells, counted over the fragments the population could have produced:
+   the genome's GC reference for the off-target model, the fragments its targets could yield for
+   the on-target one ([below](#panel-data-target-regions)).
+3. **Fit.** In each length bin, every GC percent where both counts exceed 50 gives a point,
+   observed over expected. A bin with fewer than 10 points is not fitted. LOESS smooths the
+   points across GC.
+4. **Factor.** At each point, the bin's mean ratio over the smoothed ratio. A fragment's weight is
+   its cell's factor. A cell without one (too few fragments there, or a length of 400 bp or more)
+   weighs 1: those fragments are not corrected.
 
-```
-For each fragment type (short, intermediate, long):
-1. Bin fragments by GC content (0.00-1.00 in 0.01 steps)
-2. Fit LOESS curve: count = f(gc)
-3. Compute correction factor: factor[gc] = median(count) / loess_fit[gc]
-4. Apply: corrected_count = raw_count × factor[gc]
-```
+### LOESS settings
 
-### Configuration
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| LOESS fraction | 0.3 | Fraction of data for local fitting |
-| LOESS iterations | 3 | Robustness iterations |
-| Delta | 0.01 | Smoothing delta |
-
----
-
-## Fragment Length Bins
-
-GC correction is applied per fragment length bin (17 bins, 20bp width):
-
-| Bin | Range | Fragment Type |
-|-----|-------|---------------|
-| 0 | 60-79bp | Ultra-short |
-| 1 | 80-99bp | Ultra-short |
-| 2-4 | 100-159bp | Short |
-| 5-7 | 160-219bp | Intermediate |
-| 8-16 | 220-400bp | Long |
+| Parameter | Value | Meaning |
+|-----------|-------|---------|
+| Fraction | 0.3 | Share of a bin's points each local fit uses |
+| Iterations | 3 | Robustness iterations, which down-weight outlying points |
+| Delta | 0.01 | A point within this GC distance of the last one fitted is interpolated, not fitted |
 
 ---
 
@@ -88,6 +80,16 @@ bias as signal. Add `--skip-pon` to write them unscored. Under run-all that leav
 scored. The single `motif` and `region-mds` tools take no GC option, and what they write nothing
 GC-weights, so over a folder `extract --no-gc-correct` wrote they still z-score against a PON.
 
+So is a population without a model, with correction on: a panel whose on-target fragments are
+too few to fit one runs them uncorrected, and run-all, the tools on the unified pipeline and
+`region-entropy` refuse a PON for it, naming the population. run-all refuses after extraction,
+the first moment the models are known, and before any table is scored; the folder keeps the
+extraction, and a rerun into it with `--skip-pon` writes the features unscored. In Nextflow the
+refusal fails the sample's run-all task: a profile that retries a failed task and then ignores it,
+as the institutional one does, extracts the sample again on each retry and then leaves it out, and
+the cohort check reports it as `EXPECTED.NO_FINGERPRINT` ([outputs](../nextflow/outputs.md)); its
+task log names the population. Rerun it in a samplesheet of its own with `--skip_pon`.
+
 In Nextflow, `--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every
 tool that takes it in tool-level mode, and needs `--skip_pon`: without it the pipeline stops at
 launch, since an assay loads its bundled PON unasked.
@@ -95,10 +97,13 @@ launch, since an assay loads its bundled PON unasked.
 ### Using Pre-computed Factors
 
 ```bash
-# mFSD can use factors from extract. It computes each fragment's GC from the
-# reference, so the reference is required with them.
+# mFSD can use the tables from extract. It computes each fragment's GC from the
+# reference, so the reference is required with them. On a panel, give both tables and
+# the targets: each fragment is weighted by its own population's table.
 krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
     --correction-factors output/sample.correction_factors.tsv \
+    --correction-factors-ontarget output/sample.correction_factors.ontarget.tsv \
+    --target-regions targets.bed \
     -o output/
 ```
 
@@ -117,16 +122,33 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 | **OCF** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
 | **Region Entropy** | `--gc-correct` | From extract | TFBS/ATAC fragment weighting |
 | **Region MDS** | | N/A | Uses raw motif counts (no GC correction) |
-| **mFSD** | `--correction-factors` | Manual input | Uses pre-computed CSV |
+| **mFSD** | `--correction-factors`, `--correction-factors-ontarget` | From extract, named | Each fragment by its population's table; run-all passes both |
 | **motif** | N/A | N/A | No GC correction |
 | **UXM** | N/A | N/A | No GC correction |
 
 ### Panel Data (--target-regions)
 
 When `--target-regions` is provided to `extract`:
-- GC model is built from **off-target** fragments only
-- Avoids capture bias contamination
+- Two GC models: the off-target one from **off-target** fragments only, so capture bias does not
+  enter it, and the on-target one from on-target fragments
+- Each is fitted against its own expected counts: the off-target model against the genome's GC
+  reference, the on-target model against the fragments its targets could yield (below)
 - Generates both `.correction_factors.*` (off-target) and `.correction_factors.ontarget.*` (on-target), in the run's `--output-format`
+- Each fragment is corrected with its own population's table in every table of the unified
+  pipeline (FSC, FSR, FSD, OCF, WPS, panel WPS): an on-target fragment with the on-target one,
+  any other with the off-target one. Gene FSC and the panel TFBS and ATAC sites use the on-target
+  table for all their fragments, the genome-wide TFBS and ATAC the off-target one
+- No table stands in for another: a population without its table runs uncorrected wherever its
+  fragments are counted, and is not scored against a PON (below)
+
+**What each model is fitted against.** A model's factors are its observed counts over its
+expected counts, by length bin and GC. The targets' GC is not the genome's, so the on-target
+model's expected counts are the fragments extraction could have counted on-target: for each
+length bin, at its midpoint length, every fragment that overlaps a target, lies inside its contig
+and misses the blacklist, at extraction's own GC. Fitted against the genome-wide reference
+instead, the on-target model took the targets' own GC composition for bias and removed it too; on
+the PON donors' panels that inverted the on-target GC bias rather than flattening it. Fitted
+against its targets, it corrects capture's GC bias and leaves their composition alone.
 
 **Which table a feature uses.** Every consumer finds its table through one resolver
 (`core.gc_assets.resolve_gc_factors`): beside the BED only, where extraction wrote it with the
@@ -139,8 +161,8 @@ almost every fragment), or the table is not beside the BED, no feature step fits
 tools on the unified pipeline (`fsc`, `fsr`, `fsd`, `wps`, `ocf`) and `region-entropy` run the
 features that correct with it uncorrected, and warn, saying whether re-extracting can give one; a
 single tool whose sample record names a table stops instead (below). A panel with no on-target
-table corrects panel WPS, TFBS and ATAC with the off-target one, runs gene FSC uncorrected, and
-warns. Extraction records it (`gc_correction_applied_offtarget=False`). Extraction never goes on
+table runs its on-target fragments uncorrected in every table, never with the off-target one,
+and warns. Extraction records it (`gc_correction_applied_offtarget=False`). Extraction never goes on
 without a table it could not write, or without the genome's GC reference: either fails it, and a
 rerun's earlier files stay as they were ([extract](../features/core/extract.md)). A table
 that cannot be read stops the run before any feature that corrects with it is computed. A table
@@ -160,17 +182,14 @@ is computed. A single tool never writes these fields. One whose tables differ fr
 table on one side only, or two kinds) exits 1 before writing anything, as `wps --no-gc-correct`
 does over a corrected extraction, or `wps` once the table is removed; rerun it with the GC setting
 the record names, restore the table, or use a fresh output folder. Two runs without a table agree,
-whatever the reasons. A tool compares only the tables it corrects with: the on-target one only for
-gene FSC, for WPS, TFBS or ATAC over a panel's targets (`--assay`), or for region-entropy's target
-split. A record without these fields, as 0.9.x wrote, stays without them, and `build-pon`
+whatever the reasons. A tool compares only the tables it corrects with: over a panel's targets
+both, since its on-target fragments are corrected with the on-target one; otherwise the
+off-target one. A record without these fields, as 0.9.x wrote, stays without them, and `build-pon`
 refuses it, in a `--from-outputs` folder or beside a BED.gz donor.
 
 So `gc_correction_applied_*` says how a population's features are corrected by run-all, the tools
-on the unified pipeline and `region-entropy`, with three exceptions. The main pass corrects every
-table it writes, its `.ontarget` tables included, with the off-target table. A panel with no
-on-target table records `gc_correction_applied_ontarget=False`, yet corrects panel WPS, TFBS and
-ATAC, and the on-target half of region-entropy's target split, with the off-target one (above). The
-single `mfsd` corrects with whatever `--correction-factors` names, which the record does not
+on the unified pipeline and `region-entropy`, with one exception: the single `mfsd` corrects with
+whatever `--correction-factors` and `--correction-factors-ontarget` name, which the record does not
 describe.
 
 !!! warning "0.9.x cohorts"
@@ -185,24 +204,20 @@ describe.
 
 ## Building GC Reference Assets
 
-The `build-gc-reference` command pre-computes reference GC data:
+The `build-gc-reference` command pre-computes the genome's GC reference, which the off-target
+model is fitted against (shipped for GRCh37 and GRCh38). A panel needs nothing more: its
+on-target model is fitted at extraction, against the fragments its targets could yield.
 
 ```bash
-# Standard (WGS) mode
 krewlyzer build-gc-reference hg19.fa -o data/gc/ -e hg19-blacklist.bed
-
-# Panel mode (generates both WGS and on-target assets)
-krewlyzer build-gc-reference hg19.fa -o data/gc/ -T msk_targets.bed
 ```
 
 ### Output Files
 
-| Mode | File | Description |
-|------|------|-------------|
-| Standard | `valid_regions_{genome}.bed.gz` | 100kb bins for GC estimation |
-| Standard | `ref_genome_GC_{genome}.parquet` | Expected fragment counts |
-| Panel | `valid_regions_{genome}.ontarget.bed.gz` | Bins overlapping targets |
-| Panel | `ref_genome_GC_{genome}.ontarget.parquet` | On-target expected counts |
+| File | Description |
+|------|-------------|
+| `valid_regions_{genome}.bed.gz` | 100kb bins for GC estimation |
+| `ref_genome_GC_{genome}.parquet` | Expected fragment counts |
 
 ### Options
 
@@ -210,7 +225,6 @@ krewlyzer build-gc-reference hg19.fa -o data/gc/ -T msk_targets.bed
 |--------|-------------|
 | `-o, --output` | Output directory (required) |
 | `-e, --exclude-regions` | Blacklist BED to exclude |
-| `-T, --target-regions` | Target BED for panel mode |
 | `--bin-size` | Bin size in bp (default: 100kb) |
 | `-n, --genome-name` | Genome name (default: from FASTA) |
 
@@ -230,66 +244,50 @@ length_bin_min	length_bin_max	gc_percent	observed	expected	correction_factor
 | `length_bin_min` | Fragment length bin lower bound (bp) |
 | `length_bin_max` | Fragment length bin upper bound (bp) |
 | `gc_percent` | GC content percentage (0–100) |
-| `observed` | Raw fragment count |
-| `expected` | Expected count from LOESS model |
-| `correction_factor` | `expected / observed` — multiply raw counts by this |
+| `observed` | Fragments extraction counted in the cell |
+| `expected` | Expected count: the genome's GC reference (off-target table) or the fragments the targets could yield (`.ontarget` table) |
+| `correction_factor` | The fragment's weight: the bin's mean observed/expected ratio over the smoothed ratio at this GC ([How It Works](#how-it-works)) |
 
 ---
 
-## PON-based Hybrid Correction
+## GC Correction and the PON
 
-When a PON model is provided, correction uses a **hybrid approach**:
-
-```mermaid
-flowchart LR
-    obs[Observed Counts] --> pon[PON Correction]
-    pon --> |"observed / pon_expected"| res[Residual LOESS]
-    res --> |"pon_corrected / residual"| final[Final Counts]
-```
-
-**Algorithm:**
-1. **PON correction**: Divide by assay-specific expected coverage
-2. **Residual LOESS**: Fit sample-specific residual bias
-3. **Final**: Divide PON-corrected counts by residual
-
-This removes both assay-wide and sample-specific GC effects.
+A PON corrects nothing. Each sample is corrected with its own models, and a PON's baselines are
+fitted to donors corrected the same way: that is why uncorrected features, or a population
+without a model, are not scored against one ([above](#disable-gc-correction)). The same way means
+by the same method: a table says nothing of how it was fitted, so a run scored against a PON
+refuses tables from an extraction older than the PON's floor, or from one that recorded no
+release beside the BED ([Version compatibility](../reference/pon-models.md#version-compatibility)). FSC divides each
+channel by the PON's baseline for it, from its `gc_bias` block (`gc_bias_ontarget` on target),
+for its `*_log2` columns. FSR divides its short and long counts by the `gc_bias` baselines before
+taking their ratio.
 
 ---
 
 ## Implementation Details
 
-### Rust Module: `gc_correction.rs`
+### Rust
 
-Key structures:
-
-```rust
-/// Fragment length bins (17 bins, 60-400bp)
-pub struct LengthBin(u8);
-
-/// GC correction factors lookup
-pub struct CorrectionFactors {
-    factors: HashMap<(LengthBin, u8), f64>,
-    stats: HashMap<(LengthBin, u8), CorrectionBinStats>,
-}
-
-/// Apply LOESS-based correction
-pub fn correct_gc_bias(
-    gc_values: &[f64],
-    counts: &[f64],
-    config: Option<GcCorrectionConfig>
-) -> Result<Vec<f64>>
-```
+- `gc_correction.rs::compute_gcfix_factors` fits one population's model ([How It Works](#how-it-works)).
+- `gc_correction.rs::PopulationModels` holds a run's two models; `PopulationModels::weight` gives
+  a fragment its population's factor in FSC, FSD, OCF and WPS, and `PopulationModels::factor` in
+  mFSD. Region entropy weights every fragment of a run by one table
+  (`CorrectionFactors::get_factor`), as [above](#panel-data-target-regions).
+- `extract_motif.rs::on_target_expected` counts the on-target model's expected cells, from the
+  reference, the targets and the blacklist extraction applied.
 
 ### Python Interface
 
 ```python
 from krewlyzer import _core
 
-# Fit and write a sample's correction factors: extraction does this, and no other step fits one.
-# Returns the number of bins written (0, and no file, when none could be fitted).
+# Fit and write one population's factors: extraction does this, and no other step fits one.
+# Returns the number of cells written (0, and no file, when none could be fitted).
 _core.gc.compute_and_write_gc_factors(
     observations,                  # {(length_bin, gc_percent): count}, from extraction
-    "ref_genome_GC_hg19.parquet",  # the genome's GC reference
+    expected,                      # the genome's GC reference (a path) for the off-target
+                                   # model, or {(length_bin, gc_percent): count} for the
+                                   # on-target one: extraction's targets' counts
     "sample.correction_factors",   # base path; the format sets the extension
     output_format="both",   # "tsv", "parquet", or "both"
     compress=True,           # gzip-compress TSV output
@@ -300,10 +298,6 @@ _core.gc.compute_and_write_gc_factors(
 
 ## When to Disable
 
-Disable GC correction (`--no-gc-correct`) when:
-
-- Comparing raw signal across samples with known GC differences
-- Validating uncorrected patterns
-- Working with very small regions where LOESS may be unstable
-
-For most applications, **keep correction enabled** (default).
+Disable GC correction (`--no-gc-correct`) only to see uncorrected signal, for instance what the
+correction changes. Uncorrected features cannot be scored against a PON
+([above](#disable-gc-correction)). Otherwise **keep correction enabled** (the default).

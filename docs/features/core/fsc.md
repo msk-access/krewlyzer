@@ -143,7 +143,7 @@ channel_count += weight  # Instead of += 1
 
 This removes GC bias **before** ML, not after. The correction factors come from:
 - **WGS**: Computed from all genome-wide fragments
-- **Panel**: Computed from **off-target reads only** (when `--target-regions` provided)
+- **Panel** (`--target-regions`): one model per population, each fitted on its own fragments; a fragment is weighted by its population's model ([GC correction](../../guides/gc-correction.md#panel-data-target-regions))
 
 ### Bin Assignment
 
@@ -181,7 +181,7 @@ krewlyzer fsc -i sample.bed.gz -o output/ --bin-input custom_bins.bed
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
 | `--bin-input` | `-b` | PATH | | Custom bin file (default: 100kb genome-wide) |
-| `--pon-model` | `-P` | PATH | | PON model for hybrid GC correction |
+| `--pon-model` | `-P` | PATH | | PON model whose baselines the counts are normalised against |
 | `--pon-variant` | | TEXT | all_unique | PON variant: `all_unique` or `duplex` |
 | `--skip-pon` | | FLAG | | Skip PON z-score normalization |
 | `--target-regions` | `-T` | PATH | | Target BED (for on/off-target FSC split) |

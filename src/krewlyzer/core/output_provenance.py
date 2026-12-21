@@ -511,6 +511,13 @@ def record_vouches_for_filters(
 #: reader then picks by its own rule: downstream reads the old Parquet.
 TABLE_FORMATS = "table_formats"
 
+#: The record column naming the release that extracted the sample: its BED and the GC factor tables
+#: fitted with it. Its own column, not `krewlyzer_version`, which the stages after extraction write
+#: and which `refuse_a_record_in_use` takes as a sign of them. A scored run holds the tables to the
+#: PON's floor by it (`pon_integration.refuse_uncorrected_scoring`): a table says nothing of how
+#: it was fitted.
+EXTRACTION_VERSION = "extraction_krewlyzer_version"
+
 
 def _as_table_formats(extensions: Sequence[str]) -> str:
     """The `table_formats` a run writing exactly these extensions records, else the extensions
@@ -634,8 +641,8 @@ def refuse_a_different_configuration(
 
     Called by every entry point that writes a settings-dependent set of tables, before it writes
     anything: run-all, `extract`, the `run_features` tools, `motif`, `region-entropy`,
-    `region-mds`, `uxm` (the genome picks its markers) and `mfsd` (its five read filters); not
-    run-all's own calls or the PON build, which own the record they write.
+    `region-mds`, `uxm` (the genome picks its markers) and `mfsd` (its genome, assay, targets and
+    five read filters); not run-all's own calls or the PON build, which own the record they write.
     ``given`` holds the settings this entry point takes, by `CONFIGURATION_FIELDS` name; a setting
     it does not take is not compared. Nothing to compare in a fresh folder, nor for a field the
     record does not hold (written before the field existed), nor for the filters of a record that
@@ -975,6 +982,22 @@ def record_file(base: Path) -> Optional[Path]:
     """
     parquet = base.with_name(f"{base.name}.parquet")
     return parquet if parquet.exists() else resolve_table_path(base)
+
+
+def extraction_release(bed: Path) -> str:
+    """The release the extraction that wrote ``bed`` recorded beside it (`EXTRACTION_VERSION`), and
+    with it the GC factor tables `gc_assets.resolve_gc_factors` finds there; ``""`` when nothing
+    there names one: no record, or one written before extraction recorded its release.
+
+    Raises when the record cannot be read: what it says decides whether the tables may be scored.
+    """
+    import pandas as pd
+
+    frame = _read_record(record_file(record_beside_bed(bed)))
+    if frame is None or frame.empty or EXTRACTION_VERSION not in frame.columns:
+        return ""
+    value = frame[EXTRACTION_VERSION].iloc[0]
+    return "" if pd.isna(value) else str(value).strip()
 
 
 def adopt_extraction_record(
@@ -1507,6 +1530,7 @@ _RECORD_TEXT = (
     "pon_digest",
     "pon_krewlyzer_version",
     "krewlyzer_version",
+    EXTRACTION_VERSION,
     "krewlyzer_commit",
 )
 

@@ -15,10 +15,12 @@ from __future__ import annotations
 import dataclasses
 import fnmatch
 import logging
+import shutil
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Iterator, Tuple
+from typing import Dict, Iterator, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -27,16 +29,19 @@ from conftest import clean_commit, requires_data
 from krewlyzer.assets import AssetManager
 from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
 from krewlyzer.core import gene_bed as gene_bed_module
+from krewlyzer.core.gc_assets import POPULATIONS
 
-from .runall import SAMPLE, record, synth_run_all, write_vcf
+from .pon_donor import factor_tables
+from .runall import SAMPLE, record, synth_run_all, write_arms, write_vcf
 from .synth import GC_FIT, make_sample
-from .tool_level import run_tools
+from .tool_level import mode_options, run_bed_tools, run_extract, run_tools
 
 pytestmark = [pytest.mark.invariant, pytest.mark.slow, requires_data]
 
-#: The tables GC correction weights: every fragment count behind them is multiplied by its factor.
-#: The panel-only ones (gene FSC, panel WPS, on-target TFBS/ATAC) take the on-target table.
-CORRECTED = (
+#: The tables GC correction weights that the BED tools write: every fragment count behind them is
+#: multiplied by its factor. The panel-only ones (gene FSC, panel WPS, on-target TFBS/ATAC) take
+#: the on-target table.
+CORRECTED_FROM_BED = (
     "*.FSC.parquet",
     "*.FSC.ontarget.parquet",
     "*.fsc_counts.parquet",
@@ -66,6 +71,10 @@ CORRECTED = (
     "*.ATAC.ontarget.sync.parquet",
 )
 
+#: And mFSD's, which reads the BAM: its weighted counts and GC-corrected VAF move; the raw counts,
+#: sizes and tests are unweighted.
+CORRECTED = CORRECTED_FROM_BED + ("*.mFSD.parquet",)
+
 #: Tables nothing corrects: they must not move with the switch.
 UNCORRECTED = (
     "*.EndMotif*.parquet",
@@ -79,11 +88,6 @@ UNCORRECTED = (
     # fragments while the foreground WPS is weighted. If that changes, move it to CORRECTED.
     "*.WPS_background.parquet",
 )
-
-#: Corrected by run-all only. Run-all hands mFSD extract's factor table (`NonREF_Weighted` moves);
-#: tool-level passes it none, the difference `docs/nextflow/outputs.md` lists, so there it must
-#: not move.
-RUN_ALL_ONLY = ("*.mFSD.parquet",)
 
 #: Corrected tables with no rows on the synthetic sample, by layout, with the reason: equal on
 #: and off because both are empty. Checked to be empty, so an entry goes stale when it is not.
@@ -124,6 +128,11 @@ NOT_WRITTEN = {
 MODES = ("run-all", "tool-level")
 LAYOUTS = ("panel", "wgs")
 
+#: A panel whose targets are one 2 kb region of each contig: too few on-target fragments to fit
+#: a table, so extraction fits the off-target one only and records why there is no other. The
+#: regions are OCF's and TFBS/ATAC's, so every on-target table holds rows.
+SPARSE = "sparse-panel"
+
 
 def _tables(folder_of: Dict[str, Path]) -> Dict[str, pd.DataFrame]:
     return {
@@ -150,16 +159,24 @@ def _layout(s, layout: str) -> Iterator[Tuple[object, dict]]:
     The bundled xs1 gene BED, panel WPS anchors and panel TFBS/ATAC regions are hg19 coordinates
     outside the synthetic contigs: gene FSC counted zeros, and WPS.panel, TFBS.ontarget and
     ATAC.ontarget held no rows, all equal on and off for nothing. They are pointed at synthetic
-    files here. The targets are the whole of chr1: the 8 x 2 kb ones hold too few fragments for
-    an on-target factor table, the one gene FSC corrects with, so it ran uncorrected both ways.
+    files here. The panel's targets are the whole of chr1: the 8 x 2 kb ones hold too few
+    fragments for an on-target factor table, the one gene FSC corrects with, so it ran
+    uncorrected both ways. `SPARSE` is a panel with too few for that, on purpose.
     """
-    if layout != "panel":
+    if layout not in ("panel", SPARSE):
         yield s, {}
         return
     folder = s.directory / "panel"
     folder.mkdir(exist_ok=True)
-    targets = folder / "targets.bed"
-    targets.write_text("chr1\t0\t300000\n")
+    targets = folder / f"{layout}.targets.bed"
+    if layout == SPARSE:
+        first = {}
+        for line in s.assets.regions.read_text().splitlines():
+            chrom, start, end = line.split("\t")[:3]
+            first.setdefault(chrom, f"{chrom}\t{start}\t{end}\n")
+        targets.write_text("".join(first.values()))
+    else:
+        targets.write_text("chr1\t0\t300000\n")
     genes = folder / "genes.bed"
     rows = [PANEL_GENE_HEADER]
     for exon, line in enumerate(s.assets.targets.read_text().splitlines()):
@@ -209,7 +226,6 @@ def _run(
             gc_correct=gc_correct,
         )
         return {f.name: out for f in out.iterdir() if f.is_file()}
-    published: Dict[str, Path] = {}
     with _layout(s, layout) as (s, _):
         folders = run_tools(
             s,
@@ -219,6 +235,12 @@ def _run(
             vcf,
             gc_correct=gc_correct,
         )
+    return _published(folders)
+
+
+def _published(folders: Dict[str, Path]) -> Dict[str, Path]:
+    """``{file name: the folder holding it}``: what each module's task publishes."""
+    published: Dict[str, Path] = {}
     for module, folder in folders.items():
         declared = nf.outputs(module)
         for f in folder.iterdir():
@@ -261,7 +283,7 @@ def test_every_table_is_classified(on_and_off):
     """A table in none of the lists is never compared: a stage that ignored the switch there would
     pass. Gene FSC, panel WPS and on-target TFBS/ATAC were in none until #124's review.
     """
-    globs = CORRECTED + UNCORRECTED + RUN_ALL_ONLY
+    globs = CORRECTED + UNCORRECTED
     tables = _tables(on_and_off[0])
     assert not [n for n in tables if not any(fnmatch.fnmatchcase(n, g) for g in globs)]
 
@@ -280,14 +302,10 @@ def test_every_corrected_table_is_written(on_and_off):
 
 def test_the_switch_moves_every_corrected_table(on_and_off):
     on, off = map(_tables, on_and_off[:2])
-    mode, layout = on_and_off[2:]
+    layout = on_and_off[3]
     assert set(on) == set(off), "the switch changed which tables are written"
     no_rows = [g for (where, g) in NO_ROWS if where == layout]
-    globs = CORRECTED + (RUN_ALL_ONLY if mode == "run-all" else ())
-    assert mode == "tool-level" or any(
-        fnmatch.fnmatchcase(n, RUN_ALL_ONLY[0]) for n in on
-    ), "run-all wrote no mFSD table"
-    corrected = [n for n in on if any(fnmatch.fnmatchcase(n, g) for g in globs)]
+    corrected = [n for n in on if any(fnmatch.fnmatchcase(n, g) for g in CORRECTED)]
     empty = [n for n in corrected if any(fnmatch.fnmatchcase(n, g) for g in no_rows)]
     assert all(on[n].empty for n in empty), f"carry rows now, off NO_ROWS: {empty}"
     corrected = [n for n in corrected if n not in empty]
@@ -304,19 +322,140 @@ def test_the_switch_moves_every_corrected_table(on_and_off):
 
 def test_the_switch_moves_nothing_else(on_and_off):
     on, off = map(_tables, on_and_off[:2])
-    globs = UNCORRECTED + (RUN_ALL_ONLY if on_and_off[2] == "tool-level" else ())
     for name in on:
-        if any(fnmatch.fnmatchcase(name, g) for g in globs):
+        if any(fnmatch.fnmatchcase(name, g) for g in UNCORRECTED):
             pd.testing.assert_frame_equal(on[name], off[name], check_dtype=False)
 
 
+#: Tables both populations' fragments reach, until each holds one: their fragments are corrected
+#: each with its own population's model, so both models move them. Checked, so an entry goes
+#: stale when its table holds one population.
+POOLED = {
+    "*.OCF.parquet": "every fragment at a genome-wide region, until the main OCF is off-target",
+    "*.OCF.sync.parquet": "as the main OCF",
+    "*.WPS.parquet": "every fragment near an anchor, until the main WPS is off-target by reach",
+    "*.WPS.panel.parquet": "every fragment near a panel anchor, until it is on-target",
+}
+
+#: Name parts of the tables of on-target fragments, chosen by their regions (panel genes, panel
+#: anchors, sites a target overlaps): every other table, each main one included, is off-target.
+#: Gene FSC and the panel TFBS/ATAC sites also count off-target fragments still, and the main
+#: TFBS/ATAC on-target ones, each with its table's model, until each table holds its own
+#: population only.
+ON_TARGET_TABLES = (".ontarget.", ".gene.", ".regions.", ".panel.")
+
+#: The corrected tables tool-level mode writes from the BED. mFSD's, from the BAM, is
+#: `test_mfsd_weights_each_fragment_by_its_populations_model_at_its_gc`.
+BY_MODEL = tuple(g for g in CORRECTED_FROM_BED if g not in NOT_WRITTEN["tool-level"])
+
+
+def _models(name: str) -> set:
+    """The populations whose model corrects some fragment of the table ``name``."""
+    if any(fnmatch.fnmatchcase(name, g) for g in POOLED):
+        return set(POPULATIONS)
+    on_target = any(k in name for k in ON_TARGET_TABLES)
+    return {"on_target" if on_target else "off_target"}
+
+
+def _perturb(folder: Path, population: str) -> None:
+    """Multiply each of ``population``'s factors by its own number between 0.5 and 2. A constant
+    would not do: every proportion, ratio and entropy cancels it."""
+    (name,) = factor_tables(folder, population)
+    assert name.endswith(".parquet"), name
+    table = pd.read_parquet(folder / name)
+    rng = np.random.default_rng(0)
+    table["correction_factor"] *= rng.uniform(0.5, 2.0, len(table))
+    table.to_parquet(folder / name, index=False)
+
+
+@pytest.fixture(scope="module")
+def by_model(sample, tmp_path_factory):
+    """``{"fitted" | population: {table name: table}}``: the panel layout's BED tools over one
+    extraction, and over copies of it with that population's factor table perturbed."""
+    s, _ = sample
+    root = tmp_path_factory.mktemp("by_model")
+    fmt = ["--output-format", "parquet"]
+    runs = ("fitted",) + POPULATIONS
+    with _layout(s, "panel") as (s, _):
+        extracted = run_extract(s, root / "fitted" / "extract", fmt, panel=True)
+        fitted = factor_tables(extracted, *POPULATIONS)
+        assert len(fitted) == 2, f"both populations' tables, not {fitted}: void"
+        for population in POPULATIONS:
+            shutil.copytree(extracted, root / population / "extract")
+            _perturb(root / population / "extract", population)
+        return {
+            run: _tables(
+                _published(
+                    run_bed_tools(s, root / run / "extract", root / run, fmt, True)
+                )
+            )
+            for run in runs
+        }
+
+
+@pytest.mark.parametrize("table", BY_MODEL, ids=lambda g: g[2 : -len(".parquet")])
+def test_each_table_reads_only_its_population_model(by_model, table):
+    """Each fragment is corrected with its own population's GC model: an on-target one with the
+    on-target model, any other with the off-target one. So perturbing one model moves exactly
+    the tables whose fragments it corrects. The single pass corrected every fragment with the
+    off-target model, and the panel WPS every fragment with the on-target one."""
+    (name,) = fnmatch.filter(by_model["fitted"], table)
+    fitted = by_model["fitted"][name]
+    assert not fitted.empty, f"{name} holds no rows: void"
+    moved = {p for p in POPULATIONS if not _same(fitted, by_model[p][name])}
+    assert moved == _models(name), f"{name} moved with {sorted(moved)}"
+
+
+@pytest.fixture(scope="module")
+def without_on_target_model(sample, tmp_path_factory):
+    """``{gc_correct: {table name: table}}``: the sparse panel's BED tools, with GC correction on
+    (extraction fits the off-target model only) and off."""
+    s, _ = sample
+    root = tmp_path_factory.mktemp("without_on_target_model")
+    fmt = ["--output-format", "parquet"]
+    runs = {}
+    with _layout(s, SPARSE) as (s, _):
+        for gc_correct in (True, False):
+            run = root / ("on" if gc_correct else "off")
+            extracted = run_extract(s, run / "extract", fmt, True, gc_correct)
+            if gc_correct:
+                assert factor_tables(extracted, "off_target"), "no model at all: void"
+                assert not factor_tables(extracted, "on_target"), "an on-target model"
+            runs[gc_correct] = _tables(
+                _published(run_bed_tools(s, extracted, run, fmt, True, gc_correct))
+            )
+    return runs
+
+
+@pytest.mark.parametrize("table", BY_MODEL, ids=lambda g: g[2 : -len(".parquet")])
+def test_a_panel_without_an_on_target_model_leaves_on_target_tables_uncorrected(
+    without_on_target_model, table
+):
+    """No model stands in for another. With no on-target model, a table whose fragments only the
+    on-target model would correct is the table GC correction off writes, and a table with
+    off-target fragments is still corrected. The panel TFBS and ATAC sites were corrected with
+    the off-target model instead."""
+    on, off = (without_on_target_model[gc] for gc in (True, False))
+    (name,) = fnmatch.filter(on, table)
+    assert not on[name].empty, f"{name} holds no rows: void"
+    if _models(name) == {"on_target"}:
+        assert _same(
+            on[name], off[name]
+        ), f"{name} was corrected with no model of its own"
+    else:
+        assert not _same(on[name], off[name]), f"{name} was not corrected"
+
+
+@pytest.mark.parametrize("gc_correct", [True, False], ids=["gc-on", "gc-off"])
 @pytest.mark.parametrize("layout", LAYOUTS)
-def test_without_gc_correction_tool_level_equals_run_all(sample, tmp_path, layout):
-    """Invariant #6 under the other setting. With it on, mFSD is the one listed difference
-    (`docs/nextflow/outputs.md`); off, nothing corrects it in either mode."""
+def test_tool_level_equals_run_all(sample, tmp_path, layout, gc_correct):
+    """Invariant #6 under both settings, on a sample that fits both GC models: each population's
+    table corrects its own fragments on both routes. `test_tool_level_matches_runall.py` holds it
+    on BASELINE, which fits no GC model, so there it holds whatever the routes correct with.
+    """
     s, vcf = sample
-    runall = _tables(_run("run-all", layout, False, tmp_path / "r", s, vcf))
-    tools = _tables(_run("tool-level", layout, False, tmp_path / "t", s, vcf))
+    runall = _tables(_run("run-all", layout, gc_correct, tmp_path / "r", s, vcf))
+    tools = _tables(_run("tool-level", layout, gc_correct, tmp_path / "t", s, vcf))
     differ = []
     for name, frame in sorted(tools.items()):
         if name not in runall:
@@ -327,9 +466,7 @@ def test_without_gc_correction_tool_level_equals_run_all(sample, tmp_path, layou
             )
         except AssertionError:
             differ.append(name)
-    assert (
-        not differ
-    ), f"tool-level differs from run-all without GC correction: {differ}"
+    assert not differ, f"tool-level differs from run-all: {differ}"
 
 
 def test_the_record_says_whether_gc_correction_ran(sample, tmp_path):
@@ -385,7 +522,9 @@ def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
     monkeypatch.setattr(
         krewlyzer.mfsd,
         "mfsd_stage",
-        lambda **kwargs: given.append(kwargs.get("correction_factors")),
+        lambda **kwargs: given.append(
+            (kwargs["correction_factors"], kwargs["correction_factors_ontarget"])
+        ),
     )
     out, fresh = tmp_path / "out", tmp_path / "fresh"
     _run_all(s, out, layout, variants=vcf, gc_correct=True, **ALL_STAGES)
@@ -396,8 +535,11 @@ def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
     ), "the corrected run fitted no table"
     _run_all(s, out, layout, variants=vcf, gc_correct=False, **ALL_STAGES)
     assert sorted(out.glob("*.correction_factors*")), "the BED was not reused: void"
-    assert given[0] is not None, "mFSD was given no factors with GC correction on"
-    assert given[1] is None, f"mFSD corrected with {given[1]} under --no-gc-correct"
+    assert given[0][0] is not None, "mFSD was given no factors with GC correction on"
+    assert given[1] == (
+        None,
+        None,
+    ), f"mFSD corrected with {given[1]} under --no-gc-correct"
     row = record(out)
     assert str(row["gc_factors_offtarget"]).startswith("none:gc correction disabled")
     after = _corrected_tables(out)
@@ -486,19 +628,25 @@ def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
     assert not differ, f"the rerun is not the fresh run, exactly: {differ}"
 
 
-def _pon(path: Path) -> Path:
-    """A PON that loads: every PON is built from GC-corrected donors (`from_outputs.gc_reason`)."""
-    pd.DataFrame(
-        [
-            {
-                "table": "metadata",
-                "schema_version": "1.0",
-                "assay": "xs1",
-                "n_samples": 21.0,
-                "krewlyzer_version": format_version(MIN_PON_VERSION),
-            }
-        ]
-    ).to_parquet(path)
+def _pon(path: Path, targets: Optional[Path] = None) -> Path:
+    """A PON that loads: every PON is built from GC-corrected donors (`from_outputs.gc_reason`).
+    With ``targets``, a panel PON built on them."""
+    from krewlyzer.core.output_provenance import target_regions_digest
+
+    row = {
+        "table": "metadata",
+        "schema_version": "1.0",
+        "assay": "xs1",
+        "n_samples": 21.0,
+        "krewlyzer_version": format_version(MIN_PON_VERSION),
+    }
+    if targets is not None:
+        row.update(
+            panel_mode=True,
+            target_regions_file=targets.name,
+            target_regions_sha256=target_regions_digest(targets),
+        )
+    pd.DataFrame([row]).to_parquet(path)
     return path
 
 
@@ -567,6 +715,66 @@ def test_a_tool_refuses_to_score_uncorrected_features_against_a_pon(
     result = CliRunner().invoke(app, [str(a) for a in args])
     assert result.exit_code == 1, result.output
     assert "--skip-pon" in result.output and "Traceback" not in result.output
+
+
+#: A table each route writes with its fragments corrected, once rerun with `--skip-pon`.
+WRITES = {"run-all": "FSD.ontarget", "fsd": "FSD.ontarget", "region-entropy": "TFBS"}
+
+
+@pytest.mark.parametrize("route", sorted(WRITES))
+def test_a_missing_population_model_refuses_scoring(sample, tmp_path, capsys, route):
+    """No model stands in for another, so a population without one runs uncorrected; z-scored
+    against a PON's baselines, fitted to GC-corrected donors, its tables would read the sample's
+    GC bias as signal under `pon_applied=True`. The sparse panel's extraction fits no on-target
+    model. With a PON the run is refused before any table is scored, naming the model and the way
+    out; with `--skip-pon` it writes its tables unscored (run-all into the folder it refused), and
+    the record says why there is no model. run-all, `run_features` (`fsd`) and
+    `region-entropy` each check."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    s, _ = sample
+    refused = tmp_path / "refused"
+    with _layout(s, SPARSE) as (s, panel):
+        pon = _pon(tmp_path / "p.pon.parquet", targets=s.assets.targets)
+        if route == "run-all":
+            code = synth_run_all(s, refused, pon_model=pon, skip_pon=False, **panel)
+            said = capsys.readouterr().err  # run-all's console is stderr
+        else:
+            fmt = ["--output-format", "parquet"]
+            extracted = run_extract(s, tmp_path / "extract", fmt, panel=True)
+            args = [route, "-i", extracted / f"{SAMPLE}.bed.gz", "-s", SAMPLE, *fmt]
+            args += mode_options(s, True)
+            if route == "fsd":
+                args += ["-a", write_arms(s.directory / "arms.validated.bed", s)]
+            result = CliRunner().invoke(
+                app, [str(a) for a in args + ["-o", refused, "-P", pon]]
+            )
+            code, said = result.exit_code, result.output
+        said = " ".join(said.split())
+        assert code == 1, said[-2000:]
+        assert "on-target GC model" in said and "--skip-pon" in said, said[-2000:]
+        assert "Traceback" not in said
+        scored = [
+            f.name
+            for f in refused.glob("*.parquet")
+            if not f.name.endswith(".metadata.parquet")
+            and ".correction_factors" not in f.name
+        ]
+        assert not scored, f"a refused run wrote {scored}"
+
+        if route == "run-all":
+            assert synth_run_all(s, refused, **panel) is None
+            unscored = extracted = refused
+        else:
+            unscored = tmp_path / "unscored"
+            again = CliRunner().invoke(
+                app, [str(a) for a in args + ["-o", unscored, "--skip-pon"]]
+            )
+            assert again.exit_code == 0, again.output[-2000:]
+    assert (unscored / f"{SAMPLE}.{WRITES[route]}.parquet").exists()
+    assert str(record(extracted)["gc_factors_ontarget"]).startswith("none:")
 
 
 def test_motif_and_region_mds_score_against_a_pon_after_an_uncorrected_extract(

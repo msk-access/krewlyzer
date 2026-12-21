@@ -99,7 +99,6 @@ lib.rs
 | `uxm.rs` | Fragment-level methylation (UXM) |
 | `gc_correction.rs` | LOESS GC bias correction |
 | `gc_reference.rs` | Pre-computed GC reference generation |
-| `pon_model.rs` | PON model loading and hybrid correction |
 | `pon_builder.rs` | PON model construction |
 | `filters.rs` | Fragment filtering logic |
 

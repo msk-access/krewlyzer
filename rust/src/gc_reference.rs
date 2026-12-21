@@ -7,7 +7,7 @@
 //! These assets are generated once per reference genome and shipped with krewlyzer.
 
 use std::path::Path;
-use std::io::{BufRead, Write};
+use std::io::BufRead;
 use std::fs::File;
 use std::collections::HashMap;
 
@@ -16,7 +16,6 @@ use log::info;
 use pyo3::prelude::*;
 use crate::inputs::open_reference;
 use crate::contigs::{norm_chrom, ContigNames};
-use crate::targets::Targets;
 
 /// Length bins for GC correction (5bp bins from 60-1000bp = 188 bins)
 /// 
@@ -190,64 +189,6 @@ fn parse_bed_line(line: &str) -> Option<ValidRegion> {
         gc_content,
     })
 }
-
-/// Generate on-target valid regions by intersecting with target regions
-/// 
-/// # Arguments
-/// * `valid_regions_path` - Path to existing valid_regions.bed.gz
-/// * `target_regions_path` - Path to target regions BED (e.g., capture baits)
-/// * `output_path` - Path to write valid_regions_ontarget.bed.gz
-/// 
-/// # Returns
-/// * Number of on-target valid regions generated
-#[pyfunction]
-pub fn generate_valid_regions_ontarget(
-    valid_regions_path: &str,
-    target_regions_path: &str,
-    output_path: &str,
-) -> PyResult<usize> {
-    info!("Generating on-target valid regions...");
-    info!("  Valid regions: {}", valid_regions_path);
-    info!("  Target regions: {}", target_regions_path);
-    
-    // Load existing valid regions
-    let valid_regions = load_valid_regions(std::path::Path::new(valid_regions_path))
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to load valid regions: {:#}", e)))?;
-    
-    // The targets, by the one rule every on/off-target split uses
-    let targets = Targets::read(std::path::Path::new(target_regions_path))
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-
-    // The valid regions that share at least one base with a target
-    let ontarget_regions: Vec<_> = valid_regions
-        .iter()
-        .filter(|r| targets.overlaps(&r.chrom, r.start, r.end))
-        .cloned()
-        .collect();
-    
-    info!("  {} of {} valid regions overlap targets", ontarget_regions.len(), valid_regions.len());
-    
-    // Write output
-    let output_file = File::create(output_path)
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("Failed to create output file: {}", e)))?;
-    
-    let mut writer = noodles::bgzf::io::Writer::new(output_file);
-    
-    for region in &ontarget_regions {
-        let line = format!("{}\t{}\t{}\t{:.6}\n", region.chrom, region.start, region.end, region.gc_content);
-        writer.write_all(line.as_bytes())
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to write: {}", e)))?;
-    }
-    
-    writer.finish()
-        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to finish BGZF: {}", e)))?;
-    
-    let count = ontarget_regions.len();
-    info!("Generated {} on-target valid regions", count);
-    
-    Ok(count)
-}
-
 
 /// Generate valid regions BED file by excluding problematic and gap regions
 /// 

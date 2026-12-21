@@ -440,8 +440,8 @@ pub fn run_region_entropy(
 
     // -------------------------------------------------------------------------
     // Load GC correction factors for on-target fragments (panel mode)
-    // These factors correct for capture-specific GC bias in targeted regions
-    // Falls back to off-target factors if not provided
+    // These factors correct for capture-specific GC bias in targeted regions. Without them the
+    // on-target fragments run uncorrected: the off-target model's GC bias is not theirs.
     // -------------------------------------------------------------------------
     let factors_ontarget = if let Some(ref p) = gc_correction_ontarget_path {
         // CorrectionFactors::load() reads exactly the table the caller resolved
@@ -452,18 +452,17 @@ pub fn run_region_entropy(
                 Some(Arc::new(f))
             }
             Err(e) => {
-                // A table that exists but cannot be read is an error; a *missing* on-target table
-                // is the documented off-target fallback below.
+                // A table that exists but cannot be read is an error, never "uncorrected".
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
                     "RegionEntropy: cannot load on-target GC correction factors: {:#}", e)));
             }
         }
-    } else if target_regions_path.is_some() {
-        // Panel mode but no on-target factors - use off-target as fallback
-        log::debug!("RegionEntropy: Panel mode without on-target GC factors, using off-target factors");
-        factors_offtarget.clone()
     } else {
-        None  // WGS mode - no on-target factors needed
+        // WGS: no on-target fragments. A panel: the caller has warned why there is no table.
+        if target_regions_path.is_some() {
+            log::info!("RegionEntropy: no on-target GC model; on-target fragments run uncorrected");
+        }
+        None
     };
 
     // -------------------------------------------------------------------------

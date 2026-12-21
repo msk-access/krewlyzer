@@ -254,6 +254,7 @@ def _pipeline(bed, targets, out, **features):
     _core.run_unified_pipeline(
         str(bed),
         None,
+        None,
         args["fsc_bins"],
         args["fsc_output"],
         args["wps_regions"],
@@ -334,27 +335,6 @@ def _region_entropy_route(reference, bam, bed, targets, out, named):
     return pd.read_csv(out / "s.TFBS.ontarget.tsv", sep="\t")["count"].sum()
 
 
-def _gc_regions(reference, bam, bed, targets, out, named):
-    """Valid GC windows kept as on-target, against the windows a target shares a base with."""
-    windows = [
-        ("1", 0, 1_000),
-        ("1", 1_000, 1_100),
-        ("1", 1_999, 2_100),
-        ("1", 2_000, 2_100),
-        ("1", 2_900, 3_100),
-        ("GL000220.1", 1_500, 1_600),
-        ("GL000220.1", 4_000, 4_100),
-    ]
-    valid = _write(out / "valid.bed", [(named(c), s, e, 0.5) for c, s, e in windows])
-    kept_path = out / "valid.ontarget.bed.gz"
-    _core.gc.generate_valid_regions_ontarget(str(valid), str(targets), str(kept_path))
-    kept = pd.read_csv(kept_path, sep="\t", header=None)
-    # The table names its contigs without `chr`, as its parser always has: the windows are compared
-    return {(c.removeprefix("chr"), s, e) for c, s, e in kept[[0, 1, 2]].values}, {
-        w for w in windows if _covered(*w)
-    }
-
-
 _FRAGMENT_ROUTES = {
     "extraction": _extraction,
     "fsd": _fsd,
@@ -362,7 +342,6 @@ _FRAGMENT_ROUTES = {
     "ocf": _ocf,
     "region_entropy": _region_entropy_route,
 }
-_POSITION_ROUTES = {"gc_ontarget_regions": _gc_regions}
 
 
 @pytest.mark.parametrize(
@@ -370,27 +349,19 @@ _POSITION_ROUTES = {"gc_ontarget_regions": _gc_regions}
     ["plain", "chr", "chrchr"],
     ids=["targets-plain", "targets-chr", "targets-chrchr"],
 )
-@pytest.mark.parametrize("route", [*_FRAGMENT_ROUTES, *_POSITION_ROUTES])
+@pytest.mark.parametrize("route", _FRAGMENT_ROUTES)
 def test_every_route_classifies_a_fragment_alike(
     _classified, tmp_path, route, spelling
 ):
     """Each route read the targets with its own parser: FSD, FSC and OCF made a zero-length entry
-    cover one base, extraction and region entropy counted a fragment spanning one, and the
-    on-target GC windows took a window spanning one. A fragment was on-target in one table and
-    off-target in the next. (The WPS capture mask reads them through the same reader; WPS writes it
-    in 10 bp bins, which no single base changes, so its test is `wps::bait_mask_tests`.) Any
-    spelling of the targets classifies a BAM of any spelling alike: `chrchr1`, `chr1` and `1` are
-    one contig. The on-target GC windows once dropped one `chr` from a window's contig when they
-    read it and another when they matched it, so they kept no `chrchr1` window.
+    cover one base, and extraction and region entropy counted a fragment spanning one. A fragment
+    was on-target in one table and off-target in the next. (The WPS capture mask reads them through
+    the same reader; WPS writes it in 10 bp bins, which no single base changes, so its test is
+    `wps::bait_mask_tests`.) Any spelling of the targets classifies a BAM of any spelling alike:
+    `chrchr1`, `chr1` and `1` are one contig.
     """
     reference, bam, bed, targets, named = _classified
-    if route in _FRAGMENT_ROUTES:
-        got = _FRAGMENT_ROUTES[route](
-            reference, bam, bed, targets[spelling], tmp_path, named
-        )
-        assert got == ON_TARGET_FRAGMENTS == 3, route
-    else:
-        got, expected = _POSITION_ROUTES[route](
-            reference, bam, bed, targets[spelling], tmp_path, named
-        )
-        assert got == expected and expected, route
+    got = _FRAGMENT_ROUTES[route](
+        reference, bam, bed, targets[spelling], tmp_path, named
+    )
+    assert got == ON_TARGET_FRAGMENTS == 3, route

@@ -108,6 +108,13 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+- **`build-gc-reference --target-regions` (`-T`).** It wrote
+  `ref_genome_GC_{genome}.ontarget.parquet`: the expected counts over the 100 kb genome bins that
+  touch a target, whose GC is the genome's, not the targets'. Nothing read it. The on-target GC
+  model is now fitted at extraction against the fragments its targets could yield, so the panel
+  mode is gone with its two outputs and `_core.gc.generate_valid_regions_ontarget`; `-T` is
+  refused as an unknown option (exit 2). The genome's GC reference is unchanged.
+
 - **`krewlyzer.pon.calculate_on_target_rate`.** No command called it. It was a sixth reader of
   the targets file, with its own rule (a fragment on-target by its midpoint). With it go
   `ValidationResult.on_target_rate`, which nothing set, and the `on_target_rate` key the JSON
@@ -572,6 +579,67 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Each fragment is corrected with its own population's GC model.** The unified pipeline (FSC,
+  FSR, FSD, OCF, WPS) corrected every fragment with the off-target model, its `.ontarget` tables
+  included, so a panel's on-target fragments were weighted for the off-target fragments' GC bias,
+  and panel WPS corrected every fragment with the on-target model. Each fragment is now weighted
+  by its own population's model: an on-target one by the on-target table, any other by the
+  off-target one (a WGS run's genome-wide table). A population without a table runs uncorrected,
+  never with the other's. A tool on the unified pipeline over a panel's targets now holds the
+  on-target table to the sample's record too, and stops before any work when they differ: `fsd`
+  ran on when the on-target table was gone. Gene FSC and the panel TFBS and ATAC sites still use
+  the on-target table for all their fragments, and the genome-wide TFBS and ATAC the off-target
+  one.
+- **No GC model stands in for the other population's.** A panel with no on-target table (too few
+  on-target fragments to fit one) corrected the panel TFBS and ATAC sites, and the on-target half
+  of region-entropy's target split, with the off-target table, whose GC bias is not theirs. They
+  now run uncorrected, as every other on-target table does, and the warning says so instead of
+  naming a fallback.
+- **A population without a GC model is not scored against a PON.** A panel whose on-target
+  fragments were too few to fit a model ran them uncorrected and still z-scored them against the
+  PON's baselines, fitted to GC-corrected donors, so the sample's GC bias read as signal under
+  `pon_applied=True`. run-all (after extraction, before any table is scored), the tools on the
+  unified pipeline and `region-entropy` now refuse a PON for such a run, naming the population, as
+  they refuse one under `--no-gc-correct`; `--skip-pon` writes the features unscored.
+- **The on-target GC model is fitted against its targets, not the genome.** Its expected counts
+  were the genome-wide reference's, so it took the targets' own GC composition for bias and
+  removed it too: on the PON donors' panels it inverted the on-target GC bias instead of flattening
+  it, AT-rich targets corrected far above GC-rich ones. Extraction now counts the fragments its
+  targets could yield (each length bin's midpoint, inside the contig, clear of the blacklist, at
+  its own GC) and fits the on-target model against them; the off-target model keeps the genome's.
+  It counts them only with GC correction on: under `--no-gc-correct` no model is fitted. The
+  `expected` column of `.correction_factors.ontarget.*` holds these counts. Every on-target
+  feature changes, so every PON is rebuilt before the release that ships this.
+- **A sample's GC tables are scored against a PON only if a release at its floor fitted them.** A
+  factor table says nothing of how it was fitted, so a BED extracted before the on-target model was
+  fitted against its targets, scored against a PON rebuilt since, read the difference as signal.
+  Extraction now records its release beside the BED (`extraction_krewlyzer_version` in
+  `{sample}.metadata.*`), and run-all, the tools on the unified pipeline and `region-entropy`
+  refuse a PON for tables whose extraction recorded none or a release below the PON floor, or
+  whose record cannot be read: re-extract, or pass `--skip-pon`. `KREWLYZER_ALLOW_OLD_PON` lifts
+  it as it lifts the PON's own check.
+- **No help text or log line says a panel's GC model uses off-target fragments only.** `-T` on
+  `extract` and `run-all` said so, and extraction logged it on every panel run; each population
+  has its own model.
+- **The help and the GC guide no longer say a PON corrects GC.** `--pon-model` on `fsc`, `fsr`,
+  `run-all` and `check-pon` read "for hybrid GC correction" or "for GC correction and z-scores",
+  and the guide described a PON correction followed by a residual LOESS: no code does either. A
+  PON's baselines are fitted to donors corrected the same way, and FSC and FSR divide by them.
+  The guide's description of the fit was also of another one (17 bins of 20 bp, a LOESS of
+  counts, `expected / observed`): it now gives the fit as the code runs it, with every number it
+  quotes asserted against the code, and the extract, panel-mode and JSON output pages say each
+  population's model is fitted against its own expected counts.
+- **mFSD weights each fragment by its own population's GC model, at the fragment's GC.** run-all
+  gave mFSD one table for the whole run (the on-target one on a panel), and a fragment whose
+  right-hand read carried the evidence was looked up at that read's GC instead of the fragment's.
+  mFSD now takes both tables and the targets, as every other table does: a fragment sharing a base
+  with a target by the on-target model, any other by the off-target one, at the GC extraction
+  computes for the fragment, from either read. This moves `REF_Weighted`, `ALT_Weighted`,
+  `NonREF_Weighted`, `N_Weighted` and `VAF_GC_Corrected` only; counts, sizes, KS and LLR are
+  unweighted. `krewlyzer mfsd` takes `--correction-factors-ontarget` and the targets
+  (`--target-regions`, `--assay`, `--genome`, `--skip-target-regions`), compared with the
+  sample's record, and tool-level Nextflow gives it extraction's tables and the sample's targets
+  (it gave none).
 - **A malformed targets file is refused on every route, before any work.** Each tool checked an
   explicit `--target-regions` by its first 10 lines, and the bundled targets an assay resolves to
   not at all; `build-gc-reference` read its `--target-regions` only after its genome-wide steps,

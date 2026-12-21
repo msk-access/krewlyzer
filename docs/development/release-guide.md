@@ -244,6 +244,11 @@ If you do raise it, every bundled PON must be rebuilt — not merely re-stamped.
 Stamping a model that predates the change would launder exactly the
 incompatibility the floor exists to catch.
 
+Raising it also refuses, when scored against a PON, every sample an older release
+extracted: its GC factor tables are held to the same floor, by the release recorded
+beside its BED. Cohorts scored against the rebuilt PONs are re-extracted, not only
+re-scored.
+
 The floor guards one direction only. A release before it refuses only a model
 older than *its own* floor, so it accepts a model built by a release that raised
 it and scores against it with no error: after the WPS convention change, WPS

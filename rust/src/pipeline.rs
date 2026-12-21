@@ -136,8 +136,10 @@ impl FragmentConsumer for MultiConsumer {
 #[pyfunction]
 #[pyo3(signature = (
     bed_path,
-    // GC correction: the factor table extraction fitted beside the BED (none = uncorrected)
+    // GC models: the off-target (WGS: genome-wide) and on-target factor tables extraction fitted
+    // beside the BED; a population without one runs uncorrected
     correction_input_path=None,
+    correction_ontarget_path=None,
     // FSC Args
     fsc_bins=None, fsc_output=None,
     // WPS Args (Foreground Parquet)
@@ -162,9 +164,11 @@ impl FragmentConsumer for MultiConsumer {
 pub fn run_unified_pipeline(
     _py: Python,
     bed_path: PathBuf,
-    // GC correction: the factor table extraction fitted beside the BED. This pipeline fits none;
-    // without one, every feature it computes is uncorrected.
+    // GC models: the factor tables extraction fitted beside the BED, off-target (WGS: genome-wide)
+    // and on-target. This pipeline fits none; each fragment is weighted by its own population's
+    // model, and a population without one runs uncorrected.
     correction_input_path: Option<PathBuf>,
+    correction_ontarget_path: Option<PathBuf>,
     // FSC
     fsc_bins: Option<PathBuf>, fsc_output: Option<PathBuf>,
     // WPS Foreground (TSS/CTCF Parquet)
@@ -187,32 +191,17 @@ pub fn run_unified_pipeline(
     // Progress control
     silent: bool,
 ) -> PyResult<()> {
-    use crate::gc_correction::CorrectionFactors;
+    use crate::gc_correction::PopulationModels;
     use std::sync::Arc;
     
     // ═══════════════════════════════════════════════════════════════════
-    // Phase 1: GC Correction Factors (load extraction's table, or none)
+    // Phase 1: GC models (extraction's tables, one per population, or none)
     // ═══════════════════════════════════════════════════════════════════
-    let factors = if let Some(input_path) = correction_input_path {
-        // Load exactly the pre-computed table the caller resolved (beside the BED).
-        info!("pipeline: loading pre-computed GC correction factors from {:?}", input_path);
-        match CorrectionFactors::load(&input_path) {
-            Ok(f) => {
-                info!("pipeline: loaded {} correction factor bins", f.data.len());
-                Some(f)
-            },
-            Err(e) => {
-                // A table beside the BED that cannot be read must not become "no correction":
-                // that silently uncorrected run is what PON donors and samples were then compared on.
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "pipeline: cannot load GC correction factors: {:#}", e)));
-            }
-        }
-    } else {
-        // Only extraction fits a table. The caller has warned why there is none.
-        info!("pipeline: no GC correction factor table; features run uncorrected");
-        None
-    };
+    // Exactly the tables the caller resolved beside the BED. One that cannot be read must not
+    // become "no correction": that silently uncorrected run is what PON donors and samples were
+    // then compared on.
+    let models = PopulationModels::load(correction_input_path.as_deref(), correction_ontarget_path.as_deref())
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("pipeline: {:#}", e)))?;
 
 
     // ═══════════════════════════════════════════════════════════════════
@@ -223,8 +212,6 @@ pub fn run_unified_pipeline(
     let mut chrom_map = ChromosomeMap::new();
     
     // 2. Initialize Consumers (with GC correction)
-    let factors_arc = factors.map(Arc::new);
-
     // The targets, read once: every consumer that splits on/off-target, and the WPS edge mask,
     // reads these intervals by one rule.
     let targets = target_regions_path
@@ -236,6 +223,13 @@ pub fn run_unified_pipeline(
     if let Some(t) = &targets {
         info!("pipeline: {} target intervals; fragments are split on/off-target", t.len());
     }
+    // Only extraction fits a table; the caller has warned why one is missing.
+    if correction_input_path.is_none() {
+        info!("pipeline: no off-target GC model; off-target fragments run uncorrected");
+    }
+    if targets.is_some() && correction_ontarget_path.is_none() {
+        info!("pipeline: no on-target GC model; on-target fragments run uncorrected");
+    }
     
     let mut fsc_consumer = None;
     if let Some(bins) = fsc_bins {
@@ -243,7 +237,7 @@ pub fn run_unified_pipeline(
         // fsc::parse_bin_file is public.
         let regions = crate::fsc::parse_bin_file(&bins).map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
         
-        fsc_consumer = Some(FscConsumer::new(&regions, &mut chrom_map, factors_arc.clone(), targets_by_id.clone()));
+        fsc_consumer = Some(FscConsumer::new(&regions, &mut chrom_map, models.clone(), targets_by_id.clone()));
     }
     
     let mut wps_consumer = None;
@@ -253,7 +247,7 @@ pub fn run_unified_pipeline(
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to parse WPS regions: {}", e)))?;
         
         // Create base consumer
-        let mut consumer = WpsConsumer::new(regions, &mut chrom_map, factors_arc.clone());
+        let mut consumer = WpsConsumer::new(regions, &mut chrom_map, models.clone(), targets_by_id.clone());
         
         // The capture-edge mask, from the same targets
         if let Some(ref targets) = targets {
@@ -270,13 +264,13 @@ pub fn run_unified_pipeline(
         let regions = crate::fsd::parse_regions_file(&arms)
              .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
         
-        fsd_consumer = Some(FsdConsumer::new(regions, &mut chrom_map, factors_arc.clone(), targets_by_id.clone()));
+        fsd_consumer = Some(FsdConsumer::new(regions, &mut chrom_map, models.clone(), targets_by_id.clone()));
     }
     
     let mut ocf_consumer = None;
     if let Some(regs) = ocf_regions {
         // OcfConsumer parses internally from path
-        let consumer = OcfConsumer::new(&regs, &mut chrom_map, factors_arc.clone(), targets_by_id.clone())
+        let consumer = OcfConsumer::new(&regs, &mut chrom_map, models.clone(), targets_by_id.clone())
               .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
         ocf_consumer = Some(consumer);
     }

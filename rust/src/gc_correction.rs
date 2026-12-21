@@ -1,7 +1,10 @@
 //! GC Bias Correction Module
 //!
-//! Provides LOESS-based GC bias correction for cfDNA fragment counts.
-//! Supports both within-sample correction and PON-based correction.
+//! Fits a sample's GC model for each fragment population (`compute_gcfix_factors`): the
+//! off-target model against the genome's GC reference, the on-target one against the fragments
+//! its targets could yield (`extract_motif::on_target_expected`). Every feature weights each
+//! fragment by its own population's model (`PopulationModels::weight`). A PON takes no part: its
+//! baselines are fitted to donors corrected the same way.
 //!
 //! ## Output format
 //! Correction factors can be written as tab-separated TSV (`.correction_factors.tsv`)
@@ -82,6 +85,7 @@ impl LengthBin {
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::fs::File;
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use parquet::record::RowAccessor;
@@ -416,17 +420,65 @@ impl CorrectionFactors {
     }
 }
 
+/// The GC model of each fragment population, for a consumer that sees fragments of both. An
+/// on-target fragment is weighted by the on-target model and every other fragment by the
+/// off-target one, which in a WGS run (no targets, so no on-target fragment) is the genome-wide
+/// model. A population without a model runs uncorrected: its fragments are never weighted by the
+/// other population's model, whose GC bias is not theirs.
+#[derive(Clone, Default)]
+pub struct PopulationModels {
+    off_target: Option<Arc<CorrectionFactors>>,
+    on_target: Option<Arc<CorrectionFactors>>,
+}
+
+impl PopulationModels {
+    /// Each population's table, as extraction fitted it beside the BED, or none. A table that
+    /// cannot be read is an error naming its population, never "uncorrected".
+    pub fn load(off_target: Option<&Path>, on_target: Option<&Path>) -> Result<Self> {
+        let load = |path: Option<&Path>, population: &str| {
+            path.map(|p| {
+                let model = CorrectionFactors::load(p)
+                    .with_context(|| format!("cannot load the {} GC model", population))?;
+                info!("gc_correction: {} GC model, {} bins, from {}",
+                      population, model.data.len(), crate::bed::shown(p));
+                Ok::<_, anyhow::Error>(Arc::new(model))
+            }).transpose()
+        };
+        Ok(Self { off_target: load(off_target, "off-target")?, on_target: load(on_target, "on-target")? })
+    }
+
+    /// The weight of `fragment` by its population's model: on-target when `on_target`.
+    pub fn weight(&self, fragment: &crate::bed::Fragment, on_target: bool) -> f64 {
+        self.factor(on_target, fragment.length, fragment.gc)
+    }
+
+    /// The factor for a fragment of `length` bases and GC fraction `gc` in its population's
+    /// model, on-target when `on_target`; 1.0 when that population has no model.
+    pub fn factor(&self, on_target: bool, length: u64, gc: f64) -> f64 {
+        let model = if on_target { &self.on_target } else { &self.off_target };
+        model.as_ref().map_or(1.0, |m| m.get_factor(length, (gc * 100.0).round() as u8))
+    }
+
+    /// Whether neither population has a model: then no fragment's GC is needed.
+    pub fn is_empty(&self) -> bool {
+        self.off_target.is_none() && self.on_target.is_none()
+    }
+}
+
 /// Computes GCfix-style correction factors
 /// 
 /// # Algorithm
-/// 1. For each length bin (60-400bp):
-///    - Calculate ratio = observed_count / expected_count (from reference)
+/// 1. For each length bin:
+///    - Each GC percent where both counts exceed 50 is a point, ratio = observed / expected;
+///      a bin with fewer than 10 points is not fitted
 ///    - Fit LOESS curve to (gc, ratio) points
-///    - factor = mean_ratio / smoothed_ratio
+///    - factor = mean_ratio / smoothed_ratio, for each point only: a cell without a factor
+///      weighs 1 (`CorrectionFactors::get_factor`)
 /// 
 /// # Arguments
 /// * `observed` - Map of (LengthBin, gc) -> count
-/// * `reference` - Loaded reference counts
+/// * `reference` - The expected counts: the genome's GC reference (off-target) or the
+///   targets' (on-target)
 /// * `config` - LOESS configuration
 pub fn compute_gcfix_factors(
     observed: &HashMap<(LengthBin, u8), u64>,
@@ -601,22 +653,31 @@ pub fn correct_gc_bias_wps(
 use pyo3::prelude::*;
 use pyo3::exceptions::PyRuntimeError;
 
+/// What a GC model is fitted against: a GC reference file (the genome's, for off-target
+/// fragments) or expected counts keyed as the observations are (the targets', for on-target ones,
+/// from `extract_motif::on_target_expected`). Each call names its population's: none defaults to
+/// the genome's.
+#[derive(FromPyObject)]
+pub enum Expected {
+    #[pyo3(transparent, annotation = "str")]
+    Reference(std::path::PathBuf),
+    #[pyo3(transparent, annotation = "dict[tuple[int, int], int]")]
+    Counts(HashMap<(u8, u8), u64>),
+}
+
 /// Compute GC correction factors from fragment observations and write to TSV and/or Parquet.
 ///
-/// Python-exposed function called during the extract step to produce
-/// `*.correction_factors.tsv` / `*.correction_factors.parquet`.
-///
-/// Called from Python for **both** the off-target path (via `pipeline.rs`) and the
-/// on-target path (from `sample_processor.py` with
-/// `*.correction_factors.ontarget.tsv`).
+/// Called by extraction (`sample_processor.write_gc_factor_table`) once per population, to write
+/// `*.correction_factors.*` (off-target, against the genome's GC reference) and
+/// `*.correction_factors.ontarget.*` (on-target, against its targets' expected counts).
 ///
 /// # Arguments
 /// * `observations` - `HashMap<(u8, u8), u64>` from `extract_motif`
 ///   where the key is `(length_bin_index, gc_percent_0_100)` and the value is the
 ///   fragment count.
-/// * `gc_ref_path` - Path to the pre-computed GC reference Parquet file. The valid regions it
-///   was built from are not an argument: the fit never read them, and once a GC reference was
-///   required, a reserved path to them made a data folder without them fail.
+/// * `expected` - What the model is fitted against ([`Expected`]): the path to a GC reference
+///   Parquet file, or counts keyed as `observations` are. The valid regions a reference was built
+///   from are not an argument: the fit never read them.
 /// * `output_path` - Base output path **without** extension.  Extensions are appended
 ///   automatically based on `output_format`/`compress`.
 /// * `output_format` - `"tsv"`, `"parquet"`, or `"both"`.  Defaults to `"tsv"`.
@@ -625,10 +686,10 @@ use pyo3::exceptions::PyRuntimeError;
 /// # Returns
 /// Number of correction factor bins written.
 #[pyfunction]
-#[pyo3(signature = (observations, gc_ref_path, output_path, output_format="tsv", compress=false))]
+#[pyo3(signature = (observations, expected, output_path, output_format="tsv", compress=false))]
 pub fn compute_and_write_gc_factors(
     observations: HashMap<(u8, u8), u64>,
-    gc_ref_path: &str,
+    expected: Expected,
     output_path: &str,
     output_format: &str,
     compress: bool,
@@ -646,9 +707,13 @@ pub fn compute_and_write_gc_factors(
         obs_converted.insert((LengthBin(len_bin), gc_pct), count);
     }
 
-    // Load reference data
-    let ref_data = load_gc_reference(Path::new(gc_ref_path)).map_err(PyRuntimeError::new_err)?;
-    debug!("gc_correction: GC reference loaded ({} entries)", ref_data.counts.len());
+    let ref_data = match expected {
+        Expected::Reference(path) => load_gc_reference(&path).map_err(PyRuntimeError::new_err)?,
+        Expected::Counts(counts) => ReferenceData {
+            counts: counts.into_iter().map(|((bin, gc), n)| ((LengthBin(bin), gc), n)).collect(),
+        },
+    };
+    debug!("gc_correction: {} expected cells", ref_data.counts.len());
 
     // Compute factors
     let factors = compute_gcfix_factors(&obs_converted, &ref_data, None)

@@ -230,6 +230,63 @@ CLAIMS: Tuple[Claim, ...] = (
         RustConst("gc_correction.rs", "NUM_BINS"),
         "5bp bins spanning 60-999bp; see the divergence below",
     ),
+    Claim(
+        "gc.observed_bin_floor",
+        "60",
+        RustPattern(
+            "extract_motif.rs",
+            r"\(\(tlen\.saturating_sub\((\d+)\)\) / \d+\)",
+            "GC observation length-bin floor",
+        ),
+        "the GC guide's first observed length bin starts here",
+    ),
+    Claim(
+        "gc.observed_bin_width",
+        "5",
+        RustPattern(
+            "extract_motif.rs",
+            r"\(\(tlen\.saturating_sub\(\d+\)\) / (\d+)\)",
+            "GC observation length-bin width",
+        ),
+        "the GC guide's observed length bins are this wide",
+    ),
+    Claim(
+        "gc.fit_min_count",
+        "50",
+        RustPattern(
+            "gc_correction.rs",
+            r"if obs > (\d+)\.0 && exp > \1\.0",
+            "GC fit's per-cell count floor, the same for observed and expected",
+        ),
+        "a GC percent is a fit point only where both counts exceed this",
+    ),
+    Claim(
+        "gc.fit_min_points",
+        "10",
+        RustPattern(
+            "gc_correction.rs", r"if n_points < (\d+) \{", "GC fit's point floor"
+        ),
+        "a length bin with fewer fit points is not fitted; a sparse panel's "
+        "on-target fragments fit no model, and scoring is refused",
+    ),
+    Claim(
+        "gc.loess_fraction",
+        "0.3",
+        RustPattern("gc_correction.rs", r"fraction: ([0-9.]+),\s+//", "LOESS fraction"),
+        "share of a length bin's fit points each local fit uses (GC guide)",
+    ),
+    Claim(
+        "gc.loess_iterations",
+        "3",
+        RustPattern("gc_correction.rs", r"iterations: (\d+),\s+//", "LOESS iterations"),
+        "robustness iterations, which down-weight outlying GC points (GC guide)",
+    ),
+    Claim(
+        "gc.loess_delta",
+        "0.01",
+        RustPattern("gc_correction.rs", r"delta: ([0-9.]+),\s+//", "LOESS delta"),
+        "a GC point within this distance of the last one fitted is interpolated (GC guide)",
+    ),
     # -- PON sigma floor --------------------------------------------------
     Claim(
         "pon.sigma_floor",
@@ -449,17 +506,15 @@ KNOWN_DIVERGENCES: Tuple[Divergence, ...] = (
         "gc.length_bin_ceiling",
         left=RustConst("gc_correction.rs", "NUM_BINS"),
         left_value="188",
-        right=RustPattern(
-            "extract_motif.rs", r"/\s*5\)\.min\((\d+)\)", "GC length-bin cap"
-        ),
-        right_value="67",
+        right=RustConst("extract_motif.rs", "GC_LENGTH_BINS"),
+        right_value="68",
         why=(
-            "extract_motif.rs caps the GC-observation length bin at 67 (400bp) "
-            "with a comment claiming it matches gc_correction.rs, which "
-            "declares 188 bins spanning 60-999bp. Every fragment of 400bp or "
-            "more therefore collapses into a single bin when GC observations "
-            "are accumulated, while the correction model expects the full "
-            "range. The ultra_long channel (401-1000bp) was added deliberately "
+            "extract_motif.rs observes GC in GC_LENGTH_BINS (68) length bins, "
+            "60-399bp, while gc_correction.rs declares 188 spanning 60-999bp. "
+            "Every fragment of 395bp or more therefore collapses into the last "
+            "bin (395-399bp) when GC observations are accumulated, while the "
+            "expected counts (genome and targets) hold 397bp there and the "
+            "correction model expects the full range. The ultra_long channel (401-1000bp) was added deliberately "
             "for necrosis detection, so this silently under-resolves exactly "
             "the fragments it was added to measure."
         ),
