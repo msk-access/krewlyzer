@@ -5724,8 +5724,8 @@ krewlyzer region-mds sample.bam ref.fa output/ --gene-bed custom.bed
 | `--gene-bed` | `-g` | PATH | | Custom gene/exon BED file |
 | `--genome` | `-G` | TEXT | hg19 | Genome build (hg19/hg38) |
 | `--assay` | `-a` | TEXT | | Assay code (xs1, xs2, wgs) for bundled gene BED |
-| `--target-regions` | `-T` | PATH | | Targets BED the PON is compared with (default: the assay's bundled targets). Selects no fragments |
-| `--skip-target-regions` | | FLAG | | Compare the PON with no targets (WGS), even when `--assay` has bundled targets |
+| `--target-regions` | `-T` | PATH | | Targets BED: only fragments that share a base with one are counted, and the PON is compared with them (default: the assay's bundled targets) |
+| `--skip-target-regions` | | FLAG | | No targets (WGS): count every fragment, even when `--assay` has bundled targets |
 | `--e1-only` | | FLAG | | Only output E1 (first exon) results |
 | `--mapq` | | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
@@ -5919,10 +5919,13 @@ krewlyzer region-mds sample.bam ref.fa output/ --assay xs2 \
 
 The PON is compared with the run's targets before any work, as every tool compares them: `-T`,
 else none under `--skip-target-regions`, else the assay's bundled targets. A PON built on other
-targets is refused, as a usage error (exit 2). Scored, the targets must also be those the sample
-folder's record names, as every tool's must; unscored (`--skip-pon`, or no PON for the assay),
-they are not compared, since no table it writes depends on them. The targets select no
-fragments: Region MDS counts every fragment in the gene BED's regions.
+targets is refused, as a usage error (exit 2). The targets must also be those the sample folder's
+record names, as every tool's must, scored or not: they select the fragments Region MDS counts.
+
+**Which fragments count.** With targets, Region MDS counts only on-target fragments: those whose
+span (the outer bases of the read pair, not the read alone) shares at least one base with a
+target. An off-target fragment inside an exon counts nowhere. Without targets (WGS, or
+`--skip-target-regions`), every fragment in the gene BED's regions counts.
 
 ### Z-Score Formula
 

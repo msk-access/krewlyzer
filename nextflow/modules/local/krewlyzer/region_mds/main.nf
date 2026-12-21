@@ -19,8 +19,8 @@ process KREWLYZER_REGION_MDS {
 
     input:
     // The sample's PON and targets, resolved once by INPUT_CHECK as run-all's are ([] if none):
-    // the PON is compared with the targets, which select no fragments. The assay, which picks
-    // the bundled gene BED, comes from meta as it does for run-all.
+    // only fragments on the targets are counted, and the PON is compared with them. The assay,
+    // which picks the bundled gene BED, comes from meta as it does for run-all.
     tuple val(meta), path(bam), path(bai), path(pon), path(targets)
     path fasta
 

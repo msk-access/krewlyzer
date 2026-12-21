@@ -647,6 +647,14 @@ All notable changes to this project will be documented in this file.
   > **Output change:** a panel's gene and region FSC counts, ratios and `normalized_depth` change.
   > Rebuild the PON: its `fsc_gene_baseline` and `fsc_region_baseline` were built from the old
   > counts.
+- **A panel's region MDS counts its on-target fragments only.** `MDS.exon` and `MDS.gene`
+  counted every fragment in an exon, off-target ones included; the targets `region-mds` took
+  were compared with the PON and selected nothing. It now counts only the fragments whose span
+  shares a base with a target, and is held to the folder's recorded targets whether or not it
+  scores. Without targets every fragment still counts.
+  > **Output change:** a panel's `MDS.exon` and `MDS.gene` values and `n_fragments` change.
+  > Rebuild the PON: its `region_mds` and `region_mds_exon` baselines were built from the old
+  > counts.
 - **No GC model stands in for the other population's.** A panel with no on-target table (too few
   on-target fragments to fit one) corrected the panel TFBS and ATAC sites, and the on-target half
   of region-entropy's target split, with the off-target table, whose GC bias is not theirs. They

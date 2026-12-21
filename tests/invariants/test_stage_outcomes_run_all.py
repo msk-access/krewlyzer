@@ -396,6 +396,7 @@ def test_a_single_region_mds_after_a_failed_run_all_records_ran(sample, tmp_path
             "--sample-name",
             "S",
             "--skip-pon",
+            "--skip-target-regions",  # run-all's: synth_run_all skips the targets
             "--output-format",
             "parquet",
         ],
@@ -970,6 +971,7 @@ def test_region_mds_without_a_pon_records_its_z_scores_as_not_requested(
             "--sample-name",
             "S",
             "--skip-pon",
+            "--skip-target-regions",  # run-all's: synth_run_all skips the targets
             "--output-format",
             "parquet",
         ],

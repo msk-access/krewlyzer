@@ -378,8 +378,10 @@ class region_mds:
         min_len: int,
         max_len: int,
         silent: bool,
+        target_regions_path: str | None = None,
     ) -> tuple[int, int]:
-        """Compute per-region Motif Diversity Score.
+        """Compute per-region Motif Diversity Score. With ``target_regions_path`` (a panel
+        run), only fragments that share a base with a target are counted.
 
         Returns:
             (n_exon_regions, n_gene_regions)
