@@ -8349,7 +8349,7 @@ Every route reads the file with one reader (`rust/src/targets.rs`), before any w
   with no interval at all.
 - Blank lines and `#`, `track` and `browser` lines are skipped.
 - A zero-length entry (`start == end`) is counted, and covers no base.
-- Contigs are compared with one leading `chr` removed, so `chr1` targets match a BAM whose
+- Contigs are compared with every leading `chr` removed, so `chr1` targets match a BAM whose
   contig is `1`, and every contig is kept.
 - Plain and gzipped (bgzip included) files are read alike.
 

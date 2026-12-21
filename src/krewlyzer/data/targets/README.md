@@ -25,14 +25,14 @@ One reader (`rust/src/targets.rs`) reads every targets file, bundled or given wi
   is an error naming the file and the line, as is a file with no interval;
 - blank lines and `#`, `track` and `browser` lines are skipped;
 - a zero-length entry (`start == end`) is counted, and covers no base;
-- contigs are compared with one leading `chr` removed, and every contig is kept.
+- contigs are compared with every leading `chr` removed, and every contig is kept.
 
 A fragment is on-target when it shares at least one base with a target, in every table.
 
 ## The targets digest
 
 A run and a PON record the targets as `target_regions_sha256`: a digest of the parsed intervals,
-sorted, duplicates kept, with one leading `chr` removed from each contig. The same targets plain
+sorted, duplicates kept, with every leading `chr` removed from each contig. The same targets plain
 or gzipped, `chr`-named or not, in any order, give one digest; a duplicated interval changes it.
 It does not cover the file's name, its comments, or any field after the third.
 

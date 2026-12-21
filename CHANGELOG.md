@@ -592,9 +592,11 @@ All notable changes to this project will be documented in this file.
   fragment beside one was on-target in some tables and off-target in others. All of them now read
   the targets through the one reader, by one rule: a fragment is on-target when it shares at least
   one base with a target, and a zero-length entry covers none. Every reader of fragments, regions
-  and targets also names a contig by one rule, without its first `chr`: some dropped every leading
-  `chr`, so a contig named `chrchr1` was `1` to the fragment reader and `chr1` to the targets
-  reader, and no fragment on it was on-target. No contig of hg19, GRCh37 or hg38 is named so. The
+  and targets also names a contig by one rule, without its leading `chr`: some dropped every
+  leading `chr` and some only the first, so a contig named `chrchr1` was `1` to the fragment
+  reader and `chr1` to the targets reader, and no fragment on it was on-target. The on-target GC
+  regions also dropped one when they read a region and another when they matched it, so they
+  kept none on such a contig. No contig of hg19, GRCh37 or hg38 is named so. The
   edge mask also keeps every contig; it kept only 1-22, X and Y. WPS reads anchors only on those contigs, from any anchors
   file, so no WPS value changes.
 

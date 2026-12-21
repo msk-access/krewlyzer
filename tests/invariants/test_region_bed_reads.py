@@ -159,7 +159,7 @@ def test_region_entropy_names_a_factor_table_it_cannot_load_by_its_name_alone(
 # ---------------------------------------------------------------------------------------------
 
 #: A primary contig and one outside 1-22, X and Y, named as an MSK-ACCESS BAM names them;
-#: `_classified` also builds the BAM with `chr` before each.
+#: `_classified` also builds the BAM with `chr`, and with `chrchr`, before each.
 _CONTIGS = (Contig("1", 12_000), Contig("GL000220.1", 6_000))
 _LENGTH = 167
 
@@ -191,10 +191,14 @@ def _covered(chrom, start, end):
 ON_TARGET_FRAGMENTS = sum(_covered(f.chrom, f.start, f.end) for f in _FRAGMENTS)
 
 
-@pytest.fixture(scope="module", params=["", "chr"], ids=["bam-plain", "bam-chr"])
+@pytest.fixture(
+    scope="module",
+    params=["", "chr", "chrchr"],
+    ids=["bam-plain", "bam-chr", "bam-chrchr"],
+)
 def _classified(request, tmp_path_factory):
-    """The BAM, with its contigs named plain or with `chr`, its fragment BED, the targets in
-    both spellings, and the BAM's name for each contig."""
+    """The BAM, with its contigs named plain, with `chr` or with `chrchr`, its fragment BED, the
+    targets in each spelling, and the BAM's name for each contig."""
 
     def named(contig):
         return request.param + contig
@@ -222,7 +226,7 @@ def _classified(request, tmp_path_factory):
         True,
     )
     targets = {}
-    for spelling, prefix in (("plain", ""), ("chr", "chr")):
+    for spelling, prefix in (("plain", ""), ("chr", "chr"), ("chrchr", "chrchr")):
         path = d / f"targets.{spelling}.bed"
         path.write_text("".join(f"{prefix}{c}\t{s}\t{e}\n" for c, s, e in _TARGETS))
         targets[spelling] = path
@@ -362,7 +366,9 @@ _POSITION_ROUTES = {"gc_ontarget_regions": _gc_regions}
 
 
 @pytest.mark.parametrize(
-    "spelling", ["plain", "chr"], ids=["targets-plain", "targets-chr"]
+    "spelling",
+    ["plain", "chr", "chrchr"],
+    ids=["targets-plain", "targets-chr", "targets-chrchr"],
 )
 @pytest.mark.parametrize("route", [*_FRAGMENT_ROUTES, *_POSITION_ROUTES])
 def test_every_route_classifies_a_fragment_alike(
@@ -372,9 +378,10 @@ def test_every_route_classifies_a_fragment_alike(
     cover one base, extraction and region entropy counted a fragment spanning one, and the
     on-target GC windows took a window spanning one. A fragment was on-target in one table and
     off-target in the next. (The WPS capture mask reads them through the same reader; WPS writes it
-    in 10 bp bins, which no single base changes, so its test is `wps::bait_mask_tests`.) Either
-    spelling of the targets classifies a BAM of either spelling alike: `chr1` and `1` are one
-    contig.
+    in 10 bp bins, which no single base changes, so its test is `wps::bait_mask_tests`.) Any
+    spelling of the targets classifies a BAM of any spelling alike: `chrchr1`, `chr1` and `1` are
+    one contig. The on-target GC windows once dropped one `chr` from a window's contig when they
+    read it and another when they matched it, so they kept no `chrchr1` window.
     """
     reference, bam, bed, targets, named = _classified
     if route in _FRAGMENT_ROUTES:
