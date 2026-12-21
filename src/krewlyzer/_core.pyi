@@ -326,15 +326,19 @@ class region_entropy:
         bed_path: str,
         region_path: str,
         output_path: str,
-        gc_correction_path: str | None,
-        gc_correction_ontarget_path: str | None,
+        gc_offtarget_path: str | None = None,
+        gc_ontarget_path: str | None = None,
         target_regions_path: str | None = None,
         silent: bool = False,
     ) -> tuple[int, int]:
-        """Compute per-region entropy from fragment BED file.
+        """Compute per-label entropy from a fragment BED file, one population per table.
+
+        WGS: every fragment in the main table. Panel (``target_regions_path``): off-target
+        fragments at every site in the main table, on-target fragments at the sites a target
+        overlaps in the ``.ontarget`` table. A table with no row is not written.
 
         Returns:
-            (n_off_target_regions, n_on_target_regions)
+            (labels in the main table, labels in the .ontarget table); 0 for a table not written
         """
         ...
 
