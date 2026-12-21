@@ -7,18 +7,17 @@
 //! - **Strand asymmetry**: OCF = (Upstream - Downstream) / (Upstream + Downstream)
 //! - **Region types**: Calculates per-OCR and synchronized (pooled) scores
 //! - **GC correction**: Per-fragment weight adjustment via correction factors
-//! - **Triple-output (panel mode)**: Inclusive routing produces:
-//!   - ALL fragments (primary, WGS-comparable)
-//!   - On-target fragments only
-//!   - Off-target fragments only
+//! - **One population per table**: each fragment is counted in one table, over the same regions:
+//!   - the main table: a panel's off-target fragments, every fragment without targets
+//!   - the on-target table (panel mode only): fragments over a target
 //!
-//! ## Output Files (6 in panel mode, 2 in WGS mode)
-//! - all.ocf.tsv: Summary scores (all fragments)
-//! - all.sync.tsv: Detailed sync data (all fragments)
+//! ## Output Files (4 in panel mode, 2 in WGS mode)
+//! - all.ocf.tsv: Summary scores (the main table's fragments)
+//! - all.sync.tsv: Detailed sync data (the main table's fragments)
 //! - all.ocf.ontarget.tsv: Summary scores (on-target only)
 //! - all.sync.ontarget.tsv: Detailed sync data (on-target only)
-//! - all.ocf.offtarget.tsv: Summary scores (off-target only)
-//! - all.sync.offtarget.tsv: Detailed sync data (off-target only)
+//!
+//! A table no fragment of its population reached is not written (`write_output_format`).
 
 use pyo3::prelude::*;
 use std::path::PathBuf;
@@ -168,11 +167,9 @@ pub struct OcfConsumer {
     targets: Option<Arc<TargetsById>>,
     
     // Thread-local state - Indexed by LabelID
-    // ALL fragments (primary output, WGS-comparable)
-    stats_all: Vec<LabelStats>,
-    // Off-target fragments only (panel mode)
-    stats_off: Vec<LabelStats>,
-    // On-target fragments only (panel mode)
+    // The main table's fragments: a panel's off-target ones, every fragment without targets
+    stats_main: Vec<LabelStats>,
+    // On-target fragments (panel mode only)
     stats_on: Vec<LabelStats>,
 }
 
@@ -204,13 +201,12 @@ impl OcfConsumer {
             trees.insert(cid, COITree::new(&nodes));
         }
         
-        // Init stats (all, off-target, on-target)
-        let stats_all = vec![LabelStats::new(); labels.len()];
-        let stats_off = vec![LabelStats::new(); labels.len()];
+        // Init stats (main, on-target)
+        let stats_main = vec![LabelStats::new(); labels.len()];
         let stats_on = vec![LabelStats::new(); labels.len()];
         
         if target_regions.is_some() {
-            log::info!("OCF: Panel mode enabled, triple output active (all/on/off)");
+            log::info!("OCF: panel mode: off-target fragments to the main table, on-target to their own");
         }
         
         Ok(Self {
@@ -219,17 +215,17 @@ impl OcfConsumer {
             labels: Arc::new(labels),
             models,
             targets: target_regions,
-            stats_all,
-            stats_off,
+            stats_main,
             stats_on,
         })
     }
     
-    /// Write OCF output (TSV format — delegates to write_output_format).
+    /// Write OCF output (TSV format — delegates to write_output_format), returning the name of
+    /// every file it wrote.
     ///
     /// # Deprecated
     /// Use `write_output_format(output_dir, "tsv", false)` for explicit format control.
-    pub fn write_output(&self, output_dir: &Path) -> Result<()> {
+    pub fn write_output(&self, output_dir: &Path) -> Result<Vec<String>> {
         self.write_output_format(output_dir, "tsv", false)
     }
     
@@ -392,55 +388,52 @@ impl OcfConsumer {
         Ok(())
     }
 
-    /// Write OCF output in the requested format (TSV, Parquet, or both).
+    /// Write OCF output in the requested format (TSV, Parquet, or both), and return the name of
+    /// every file written, in order: the main pair, then in panel mode the on-target pair, each
+    /// as TSV before Parquet.
     ///
-    /// Dispatches by `output_format` for all three OCF stat sets (all, on-target, off-target).
-    pub fn write_output_format(&self, output_dir: &Path, output_format: &str, compress: bool) -> Result<()> {
+    /// Each table is written when some fragment of its population overlapped an OCF region (the
+    /// stats count nothing else, so the on-target one can be empty although fragments reached
+    /// the targets, and the main one when every fragment did); otherwise every file this pass
+    /// would have written for it is removed from this pass's folder, so each is this pass's or
+    /// absent (#143). The caller records each table from the names returned, not from what it
+    /// finds on disk, and says why one is absent, once, in the stage's own words
+    /// (`STAGE_UNAVAILABLE`).
+    pub fn write_output_format(&self, output_dir: &Path, output_format: &str, compress: bool) -> Result<Vec<String>> {
         use crate::output_utils::{remove_if_present, should_write_tsv, should_write_parquet, validated_output_format};
         let fmt = validated_output_format(output_format);
 
-        // ── primary (ALL fragments) ───────────────────────────────────────────
-        if should_write_tsv(fmt) {
-            self.write_stats(&self.stats_all, output_dir, "all.ocf.tsv", "all.sync.tsv")?;
-        }
-        if should_write_parquet(fmt) {
-            self.write_parquet_stats(&self.stats_all, output_dir, "all.ocf.tsv", "all.sync.tsv")?;
-        }
-        log::info!("OCF: Wrote primary output files (all fragments)");
-
-        // ── on-target and off-target (panel mode) ─────────────────────────────
-        // Each side is written when some fragment on it overlapped an OCF region (the stats count
-        // nothing else, so a side can be empty although fragments reached the targets);
-        // otherwise every file this pass would have written for it is removed from this pass's
-        // folder, so each is this pass's or absent (#143). Python says why, once, in the
-        // stage's own words (`STAGE_UNAVAILABLE`).
+        let mut populations = vec![(&self.stats_main, "main", "all.ocf.tsv", "all.sync.tsv")];
         if self.targets.is_some() {
-            for (stats, side, summary_name, sync_name) in [
-                (&self.stats_on, "on-target", "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv"),
-                (&self.stats_off, "off-target", "all.ocf.offtarget.tsv", "all.sync.offtarget.tsv"),
-            ] {
-                if stats.iter().any(|s| s.total_starts > 0.0 || s.total_ends > 0.0) {
-                    if should_write_tsv(fmt) {
-                        self.write_stats(stats, output_dir, summary_name, sync_name)?;
-                    }
-                    if should_write_parquet(fmt) {
-                        self.write_parquet_stats(stats, output_dir, summary_name, sync_name)?;
-                    }
-                    log::info!("OCF: Wrote {side} output files");
+            populations.push((&self.stats_on, "on-target", "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv"));
+        }
+        let mut written = Vec::new();
+        for (stats, population, summary_name, sync_name) in populations {
+            let counted = stats.iter().any(|s| s.total_starts > 0.0 || s.total_ends > 0.0);
+            for (wanted, ext) in [(should_write_tsv(fmt), ".tsv"), (should_write_parquet(fmt), ".parquet")] {
+                if !wanted {
                     continue;
                 }
-                for name in [summary_name, sync_name] {
-                    for (wanted, file) in [
-                        (should_write_tsv(fmt), name.to_string()),
-                        (should_write_parquet(fmt), name.replace(".tsv", ".parquet")),
-                    ] {
-                        // An intermediate in this pass's own folder, which only an earlier pass
-                        // that stopped short leaves: not a table anyone reads, so INFO.
-                        if wanted && remove_if_present(&output_dir.join(&file))? {
-                            log::info!("OCF {side}: removed {file}, which an earlier pass left");
-                        }
+                let files = [summary_name, sync_name].map(|name| name.replace(".tsv", ext));
+                if counted {
+                    if ext == ".tsv" {
+                        self.write_stats(stats, output_dir, summary_name, sync_name)?;
+                    } else {
+                        self.write_parquet_stats(stats, output_dir, summary_name, sync_name)?;
+                    }
+                    written.extend(files);
+                    continue;
+                }
+                for file in files {
+                    // An intermediate in this pass's own folder, which only an earlier pass
+                    // that stopped short leaves: not a table anyone reads, so INFO.
+                    if remove_if_present(&output_dir.join(&file))? {
+                        log::info!("OCF {population}: removed {file}, which an earlier pass left");
                     }
                 }
+            }
+            if counted {
+                log::info!("OCF: wrote the {population} table");
             }
         }
 
@@ -454,7 +447,7 @@ impl OcfConsumer {
 
         log::debug!("OCF: write_output_format complete (fmt={})", fmt);
 
-        Ok(())
+        Ok(written)
     }
 }
 
@@ -464,9 +457,8 @@ impl FragmentConsumer for OcfConsumer {
     }
 
     fn consume(&mut self, fragment: &Fragment) {
-        // Check if fragment overlaps target regions (panel mode routing)
-        let is_panel_mode = self.targets.is_some();
-        let on_target = if is_panel_mode { self.targets.as_ref().is_some_and(|t| t.covers(fragment)) } else { false };
+        // Panel mode: a fragment over a target is on-target; without targets none is
+        let on_target = self.targets.as_ref().is_some_and(|t| t.covers(fragment));
         
         if let Some(tree) = self.trees.get(&fragment.chrom_id) {
             let start = fragment.start as i32;
@@ -506,29 +498,18 @@ impl FragmentConsumer for OcfConsumer {
                     }
                 };
                 
-                // INCLUSIVE routing: ALL fragments go to stats_all
-                update_stats(&mut self.stats_all[region.label_id]);
-                
-                // Panel mode: additionally route to on-target or off-target
-                if is_panel_mode {
-                    if on_target {
-                        update_stats(&mut self.stats_on[region.label_id]);
-                    } else {
-                        update_stats(&mut self.stats_off[region.label_id]);
-                    }
-                }
+                // One population per table: on-target fragments to their own, every other
+                // fragment to the main one
+                let stats = if on_target { &mut self.stats_on } else { &mut self.stats_main };
+                update_stats(&mut stats[region.label_id]);
             });
         }
     }
 
     fn merge(&mut self, other: Self) {
-        // Merge all stats (primary)
-        for (i, other_s) in other.stats_all.iter().enumerate() {
-            self.stats_all[i].merge(other_s);
-        }
-        // Merge off-target stats
-        for (i, other_s) in other.stats_off.iter().enumerate() {
-            self.stats_off[i].merge(other_s);
+        // Merge the main table's stats
+        for (i, other_s) in other.stats_main.iter().enumerate() {
+            self.stats_main[i].merge(other_s);
         }
         // Merge on-target stats
         for (i, other_s) in other.stats_on.iter().enumerate() {
@@ -743,15 +724,17 @@ pub fn apply_pon_zscore(
 mod split_table_tests {
     use super::*;
 
-    const SPLIT_NAMES: [&str; 8] = [
+    /// Every intermediate a panel pass may write: the main pair, then the on-target pair, in
+    /// both formats.
+    const NAMES: [&str; 8] = [
+        "all.ocf.tsv",
+        "all.sync.tsv",
+        "all.ocf.parquet",
+        "all.sync.parquet",
         "all.ocf.ontarget.tsv",
         "all.sync.ontarget.tsv",
         "all.ocf.ontarget.parquet",
         "all.sync.ontarget.parquet",
-        "all.ocf.offtarget.tsv",
-        "all.sync.offtarget.tsv",
-        "all.ocf.offtarget.parquet",
-        "all.sync.offtarget.parquet",
     ];
 
     /// One OCR region at chr1:100-200, and the consumer, with `targets` as its target BED.
@@ -768,63 +751,111 @@ mod split_table_tests {
         (c, chrom_map)
     }
 
+    fn fragment(chrom_map: &mut ChromosomeMap, start: u64, end: u64) -> Fragment {
+        let chrom_id = chrom_map.get_id("1");
+        Fragment { chrom_id, start, end, length: end - start, gc: 0.5, weight: 1.0 }
+    }
+
     fn plant(dir: &Path) {
-        for name in SPLIT_NAMES {
+        for name in NAMES {
             std::fs::write(dir.join(name), "earlier run\n").unwrap();
         }
     }
 
     fn present(dir: &Path) -> Vec<&'static str> {
-        SPLIT_NAMES.into_iter().filter(|n| dir.join(n).exists()).collect()
+        NAMES.into_iter().filter(|n| dir.join(n).exists()).collect()
     }
 
-    /// #143: a panel pass with no fragment on either side writes neither split, and removes
-    /// the files of each it would have written in this format.
-    #[test]
-    fn skipped_ontarget_table_is_removed_in_panel_mode() {
-        for (fmt, left) in [
-            ("tsv", vec![
-                "all.ocf.ontarget.parquet", "all.sync.ontarget.parquet",
-                "all.ocf.offtarget.parquet", "all.sync.offtarget.parquet",
-            ]),
-            ("both", vec![]),
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            plant(dir.path());
-            let (c, _) = consumer(dir.path(), Some("chr1\t1\t2\n"));
-            c.write_output_format(dir.path(), fmt, false).unwrap();
-            assert_eq!(present(dir.path()), left, "{fmt}");
+    /// A summary and its sync, as one pass wrote them, or None when it wrote neither.
+    fn table(dir: &Path, summary: &str, sync: &str) -> Option<String> {
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+        Some(read(summary)? + &read(sync)?)
+    }
+
+    /// The main and on-target tables of one pass over `fragments` (`(start, end)` on chr1),
+    /// with `targets` or without.
+    fn tables(targets: Option<&str>, fragments: &[(u64, u64)]) -> (Option<String>, Option<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut c, mut chrom_map) = consumer(dir.path(), targets);
+        for &(start, end) in fragments {
+            c.consume(&fragment(&mut chrom_map, start, end));
         }
+        c.write_output_format(dir.path(), "tsv", false).unwrap();
+        (
+            table(dir.path(), "all.ocf.tsv", "all.sync.tsv"),
+            table(dir.path(), "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv"),
+        )
     }
 
-    /// Every fragment on target: the on-target pair is this pass's, the off-target pair gone.
+    /// Panel mode: the main table counts the off-target fragments only, exactly as a run
+    /// without targets counts those same fragments, and the on-target table the rest. Two
+    /// inputs, two outputs: the main table is no longer the pooled one (invariant 1).
     #[test]
-    fn ocf_offtarget_skip_removes_the_offtarget_pair() {
+    fn main_holds_only_off_target_fragments_in_panel_mode() {
+        let on = (140, 190); // over the target at 150-160
+        let off = (100, 130); // the same OCF region, off the target
+        let (main, ontarget) = tables(Some("chr1\t150\t160\n"), &[on, off]);
+        assert_eq!(main, tables(None, &[off]).0, "main is not the off-target fragments");
+        assert_eq!(ontarget, tables(None, &[on]).0, "on-target is not the on-target fragments");
+        assert_ne!(main, tables(None, &[on, off]).0, "main still pools both populations");
+    }
+
+    /// Every fragment on target: the on-target pair is this pass's, the main pair an earlier
+    /// pass left in this format is removed (a table of no fragment is not written, spec §3),
+    /// and the pass reports exactly what it wrote, so a caller need not infer it from what is
+    /// on disk.
+    #[test]
+    fn an_empty_main_table_is_removed_and_reported() {
         let dir = tempfile::tempdir().unwrap();
         plant(dir.path());
         let (mut c, mut chrom_map) = consumer(dir.path(), Some("chr1\t100\t200\n"));
-        let chrom_id = chrom_map.get_id("1");
-        c.consume(&Fragment { chrom_id, start: 120, end: 170, length: 50, gc: 0.5, weight: 1.0 });
-        c.write_output_format(dir.path(), "tsv", false).unwrap();
+        c.consume(&fragment(&mut chrom_map, 120, 170));
+        let written = c.write_output_format(dir.path(), "tsv", false).unwrap();
+        assert_eq!(written, vec!["all.ocf.ontarget.tsv", "all.sync.ontarget.tsv"]);
         assert_eq!(
             present(dir.path()),
             vec![
+                "all.ocf.parquet", "all.sync.parquet",
                 "all.ocf.ontarget.tsv", "all.sync.ontarget.tsv",
                 "all.ocf.ontarget.parquet", "all.sync.ontarget.parquet",
-                "all.ocf.offtarget.parquet", "all.sync.offtarget.parquet",
             ],
         );
         let on = std::fs::read_to_string(dir.path().join("all.ocf.ontarget.tsv")).unwrap();
         assert_ne!(on, "earlier run\n", "the on-target summary is not this pass's");
     }
 
-    /// Without targets the writer has no split name to own.
+    /// #143: a panel pass with no fragment at any OCF region writes neither table, removes the
+    /// files of each it would have written in this format, and reports nothing written.
     #[test]
-    fn wgs_writer_leaves_split_names_alone() {
+    fn a_panel_pass_with_no_fragment_writes_neither_table() {
+        for (fmt, left) in [
+            ("tsv", vec![
+                "all.ocf.parquet", "all.sync.parquet",
+                "all.ocf.ontarget.parquet", "all.sync.ontarget.parquet",
+            ]),
+            ("both", vec![]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            plant(dir.path());
+            let (c, _) = consumer(dir.path(), Some("chr1\t1\t2\n"));
+            let written = c.write_output_format(dir.path(), fmt, false).unwrap();
+            assert!(written.is_empty(), "{fmt}: {written:?}");
+            assert_eq!(present(dir.path()), left, "{fmt}");
+        }
+    }
+
+    /// Without targets the writer has no on-target table to own: it leaves those names alone,
+    /// and writes and reports the main pair.
+    #[test]
+    fn wgs_writer_leaves_on_target_names_alone() {
         let dir = tempfile::tempdir().unwrap();
         plant(dir.path());
-        let (c, _) = consumer(dir.path(), None);
-        c.write_output_format(dir.path(), "both", false).unwrap();
-        assert_eq!(present(dir.path()), SPLIT_NAMES.to_vec());
+        let (mut c, mut chrom_map) = consumer(dir.path(), None);
+        c.consume(&fragment(&mut chrom_map, 120, 170));
+        let written = c.write_output_format(dir.path(), "both", false).unwrap();
+        assert_eq!(written, vec!["all.ocf.tsv", "all.sync.tsv", "all.ocf.parquet", "all.sync.parquet"]);
+        assert_eq!(present(dir.path()), NAMES.to_vec());
+        let on = std::fs::read_to_string(dir.path().join("all.ocf.ontarget.tsv")).unwrap();
+        assert_eq!(on, "earlier run\n", "a WGS pass touched an on-target table");
     }
 }

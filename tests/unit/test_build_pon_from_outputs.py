@@ -89,7 +89,6 @@ WGS_NOT_REQUESTED = (
     "fsr_ontarget",
     "fsd_ontarget",
     "ocf_ontarget",
-    "ocf_offtarget",
     "motif_ontarget",
     "mds_z_ontarget",
     "gene_fsc",
@@ -328,16 +327,12 @@ def _sample_dir(
         ),
         Path(f"{base}.WPS.panel.parquet"),
     )
-    for suffix, centre in ((".OCF.ontarget", 11.0), (".OCF.offtarget", 9.0)):
-        _write_pair(
-            pd.DataFrame(
-                {
-                    "region_id": ["Lymph", "Liver"],
-                    "ocf": list(spread(centre, 1.5, 2)),
-                }
-            ),
-            Path(f"{base}{suffix}"),
-        )
+    _write_pair(
+        pd.DataFrame(
+            {"region_id": ["Lymph", "Liver"], "ocf": list(spread(11.0, 1.5, 2))}
+        ),
+        Path(f"{base}.OCF.ontarget"),
+    )
     for feature in ("TFBS", "ATAC"):
         _write_pair(
             pd.DataFrame(

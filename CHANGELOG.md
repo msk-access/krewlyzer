@@ -607,6 +607,29 @@ All notable changes to this project will be documented in this file.
   > requires a donor's on-target TFBS and ATAC tables when its record says those stages ran.
   > Rebuild the PON: one built before this change holds main TFBS and ATAC baselines from
   > every fragment, and on-target ones from the bundled site subsets.
+- **OCF counts each fragment in one population's table, and the `.OCF.offtarget` tables are
+  gone.** In panel mode the main OCF table counted every fragment, on-target ones included, so
+  it moved with each sample's on-target share, and a third pair of tables, `.OCF.offtarget`,
+  counted the off-target ones. The docs described `.OCF.ontarget` as read at a panel-filtered
+  subset of the OCF regions; no code filtered them. Now a panel's main `.OCF` and `.OCF.sync`
+  count its off-target fragments (a WGS run's, every fragment) and `.OCF.ontarget` its
+  on-target ones, at the same regions, each corrected with its own population's GC model. A
+  table no fragment of its population reached is not written, and the record says why: `ocf`
+  is a stage of its own (`ocf_status`, `ocf_error`) and records `unavailable` when no fragment
+  was counted at an OCF region or the genome has no OCF regions (they ship for GRCh37 only),
+  where run-all skipped OCF on such a genome and recorded its split stages as not requested.
+  run-all removes an earlier run's main table once its record says so; the on-target pair is
+  removed in the pass, as for every target split (#143). The pass now reports the tables it
+  wrote: one it reports but that is not on disk records `failed`, where a missing main table
+  was only logged, and both splits were recorded `failed` whenever the pass left no table at
+  all, a pass that counted no fragment included. A failure to remove OCF's temporary folder is
+  logged, where it was ignored. The Nextflow `ocf` module's main tables are now optional, and neither
+  module declares the off-target tables.
+
+  > **Output change:** a panel's `OCF` values change (off-target fragments only), and no
+  > `.OCF.offtarget` table is written; read `.OCF`. The PON's `ocf_baseline_offtarget` block is
+  > gone: `ocf_baseline` is built from the donors' main tables. build-pon refuses a donor whose
+  > record has no `ocf_status` (rerun it). Rebuild the PON.
 - **Each fragment is corrected with its own population's GC model.** The unified pipeline (FSC,
   FSR, FSD, OCF, WPS) corrected every fragment with the off-target model, its `.ontarget` tables
   included, so a panel's on-target fragments were weighted for the off-target fragments' GC bias,

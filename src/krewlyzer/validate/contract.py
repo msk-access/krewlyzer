@@ -127,10 +127,8 @@ class TableRule:
     """Whether a missing table is a fault. It sets the severity of `ABSENT`, `STAGE.FAILED` and a
     table left from another run (`STAGE.STALE_TABLE`, `STAGE.UNEXPECTED_TABLE`): ERROR if so, else
     WARN. It also decides whether `STAGE.UNAVAILABLE` is reported and whether a stage not run
-    explains an absence. True for every table kreview reads, and for the four OCF tables it does
-    not: the genome-wide table and its `.sync`, which every run with OCF writes, and the on- and
-    off-target `.sync`, written with the on- and off-target summaries kreview reads. Its values
-    are checked either way."""
+    explains an absence. True for every table kreview reads, and for the two OCF `.sync` tables it
+    does not, written with the summaries it reads. Its values are checked either way."""
 
     @property
     def family(self) -> str:
@@ -310,11 +308,11 @@ MOTIF_TABLES: Tuple[str, ...] = (
 #: - The genome-wide motif tables (`motif`), written only from a BAM or CRAM: motifs are counted
 #:   while reading one, so a `build-pon` donor given as a fragment BED has none, and its record
 #:   says why. run-all reads a BAM and stops if they cannot be written.
-#: - The target-split tables (`*_ontarget`, `ocf_offtarget`). A panel run writes one only when
-#:   it counted some fragment on that side of the targets (for OCF, TFBS and ATAC, one at a
-#:   region or site there), and removes an earlier run's copy when none did (#143), so each is
-#:   this run's or absent; the record says which. TFBS's and ATAC's main tables are written
-#:   the same way: a run can count no fragment at any of their sites.
+#: - The target-split tables (`*_ontarget`). A panel run writes one only when it counted some
+#:   fragment on that side of the targets (for OCF, TFBS and ATAC, one at a region or site
+#:   there), and removes an earlier run's copy when none did (#143), so each is this run's or
+#:   absent; the record says which. OCF's, TFBS's and ATAC's main tables are written the same
+#:   way: a run can count no fragment at any of their regions or sites.
 #:
 #: What happened is recorded per sample as `{stage}_status` and `{stage}_error` in
 #: `{sample}.metadata` (`output_provenance.record_stage_outcomes`), and the gate reads it: a
@@ -332,6 +330,7 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
         ".FSC.regions.e1only.parquet",
     ),
     "panel_wps": (".WPS.panel.parquet",),
+    "ocf": (".OCF.parquet", ".OCF.sync.parquet"),
     "tfbs": (".TFBS.parquet", ".TFBS.sync.parquet"),
     "atac": (".ATAC.parquet", ".ATAC.sync.parquet"),
     # The on-target counts are the core pass's, written only for these two stages and removed
@@ -341,7 +340,6 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
     "fsr_ontarget": (".FSR.ontarget.parquet",),
     "fsd_ontarget": (".FSD.ontarget.parquet",),
     "ocf_ontarget": (".OCF.ontarget.parquet", ".OCF.ontarget.sync.parquet"),
-    "ocf_offtarget": (".OCF.offtarget.parquet", ".OCF.offtarget.sync.parquet"),
     "tfbs_ontarget": (".TFBS.ontarget.parquet", ".TFBS.ontarget.sync.parquet"),
     "atac_ontarget": (".ATAC.ontarget.parquet", ".ATAC.ontarget.sync.parquet"),
     "motif": (
@@ -395,15 +393,20 @@ STAGE_UNAVAILABLE: Dict[str, str] = {
     "fsc_ontarget": _NO_FRAGMENT_ON_TARGET,
     "fsr_ontarget": _NO_FRAGMENT_ON_TARGET,
     "fsd_ontarget": _NO_FRAGMENT_ON_TARGET,
-    # OCF counts a fragment only where it overlaps an OCF region: fragments can reach the
-    # targets and still leave a side of OCF empty.
-    "ocf_ontarget": "no on-target fragment of this run overlapped an OCF region",
+    # OCF counts a fragment only where it overlaps an OCF region, which ship for GRCh37 only:
+    # fragments can reach the targets and still leave OCF's on-target table empty.
+    "ocf": (
+        "its OCF regions file is missing, or no fragment of this run was counted at an OCF region"
+    ),
+    "ocf_ontarget": (
+        "its OCF regions file is missing, or no on-target fragment of this run overlapped an OCF "
+        "region"
+    ),
     "motif_ontarget": _NO_FRAGMENT_ON_TARGET,
     # A donor's record of it is why the PON build reads a BED donor's folder, which has no motif
     # tables, and leaves the donor out of the motif baselines with this reason; and how the PON
     # records its cohort as read from BEDs (`from_outputs.cohort_kind`).
     "motif": "the input is a fragment BED: motifs are counted while reading a BAM or CRAM",
-    "ocf_offtarget": "no off-target fragment of this run overlapped an OCF region",
     # TFBS and ATAC count a fragment only at a site, and an on-target one only at a site a
     # target overlaps; a missing sites file writes no table either.
     "tfbs": "its TFBS sites file is missing, or no fragment of this run was counted at a site",
@@ -560,18 +563,17 @@ CONTRACT: Tuple[TableRule, ...] = (
     # reduced from -- the large half of OCF, and the reason Parquet matters for
     # it at all (483 KB TSV against 56 KB Parquet).
     #
-    # kreview reads only the on- and off-target summaries, not the genome-wide one or any
-    # `.sync`. Those four are `consumed` all the same (`TableRule.consumed`: a missing one is a
-    # fault). Every run with OCF writes the genome-wide table and its `.sync`, so an absent one
-    # is a table the run dropped. The on- and off-target `.sync` are written with their
-    # summaries, only when a fragment end of that kind falls in an OCF region (`ocf.rs`), so a
-    # run without targets is reported missing all four on- and off-target tables (#110).
+    # One population per table: the main one holds a panel's off-target fragments and every
+    # fragment for WGS, `.ontarget` a panel's on-target ones. kreview reads the two summaries,
+    # not either `.sync`; both `.sync` are `consumed` all the same (`TableRule.consumed`: a
+    # missing one is a fault). Each table is written with its `.sync`, only when some fragment
+    # of its population overlapped an OCF region (`ocf.rs`), and its stage says why when none
+    # did (`STAGE_UNAVAILABLE`); a run without targets is reported missing the on-target pair
+    # (#110).
     TableRule(".OCF.parquet", _OCF_COLS),
     TableRule(".OCF.sync.parquet", _OCF_SYNC_COLS),
     TableRule(".OCF.ontarget.sync.parquet", _OCF_SYNC_COLS),
-    TableRule(".OCF.offtarget.sync.parquet", _OCF_SYNC_COLS),
     TableRule(".OCF.ontarget.parquet", _OCF_COLS),
-    TableRule(".OCF.offtarget.parquet", _OCF_COLS),
     TableRule(".TFBS.parquet", _ENTROPY_COLS),
     TableRule(".TFBS.ontarget.parquet", _ENTROPY_COLS),
     TableRule(".ATAC.parquet", _ENTROPY_COLS),
@@ -802,17 +804,13 @@ COMPLETION_MARKER = ".metadata.parquet"
 
 #: Which OCF table to read, best first.
 #:
-#: A panel run splits OCF into on- and off-target; a whole-genome run writes
-#: neither and emits a plain ``.OCF.parquet``. Reading only the panel pair made
-#: every WGS sample report OCF as absent -- with the plain file sitting in the
+#: The tables OCF is read from, first present first: the main one (a panel's
+#: off-target fragments, which capture does not bias; every fragment for WGS),
+#: then a panel's on-target one. Reading only a panel's split tables once made
+#: every WGS sample report OCF as absent -- with the main file sitting in the
 #: directory -- which quietly dropped a verdict axis and moved the denominator
-#: from four to three. Off-target first because it is the unbiased view where
-#: capture applies.
-OCF_PREFERENCE = (
-    ".OCF.offtarget.parquet",
-    ".OCF.ontarget.parquet",
-    ".OCF.parquet",
-)
+#: from four to three.
+OCF_PREFERENCE = (".OCF.parquet", ".OCF.ontarget.parquet")
 
 
 # Written by krewlyzer, not read by kreview, and with no column rules yet. Inventoried so that a

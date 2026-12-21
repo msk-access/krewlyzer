@@ -177,7 +177,6 @@ SCREENED_SUFFIXES = (
     ".fsc_counts.ontarget",
     ".OCF",
     ".OCF.ontarget",
-    ".OCF.offtarget",
     # Motifs, and the MDS score recomputed from them when its table is absent: the `motif`
     # stage's, which a BED donor's record says were unavailable.
     ".EndMotif",
@@ -244,7 +243,6 @@ class CollectedInputs:
     fsd_ontarget: List[pd.DataFrame] = field(default_factory=list)
     ocf: List[pd.DataFrame] = field(default_factory=list)
     ocf_ontarget: List[pd.DataFrame] = field(default_factory=list)
-    ocf_offtarget: List[pd.DataFrame] = field(default_factory=list)
     mds: List[dict] = field(default_factory=list)
     mds_ontarget: List[dict] = field(default_factory=list)
     #: Breakpoint 4-mers, which are a different distribution from end 4-mers
@@ -290,7 +288,6 @@ INPUT_TABLES: Dict[str, str] = {
     "gc_ontarget": ".fsc_counts.ontarget",
     "ocf": ".OCF",
     "ocf_ontarget": ".OCF.ontarget",
-    "ocf_offtarget": ".OCF.offtarget",
     "mds": ".EndMotif",
     "mds_ontarget": ".EndMotif.ontarget",
     "breakpoint_motif": ".BreakPointMotif",
@@ -322,7 +319,6 @@ BLOCK_INPUTS: Dict[str, str] = {
     "fsd_baseline_ontarget": "fsd_ontarget_paths",
     "wps_baseline_panel": "wps_panel_paths",
     "ocf_baseline_ontarget": "ocf_ontarget",
-    "ocf_baseline_offtarget": "ocf_offtarget",
     "fsc_gene_baseline": "fsc_gene",
     "fsc_region_baseline": "fsc_region",
     "tfbs_baseline_ontarget": "tfbs_ontarget",
@@ -891,7 +887,6 @@ SHAPES: Dict[str, Callable[[pd.DataFrame], Any]] = {
     "gc_ontarget": _gc_record,
     "ocf": _ocf_record,
     "ocf_ontarget": _ocf_record,
-    "ocf_offtarget": _ocf_record,
     "fsc_gene": lambda frame: _depth_record(frame, "gene"),
     "fsc_region": lambda frame: _depth_record(frame, "region"),
 }

@@ -138,7 +138,7 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 | Gene fragmentation composition (FSC.regions, E1) | On-target reads, but captured in gene/region TSVs | Not the raw `.ontarget.tsv` — use FSC.gene / FSC.regions |
 | Motif features for tissue-of-origin (MDS, EDM, BPM) | **Off-target** (`.tsv`) | On-target motifs are biased by probe sequence |
 | MDS on-target (when off-target too sparse) | `.ontarget.tsv` | Lower depth but gene-anchored signal |
-| OCF tissue-of-origin | **`OCF.tsv`** (WGS) or **`OCF.offtarget.tsv`** (panel) | `OCF.tsv` = all reads (WGS has no target split); in panel mode `OCF.offtarget.tsv` is the unbiased off-target score — use that instead of `OCF.tsv` to avoid contamination from capture-biased on-target reads |
+| OCF tissue-of-origin | **`OCF.tsv`** | A panel's off-target fragments (every fragment for WGS), never mixed with the capture-biased on-target ones in `OCF.ontarget.tsv` |
 | Building a PON | **Off-target** only | Must match what the sample uses |
 
 !!! warning "Do not mix off-target and on-target in the same model"
@@ -154,36 +154,25 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 | `{s}.EndMotif.tsv` | `{s}.EndMotif.ontarget.tsv` | — |
 | `{s}.BreakPointMotif.tsv` | `{s}.BreakPointMotif.ontarget.tsv` | — |
 | `{s}.MDS.tsv` | `{s}.MDS.ontarget.tsv` | — |
-| `{s}.OCF.tsv` | `{s}.OCF.ontarget.tsv` | `{s}.OCF.offtarget.tsv` ⚠️ |
-| `{s}.OCF.sync.tsv` | `{s}.OCF.ontarget.sync.tsv` | `{s}.OCF.offtarget.sync.tsv` |
+| `{s}.OCF.tsv` | `{s}.OCF.ontarget.tsv` | — |
+| `{s}.OCF.sync.tsv` | `{s}.OCF.ontarget.sync.tsv` | — |
 | `{s}.TFBS.tsv` | `{s}.TFBS.ontarget.tsv` | — |
 | `{s}.TFBS.sync.tsv` | `{s}.TFBS.ontarget.sync.tsv` | — |
 | `{s}.ATAC.tsv` | `{s}.ATAC.ontarget.tsv` | — |
 | `{s}.ATAC.sync.tsv` | `{s}.ATAC.ontarget.sync.tsv` | — |
 | `{s}.correction_factors.tsv` | `{s}.correction_factors.ontarget.tsv` | — |
 
-> ⚠️ **OCF is a special case** — it always computes **three** output variants:
->
-> | File | Contains | When generated |
-> |------|----------|----------------|
-> | `{s}.OCF.tsv` | **All reads** (on + off combined) | Always |
-> | `{s}.OCF.ontarget.tsv` | On-target reads only | Panel mode |
-> | `{s}.OCF.offtarget.tsv` | Off-target reads only | Panel mode |
->
-> In WGS mode, `OCF.tsv` = all reads ≈ off-target (no target split exists). In panel mode,
-> `OCF.tsv` mixes on-target (capture-biased) and off-target reads — for unbiased tissue-of-origin
-> signal, use `OCF.offtarget.tsv` instead.
-
 **When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
 FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when it counted some on-target fragment:
 each counts only its own fragments (FSC and FSR in their bins, FSD within an arm and in
 `[65, 400)` bp), so fragments can reach a target and still count for none. OCF
-counts a fragment only where it overlaps an OCF region, so it writes each of its on-target and
-off-target variants only when some fragment on that side of the targets overlapped one: fragments
-can reach the targets and still leave `OCF.ontarget` empty. When none did, the run writes none,
+counts a fragment only where it overlaps an OCF region, so it writes `OCF.ontarget` only when
+some on-target fragment overlapped one: fragments can reach the targets and still leave it
+empty. When none did, the run writes none,
 logs a WARNING saying why (`FSD.ontarget not written for S: no on-target fragment of this run
-was counted`; `OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragment of
-this run overlapped an OCF region`) and naming each file it removed, removes the copy an
+was counted`; `OCF.ontarget, OCF.ontarget.sync not written for S: its OCF regions file is
+missing, or no on-target fragment of this run overlapped an OCF region`) and naming each file it
+removed, removes the copy an
 earlier run left in the folder, in every format, and records the stage as `unavailable`
 ([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
 that cannot be removed stops the run with exit status 1, naming it. This is what run-all and the
@@ -895,18 +884,13 @@ X_z  = df["mds_e1_z"].fillna(0).values  # PON-normalized — zero-centered in he
 
 ### OCF (Orientation-aware cfDNA Fragmentation)
 
-**File:** `{sample}.OCF.tsv` / `{sample}.OCF.ontarget.tsv` / `{sample}.OCF.offtarget.tsv`
+**File:** `{sample}.OCF.tsv` / `{sample}.OCF.ontarget.tsv`
 
-!!! note "Three OCF variants"
-    OCF always produces three output files:
-
-    - **`OCF.tsv`** — **All reads** (on + off combined). In WGS mode this is the only file and
-      equals the off-target signal. In panel mode it mixes capture-biased on-target reads with
-      off-target reads — use `OCF.offtarget.tsv` for unbiased tissue-of-origin in panel mode.
-    - **`OCF.ontarget.tsv`** — On-target reads only (panel mode). Useful for gene-anchored OCF
-      but biased by capture efficiency at tissue-specific loci.
-    - **`OCF.offtarget.tsv`** — Off-target reads only (panel mode). Preferred for ML features
-      as it is unbiased by capture probe GC content.
+!!! note "One population per table"
+    - **`OCF.tsv`** — A panel's off-target fragments; every fragment for WGS. Preferred for ML
+      features: capture does not bias it.
+    - **`OCF.ontarget.tsv`** — On-target fragments (panel mode only). Useful for gene-anchored
+      OCF but biased by capture efficiency at tissue-specific loci.
 
 Tissue-of-origin scores based on strand asymmetry of fragment ends at tissue-specific open chromatin regions.
 
@@ -1324,13 +1308,13 @@ and `validate-output` reports it (`STAGE.STALE_TABLE`). A table that cannot be r
 run, naming it.
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps` (each writes its
-own tables); `tfbs` and `atac` (the main TFBS and ATAC tables: `unavailable` when no fragment
-was counted at a site, or the sites file is missing); `motif` (the genome-wide motif tables `EndMotif`,
+own tables); `ocf`, `tfbs` and `atac` (the main OCF, TFBS and ATAC tables: `unavailable` when no
+fragment was counted at an OCF region or site, or the regions or sites file is missing); `motif` (the genome-wide motif tables `EndMotif`,
 `EndMotif1mer`, `BreakPointMotif` and `MDS`: `ran` when they are written, `unavailable` for a
 `build-pon` donor given as a fragment BED, whose reads are gone, so no motif can be counted,
 and `failed` for a `build-pon` donor whose motif tables could not be written);
 `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
-`ocf_ontarget`, `ocf_offtarget`, `tfbs_ontarget`, `atac_ontarget` and `motif_ontarget` (a panel
+`ocf_ontarget`, `tfbs_ontarget`, `atac_ontarget` and `motif_ontarget` (a panel
 run's target-split tables: `ran` when some fragment on that side of the targets was counted --
 for OCF, one that overlapped an OCF region there; for TFBS and ATAC, one at a site a target
 overlaps --

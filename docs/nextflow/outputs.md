@@ -54,11 +54,9 @@ results/
 │── # WPS (panel-specific anchors)
 ├── {sample}.WPS.panel.parquet                  # Panel gene WPS profiles
 │
-│── # OCF (on/off-target + panel-filtered OCRs)
+│── # OCF on-target (the main OCF tables hold the off-target fragments)
 ├── {sample}.OCF.ontarget.tsv
 ├── {sample}.OCF.ontarget.sync.tsv
-├── {sample}.OCF.offtarget.tsv
-├── {sample}.OCF.offtarget.sync.tsv
 │
 │── # TFBS/ATAC (on-target + sync)
 ├── {sample}.TFBS.ontarget.tsv

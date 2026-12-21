@@ -2,8 +2,8 @@
 Unit tests for PON on-target coverage gap implementations.
 
 Tests the new functions and fields added for on-target PON z-score support:
-- apply_ocf_python_pon: Python-side OCF z-score for on/off-target files
-- PonModel new fields: mds_baseline_ontarget, ocf_baseline_ontarget/offtarget
+- apply_ocf_python_pon: Python-side OCF z-score for the on-target table
+- PonModel new fields: mds_baseline_ontarget, ocf_baseline_ontarget
 - process_fsd: baseline_table parameter forwarding
 - sample_processor: on-target MDS z-score computation
 """
@@ -51,7 +51,6 @@ def mock_pon_with_ontarget(sample_ocf_baseline, sample_mds_baseline_ontarget):
     """Create a mock PON with on-target baselines."""
     pon = MagicMock()
     pon.ocf_baseline_ontarget = sample_ocf_baseline
-    pon.ocf_baseline_offtarget = sample_ocf_baseline  # reuse for simplicity
     pon.mds_baseline_ontarget = sample_mds_baseline_ontarget
     pon.mds_baseline = MdsBaseline(mds_mean=0.82, mds_std=0.03)
     return pon
@@ -249,12 +248,10 @@ class TestPonModelOntargetFields:
         pon = PonModel.__new__(PonModel)
         pon.mds_baseline_ontarget = None
         pon.ocf_baseline_ontarget = None
-        pon.ocf_baseline_offtarget = None
         pon.fsd_baseline_ontarget = None
 
         assert hasattr(pon, "mds_baseline_ontarget")
         assert hasattr(pon, "ocf_baseline_ontarget")
-        assert hasattr(pon, "ocf_baseline_offtarget")
         assert hasattr(pon, "fsd_baseline_ontarget")
 
 

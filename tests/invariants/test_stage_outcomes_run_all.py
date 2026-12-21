@@ -118,6 +118,7 @@ def unavailable(sample, tmp_path_factory):
         (AssetManager, "get_wps_anchors", lambda self, assay: None),
         (AssetManager, "tfbs_regions", property(lambda self: absent)),
         (AssetManager, "atac_regions", property(lambda self: absent)),
+        (AssetManager, "ocf_regions", property(lambda self: absent)),
     )
     return _run(
         sample,
@@ -128,6 +129,7 @@ def unavailable(sample, tmp_path_factory):
             out,
             bisulfite_bam=root / "absent.bisulfite.bam",
             variants=root / "absent.vcf",
+            ocr_file=None,
         ),
     )
 
@@ -170,9 +172,12 @@ def test_a_missing_mfsd_bam_fails_mfsd_instead_of_using_the_main_bam(failed):
 
 
 def test_a_stage_whose_input_is_missing_records_unavailable(unavailable):
-    for stage in ("uxm", "mfsd", "region_mds", "panel_wps", "tfbs", "atac"):
+    for stage in ("uxm", "mfsd", "region_mds", "panel_wps", "tfbs", "atac", "ocf"):
         assert unavailable[stage] == ("unavailable", ""), stage
     assert unavailable["gene_fsc"] == ("ran", ""), "its gene BED was not withheld"
+    # Without targets no on-target OCF was asked for, OCF regions or not: the record says so,
+    # since the PON build refuses a donor whose record leaves out a stage it reads.
+    assert unavailable["ocf_ontarget"] == ("not_requested", "")
 
 
 def test_a_stage_nobody_asked_for_records_not_requested(not_requested):

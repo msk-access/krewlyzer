@@ -1324,10 +1324,10 @@ def build_pon(
         all_gc_data_ontarget = collected.gc_ontarget
         all_fsd_data = collected.fsd
         all_fsd_data_ontarget = collected.fsd_ontarget
-        # OCF splits fragments by target overlap; each part needs a separate baseline.
+        # OCF: one population per table (a panel's off-target fragments in the main one, its
+        # on-target ones in `.ontarget`); each needs a baseline of its own.
         all_ocf_data = collected.ocf
         all_ocf_data_ontarget = collected.ocf_ontarget
-        all_ocf_data_offtarget = collected.ocf_offtarget
         all_mds_data = collected.mds
         all_mds_data_ontarget = collected.mds_ontarget
         # Breakpoint 4-mers need their own baseline: they span the cut site and
@@ -1401,14 +1401,6 @@ def build_pon(
                 f"  Computing on-target OCF baseline ({len(all_ocf_data_ontarget)} samples)..."
             )
             ocf_baseline_ontarget = _compute_ocf_baseline(all_ocf_data_ontarget)
-
-        # Build off-target OCF baseline (panel mode only)
-        ocf_baseline_offtarget = None
-        if is_panel_mode and all_ocf_data_offtarget:
-            logger.info(
-                f"  Computing off-target OCF baseline ({len(all_ocf_data_offtarget)} samples)..."
-            )
-            ocf_baseline_offtarget = _compute_ocf_baseline(all_ocf_data_offtarget)
 
         # Build MDS baseline
         mds_baseline = None
@@ -1576,7 +1568,6 @@ def build_pon(
             wps_baseline_panel=wps_baseline_panel,
             ocf_baseline=ocf_baseline,
             ocf_baseline_ontarget=ocf_baseline_ontarget,
-            ocf_baseline_offtarget=ocf_baseline_offtarget,
             mds_baseline=mds_baseline,
             mds_baseline_ontarget=mds_baseline_ontarget,
             breakpoint_motif_baseline=breakpoint_motif_baseline,
@@ -1750,15 +1741,6 @@ def build_pon(
                 _baseline_status(
                     "ocf_baseline_ontarget",
                     ocf_baseline_ontarget,
-                    lambda b: (
-                        f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
-                    ),
-                )
-            )
-            logger.info(
-                _baseline_status(
-                    "ocf_baseline_offtarget",
-                    ocf_baseline_offtarget,
                     lambda b: (
                         f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
                     ),
@@ -2832,15 +2814,6 @@ def _save_pon_model(
         ocf_ontarget_df = model.ocf_baseline_ontarget.regions.copy()
         ocf_ontarget_df["table"] = "ocf_baseline_ontarget"
 
-    # Build off-target OCF baseline DataFrame (panel mode)
-    ocf_offtarget_df = pd.DataFrame()
-    if (
-        model.ocf_baseline_offtarget
-        and model.ocf_baseline_offtarget.regions is not None
-    ):
-        ocf_offtarget_df = model.ocf_baseline_offtarget.regions.copy()
-        ocf_offtarget_df["table"] = "ocf_baseline_offtarget"
-
     # Build MDS baseline DataFrame
     mds_df = pd.DataFrame()
     if model.mds_baseline:
@@ -3105,8 +3078,6 @@ def _save_pon_model(
         all_dfs.append(ocf_df)
     if not ocf_ontarget_df.empty:
         all_dfs.append(ocf_ontarget_df)
-    if not ocf_offtarget_df.empty:
-        all_dfs.append(ocf_offtarget_df)
     if not mds_df.empty:
         all_dfs.append(mds_df)
     if not mds_ontarget_df.empty:

@@ -59,8 +59,6 @@ CORRECTED_FROM_BED = (
     "*.OCF.sync.parquet",
     "*.OCF.ontarget.parquet",
     "*.OCF.ontarget.sync.parquet",
-    "*.OCF.offtarget.parquet",
-    "*.OCF.offtarget.sync.parquet",
     "*.TFBS.parquet",
     "*.TFBS.sync.parquet",
     "*.TFBS.ontarget.parquet",
@@ -325,8 +323,6 @@ def test_the_switch_moves_nothing_else(on_and_off):
 #: each with its own population's model, so both models move them. Checked, so an entry goes
 #: stale when its table holds one population.
 POOLED = {
-    "*.OCF.parquet": "every fragment at a genome-wide region, until the main OCF is off-target",
-    "*.OCF.sync.parquet": "as the main OCF",
     "*.WPS.parquet": "every fragment near an anchor, until the main WPS is off-target by reach",
     "*.WPS.panel.parquet": "every fragment near a panel anchor, until it is on-target",
 }

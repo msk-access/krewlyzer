@@ -118,16 +118,15 @@ def apply_ocf_python_pon(
     output_format: str = "tsv",
     compress: bool = False,
 ) -> int:
-    """Apply PON z-scores to OCF output using Python (for on-target/off-target).
+    """Apply PON z-scores to the on-target OCF table using Python.
 
-    Unlike primary OCF which uses Rust-based z-score computation, on-target and
-    off-target OCF files are small (<50 rows) so Python-side computation is
-    efficient and avoids Rust changes.
+    Unlike the main table, scored in Rust, the on-target table is small (<50 rows)
+    so Python-side computation is efficient and avoids Rust changes.
 
     Args:
-        ocf_path: Path to on-target or off-target OCF TSV
-        pon: Loaded PonModel with on-target/off-target OCF baseline
-        baseline_attr: PON attribute name ('ocf_baseline_ontarget' or 'ocf_baseline_offtarget')
+        ocf_path: Path to the on-target OCF TSV
+        pon: Loaded PonModel with the on-target OCF baseline
+        baseline_attr: PON attribute name ('ocf_baseline_ontarget')
         output_format: One of "tsv", "parquet", or "both"
         compress: If True, gzip-compress TSV output
 
@@ -187,11 +186,11 @@ def apply_ocf_python_pon(
     n_scored = n_matched - n_unscoreable
 
     write_table(df, ocf_path, output_format=output_format, compress=compress)
-    # Same cleanup the genome-wide path does via `_write_ocf_output`.
+    # Same cleanup the main table's path does via `_write_ocf_output`.
     #
     # Without it a `--output-format parquet` run left `{sample}.OCF.ontarget.tsv`
-    # and `.offtarget.tsv` beside their Parquet, while the genome-wide table
-    # correctly had none. Two files for one table, differing in age, and no way
+    # beside its Parquet, while the main table correctly had none. Two files for
+    # one table, differing in age, and no way
     # for a reader to tell which is current -- the ambiguity `no_collided_columns`
     # exists to catch one level down.
     cleanup_intermediate_tsv(ocf_path, output_format, compress)

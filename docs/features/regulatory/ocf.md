@@ -171,89 +171,39 @@ krewlyzer ocf -i sample.bed.gz -o output/ \
 
 ### How Panel OCF Works
 
-In panel mode, OCF produces two complementary outputs using a sophisticated two-pass approach:
-
-```mermaid
-flowchart TB
-    subgraph "Pass 1: Genome-Wide"
-        OCR1["All 50K OCR regions"] --> RUN1["OCF analysis"]
-        FRAGS1["All fragments"] --> RUN1
-        RUN1 --> OCF["OCF.tsv"]
-        RUN1 --> SYNC["OCF.sync.tsv"]
-    end
-    
-    subgraph "Pass 2: Panel-Focused"
-        OCR2["Panel OCRs (~500)"] --> RUN2["OCF analysis"]
-        TARGET["Target regions"] --> FILTER["Filter OCRs"]
-        OCR1 --> FILTER
-        FILTER --> OCR2
-        FRAGS2["On-target frags"] --> RUN2
-        RUN2 --> OCFON["OCF.ontarget.tsv"]
-    end
-```
-
-### Panel OCF Regions
-
-Before the ontarget OCF run, the genome-wide OCR atlas (~50,000 regions) is filtered to keep only regions that overlap with panel targets (+2kb promoter extension). For a typical panel like MSK-ACCESS:
-
-| | Genome-Wide | Panel-Filtered |
-|--|------------|----------------|
-| **OCR regions** | ~50,000 | ~500 |
-| **Noise reduction** | - | ~99% |
-
-### Output Files
-
-| File | Fragment Source | OCR Regions | Use Case |
-|------|-----------------|-------------|----------|
-| `{sample}.OCF.tsv` | All fragments | All ~50K | Unbiased genome-wide tissue signal |
-| `{sample}.OCF.ontarget.tsv` | **On-target only** | **Panel ~500** | Panel-focused tissue signal |
-| `{sample}.OCF.sync.tsv` | All fragments | All ~50K | Debugging/visualization |
-| `{sample}.OCF.ontarget.sync.tsv` | On-target only | Panel ~500 | Panel OCF detail |
-| `{sample}.OCF.offtarget.tsv` | Off-target only | All ~50K | Off-target baseline |
-| `{sample}.OCF.offtarget.sync.tsv` | Off-target only | All ~50K | Off-target detail |
-
-Each split is absent when no fragment of the run on that side of the targets overlapped an OCF
-region, which can happen although fragments reached the targets: the run says so and removes an
-earlier run's copies ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
-
-!!! note
-    The `ontarget` naming is consistent with other features (FSD.ontarget, FSC.ontarget).
-    For OCF, ontarget means **both** on-target fragments **AND** panel-filtered OCR regions.
-
-### Why Both Filters?
+In panel mode OCF splits the fragments, not the regions. One pass reads every fragment once, and
+each fragment that overlaps an OCF region is counted in exactly one table: the main table when it
+overlaps no target, the on-target table when it does. Both tables score the same OCF regions, and
+each population is GC-corrected with its own model.
 
 ```mermaid
 flowchart LR
-    subgraph "On-Target Fragments"
-        CAP["Captured near panel genes"]
-    end
-    
-    subgraph "Panel OCR Regions"
-        POCR["OCRs near panel genes"]
-    end
-    
-    CAP --> BOTH["Same genomic space"]
-    POCR --> BOTH
-    BOTH --> SIGNAL["Maximum signal-to-noise"]
+    FRAGS["Fragments at an OCF region"] --> SPLIT{"Overlaps a target?"}
+    SPLIT -- no --> OCF["OCF.tsv (off-target)"]
+    SPLIT -- yes --> OCFON["OCF.ontarget.tsv"]
 ```
 
-On-target fragments and panel OCR regions both focus on the same genomic space (near panel target genes), so combining both filters maximizes the signal-to-noise ratio for tissue-of-origin detection.
+A whole-genome run has no targets, so its `OCF.tsv` counts every fragment.
 
-### Example: MSK-ACCESS Panel
+### Output Files
 
-| Tissue | OCF.tsv (Genome-Wide) | OCF.ontarget.tsv (Panel) |
-|--------|----------------------|--------------------------|
-| Liver | 265.3 | 52.8 |
-| Intestine | 224.4 | -20.9 |
-| Lung | 173.0 | -9.6 |
-| Breast | 108.5 | 19.0 |
-| Ovary | 123.1 | 88.9 |
-| Placenta | -25.1 | -51.6 |
-| T-cell | 8.9 | 86.7 |
+| File | Fragments | Use |
+|------|-----------|-----|
+| `{sample}.OCF.tsv` | A panel's off-target fragments; every fragment for WGS | Tissue-of-origin signal free of capture bias |
+| `{sample}.OCF.sync.tsv` | As `OCF.tsv` | Per-position detail |
+| `{sample}.OCF.ontarget.tsv` | On-target fragments (panel mode only) | A separate, capture-biased population |
+| `{sample}.OCF.ontarget.sync.tsv` | As `OCF.ontarget.tsv` | Per-position detail |
+
+Each table is absent when no fragment of its population overlapped an OCF region, which can
+happen although fragments reached the targets, and both are absent when the genome has no OCF
+regions (they ship for GRCh37 only): the run says why in its log and in the sample's record
+(`ocf_status`, `ocf_ontarget_status`), and an earlier run's copies are removed
+([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! tip
-    **Genome-wide OCF** provides the unbiased baseline for tissue-of-origin analysis.
-    **Panel OCF** provides a focused view specific to your assay's target regions.
+    Model `OCF.tsv`. In panel mode it holds the off-target fragments, which capture does not
+    bias; `OCF.ontarget.tsv` is a separate population with its own PON baseline. Never mix the
+    two in one model.
 
 ---
 

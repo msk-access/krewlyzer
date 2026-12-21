@@ -384,27 +384,23 @@ End motif (EDM) and breakpoint motif (BPM) 4-mer frequencies, plus MDS scores fo
 
 ### OCF (Orientation-aware cfDNA Fragmentation)
 
-Open chromatin footprint scores by tissue type. Includes off-target, on-target, and positional sync profiles.
+Open chromatin footprint scores by tissue type, one population per table, with their positional sync profiles.
 
 ```json
 "ocf": {
   "off_target": [ { "tissue": "Liver", "score": 0.42, "n_fragments": 12345 } ],
   "on_target":  [ { "tissue": "Liver", "score": 0.51, "n_fragments": 3421 } ],
-  "offtarget":  [ { "tissue": "Liver", "score": 0.39, "..." } ],
-  "sync":           [ { "pos": -150, "strand_ratio": 0.61, "..." } ],
-  "sync_offtarget": [ { ... } ],
-  "sync_ontarget":  [ { ... } ]
+  "sync":          [ { "pos": -150, "strand_ratio": 0.61, "..." } ],
+  "sync_ontarget": [ { ... } ]
 }
 ```
 
 | Sub-key | When present | Description |
 |---------|-------------|-------------|
-| `off_target` | Always | Genome-wide OCF scores |
-| `on_target` | Panel mode | On-target capture region OCF |
-| `offtarget` | Panel mode | Panel-specific off-target scores |
-| `sync` | Always | Positional strand-specific profiles |
-| `sync_offtarget` | Panel mode | Sync profiles for off-target |
-| `sync_ontarget` | Panel mode | Sync profiles for on-target |
+| `off_target` | `OCF.tsv` written | The main table: a panel's off-target fragments, every fragment for WGS |
+| `on_target` | `OCF.ontarget.tsv` written (panel mode) | On-target fragments |
+| `sync` | `OCF.sync.tsv` written | Positional strand-specific profiles of the main table |
+| `sync_ontarget` | `OCF.ontarget.sync.tsv` written (panel mode) | Sync profiles for on-target |
 
 ---
 
@@ -674,9 +670,8 @@ out/
 ├── sample.MDS.ontarget.tsv          # Motif Diversity Score (on-target)
 ├── sample.MDS.exon.tsv              # Per-exon MDS (region-mds command)
 ├── sample.MDS.gene.tsv              # Per-gene aggregated MDS (region-mds command)
-├── sample.OCF.tsv                   # Orientation-aware fragmentation
+├── sample.OCF.tsv                   # Orientation-aware fragmentation (panel: off-target)
 ├── sample.OCF.ontarget.tsv          # Panel mode: on-target OCF
-├── sample.OCF.offtarget.tsv         # Panel mode: off-target OCF
 └── sample.OCF.sync.tsv              # Positional strand-specific profiles
 ```
 

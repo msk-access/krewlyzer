@@ -252,7 +252,6 @@ _SPLIT_STAGES = (
     "fsr_ontarget",
     "fsd_ontarget",
     "ocf_ontarget",
-    "ocf_offtarget",
     "motif_ontarget",
 )
 
@@ -264,8 +263,10 @@ _ABSENT_BECAUSE = {
     "fsc_ontarget": _NO_FRAGMENT,
     "fsr_ontarget": _NO_FRAGMENT,
     "fsd_ontarget": _NO_FRAGMENT,
-    "ocf_ontarget": "no on-target fragment of this run overlapped an OCF region",
-    "ocf_offtarget": "no off-target fragment of this run overlapped an OCF region",
+    "ocf_ontarget": (
+        "its OCF regions file is missing, or no on-target fragment of this run overlapped an OCF "
+        "region"
+    ),
     "motif_ontarget": _NO_FRAGMENT,
 }
 

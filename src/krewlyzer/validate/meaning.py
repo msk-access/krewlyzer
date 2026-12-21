@@ -293,16 +293,12 @@ MEANINGS: Dict[str, Meaning] = {
         ),
     ),
     ".OCF.ontarget.sync.parquet": Meaning(
-        "As OCF.sync, over captured regions.", "as OCF.sync"
+        "As OCF.sync, for a panel's on-target fragments.", "as OCF.sync"
     ),
-    ".OCF.offtarget.sync.parquet": Meaning(
-        "As OCF.sync, over off-target fragments — the unbiased view where "
-        "capture applies.",
-        "as OCF.sync",
-    ),
-    ".OCF.ontarget.parquet": Meaning(
-        "Orientation-aware fragmentation at tissue-specific open chromatin. "
-        "Fragments ending upstream versus downstream of a region are counted "
+    ".OCF.parquet": Meaning(
+        "Orientation-aware fragmentation at tissue-specific open chromatin "
+        "(a panel's off-target fragments; every fragment for WGS). Fragments "
+        "ending upstream versus downstream of a region are counted "
         "separately; a tissue actively shedding DNA produces a phased excess.",
         "the shedding tissue rises; a **fall** in T-cell OCF is equally "
         "informative, since it reflects dilution of normal haematopoietic "
@@ -318,9 +314,10 @@ MEANINGS: Dict[str, Meaning] = {
         ),
         pon_columns=("ocf_z",),
     ),
-    ".OCF.offtarget.parquet": Meaning(
-        "As OCF, outside captured regions — the unbiased view for panel data.",
+    ".OCF.ontarget.parquet": Meaning(
+        "As OCF, for a panel's on-target fragments.",
         "as OCF",
+        pon_columns=("ocf_z",),
     ),
     ".TFBS.parquet": Meaning(
         "Shannon entropy of the fragment-size distribution at the binding sites "
@@ -489,11 +486,6 @@ MEANINGS: Dict[str, Meaning] = {
         what=(
             "Where `total` is above 0, `U + X + M` sums to 1, so only two of the three are independent; where it is 0 they are `NaN`, no measurement. Compare the U fraction at markers for a candidate tissue against the same markers in a normal."
         ),
-    ),
-    ".OCF.parquet": Meaning(
-        "As OCF, for a whole-genome run -- no capture, so no on/off-target " "split.",
-        "as OCF",
-        pon_columns=("ocf_z",),
     ),
     ".FSC.regions.e1only.parquet": Meaning(
         "As FSC by region, restricted to first exons.",

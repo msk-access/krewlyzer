@@ -161,7 +161,7 @@ In panel mode, each feature outputs two files:
 | FSC | `.FSC.tsv` | `.FSC.ontarget.tsv` |
 | FSR | `.FSR.tsv` | `.FSR.ontarget.tsv` |
 | FSD | `.FSD.tsv` | `.FSD.ontarget.tsv` |
-| OCF | `.OCF.tsv` | `.OCF.ontarget.tsv` |
+| OCF | `.OCF.tsv` (off-target) | `.OCF.ontarget.tsv` |
 | TFBS | `.TFBS.tsv` (off-target, every site) | `.TFBS.ontarget.tsv` (sites a target overlaps) |
 | ATAC | `.ATAC.tsv` (off-target, every peak) | `.ATAC.ontarget.tsv` (peaks a target overlaps) |
 | Motif | `.EndMotif.tsv` | `.EndMotif.ontarget.tsv` |
@@ -172,7 +172,7 @@ In panel mode, each feature outputs two files:
     `.correction_factors.ontarget.*` (any format), every other fragment with
     `.correction_factors.*`. See [GC correction](gc-correction.md#panel-data-target-regions).
 
-**Note on OCF ontarget**: OCF.ontarget uses **both** on-target fragments **AND** panel-filtered OCR regions. This dual-filter approach maximizes signal-to-noise for panel-specific tissue-of-origin detection. See [OCF Feature](../features/regulatory/ocf.md#panel-mode) for details.
+**Note on OCF**: `.OCF.tsv` holds the off-target fragments and `.OCF.ontarget.tsv` the on-target ones, over the same OCF regions. See [OCF Feature](../features/regulatory/ocf.md#panel-mode) for details.
 
 **Note on TFBS/ATAC**: 
 - Primary files (`.TFBS.tsv`, `.ATAC.tsv`) use the **off-target fragments** at every site of

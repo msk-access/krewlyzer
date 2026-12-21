@@ -45,7 +45,7 @@ def test_the_ocf_intermediate_is_written_as_tsv():
     """
     source = (_ROOT / "rust/src/pipeline.rs").read_text()
     ocf_block = source[source.index("if let Some(c) = &self.ocf {") :]
-    ocf_block = ocf_block[: ocf_block.index("Ok(())")]
+    ocf_block = ocf_block[: ocf_block.index("Ok(ocf_written)")]
 
     assert 'write_output_format(&p, "tsv", false)' in ocf_block, (
         "the OCF intermediate is no longer forced to TSV. If it dispatches on "
@@ -54,24 +54,6 @@ def test_the_ocf_intermediate_is_written_as_tsv():
         "tables are silently dropped."
     )
     assert "write_output_format(&p, output_format, compress)" not in ocf_block
-
-
-def test_the_mover_reports_an_empty_intermediate_rather_than_shrugging():
-    """A missing intermediate must be loud.
-
-    Each `if rust_*.exists():` treats absence as "this split was not
-    produced" — true for on/off-target in WGS mode, catastrophic for the
-    primary table. Without a check up front the two are indistinguishable,
-    which is why the loss went unnoticed through a whole release.
-    """
-    source = (_ROOT / "src/krewlyzer/core/unified_processor.py").read_text()
-    assert (
-        'ocf_tmp_dir.glob("all.ocf*")' in source
-    ), "the guard that reports an empty OCF temp directory is gone"
-    marker = source.index('ocf_tmp_dir.glob("all.ocf*")')
-    assert (
-        "logger.error" in source[marker - 400 : marker + 400]
-    ), "an OCF run that produced nothing must be an error, not silence"
 
 
 def test_the_fsd_ontarget_branch_resolves_the_written_file():

@@ -486,7 +486,7 @@ def run_facts(report: SampleReport, tables: Dict) -> List[tuple]:
     optional = {
         "mFSD": ".mFSD.parquet",
         "UXM": ".UXM.parquet",
-        "OCF": ".OCF.offtarget.parquet",
+        "OCF": ".OCF.parquet",
     }
     found = {t.suffix: t for t in report.tables if t.path is not None}
     have = [

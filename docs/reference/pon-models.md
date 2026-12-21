@@ -203,7 +203,6 @@ Panel mode generates these additional baselines:
 | `breakpoint_motif_baseline_ontarget` | Breakpoint motifs from on-target fragments |
 | `wps_baseline_panel` | WPS profiles over the assay's panel anchors |
 | `ocf_baseline_ontarget` | OCF scores from on-target reads |
-| `ocf_baseline_offtarget` | OCF scores from off-target reads |
 | `tfbs_baseline_ontarget` | TFBS entropy from on-target reads |
 | `atac_baseline_ontarget` | ATAC entropy from on-target reads |
 
@@ -455,13 +454,13 @@ Per-region nucleosome positioning metrics.
 
 See [WPS Features](../features/core/wps.md) for output column details.
 
-### OCF Baseline (`ocf_baseline` / `ocf_baseline_ontarget` / `ocf_baseline_offtarget`)
+### OCF Baseline (`ocf_baseline` / `ocf_baseline_ontarget`)
 
 Per-region open chromatin footprint:
 - `ocf_mean/std`: OCF score baseline
 - `sync_mean/std`: Synchronization score baseline
 
-In panel mode, separate `ocf_baseline_ontarget` and `ocf_baseline_offtarget` baselines are built, enabling z-score normalization for `{s}.OCF.ontarget.tsv` and `{s}.OCF.offtarget.tsv` independently.
+`ocf_baseline` is built from the donors' main tables (a panel's off-target fragments) and, in panel mode, `ocf_baseline_ontarget` from their on-target tables, so `{s}.OCF.tsv` and `{s}.OCF.ontarget.tsv` are each scored against the population they hold.
 
 ### MDS Baseline (`mds_baseline` / `mds_baseline_ontarget`)
 

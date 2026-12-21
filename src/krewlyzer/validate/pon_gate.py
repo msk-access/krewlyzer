@@ -111,7 +111,6 @@ PANEL_BLOCKS = (
     "fsd_baseline_ontarget",
     "wps_baseline_panel",
     "ocf_baseline_ontarget",
-    "ocf_baseline_offtarget",
     "fsc_gene_baseline",
     "fsc_region_baseline",
     "tfbs_baseline_ontarget",

@@ -84,12 +84,12 @@ class FeatureOutputs:
     wps: Optional[Path] = None  # WPS parquet
     wps_background: Optional[Path] = None  # WPS Alu stacking
     wps_panel: Optional[Path] = None  # Panel WPS (assay-specific)
-    ocf: Optional[Path] = None  # OCF scores (all fragments - WGS-comparable)
-    ocf_sync: Optional[Path] = None  # OCF sync data (all fragments)
-    ocf_ontarget: Optional[Path] = None  # On-target OCF (panel mode)
-    ocf_ontarget_sync: Optional[Path] = None  # On-target OCF sync data
-    ocf_offtarget: Optional[Path] = None  # Off-target OCF (panel mode)
-    ocf_sync_offtarget: Optional[Path] = None  # Off-target OCF sync data
+    # OCF: the main tables every fragment (a panel's off-target ones), `.ontarget` a panel's
+    # on-target ones, over the same OCF regions.
+    ocf: Optional[Path] = None
+    ocf_sync: Optional[Path] = None
+    ocf_ontarget: Optional[Path] = None
+    ocf_ontarget_sync: Optional[Path] = None
     # Which factor table each population used, or why none (recorded in metadata)
     gc_factors_choice: Optional[dict] = None
     panel_mode: bool = (
@@ -456,7 +456,8 @@ def run_features(
         res_wps = None
         res_wps_bg = None
 
-    # OCF regions - resolve from user input or bundled assets
+    # OCF regions - resolve from user input or bundled assets. Without them OCF stays asked for,
+    # and its stages record why it wrote nothing (below), not that it was never requested.
     if enable_ocf:
         if resolved_ocf_regions and resolved_ocf_regions.exists():
             res_ocf = resolved_ocf_regions
@@ -464,7 +465,6 @@ def run_features(
             res_ocf = assets.ocf_regions
         else:
             logger.warning(f"OCF regions not available for {genome}, skipping OCF")
-            enable_ocf = False
             res_ocf = None
 
         if res_ocf:
@@ -502,13 +502,10 @@ def run_features(
                 output_dir / f"{sample_name}.WPS_background.parquet"
             )
 
-    # OCF outputs (uses temp subdir due to Rust hardcoded names)
-    # Triple-output: Rust produces all/on-target/off-target with sync files
-    if enable_ocf:
+    # OCF intermediates go to a temp subdir under Rust's own names, and are moved from it below
+    if res_ocf:
         ocf_tmp_dir = output_dir / f"{sample_name}_ocf_tmp"
         ocf_tmp_dir.mkdir(parents=True, exist_ok=True)
-        outputs.ocf = output_dir / f"{sample_name}.OCF.tsv"
-        outputs.ocf_sync = output_dir / f"{sample_name}.OCF.sync.tsv"
     else:
         ocf_tmp_dir = None
 
@@ -523,37 +520,40 @@ def run_features(
     rust_start = time.time()
 
     try:
-        _core.run_unified_pipeline(
-            str(bed_path),
-            # GC models: extraction's off-target and on-target tables. Each fragment is weighted
-            # by its own population's; a population without a table runs uncorrected.
-            gc_str,
-            gc_ontarget_str,
-            # FSC
-            str(res_bins) if need_fsc_bins else None,
-            str(out_fsc_counts) if need_fsc_bins else None,
-            # WPS foreground
-            str(res_wps) if enable_wps else None,
-            str(outputs.wps) if enable_wps else None,
-            # WPS background
-            str(res_wps_bg) if res_wps_bg else None,
-            str(outputs.wps_background) if res_wps_bg else None,
-            resolved_wps_empty,
-            # FSD
-            str(res_arms) if enable_fsd else None,
-            str(outputs.fsd) if enable_fsd else None,
-            # OCF
-            str(res_ocf) if enable_ocf else None,
-            str(ocf_tmp_dir) if enable_ocf else None,
-            # Target regions for on/off-target split
-            str(resolved_target_regions) if is_panel_mode else None,
-            # Bait edge padding
-            resolved_wps_bait_padding,
-            # Output format control — MUST come before silent
-            resolved_output_format,
-            resolved_compress,
-            # Progress control
-            not verbose,  # silent = not verbose
+        # The OCF intermediates the pass wrote, by name: empty without OCF.
+        ocf_written = set(
+            _core.run_unified_pipeline(
+                str(bed_path),
+                # GC models: extraction's off-target and on-target tables. Each fragment is weighted
+                # by its own population's; a population without a table runs uncorrected.
+                gc_str,
+                gc_ontarget_str,
+                # FSC
+                str(res_bins) if need_fsc_bins else None,
+                str(out_fsc_counts) if need_fsc_bins else None,
+                # WPS foreground
+                str(res_wps) if enable_wps else None,
+                str(outputs.wps) if enable_wps else None,
+                # WPS background
+                str(res_wps_bg) if res_wps_bg else None,
+                str(outputs.wps_background) if res_wps_bg else None,
+                resolved_wps_empty,
+                # FSD
+                str(res_arms) if enable_fsd else None,
+                str(outputs.fsd) if enable_fsd else None,
+                # OCF
+                str(res_ocf) if res_ocf else None,
+                str(ocf_tmp_dir) if ocf_tmp_dir else None,
+                # Target regions for on/off-target split
+                str(resolved_target_regions) if is_panel_mode else None,
+                # Bait edge padding
+                resolved_wps_bait_padding,
+                # Output format control — MUST come before silent
+                resolved_output_format,
+                resolved_compress,
+                # Progress control
+                not verbose,  # silent = not verbose
+            )
         )
     except Exception as e:
         raise RuntimeError(f"Rust pipeline failed: {e}")
@@ -615,6 +615,14 @@ def run_features(
             f"{', '.join(stems)} not written for {sample_name}: {STAGE_UNAVAILABLE[stage]}"
         )
         stage_outcomes[stage] = Outcome("unavailable")
+
+    def no_table(stage: str, stems, *, split: bool) -> None:
+        """This run wrote none of ``stems``: a target split's are this run's or absent (#143,
+        `no_split_table`), a main table's are left to `no_main_table`."""
+        if split:
+            no_split_table([stage], stems)
+        else:
+            no_main_table(stage, stems)
 
     # The on-target FSC counts. In panel mode the Rust pass wrote them only when it counted some
     # on-target fragment, and otherwise removed an earlier run's (#143), so the TSV is this run's
@@ -1067,224 +1075,104 @@ def run_features(
             logger.warning(f"Panel WPS failed: {e}")
             stage_outcomes["panel_wps"] = Outcome.failed(e)
 
-    # Move OCF files from temp dir to final locations
-    # Rust OCF now produces 6 files in panel mode:
-    # - all.ocf.tsv, all.sync.tsv (ALL fragments)
-    # - all.ocf.ontarget.tsv, all.sync.ontarget.tsv (on-target)
-    # - all.ocf.offtarget.tsv, all.sync.offtarget.tsv (off-target)
-    #
-    # These are TSV whatever --output-format says: the temp directory is an
-    # internal intermediate and Python owns OCF's conversion (see the comment
-    # in rust/src/pipeline.rs). The checks below are `.exists()` on those exact
-    # names, so if that ever stops being true the tables vanish silently --
-    # which is precisely what happened under `parquet`, losing all six.
-    if enable_ocf and ocf_tmp_dir:
+    # OCF: one population per table, each scored against its own PON baseline. The main table
+    # holds a panel's off-target fragments and every fragment without targets; `.ontarget` a
+    # panel's on-target ones. The intermediates are TSV whatever --output-format says: the temp
+    # directory is internal and Python owns OCF's conversion (see rust/src/pipeline.rs). The
+    # pass reports each one it wrote (`ocf_written`), so a table it wrote nothing for (no
+    # fragment of its population overlapped an OCF region) is told apart from one it reported
+    # and did not leave here, which is a failure: when the names once stopped matching, under
+    # `parquet`, every OCF table vanished without a word.
+    if enable_ocf:
         import shutil
 
-        # Say so when the intermediates are not where they should be.
-        #
-        # Every `if rust_*.exists():` below treats an absent file as "this
-        # split was not produced", which is legitimate for on/off-target in
-        # WGS mode and a silent catastrophe for the primary table. One check
-        # up front distinguishes them.
-        wrote_nothing = not any(ocf_tmp_dir.glob("all.ocf*"))
-        if wrote_nothing:
-            logger.error(
-                f"OCF ran but wrote no readable intermediate into "
-                f"{ocf_tmp_dir.name}; every OCF table will be missing from "
-                f"this sample. Found: {sorted(p.name for p in ocf_tmp_dir.glob('*')) or 'nothing'}. "
-                "The mover expects plain TSV -- see rust/src/pipeline.rs."
-            )
+        from .ocf_processor import (
+            apply_ocf_python_pon,
+            convert_ocf_output,
+            process_ocf_with_pon,
+        )
 
-        # Primary output (ALL fragments - WGS-comparable)
-        rust_ocf = ocf_tmp_dir / "all.ocf.tsv"
-        rust_sync = ocf_tmp_dir / "all.sync.tsv"
+        # (stage, file suffix): on-target only in panel mode.
+        ocf_populations = [("ocf", "")]
+        if is_panel_mode:
+            ocf_populations.append(("ocf_ontarget", ".ontarget"))
+        for stage, suffix in ocf_populations:
+            stems = [f"OCF{suffix}", f"OCF{suffix}.sync"]
+            intermediates = [f"all.ocf{suffix}.tsv", f"all.sync{suffix}.tsv"]
+            if ocf_tmp_dir is None or intermediates[0] not in ocf_written:
+                # No OCF regions for this genome, or no fragment of this population at one.
+                no_table(stage, stems, split=bool(suffix))
+                continue
+            absent = [n for n in intermediates if not (ocf_tmp_dir / n).exists()]
+            if absent:
+                logger.error(
+                    f"OCF reported writing {', '.join(absent)}, but {ocf_tmp_dir.name} holds "
+                    f"no such file: {', '.join(stems)} missing for {sample_name}"
+                )
+                if suffix:  # a target split: this run's or absent (#143)
+                    drop_tables(
+                        output_dir,
+                        sample_name,
+                        stems,
+                        "OCF left no intermediate for this run to read",
+                    )
+                stage_outcomes[stage] = Outcome.failed(
+                    FileNotFoundError(f"{absent[0]} not in {ocf_tmp_dir.name}")
+                )
+                continue
 
-        if rust_ocf.exists():
-            shutil.move(str(rust_ocf), str(outputs.ocf))
-            # outputs.ocf is always set before this block (assigned during output path setup)
-            assert (
-                outputs.ocf is not None
-            ), "outputs.ocf must be set before OCF processing"
-            logger.info(f"✓ OCF: {outputs.ocf.name}")
-
-            # Apply OCF PON normalization (z-scores) if PON is available and not skipped
-            if pon_parquet and not skip_pon_zscore:
-                from .ocf_processor import process_ocf_with_pon
-
+            summary, sync = (output_dir / f"{sample_name}.{stem}.tsv" for stem in stems)
+            for intermediate, table in zip(intermediates, (summary, sync)):
+                shutil.move(str(ocf_tmp_dir / intermediate), str(table))
+            if not suffix and pon_parquet and not skip_pon_zscore:
                 process_ocf_with_pon(
-                    outputs.ocf,
+                    summary,
                     pon_parquet,
                     output_format=resolved_output_format,
                     compress=resolved_compress,
                 )
-                logger.info(f"  OCF PON z-scores applied ({outputs.ocf.name})")
-            else:
-                # No PON or --skip-pon: still convert output format
-                from .ocf_processor import convert_ocf_output
-
-                convert_ocf_output(
-                    outputs.ocf,
-                    output_format=resolved_output_format,
-                    compress=resolved_compress,
-                )
-                if skip_pon_zscore and pon_parquet:
-                    logger.info(
-                        "  OCF: --skip-pon active, outputting raw values (no z-scores)"
-                    )
-
-        # Convert OCF sync file to requested output format
-        if rust_sync.exists():
-            assert outputs.ocf_sync is not None, "ocf_sync path must be set"
-            shutil.move(str(rust_sync), str(outputs.ocf_sync))
-            from .ocf_processor import convert_ocf_output as _convert_sync
-
-            _convert_sync(
-                outputs.ocf_sync,
-                output_format=resolved_output_format,
-                compress=resolved_compress,
-            )
-
-        # On-target output (panel mode only)
-        rust_ocf_ontarget = ocf_tmp_dir / "all.ocf.ontarget.tsv"
-        rust_sync_ontarget = ocf_tmp_dir / "all.sync.ontarget.tsv"
-
-        if rust_ocf_ontarget.exists():
-            outputs.ocf_ontarget = output_dir / f"{sample_name}.OCF.ontarget.tsv"
-            shutil.move(str(rust_ocf_ontarget), str(outputs.ocf_ontarget))
-            logger.info(f"✓ OCF on-target: {outputs.ocf_ontarget.name}")
-
-            # OCF on-target: apply PON z-scores if on-target baseline exists,
-            # otherwise format conversion only
-            if (
-                pon_for_zscore
+                logger.info(f"  OCF PON z-scores applied ({summary.name})")
+            elif (
+                suffix
+                and pon_for_zscore
                 and hasattr(pon_for_zscore, "ocf_baseline_ontarget")
                 and pon_for_zscore.ocf_baseline_ontarget
             ):
-                from .ocf_processor import apply_ocf_python_pon
-
                 apply_ocf_python_pon(
-                    outputs.ocf_ontarget,
+                    summary,
                     pon_for_zscore,
                     baseline_attr="ocf_baseline_ontarget",
                     output_format=resolved_output_format,
                     compress=resolved_compress,
                 )
             else:
-                from .ocf_processor import convert_ocf_output
-
+                # No PON (or no baseline for this population), or --skip-pon: still convert
                 convert_ocf_output(
-                    outputs.ocf_ontarget,
+                    summary,
                     output_format=resolved_output_format,
                     compress=resolved_compress,
                 )
-
-        # Convert on-target sync to requested format
-        if rust_sync_ontarget.exists():
-            outputs.ocf_ontarget_sync = (
-                output_dir / f"{sample_name}.OCF.ontarget.sync.tsv"
+                if not suffix and skip_pon_zscore and pon_parquet:
+                    logger.info(
+                        "  OCF: --skip-pon active, outputting raw values (no z-scores)"
+                    )
+            convert_ocf_output(
+                sync, output_format=resolved_output_format, compress=resolved_compress
             )
-            shutil.move(str(rust_sync_ontarget), str(outputs.ocf_ontarget_sync))
-            from .ocf_processor import convert_ocf_output as _convert_sync_on
-
-            _convert_sync_on(
-                outputs.ocf_ontarget_sync,
-                output_format=resolved_output_format,
-                compress=resolved_compress,
-            )
-
-        # Off-target output (panel mode only)
-        rust_ocf_offtarget = ocf_tmp_dir / "all.ocf.offtarget.tsv"
-        rust_sync_offtarget = ocf_tmp_dir / "all.sync.offtarget.tsv"
-
-        if rust_ocf_offtarget.exists():
-            outputs.ocf_offtarget = output_dir / f"{sample_name}.OCF.offtarget.tsv"
-            shutil.move(str(rust_ocf_offtarget), str(outputs.ocf_offtarget))
-            logger.info(f"✓ OCF off-target: {outputs.ocf_offtarget.name}")
-
-            # OCF off-target: apply PON z-scores if off-target baseline exists,
-            # otherwise format conversion only
-            if (
-                pon_for_zscore
-                and hasattr(pon_for_zscore, "ocf_baseline_offtarget")
-                and pon_for_zscore.ocf_baseline_offtarget
-            ):
-                from .ocf_processor import apply_ocf_python_pon as _apply_off
-
-                _apply_off(
-                    outputs.ocf_offtarget,
-                    pon_for_zscore,
-                    baseline_attr="ocf_baseline_offtarget",
-                    output_format=resolved_output_format,
-                    compress=resolved_compress,
-                )
+            if suffix:
+                outputs.ocf_ontarget, outputs.ocf_ontarget_sync = summary, sync
             else:
-                from .ocf_processor import convert_ocf_output as _convert_off
+                outputs.ocf, outputs.ocf_sync = summary, sync
+            stage_outcomes[stage] = Outcome("ran")
+            logger.info(f"✓ OCF{suffix}: {summary.name}")
 
-                _convert_off(
-                    outputs.ocf_offtarget,
-                    output_format=resolved_output_format,
-                    compress=resolved_compress,
-                )
-
-        # Convert off-target sync to requested format
-        if rust_sync_offtarget.exists():
-            outputs.ocf_sync_offtarget = (
-                output_dir / f"{sample_name}.OCF.offtarget.sync.tsv"
-            )
-            shutil.move(str(rust_sync_offtarget), str(outputs.ocf_sync_offtarget))
-            from .ocf_processor import convert_ocf_output as _convert_sync_off
-
-            _convert_sync_off(
-                outputs.ocf_sync_offtarget,
-                output_format=resolved_output_format,
-                compress=resolved_compress,
-            )
-
-        # Each split is this run's or absent (#143): the Rust pass removed the intermediates of
-        # a side it wrote nothing for (for OCF, no fragment on it overlapped an OCF region), so
-        # a side with no summary moved here wrote nothing. When the pass left no intermediate at
-        # all (the ERROR above), that is a failure, not a side no fragment reached: both splits
-        # are recorded `failed`, and an earlier run's copies are removed all the same.
-        if is_panel_mode:
-            for stage, moved, stems in (
-                (
-                    "ocf_ontarget",
-                    outputs.ocf_ontarget,
-                    ["OCF.ontarget", "OCF.ontarget.sync"],
-                ),
-                (
-                    "ocf_offtarget",
-                    outputs.ocf_offtarget,
-                    ["OCF.offtarget", "OCF.offtarget.sync"],
-                ),
-            ):
-                if moved is not None:
-                    stage_outcomes[stage] = Outcome("ran")
-                elif wrote_nothing:
-                    drop_tables(
-                        output_dir,
-                        sample_name,
-                        stems,
-                        "OCF wrote no intermediate for this run to read",
-                    )
-                    stage_outcomes[stage] = Outcome.failed(
-                        FileNotFoundError(f"no all.ocf* in {ocf_tmp_dir.name}")
-                    )
-                else:
-                    no_split_table([stage], stems)
-
-        # Cleanup temp dir
+    if ocf_tmp_dir is not None:
         try:
             for f in ocf_tmp_dir.glob("*"):
                 f.unlink()
             ocf_tmp_dir.rmdir()
-        except OSError:
-            pass
-
-        # Note: The panel OCF run with filtered regions is no longer needed
-        # because the Rust triple-output now handles on/off-target splitting
-        # automatically when target_regions is provided
+        except OSError as e:
+            logger.warning(f"Could not remove {ocf_tmp_dir.name}: {type(e).__name__}")
 
     # =========================================================================
     # 6. TFBS/ATAC REGION ENTROPY
@@ -1313,10 +1201,7 @@ def run_features(
 
         def not_written(population: str, suffix: str) -> None:
             stems = [f"{name}{suffix}", f"{name}{suffix}.sync"]
-            if suffix:  # a target split: this run's or absent (#143)
-                no_split_table([population], stems)
-            else:
-                no_main_table(population, stems)
+            no_table(population, stems, split=bool(suffix))
 
         if not sites.exists():
             logger.warning(f"{name} entropy skipped: {sites.name} not found")
@@ -1464,7 +1349,6 @@ def run_features(
                 ("fsr_ontarget", enable_fsr),
                 ("fsd_ontarget", enable_fsd),
                 ("ocf_ontarget", enable_ocf),
-                ("ocf_offtarget", enable_ocf),
             ):
                 if enabled:
                     stage_outcomes.setdefault(stage, Outcome("not_requested"))

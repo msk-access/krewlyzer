@@ -69,10 +69,12 @@ def run_unified_pipeline(
     output_format: str,
     compress: bool,
     silent: bool,
-) -> None:
+) -> list[str]:
     """Single-pass Rust engine: FSC, WPS, FSD and OCF over the fragment BED, each fragment
     weighted by its own population's GC table (the on-target one when the targets cover it, else
-    the off-target one); a population without a table runs uncorrected."""
+    the off-target one); a population without a table runs uncorrected. Returns the name of
+    every OCF intermediate written into ``ocf_output``: the main pair, then in panel mode the
+    on-target pair, and none for a population no fragment reached or without OCF."""
     ...
 
 def aggregate_by_gene(
