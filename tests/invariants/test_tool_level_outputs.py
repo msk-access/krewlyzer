@@ -33,9 +33,6 @@ pytestmark = [pytest.mark.invariant, pytest.mark.slow, requires_data]
 
 #: Files a tool leaves that are deliberately not declared, so not published, with the reason.
 UNDECLARED = {
-    # Rust intermediates `region-entropy` leaves behind (run-all removes them). Not tables
-    # downstream reads; the single tool's parity gap with run-all is tracked separately.
-    "region_entropy": ("*.raw.tsv",),
     # The counts FSC and FSR are both computed from. `fsc` publishes them; two tasks
     # publishing one file name into one folder would race.
     "fsr": ("*.fsc_counts.*",),

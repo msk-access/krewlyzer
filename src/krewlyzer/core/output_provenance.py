@@ -297,7 +297,7 @@ FILTER_FIELDS = (
 #: The settings that decide which tables a run writes, or what they are made from, as the record
 #: names them. A rerun with other values writes another set of tables, and whatever the first run
 #: wrote that the second does not is left looking current: a panel folder rerun without its assay
-#: rewrites `TFBS` but not `TFBS.ontarget`, under one `tfbs=ran` (Greptile on #98). `genome`,
+#: rewrites `TFBS` but not `TFBS.ontarget`, which then reads as its own (Greptile on #98). `genome`,
 #: `assay`, `target_regions`, `target_regions_sha256` and the filters are written at extraction;
 #: `fsc_e1_aggregation` by run-all's own stamp. The target BED is compared by name and by its
 #: intervals (`target_regions_digest`): by name alone, another `targets.bed` passed as the same
@@ -1390,7 +1390,7 @@ def record_pon_used(
 ) -> bool:
     """A standalone scorer's entry in the sample's record, after it has scored.
 
-    `motif`, `region-entropy` and `region-mds` do not go through `run_features`, so without this
+    `motif` and `region-mds` do not go through `run_features`, so without this
     they checked the record (`refuse_a_second_pon`) but never wrote it: after `extract`, one could
     score with PON A and a later tool with PON B, unnoticed. Raise-only, like every single tool,
     and never the GC fields, which extraction records.

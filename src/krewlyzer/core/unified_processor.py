@@ -56,8 +56,8 @@ from .utils import resolve_path as _resolve_path
 from .utils import resolve_bool as _resolve_bool
 from .utils import resolve_str as _resolve_str
 from .output_utils import (
+    convert_rust_tsv,
     drop_tables,
-    read_exact_table,
     write_table,
     written_table,
     cleanup_intermediate_tsv,
@@ -95,15 +95,17 @@ class FeatureOutputs:
     panel_mode: bool = (
         False  # on/off-target split active (targets given or resolved from assay)
     )
-    # Region Entropy (TFBS/ATAC size entropy)
-    tfbs: Optional[Path] = None  # TFBS entropy (all fragments - genome-wide)
-    tfbs_ontarget: Optional[Path] = None  # TFBS entropy (panel-specific regions)
-    tfbs_sync: Optional[Path] = None  # TFBS sync (all fragments)
-    tfbs_sync_ontarget: Optional[Path] = None  # TFBS sync (panel-specific regions)
-    atac: Optional[Path] = None  # ATAC entropy (all fragments - genome-wide)
-    atac_ontarget: Optional[Path] = None  # ATAC entropy (panel-specific regions)
-    atac_sync: Optional[Path] = None  # ATAC sync (all fragments)
-    atac_sync_ontarget: Optional[Path] = None  # ATAC sync (panel-specific regions)
+    # Region Entropy (TFBS/ATAC size entropy), at every site of the genome-wide set: the main
+    # tables every fragment (a panel's off-target ones), `.ontarget` a panel's on-target ones at
+    # the sites a target overlaps.
+    tfbs: Optional[Path] = None
+    tfbs_ontarget: Optional[Path] = None
+    tfbs_sync: Optional[Path] = None
+    tfbs_sync_ontarget: Optional[Path] = None
+    atac: Optional[Path] = None
+    atac_ontarget: Optional[Path] = None
+    atac_sync: Optional[Path] = None
+    atac_sync_ontarget: Optional[Path] = None
 
 
 def run_features(
@@ -142,6 +144,9 @@ def run_features(
     wps_empty: bool = False,
     # OCF-specific options
     ocf_regions: Optional[Path] = None,
+    # TFBS/ATAC sites (default: bundled)
+    tfbs_regions: Optional[Path] = None,
+    atac_regions: Optional[Path] = None,
     # Shared options
     gc_correct: bool = True,
     threads: int = 0,
@@ -181,6 +186,8 @@ def run_features(
         wps_bait_padding: Bait edge padding for panel WPS (default: 50)
         wps_empty: Include regions with no coverage
         ocf_regions: Custom OCF regions file (default: bundled)
+        tfbs_regions: Custom TFBS sites file (default: bundled genome-wide)
+        atac_regions: Custom ATAC peaks file (default: bundled genome-wide)
         gc_correct: Apply GC bias correction
         threads: Number of threads (0=all cores)
         verbose: Enable debug logging
@@ -291,6 +298,8 @@ def run_features(
     resolved_wps_tsv = _resolve_path(wps_tsv)
     resolved_wps_background = _resolve_path(wps_background)
     resolved_ocf_regions = _resolve_path(ocf_regions)
+    resolved_tfbs_regions = _resolve_path(tfbs_regions)
+    resolved_atac_regions = _resolve_path(atac_regions)
 
     # Resolve optional bool and string parameters
     resolved_wps_empty = _resolve_bool(wps_empty, False)
@@ -315,6 +324,10 @@ def run_features(
         features.append("WPS")
     if enable_ocf:
         features.append("OCF")
+    if enable_tfbs:
+        features.append("TFBS")
+    if enable_atac:
+        features.append("ATAC")
     logger.info(f"Features: {', '.join(features) or 'None enabled'}")
 
     # Panel mode detection
@@ -503,6 +516,9 @@ def run_features(
     # 4. RUN RUST UNIFIED PIPELINE
     # =========================================================================
 
+    # It reads the whole fragment file first, so one that cannot be read fails the run here,
+    # before any stage: a stage records its own failure and the run carries on (TFBS and ATAC,
+    # which read the file again in passes of their own, among them).
     logger.info("Running Rust unified pipeline...")
     rust_start = time.time()
 
@@ -589,6 +605,16 @@ def run_features(
         drop_tables(output_dir, sample_name, stems, STAGE_UNAVAILABLE[stages[0]])
         for stage in stages:
             stage_outcomes[stage] = Outcome("unavailable")
+
+    def no_main_table(stage, stems) -> None:
+        """This run wrote none of ``stems``, a main table: say why and record ``stage`` as
+        unavailable. An earlier run's copy is not removed here: run-all removes it once its
+        whole record says why (`remove_tables_of_stages_not_run`), and a single tool leaves it to
+        the gate (`STAGE.STALE_TABLE`), as for every main table."""
+        logger.warning(
+            f"{', '.join(stems)} not written for {sample_name}: {STAGE_UNAVAILABLE[stage]}"
+        )
+        stage_outcomes[stage] = Outcome("unavailable")
 
     # The on-target FSC counts. In panel mode the Rust pass wrote them only when it counted some
     # on-target fragment, and otherwise removed an earlier run's (#143), so the TSV is this run's
@@ -1264,305 +1290,108 @@ def run_features(
     # 6. TFBS/ATAC REGION ENTROPY
     # =========================================================================
 
-    if enable_tfbs or enable_atac:
+    def region_entropy(stage: str, sites: Path, labels: str) -> None:
+        """One label set's tables, from one Rust pass that reads ``sites`` once and counts each
+        fragment in one table: the main table every fragment (a panel's off-target ones) at
+        every site, ``.ontarget`` a panel's on-target ones at the sites a target overlaps, each
+        corrected with its own population's GC model. A table no fragment reached is not
+        written, and its stage records why (`not_written`)."""
         from .region_entropy_processor import process_region_entropy
 
-        # Note: gc_str and gc_ontarget_str are resolved above (section 2)
+        name = stage.upper()
+        # (stage, file suffix, PON baseline, sync field): on-target only in panel mode.
+        populations = [(stage, "", f"{stage}_baseline", f"{stage}_sync")]
+        if is_panel_mode:
+            populations.append(
+                (
+                    f"{stage}_ontarget",
+                    ".ontarget",
+                    f"{stage}_baseline_ontarget",
+                    f"{stage}_sync_ontarget",
+                )
+            )
 
+        def not_written(population: str, suffix: str) -> None:
+            stems = [f"{name}{suffix}", f"{name}{suffix}.sync"]
+            if suffix:  # a target split: this run's or absent (#143)
+                no_split_table([population], stems)
+            else:
+                no_main_table(population, stems)
+
+        if not sites.exists():
+            logger.warning(f"{name} entropy skipped: {sites.name} not found")
+            for population, suffix, _, _ in populations:
+                not_written(population, suffix)
+            return
+        if skip_pon_zscore and pon_parquet:
+            logger.info(
+                f"  {name}: --skip-pon active, outputting raw values (no z-scores)"
+            )
+        # What Rust writes, as plain TSV: each is read once and removed, whatever happens.
+        raw = {
+            stem: output_dir / f"{sample_name}.{stem}.raw.tsv"
+            for _, suffix, _, _ in populations
+            for stem in (f"{name}{suffix}", f"{name}{suffix}.sync")
+        }
+        logger.info(f"Computing {name} entropy over {sites.name}...")
+        try:
+            counts = _core.region_entropy.run_region_entropy(
+                str(bed_path),
+                str(sites),
+                str(raw[name]),
+                gc_str,
+                gc_ontarget_str,  # none: on-target fragments uncorrected, never off-target's
+                str(resolved_target_regions) if is_panel_mode else None,
+                True,  # silent
+            )
+            for (population, suffix, baseline, sync_field), n in zip(
+                populations, counts
+            ):
+                if n == 0:
+                    not_written(population, suffix)
+                    continue
+                table = output_dir / f"{sample_name}.{name}{suffix}.tsv"
+                process_region_entropy(
+                    raw[f"{name}{suffix}"],
+                    table,
+                    entropy_pon_parquet,
+                    baseline,
+                    output_format=resolved_output_format,
+                    compress=resolved_compress,
+                )
+                sync = output_dir / f"{sample_name}.{name}{suffix}.sync.tsv"
+                raw[f"{name}{suffix}.sync"].rename(
+                    sync
+                )  # none written: the stage failed
+                convert_rust_tsv(
+                    sync,
+                    output_format=resolved_output_format,
+                    compress=resolved_compress,
+                )
+                setattr(outputs, population, table)
+                setattr(outputs, sync_field, sync)
+                stage_outcomes[population] = Outcome("ran")
+                logger.info(f"✓ {name}{suffix}: {n} {labels}")
+        except Exception as e:
+            logger.warning(f"{name} entropy failed: {e}")
+            # A population written before the failure keeps its `ran`.
+            for population, _, _, _ in populations:
+                stage_outcomes.setdefault(population, Outcome.failed(e))
+        finally:
+            for path in raw.values():
+                path.unlink(missing_ok=True)
+
+    if enable_tfbs or enable_atac:
         # Use pon_parquet directly for Z-score normalization (Rust implementation)
         entropy_pon_parquet = (
             pon_parquet if (pon_parquet and not skip_pon_zscore) else None
         )
-
-        if skip_pon_zscore and pon_parquet:
-            if enable_tfbs:
-                logger.info(
-                    "  TFBS: --skip-pon active, outputting raw values (no z-scores)"
-                )
-            if enable_atac:
-                logger.info(
-                    "  ATAC: --skip-pon active, outputting raw values (no z-scores)"
-                )
-
-        # TFBS Entropy - Dual output architecture:
-        # 1. Genome-wide: Uses all TFBS regions for WGS-comparable output
-        # 2. Panel-specific: Uses pre-intersected TFBS regions that overlap with capture
-        if enable_tfbs and assets.tfbs_available:
-            try:
-                # =========================================================
-                # GENOME-WIDE TFBS (primary output - WGS-comparable)
-                # =========================================================
-                tfbs_regions_gw = str(assets.tfbs_regions)
-                out_tfbs_raw = output_dir / f"{sample_name}.TFBS.raw.tsv"
-
-                logger.info("Computing TFBS entropy (genome-wide)...")
-
-                # Call Rust with genome-wide regions (no target filtering)
-                n_all, _ = _core.region_entropy.run_region_entropy(
-                    str(bed_path),  # Fragment BED.gz
-                    tfbs_regions_gw,  # TFBS region BED (genome-wide)
-                    str(out_tfbs_raw),  # Output path
-                    gc_str,  # GC factors
-                    None,  # No on-target GC (not splitting)
-                    None,  # No target regions (no split)
-                    True,  # Silent mode
-                )
-
-                # Process output with z-score normalization
-                # Path base: write_table() will append .tsv/.parquet depending on format
-                outputs.tfbs = output_dir / f"{sample_name}.TFBS.tsv"
-                process_region_entropy(
-                    out_tfbs_raw,
-                    outputs.tfbs,
-                    entropy_pon_parquet,
-                    "tfbs_baseline",
-                    output_format=resolved_output_format,
-                    compress=resolved_compress,
-                )
-                out_tfbs_raw.unlink(missing_ok=True)
-                logger.info(f"✓ TFBS entropy: {outputs.tfbs.name} ({n_all} TFs)")
-
-                # Convert sync file to requested output format
-                out_tfbs_sync_raw = output_dir / f"{sample_name}.TFBS.sync.raw.tsv"
-                if out_tfbs_sync_raw.exists():
-                    outputs.tfbs_sync = output_dir / f"{sample_name}.TFBS.sync.tsv"
-                    out_tfbs_sync_raw.rename(outputs.tfbs_sync)
-                    _df_sync = read_exact_table(outputs.tfbs_sync)
-                    if _df_sync is not None:
-                        write_table(
-                            _df_sync,
-                            outputs.tfbs_sync,
-                            output_format=resolved_output_format,
-                            compress=resolved_compress,
-                        )
-                        cleanup_intermediate_tsv(
-                            outputs.tfbs_sync, resolved_output_format, resolved_compress
-                        )
-                    logger.debug(
-                        f"TFBS sync format conversion: {outputs.tfbs_sync.name}"
-                    )
-
-                # =========================================================
-                # PANEL-SPECIFIC TFBS (uses pre-intersected regions)
-                # Only generated when assay is specified and panel regions exist
-                # =========================================================
-                if is_panel_mode and resolved_assay:
-                    tfbs_regions_panel = assets.get_tfbs_regions(resolved_assay)
-                    if (
-                        tfbs_regions_panel
-                        and tfbs_regions_panel.exists()
-                        and tfbs_regions_panel != assets.tfbs_regions
-                    ):
-                        logger.info(
-                            f"Computing TFBS entropy (panel-specific: {resolved_assay})..."
-                        )
-                        out_tfbs_ont_raw = (
-                            output_dir / f"{sample_name}.TFBS.ontarget.raw.tsv"
-                        )
-
-                        # Call Rust with panel-specific regions
-                        n_ont, _ = _core.region_entropy.run_region_entropy(
-                            str(bed_path),  # Fragment BED.gz
-                            str(tfbs_regions_panel),  # TFBS regions (panel-specific)
-                            str(out_tfbs_ont_raw),  # Output path
-                            gc_ontarget_str,  # on-target model; none: uncorrected
-                            None,  # No split
-                            None,  # No target filtering
-                            True,  # Silent mode
-                        )
-
-                        # Process output with ontarget baseline
-                        outputs.tfbs_ontarget = (
-                            output_dir / f"{sample_name}.TFBS.ontarget.tsv"
-                        )
-                        process_region_entropy(
-                            out_tfbs_ont_raw,
-                            outputs.tfbs_ontarget,
-                            entropy_pon_parquet,
-                            "tfbs_baseline_ontarget",
-                            output_format=resolved_output_format,
-                            compress=resolved_compress,
-                        )
-                        out_tfbs_ont_raw.unlink(missing_ok=True)
-                        logger.info(
-                            f"✓ TFBS on-target: {outputs.tfbs_ontarget.name} ({n_ont} TFs)"
-                        )
-
-                        # Convert sync file for panel-specific to requested format
-                        out_tfbs_ont_sync_raw = (
-                            output_dir / f"{sample_name}.TFBS.ontarget.sync.raw.tsv"
-                        )
-                        if out_tfbs_ont_sync_raw.exists():
-                            outputs.tfbs_sync_ontarget = (
-                                output_dir / f"{sample_name}.TFBS.ontarget.sync.tsv"
-                            )
-                            out_tfbs_ont_sync_raw.rename(outputs.tfbs_sync_ontarget)
-                            _df_sync = read_exact_table(outputs.tfbs_sync_ontarget)
-                            if _df_sync is not None:
-                                write_table(
-                                    _df_sync,
-                                    outputs.tfbs_sync_ontarget,
-                                    output_format=resolved_output_format,
-                                    compress=resolved_compress,
-                                )
-                                cleanup_intermediate_tsv(
-                                    outputs.tfbs_sync_ontarget,
-                                    resolved_output_format,
-                                    resolved_compress,
-                                )
-                            logger.debug(
-                                f"TFBS ontarget sync format conversion: "
-                                f"{outputs.tfbs_sync_ontarget.name}"
-                            )
-
-                stage_outcomes["tfbs"] = Outcome("ran")
-            except Exception as e:
-                logger.warning(f"TFBS entropy failed: {e}")
-                stage_outcomes["tfbs"] = Outcome.failed(e)
-        elif enable_tfbs:
-            logger.warning(f"TFBS entropy skipped: no TFBS regions for {genome}")
-            stage_outcomes["tfbs"] = Outcome("unavailable")
-
-        # ATAC Entropy - Dual output architecture:
-        # 1. Genome-wide: Uses all ATAC regions for WGS-comparable output
-        # 2. Panel-specific: Uses pre-intersected ATAC regions that overlap with capture
-        if enable_atac and assets.atac_available:
-            try:
-                # =========================================================
-                # GENOME-WIDE ATAC (primary output - WGS-comparable)
-                # =========================================================
-                atac_regions_gw = str(assets.atac_regions)
-                out_atac_raw = output_dir / f"{sample_name}.ATAC.raw.tsv"
-
-                logger.info("Computing ATAC entropy (genome-wide)...")
-
-                # Call Rust with genome-wide regions (no target filtering)
-                n_all, _ = _core.region_entropy.run_region_entropy(
-                    str(bed_path),  # Fragment BED.gz
-                    atac_regions_gw,  # ATAC region BED (genome-wide)
-                    str(out_atac_raw),  # Output path
-                    gc_str,  # GC factors
-                    None,  # No on-target GC (not splitting)
-                    None,  # No target regions (no split)
-                    True,  # Silent mode
-                )
-
-                # Process output with z-score normalization
-                # Path base: write_table() will append .tsv/.parquet depending on format
-                outputs.atac = output_dir / f"{sample_name}.ATAC.tsv"
-                process_region_entropy(
-                    out_atac_raw,
-                    outputs.atac,
-                    entropy_pon_parquet,
-                    "atac_baseline",
-                    output_format=resolved_output_format,
-                    compress=resolved_compress,
-                )
-                out_atac_raw.unlink(missing_ok=True)
-                logger.info(
-                    f"✓ ATAC entropy: {outputs.atac.name} ({n_all} cancer types)"
-                )
-
-                # Convert sync file to requested output format
-                out_atac_sync_raw = output_dir / f"{sample_name}.ATAC.sync.raw.tsv"
-                if out_atac_sync_raw.exists():
-                    outputs.atac_sync = output_dir / f"{sample_name}.ATAC.sync.tsv"
-                    out_atac_sync_raw.rename(outputs.atac_sync)
-                    _df_sync = read_exact_table(outputs.atac_sync)
-                    if _df_sync is not None:
-                        write_table(
-                            _df_sync,
-                            outputs.atac_sync,
-                            output_format=resolved_output_format,
-                            compress=resolved_compress,
-                        )
-                        cleanup_intermediate_tsv(
-                            outputs.atac_sync, resolved_output_format, resolved_compress
-                        )
-                    logger.debug(
-                        f"ATAC sync format conversion: {outputs.atac_sync.name}"
-                    )
-
-                # =========================================================
-                # PANEL-SPECIFIC ATAC (uses pre-intersected regions)
-                # Only generated when assay is specified and panel regions exist
-                # =========================================================
-                if is_panel_mode and resolved_assay:
-                    atac_regions_panel = assets.get_atac_regions(resolved_assay)
-                    if (
-                        atac_regions_panel
-                        and atac_regions_panel.exists()
-                        and atac_regions_panel != assets.atac_regions
-                    ):
-                        logger.info(
-                            f"Computing ATAC entropy (panel-specific: {resolved_assay})..."
-                        )
-                        out_atac_ont_raw = (
-                            output_dir / f"{sample_name}.ATAC.ontarget.raw.tsv"
-                        )
-
-                        # Call Rust with panel-specific regions
-                        n_ont, _ = _core.region_entropy.run_region_entropy(
-                            str(bed_path),  # Fragment BED.gz
-                            str(atac_regions_panel),  # ATAC regions (panel-specific)
-                            str(out_atac_ont_raw),  # Output path
-                            gc_ontarget_str,  # on-target model; none: uncorrected
-                            None,  # No split
-                            None,  # No target filtering
-                            True,  # Silent mode
-                        )
-
-                        # Process output with ontarget baseline
-                        outputs.atac_ontarget = (
-                            output_dir / f"{sample_name}.ATAC.ontarget.tsv"
-                        )
-                        process_region_entropy(
-                            out_atac_ont_raw,
-                            outputs.atac_ontarget,
-                            entropy_pon_parquet,
-                            "atac_baseline_ontarget",
-                            output_format=resolved_output_format,
-                            compress=resolved_compress,
-                        )
-                        out_atac_ont_raw.unlink(missing_ok=True)
-                        logger.info(
-                            f"✓ ATAC on-target: {outputs.atac_ontarget.name} ({n_ont} cancer types)"
-                        )
-
-                        # Convert sync file for panel-specific to requested format
-                        out_atac_ont_sync_raw = (
-                            output_dir / f"{sample_name}.ATAC.ontarget.sync.raw.tsv"
-                        )
-                        if out_atac_ont_sync_raw.exists():
-                            outputs.atac_sync_ontarget = (
-                                output_dir / f"{sample_name}.ATAC.ontarget.sync.tsv"
-                            )
-                            out_atac_ont_sync_raw.rename(outputs.atac_sync_ontarget)
-                            _df_sync = read_exact_table(outputs.atac_sync_ontarget)
-                            if _df_sync is not None:
-                                write_table(
-                                    _df_sync,
-                                    outputs.atac_sync_ontarget,
-                                    output_format=resolved_output_format,
-                                    compress=resolved_compress,
-                                )
-                                cleanup_intermediate_tsv(
-                                    outputs.atac_sync_ontarget,
-                                    resolved_output_format,
-                                    resolved_compress,
-                                )
-                            logger.debug(
-                                f"ATAC ontarget sync format conversion: "
-                                f"{outputs.atac_sync_ontarget.name}"
-                            )
-
-                stage_outcomes["atac"] = Outcome("ran")
-            except Exception as e:
-                logger.warning(f"ATAC entropy failed: {e}")
-                stage_outcomes["atac"] = Outcome.failed(e)
-        elif enable_atac:
-            logger.warning(f"ATAC entropy skipped: no ATAC regions for {genome}")
-            stage_outcomes["atac"] = Outcome("unavailable")
+        if enable_tfbs:
+            region_entropy("tfbs", resolved_tfbs_regions or assets.tfbs_regions, "TFs")
+        if enable_atac:
+            region_entropy(
+                "atac", resolved_atac_regions or assets.atac_regions, "cancer types"
+            )
 
     # =========================================================================
     # 7. SUMMARY
@@ -1614,10 +1443,18 @@ def run_features(
     )
     # A separate call: the stamp returns early for a single tool that keeps the record, and a
     # single tool's own stages must still be recorded. Only what this run attempted: gene FSC
-    # needs an assay, panel WPS one other than wgs, TFBS and ATAC need enabling. run-all,
-    # owning the record, also says which were not requested; a single tool never does.
+    # needs an assay, panel WPS one other than wgs, TFBS and ATAC need enabling, and their
+    # on-target tables targets too. run-all, owning the record, also says which were not
+    # requested; a single tool never does.
     if owns_sample_record:
-        for stage in ("gene_fsc", "panel_wps", "tfbs", "atac"):
+        for stage in (
+            "gene_fsc",
+            "panel_wps",
+            "tfbs",
+            "tfbs_ontarget",
+            "atac",
+            "atac_ontarget",
+        ):
             stage_outcomes.setdefault(stage, Outcome("not_requested"))
         if (
             not is_panel_mode

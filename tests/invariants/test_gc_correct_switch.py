@@ -114,15 +114,6 @@ NOT_WRITTEN = {
     "wgs": dict.fromkeys(
         PANEL_ONLY, "a panel table, and the WGS layout has no targets"
     ),
-    "tool-level": dict.fromkeys(
-        (
-            "*.TFBS.sync.parquet",
-            "*.TFBS.ontarget.sync.parquet",
-            "*.ATAC.sync.parquet",
-            "*.ATAC.ontarget.sync.parquet",
-        ),
-        "`region-entropy` run on its own writes no sync tables (#100, docs/nextflow/outputs.md)",
-    ),
 }
 
 MODES = ("run-all", "tool-level")
@@ -156,12 +147,14 @@ PANEL_GENE_HEADER = (
 def _layout(s, layout: str) -> Iterator[Tuple[object, dict]]:
     """``(the sample, run-all's layout options)``, with a panel's assets on the synthetic contigs.
 
-    The bundled xs1 gene BED, panel WPS anchors and panel TFBS/ATAC regions are hg19 coordinates
-    outside the synthetic contigs: gene FSC counted zeros, and WPS.panel, TFBS.ontarget and
-    ATAC.ontarget held no rows, all equal on and off for nothing. They are pointed at synthetic
-    files here. The panel's targets are the whole of chr1: the 8 x 2 kb ones hold too few
-    fragments for an on-target factor table, the one gene FSC corrects with, so it ran
-    uncorrected both ways. `SPARSE` is a panel with too few for that, on purpose.
+    The bundled xs1 gene BED and panel WPS anchors are hg19 coordinates outside the synthetic
+    contigs: gene FSC counted zeros and WPS.panel held no rows, equal on and off for nothing. They
+    are pointed at synthetic files here, and so are the TFBS and ATAC sites, at the OCF regions:
+    a panel's on-target tables hold the sites its targets overlap, and the targets overlap some
+    of these and not others, so both tables of each hold rows. The panel's targets are the whole
+    of chr1: the 8 x 2 kb ones hold too few fragments for an on-target factor table, the one gene
+    FSC corrects with, so it ran uncorrected both ways. `SPARSE` is a panel with too few for
+    that, on purpose.
     """
     if layout not in ("panel", SPARSE):
         yield s, {}
@@ -194,8 +187,8 @@ def _layout(s, layout: str) -> Iterator[Tuple[object, dict]]:
             AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes
         )
         mp.setattr(AssetManager, "get_wps_anchors", lambda self, assay=None: anchors)
-        mp.setattr(AssetManager, "get_tfbs_regions", lambda self, assay=None: regions)
-        mp.setattr(AssetManager, "get_atac_regions", lambda self, assay=None: regions)
+        mp.setattr(AssetManager, "tfbs_regions", property(lambda self: regions))
+        mp.setattr(AssetManager, "atac_regions", property(lambda self: regions))
         panel = dataclasses.replace(
             s, assets=dataclasses.replace(s.assets, targets=targets)
         )
@@ -223,6 +216,7 @@ def _run(
             no_tfbs=False,
             no_atac=False,
             variants=vcf,
+            bisulfite_bam=s.bisulfite_bam,  # as tool-level's `uxm` task reads it
             gc_correct=gc_correct,
         )
         return {f.name: out for f in out.iterdir() if f.is_file()}
@@ -339,14 +333,13 @@ POOLED = {
 
 #: Name parts of the tables of on-target fragments, chosen by their regions (panel genes, panel
 #: anchors, sites a target overlaps): every other table, each main one included, is off-target.
-#: Gene FSC and the panel TFBS/ATAC sites also count off-target fragments still, and the main
-#: TFBS/ATAC on-target ones, each with its table's model, until each table holds its own
-#: population only.
+#: Gene FSC also counts off-target fragments still, with the on-target model, until it holds its
+#: own population only.
 ON_TARGET_TABLES = (".ontarget.", ".gene.", ".regions.", ".panel.")
 
 #: The corrected tables tool-level mode writes from the BED. mFSD's, from the BAM, is
 #: `test_mfsd_weights_each_fragment_by_its_populations_model_at_its_gc`.
-BY_MODEL = tuple(g for g in CORRECTED_FROM_BED if g not in NOT_WRITTEN["tool-level"])
+BY_MODEL = CORRECTED_FROM_BED
 
 
 def _models(name: str) -> set:
@@ -433,8 +426,8 @@ def test_a_panel_without_an_on_target_model_leaves_on_target_tables_uncorrected(
 ):
     """No model stands in for another. With no on-target model, a table whose fragments only the
     on-target model would correct is the table GC correction off writes, and a table with
-    off-target fragments is still corrected. The panel TFBS and ATAC sites were corrected with
-    the off-target model instead."""
+    off-target fragments is still corrected. The panel TFBS and ATAC sites were once corrected
+    with the off-target model instead."""
     on, off = (without_on_target_model[gc] for gc in (True, False))
     (name,) = fnmatch.filter(on, table)
     assert not on[name].empty, f"{name} holds no rows: void"
@@ -452,14 +445,19 @@ def test_tool_level_equals_run_all(sample, tmp_path, layout, gc_correct):
     """Invariant #6 under both settings, on a sample that fits both GC models: each population's
     table corrects its own fragments on both routes. `test_tool_level_matches_runall.py` holds it
     on BASELINE, which fits no GC model, so there it holds whatever the routes correct with.
+    A table one route writes and the other does not differs too: comparing only the tables both
+    wrote passed while `region-entropy` wrote no sync table and run-all did.
     """
     s, vcf = sample
     runall = _tables(_run("run-all", layout, gc_correct, tmp_path / "r", s, vcf))
     tools = _tables(_run("tool-level", layout, gc_correct, tmp_path / "t", s, vcf))
+    only = {
+        "run-all": sorted(set(runall) - set(tools)),
+        "tool-level": sorted(set(tools) - set(runall)),
+    }
+    assert only == {"run-all": [], "tool-level": []}, f"one route only: {only}"
     differ = []
     for name, frame in sorted(tools.items()):
-        if name not in runall:
-            continue
         try:
             pd.testing.assert_frame_equal(
                 frame, runall[name], check_dtype=False, rtol=1e-9

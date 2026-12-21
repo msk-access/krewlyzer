@@ -162,8 +162,8 @@ In panel mode, each feature outputs two files:
 | FSR | `.FSR.tsv` | `.FSR.ontarget.tsv` |
 | FSD | `.FSD.tsv` | `.FSD.ontarget.tsv` |
 | OCF | `.OCF.tsv` | `.OCF.ontarget.tsv` |
-| TFBS | `.TFBS.tsv` (genome-wide) | `.TFBS.ontarget.tsv` (panel regions) |
-| ATAC | `.ATAC.tsv` (genome-wide) | `.ATAC.ontarget.tsv` (panel regions) |
+| TFBS | `.TFBS.tsv` (off-target, every site) | `.TFBS.ontarget.tsv` (sites a target overlaps) |
+| ATAC | `.ATAC.tsv` (off-target, every peak) | `.ATAC.ontarget.tsv` (peaks a target overlaps) |
 | Motif | `.EndMotif.tsv` | `.EndMotif.ontarget.tsv` |
 | MDS | `.MDS.tsv` | `.MDS.ontarget.tsv` |
 
@@ -175,8 +175,9 @@ In panel mode, each feature outputs two files:
 **Note on OCF ontarget**: OCF.ontarget uses **both** on-target fragments **AND** panel-filtered OCR regions. This dual-filter approach maximizes signal-to-noise for panel-specific tissue-of-origin detection. See [OCF Feature](../features/regulatory/ocf.md#panel-mode) for details.
 
 **Note on TFBS/ATAC**: 
-- Primary files (`.TFBS.tsv`, `.ATAC.tsv`) use **all fragments** across all ~808 TFs / 23 cancer types → WGS-comparable baseline
-- On-target files use **pre-intersected panel regions** → panel-specific signal enrichment
+- Primary files (`.TFBS.tsv`, `.ATAC.tsv`) use the **off-target fragments** at every site of
+  the ~808 TFs / 23 cancer types
+- On-target files use the **on-target fragments** at the sites the run's own targets overlap
 
 See [Region Entropy](../features/regulatory/region-entropy.md#panel-mode-dual-output) for details.
 

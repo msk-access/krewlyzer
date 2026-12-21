@@ -272,22 +272,6 @@ def _write_data_dir(data: Path, assets: AssetBundle, panel: bool) -> None:
             )
         ],
     )
-    _write_gz(
-        folder("TFBS") / f"xs2.meta_clusters_{GENOME}.bed.gz",
-        [
-            f"{chrom}\t{p}\t{p + 1}\t{factors[k % 3]}\n"
-            for chrom, start, end in TARGET_BLOCKS
-            for k, p in enumerate(range(start + 500, end, 1_000))
-        ],
-    )
-    _write_gz(
-        folder("ATAC") / f"xs2.TCGA_ATAC_peak.{GENOME}.bed.gz",
-        [
-            f"{chrom}\t{p}\t{p + 500}\t{cancers[k % 3]}\t{cancers[k % 3]}_p{k}\n"
-            for chrom, start, end in TARGET_BLOCKS
-            for k, p in enumerate(range(start + 500, end - 500, 1_500))
-        ],
-    )
 
 
 def _invoke(*args) -> None:

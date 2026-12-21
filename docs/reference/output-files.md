@@ -1323,14 +1323,17 @@ and by downstream for a table it reads. What a stage wrote in this run before it
 and `validate-output` reports it (`STAGE.STALE_TABLE`). A table that cannot be removed stops the
 run, naming it.
 
-`{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
-`atac` (each writes its own tables); `motif` (the genome-wide motif tables `EndMotif`,
+`{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps` (each writes its
+own tables); `tfbs` and `atac` (the main TFBS and ATAC tables: `unavailable` when no fragment
+was counted at a site, or the sites file is missing); `motif` (the genome-wide motif tables `EndMotif`,
 `EndMotif1mer`, `BreakPointMotif` and `MDS`: `ran` when they are written, `unavailable` for a
 `build-pon` donor given as a fragment BED, whose reads are gone, so no motif can be counted,
 and `failed` for a `build-pon` donor whose motif tables could not be written);
 `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
-`ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment
-on that side of the targets was counted -- for OCF, one that overlapped an OCF region there --
+`ocf_ontarget`, `ocf_offtarget`, `tfbs_ontarget`, `atac_ontarget` and `motif_ontarget` (a panel
+run's target-split tables: `ran` when some fragment on that side of the targets was counted --
+for OCF, one that overlapped an OCF region there; for TFBS and ATAC, one at a site a target
+overlaps --
 `unavailable` when none did, and, from run-all, `not_requested` with no targets);
 and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
 `MDS.gene`). run-all writes every

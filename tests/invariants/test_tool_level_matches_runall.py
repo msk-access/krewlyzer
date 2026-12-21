@@ -39,10 +39,6 @@ RUN_ALL_ONLY = {
     "*.features.json": "run-all's summary",
     "*.validation.json": "run-all's own validation",
     "*.fingerprint.json": "run-all's cohort fingerprint",
-    "*.TFBS.sync.*": "msk-access/krewlyzer#100",
-    "*.TFBS.ontarget.sync.*": "msk-access/krewlyzer#100",
-    "*.ATAC.sync.*": "msk-access/krewlyzer#100",
-    "*.ATAC.ontarget.sync.*": "msk-access/krewlyzer#100",
 }
 
 
@@ -62,12 +58,6 @@ NO_DATA_ON_THE_SYNTHETIC_SAMPLE = {
     ("panel", "*.MDS.gene.parquet"): "as MDS.exon",
     ("panel", "*.WPS.panel.parquet"): (
         "the bundled xs1 WPS anchors: hg19, none on the synthetic contigs"
-    ),
-    ("panel", "*.TFBS.ontarget.parquet"): (
-        "the bundled xs1 TFBS regions: hg19, none on the synthetic contigs"
-    ),
-    ("panel", "*.ATAC.ontarget.parquet"): (
-        "the bundled xs1 ATAC regions: hg19, none on the synthetic contigs"
     ),
 }
 

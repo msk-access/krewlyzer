@@ -10,6 +10,8 @@ The second, found later: the degraded path wrote `z_score = 0.0`. Zero is not
 a neutral placeholder here, it is the most confident claim the column can
 make -- "this sample sits exactly at the healthy baseline" -- and a reader has
 no way to tell it apart from a measured zero. NaN is the honest value.
+
+And with no raw table to read at all, it warned and returned 0, as though it had written one.
 """
 
 import numpy as np
@@ -155,3 +157,20 @@ def test_no_pon_at_all_also_yields_nan(tmp_path):
     )
     df = pd.read_csv(out, sep="\t")
     assert np.isnan(df["z_score"]).all(), f"expected NaN, got {df['z_score'].tolist()}"
+
+
+@pytest.mark.parametrize("pon", [None, "sample.pon.parquet"], ids=["no-pon", "pon"])
+def test_a_missing_raw_table_raises_rather_than_writing_nothing(tmp_path, pon):
+    """With no raw table to read, it warned and returned 0 as if it had written one, so the stage
+    calling it recorded `ran` beside no table. Its caller records the stage `failed` instead.
+    """
+    out = tmp_path / "sample.TFBS.tsv"
+    with pytest.raises(FileNotFoundError, match="sample.TFBS.raw.tsv"):
+        rep.process_region_entropy(
+            raw_path=tmp_path / "sample.TFBS.raw.tsv",
+            output_path=out,
+            pon_parquet_path=tmp_path / pon if pon else None,
+            baseline_table="tfbs_baseline",
+            output_format="both",
+        )
+    assert list(tmp_path.iterdir()) == []

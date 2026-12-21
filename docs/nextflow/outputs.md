@@ -156,13 +156,10 @@ into.
     it could not fit, stay; nor is run-all over a tool-level folder, where tool-level tables
     run-all does not write stay beside its new record.
 
-Not published: `fsr`'s copy of `fsc_counts` (`fsc` publishes the same table), and the Rust
-intermediates `region-entropy` leaves (`*.raw.tsv`).
+Left out of `--outdir`: `fsr`'s copy of `fsc_counts` (`fsc` copies the same table there).
 
 Still different from run-all:
 
-- `region-entropy` run on its own writes no `TFBS/ATAC.sync` tables
-  ([#100](https://github.com/msk-access/krewlyzer/issues/100)).
 - mFSD is GC-corrected only for a sample the run extracts: it reads the BAM and is given
   extraction's tables, so for a samplesheet BED's sample (the BED tools read the tables beside
   that BED) and an `mfsd_bam`-only row it runs uncorrected. Run-all always extracts.

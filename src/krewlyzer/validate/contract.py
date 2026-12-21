@@ -311,9 +311,10 @@ MOTIF_TABLES: Tuple[str, ...] = (
 #:   while reading one, so a `build-pon` donor given as a fragment BED has none, and its record
 #:   says why. run-all reads a BAM and stops if they cannot be written.
 #: - The target-split tables (`*_ontarget`, `ocf_offtarget`). A panel run writes one only when
-#:   it counted some fragment on that side of the targets (for OCF, one that overlapped an OCF
-#:   region there), and removes an earlier run's copy when none did (#143), so each is this
-#:   run's or absent; the record says which.
+#:   it counted some fragment on that side of the targets (for OCF, TFBS and ATAC, one at a
+#:   region or site there), and removes an earlier run's copy when none did (#143), so each is
+#:   this run's or absent; the record says which. TFBS's and ATAC's main tables are written
+#:   the same way: a run can count no fragment at any of their sites.
 #:
 #: What happened is recorded per sample as `{stage}_status` and `{stage}_error` in
 #: `{sample}.metadata` (`output_provenance.record_stage_outcomes`), and the gate reads it: a
@@ -331,18 +332,8 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
         ".FSC.regions.e1only.parquet",
     ),
     "panel_wps": (".WPS.panel.parquet",),
-    "tfbs": (
-        ".TFBS.parquet",
-        ".TFBS.ontarget.parquet",
-        ".TFBS.sync.parquet",
-        ".TFBS.ontarget.sync.parquet",
-    ),
-    "atac": (
-        ".ATAC.parquet",
-        ".ATAC.ontarget.parquet",
-        ".ATAC.sync.parquet",
-        ".ATAC.ontarget.sync.parquet",
-    ),
+    "tfbs": (".TFBS.parquet", ".TFBS.sync.parquet"),
+    "atac": (".ATAC.parquet", ".ATAC.sync.parquet"),
     # The on-target counts are the core pass's, written only for these two stages and removed
     # with them when a panel run counts no on-target fragment (#143). FSR on target reads them;
     # run-all runs FSC and FSR together, so filing them under FSC changes no outcome.
@@ -351,6 +342,8 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
     "fsd_ontarget": (".FSD.ontarget.parquet",),
     "ocf_ontarget": (".OCF.ontarget.parquet", ".OCF.ontarget.sync.parquet"),
     "ocf_offtarget": (".OCF.offtarget.parquet", ".OCF.offtarget.sync.parquet"),
+    "tfbs_ontarget": (".TFBS.ontarget.parquet", ".TFBS.ontarget.sync.parquet"),
+    "atac_ontarget": (".ATAC.ontarget.parquet", ".ATAC.ontarget.sync.parquet"),
     "motif": (
         ".EndMotif.parquet",
         ".EndMotif1mer.parquet",
@@ -411,6 +404,18 @@ STAGE_UNAVAILABLE: Dict[str, str] = {
     # records its cohort as read from BEDs (`from_outputs.cohort_kind`).
     "motif": "the input is a fragment BED: motifs are counted while reading a BAM or CRAM",
     "ocf_offtarget": "no off-target fragment of this run overlapped an OCF region",
+    # TFBS and ATAC count a fragment only at a site, and an on-target one only at a site a
+    # target overlaps; a missing sites file writes no table either.
+    "tfbs": "its TFBS sites file is missing, or no fragment of this run was counted at a site",
+    "tfbs_ontarget": (
+        "its TFBS sites file is missing, or no on-target fragment of this run was at a site a "
+        "target overlaps"
+    ),
+    "atac": "its ATAC peaks file is missing, or no fragment of this run was counted at a peak",
+    "atac_ontarget": (
+        "its ATAC peaks file is missing, or no on-target fragment of this run was at a peak a "
+        "target overlaps"
+    ),
 }
 
 #: ``ran``; ``not_requested`` (no input for it, e.g. no `--variants`); ``no_variants`` (a

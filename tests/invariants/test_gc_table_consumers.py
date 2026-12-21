@@ -167,7 +167,7 @@ def test_region_entropy_keeps_the_tables_extraction_recorded(
 
 
 def test_an_unreadable_table_is_refused_before_any_table_is_written(
-    dense, chr1, tmp_path
+    dense, chr1, tmp_path, caplog
 ):
     """A table beside the BED that cannot be read stops the run with a message, before any work,
     as run-all's feature pass does, rather than in a traceback from Rust's loader."""
@@ -176,10 +176,11 @@ def test_an_unreadable_table_is_refused_before_any_table_is_written(
     bed = _extracted(sample, out, chr1)
     (name,) = factor_tables(out, "off_target")
     (out / name).write_bytes(b"not a factor table")
-    result = _region_entropy(sample, bed, out, chr1)
+    with caplog.at_level(logging.ERROR):
+        result = _region_entropy(sample, bed, out, chr1)
     assert result.exit_code == 1, result.output
     assert isinstance(result.exception, SystemExit), repr(result.exception)
-    assert "cannot be read" in result.output
+    assert "cannot be read" in caplog.text, caplog.text
     assert _tfbs_tables(out) == []
 
 

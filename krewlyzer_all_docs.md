@@ -699,7 +699,8 @@ git lfs pull
 
 ### 1. Target Regions
 
-Place in `src/krewlyzer/data/targets/GRCh37/`:
+Place in `src/krewlyzer/data/targets/GRCh37/`. The on-target TFBS and ATAC tables
+read the genome-wide sites these targets overlap, so a panel needs no site files of its own:
 
 ```bash
 # File: {assay}.targets.bed.gz
@@ -708,33 +709,7 @@ chr1  11166102  11166202  MTOR_exon1
 chr1  27022522  27022622  ARID1A_exon1
 ```
 
-### 2. TFBS Regions (Pre-intersected)
-
-Place in `src/krewlyzer/data/TFBS/GRCh37/`:
-
-```bash
-# Create panel-specific TFBS by intersecting with targets
-bedtools intersect -u \
-    -a Homo_sapiens_meta_clusters_hg19.bed.gz \
-    -b ../targets/GRCh37/{assay}.targets.bed.gz \
-    | bgzip > {assay}.meta_clusters_hg19.bed.gz
-tabix -p bed {assay}.meta_clusters_hg19.bed.gz
-```
-
-### 3. ATAC Regions (Pre-intersected)
-
-Place in `src/krewlyzer/data/ATAC/GRCh37/`:
-
-```bash
-# Create panel-specific ATAC by intersecting with targets
-bedtools intersect -u \
-    -a TCGA_ATAC_peak.hg19.bed.gz \
-    -b ../targets/GRCh37/{assay}.targets.bed.gz \
-    | bgzip > {assay}.TCGA_ATAC_peak.hg19.bed.gz
-tabix -p bed {assay}.TCGA_ATAC_peak.hg19.bed.gz
-```
-
-### 4. WPS Anchors
+### 2. WPS Anchors
 
 Place in `src/krewlyzer/data/WpsAnchors/GRCh37/`:
 
@@ -5533,33 +5508,30 @@ chr1  15000  15200  LUAD
 
 ## Panel Mode (Dual Output)
 
-For targeted sequencing panels (like MSK-ACCESS), krewlyzer generates **dual output**:
+For targeted sequencing panels (like MSK-ACCESS), krewlyzer counts each fragment in one table,
+by which side of the targets it lies on:
 
-1. **Genome-wide (`.tsv`)**: All fragments across all TFBS/ATAC regions → WGS-comparable baseline
-2. **Panel-specific (`.ontarget.tsv`)**: Uses pre-intersected panel regions → panel-specific signal
+1. **Main (`.tsv`)**: off-target fragments at every TFBS/ATAC site of the genome-wide set
+2. **On-target (`.ontarget.tsv`)**: on-target fragments at the sites the run's own targets
+   overlap (a site sharing at least one base with a target)
 
 ```mermaid
 flowchart LR
-    subgraph "Genome-wide Output"
-        GW_TFBS["All TFBS regions"]
-        GW_ATAC["All ATAC regions"]
-    end
-    
-    subgraph "Panel-specific Output"
-        PS_TFBS["xs1/xs2 TFBS regions"]
-        PS_ATAC["xs1/xs2 ATAC regions"]
-    end
-    
-    GW_TFBS --> TSV1["sample.TFBS.tsv"]
-    GW_ATAC --> TSV2["sample.ATAC.tsv"]
-    PS_TFBS --> TSV3["sample.TFBS.ontarget.tsv"]
-    PS_ATAC --> TSV4["sample.ATAC.ontarget.tsv"]
+    SITES["Genome-wide TFBS / ATAC sites"]
+    OFF["Off-target fragments"] --> MAIN["sample.TFBS.tsv / sample.ATAC.tsv"]
+    ON["On-target fragments"] --> ONT["sample.TFBS.ontarget.tsv / sample.ATAC.ontarget.tsv"]
+    SITES --> MAIN
+    SITES -->|"sites a target overlaps"| ONT
 ```
+
+One pass reads the sites once for both tables. A table no fragment reached is not written, and
+the sample's record says why (`tfbs_ontarget_status`, `atac_ontarget_status`, and `tfbs_status`,
+`atac_status` for the main tables). A WGS run writes the main tables only, from every fragment.
 
 ### Usage
 
 ```bash
-# With --assay → auto-loads panel-specific region files
+# With --assay → loads the assay's bundled targets
 krewlyzer run-all -i sample.bam -r hg19.fa -o out/ --assay xs2
 
 # Or with target regions → enables panel mode
@@ -5571,12 +5543,12 @@ krewlyzer run-all -i sample.bam -r hg19.fa -o out/ \
 
 | File | Description | GC Correction |
 |------|-------------|---------------|
-| `{sample}.TFBS.tsv` | All 808 TFs (genome-wide) | Off-target GC model |
-| `{sample}.TFBS.ontarget.tsv` | TFs overlapping panel | **On-target GC model** |
-| `{sample}.TFBS.sync.tsv` | Detailed size distributions | - |
-| `{sample}.TFBS.ontarget.sync.tsv` | Panel size distributions | - |
-| `{sample}.ATAC.tsv` | All 23 cancer types | Off-target GC model |
-| `{sample}.ATAC.ontarget.tsv` | Cancer types in panel | **On-target GC model** |
+| `{sample}.TFBS.tsv` | Off-target fragments, all 808 TFs | Off-target GC model |
+| `{sample}.TFBS.ontarget.tsv` | On-target fragments, TFs with a site a target overlaps | **On-target GC model** |
+| `{sample}.TFBS.sync.tsv` | Detailed size distributions (off-target) | - |
+| `{sample}.TFBS.ontarget.sync.tsv` | Detailed size distributions (on-target) | - |
+| `{sample}.ATAC.tsv` | Off-target fragments, all 23 cancer types | Off-target GC model |
+| `{sample}.ATAC.ontarget.tsv` | On-target fragments, cancer types with a peak a target overlaps | **On-target GC model** |
 
 !!! note
     On-target outputs use on-target GC correction factors, for capture-biased data.
@@ -8313,8 +8285,8 @@ In panel mode, each feature outputs two files:
 | FSR | `.FSR.tsv` | `.FSR.ontarget.tsv` |
 | FSD | `.FSD.tsv` | `.FSD.ontarget.tsv` |
 | OCF | `.OCF.tsv` | `.OCF.ontarget.tsv` |
-| TFBS | `.TFBS.tsv` (genome-wide) | `.TFBS.ontarget.tsv` (panel regions) |
-| ATAC | `.ATAC.tsv` (genome-wide) | `.ATAC.ontarget.tsv` (panel regions) |
+| TFBS | `.TFBS.tsv` (off-target, every site) | `.TFBS.ontarget.tsv` (sites a target overlaps) |
+| ATAC | `.ATAC.tsv` (off-target, every peak) | `.ATAC.ontarget.tsv` (peaks a target overlaps) |
 | Motif | `.EndMotif.tsv` | `.EndMotif.ontarget.tsv` |
 | MDS | `.MDS.tsv` | `.MDS.ontarget.tsv` |
 
@@ -8326,8 +8298,9 @@ In panel mode, each feature outputs two files:
 **Note on OCF ontarget**: OCF.ontarget uses **both** on-target fragments **AND** panel-filtered OCR regions. This dual-filter approach maximizes signal-to-noise for panel-specific tissue-of-origin detection. See [OCF Feature](../features/regulatory/ocf.md#panel-mode) for details.
 
 **Note on TFBS/ATAC**: 
-- Primary files (`.TFBS.tsv`, `.ATAC.tsv`) use **all fragments** across all ~808 TFs / 23 cancer types → WGS-comparable baseline
-- On-target files use **pre-intersected panel regions** → panel-specific signal enrichment
+- Primary files (`.TFBS.tsv`, `.ATAC.tsv`) use the **off-target fragments** at every site of
+  the ~808 TFs / 23 cancer types
+- On-target files use the **on-target fragments** at the sites the run's own targets overlap
 
 See [Region Entropy](../features/regulatory/region-entropy.md#panel-mode-dual-output) for details.
 
@@ -9055,13 +9028,10 @@ into.
     it could not fit, stay; nor is run-all over a tool-level folder, where tool-level tables
     run-all does not write stay beside its new record.
 
-Not published: `fsr`'s copy of `fsc_counts` (`fsc` publishes the same table), and the Rust
-intermediates `region-entropy` leaves (`*.raw.tsv`).
+Left out of `--outdir`: `fsr`'s copy of `fsc_counts` (`fsc` copies the same table there).
 
 Still different from run-all:
 
-- `region-entropy` run on its own writes no `TFBS/ATAC.sync` tables
-  ([#100](https://github.com/msk-access/krewlyzer/issues/100)).
 - mFSD is GC-corrected only for a sample the run extracts: it reads the BAM and is given
   extraction's tables, so for a samplesheet BED's sample (the BED tools read the tables beside
   that BED) and an `mfsd_bam`-only row it runs uncorrected. Run-all always extracts.
@@ -11842,14 +11812,17 @@ and by downstream for a table it reads. What a stage wrote in this run before it
 and `validate-output` reports it (`STAGE.STALE_TABLE`). A table that cannot be removed stops the
 run, naming it.
 
-`{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
-`atac` (each writes its own tables); `motif` (the genome-wide motif tables `EndMotif`,
+`{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps` (each writes its
+own tables); `tfbs` and `atac` (the main TFBS and ATAC tables: `unavailable` when no fragment
+was counted at a site, or the sites file is missing); `motif` (the genome-wide motif tables `EndMotif`,
 `EndMotif1mer`, `BreakPointMotif` and `MDS`: `ran` when they are written, `unavailable` for a
 `build-pon` donor given as a fragment BED, whose reads are gone, so no motif can be counted,
 and `failed` for a `build-pon` donor whose motif tables could not be written);
 `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
-`ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment
-on that side of the targets was counted -- for OCF, one that overlapped an OCF region there --
+`ocf_ontarget`, `ocf_offtarget`, `tfbs_ontarget`, `atac_ontarget` and `motif_ontarget` (a panel
+run's target-split tables: `ran` when some fragment on that side of the targets was counted --
+for OCF, one that overlapped an OCF region there; for TFBS and ATAC, one at a site a target
+overlaps --
 `unavailable` when none did, and, from run-all, `not_requested` with no targets);
 and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
 `MDS.gene`). run-all writes every

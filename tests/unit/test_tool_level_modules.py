@@ -186,11 +186,6 @@ _RUN_ALL_ONLY = {
     "*.features.json": "run-all's summary",
     "*.validation.json": "run-all's own validation",
     "*.fingerprint.json": "run-all's cohort fingerprint",
-    # The single tool writes no `.sync` tables in the run's format (msk-access/krewlyzer#100).
-    "*.TFBS.sync.*": "#100",
-    "*.TFBS.ontarget.sync.*": "#100",
-    "*.ATAC.sync.*": "#100",
-    "*.ATAC.ontarget.sync.*": "#100",
 }
 
 

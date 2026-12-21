@@ -579,6 +579,34 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **TFBS and ATAC count each fragment in one population's table, and `region-entropy` writes
+  what run-all writes (#100).** In panel mode the main TFBS and ATAC tables counted every
+  fragment, on-target ones included, so they moved with each sample's on-target share.
+  run-all's `.ontarget` tables read the bundled `xs1`/`xs2` site subsets, whatever targets the
+  run was given, and were not written for another assay or for targets given without one;
+  `region-entropy`'s counted on-target fragments at every site, so the two routes disagreed.
+  Now a panel's main tables count its off-target fragments at every site (a WGS run's, every
+  fragment), and its `.ontarget` tables its on-target fragments at the sites its own targets
+  overlap, each corrected with its own population's GC model; one Rust pass reads the sites for
+  both. A table no fragment reached is not written, and the record says why. `tfbs_ontarget`
+  and `atac_ontarget` are stages of their own (`{stage}_status`, `{stage}_error`), and an
+  earlier run's copy of their tables is removed, as for every target split (#143). `tfbs` and
+  `atac` record `unavailable` when no fragment was counted at a site or the sites file is
+  missing, and run-all removes an earlier run's main table once its record says so.
+  `region-entropy` now runs run-all's code (`run_features`): it writes the `.sync` tables,
+  leaves no `*.raw.tsv`, and its Nextflow module publishes the `.sync` tables. A
+  `--tfbs-regions` or `--atac-regions` file that is missing now stops it (exit 1), where it
+  skipped that feature with a warning that the genome had no sites. It records the PON it
+  scored with as the other fragment tools do, whether or not the PON had a baseline for each
+  label. The tool-level parity tests now fail when one route writes a table the other does
+  not.
+
+  > **Output change:** a panel's `TFBS` and `ATAC` values change (off-target fragments only), and
+  > so do its `.ontarget` tables (the sites its own targets overlap). build-pon refuses a donor
+  > whose record has no `tfbs_ontarget_status` or `atac_ontarget_status` (rerun it), and
+  > requires a donor's on-target TFBS and ATAC tables when its record says those stages ran.
+  > Rebuild the PON: one built before this change holds main TFBS and ATAC baselines from
+  > every fragment, and on-target ones from the bundled site subsets.
 - **Each fragment is corrected with its own population's GC model.** The unified pipeline (FSC,
   FSR, FSD, OCF, WPS) corrected every fragment with the off-target model, its `.ontarget` tables
   included, so a panel's on-target fragments were weighted for the off-target fragments' GC bias,
@@ -587,9 +615,8 @@ All notable changes to this project will be documented in this file.
   off-target one (a WGS run's genome-wide table). A population without a table runs uncorrected,
   never with the other's. A tool on the unified pipeline over a panel's targets now holds the
   on-target table to the sample's record too, and stops before any work when they differ: `fsd`
-  ran on when the on-target table was gone. Gene FSC and the panel TFBS and ATAC sites still use
-  the on-target table for all their fragments, and the genome-wide TFBS and ATAC the off-target
-  one.
+  ran on when the on-target table was gone. Gene FSC still uses the on-target table for all its
+  fragments.
 - **No GC model stands in for the other population's.** A panel with no on-target table (too few
   on-target fragments to fit one) corrected the panel TFBS and ATAC sites, and the on-target half
   of region-entropy's target split, with the off-target table, whose GC bias is not theirs. They

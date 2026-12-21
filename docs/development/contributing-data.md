@@ -47,7 +47,8 @@ git lfs pull
 
 ### 1. Target Regions
 
-Place in `src/krewlyzer/data/targets/GRCh37/`:
+Place in `src/krewlyzer/data/targets/GRCh37/`. The on-target TFBS and ATAC tables
+read the genome-wide sites these targets overlap, so a panel needs no site files of its own:
 
 ```bash
 # File: {assay}.targets.bed.gz
@@ -56,33 +57,7 @@ chr1  11166102  11166202  MTOR_exon1
 chr1  27022522  27022622  ARID1A_exon1
 ```
 
-### 2. TFBS Regions (Pre-intersected)
-
-Place in `src/krewlyzer/data/TFBS/GRCh37/`:
-
-```bash
-# Create panel-specific TFBS by intersecting with targets
-bedtools intersect -u \
-    -a Homo_sapiens_meta_clusters_hg19.bed.gz \
-    -b ../targets/GRCh37/{assay}.targets.bed.gz \
-    | bgzip > {assay}.meta_clusters_hg19.bed.gz
-tabix -p bed {assay}.meta_clusters_hg19.bed.gz
-```
-
-### 3. ATAC Regions (Pre-intersected)
-
-Place in `src/krewlyzer/data/ATAC/GRCh37/`:
-
-```bash
-# Create panel-specific ATAC by intersecting with targets
-bedtools intersect -u \
-    -a TCGA_ATAC_peak.hg19.bed.gz \
-    -b ../targets/GRCh37/{assay}.targets.bed.gz \
-    | bgzip > {assay}.TCGA_ATAC_peak.hg19.bed.gz
-tabix -p bed {assay}.TCGA_ATAC_peak.hg19.bed.gz
-```
-
-### 4. WPS Anchors
+### 2. WPS Anchors
 
 Place in `src/krewlyzer/data/WpsAnchors/GRCh37/`:
 

@@ -23,13 +23,18 @@ process KREWLYZER_REGION_ENTROPY {
     tuple val(meta), path(bed), path(gc_factors), path(pon), path(targets)
 
     output:
-    // In params.output_format. Optional: --no-tfbs / --no-atac; on-target only in panel mode.
-    // Not declared, so not published: the Rust intermediates (`*.raw.tsv`) the tool leaves.
-    tuple val(meta), path("*.TFBS.{parquet,tsv,tsv.gz}")         , emit: tfbs, optional: true
-    tuple val(meta), path("*.ATAC.{parquet,tsv,tsv.gz}")         , emit: atac, optional: true
-    tuple val(meta), path("*.TFBS.ontarget.{parquet,tsv,tsv.gz}"), emit: tfbs_ontarget, optional: true
-    tuple val(meta), path("*.ATAC.ontarget.{parquet,tsv,tsv.gz}"), emit: atac_ontarget, optional: true
-    path "versions.yml"                           , emit: versions
+    // In params.output_format, as run-all writes them. Optional: --no-tfbs / --no-atac;
+    // on-target only in panel mode; a table no fragment reached is not written (its stage is
+    // recorded `unavailable`).
+    tuple val(meta), path("*.TFBS.{parquet,tsv,tsv.gz}")              , emit: tfbs, optional: true
+    tuple val(meta), path("*.TFBS.sync.{parquet,tsv,tsv.gz}")         , emit: tfbs_sync, optional: true
+    tuple val(meta), path("*.ATAC.{parquet,tsv,tsv.gz}")              , emit: atac, optional: true
+    tuple val(meta), path("*.ATAC.sync.{parquet,tsv,tsv.gz}")         , emit: atac_sync, optional: true
+    tuple val(meta), path("*.TFBS.ontarget.{parquet,tsv,tsv.gz}")     , emit: tfbs_ontarget, optional: true
+    tuple val(meta), path("*.TFBS.ontarget.sync.{parquet,tsv,tsv.gz}"), emit: tfbs_ontarget_sync, optional: true
+    tuple val(meta), path("*.ATAC.ontarget.{parquet,tsv,tsv.gz}")     , emit: atac_ontarget, optional: true
+    tuple val(meta), path("*.ATAC.ontarget.sync.{parquet,tsv,tsv.gz}"), emit: atac_ontarget_sync, optional: true
+    path "versions.yml"                                                , emit: versions
 
     when:
     task.ext.when == null || task.ext.when
@@ -82,7 +87,9 @@ process KREWLYZER_REGION_ENTROPY {
     def prefix = task.ext.prefix ?: "${meta.id}"
     """
     echo -e "label\\tentropy\\tz_score" > ${prefix}.TFBS.tsv
+    touch ${prefix}.TFBS.sync.tsv
     echo -e "label\\tentropy\\tz_score" > ${prefix}.ATAC.tsv
+    touch ${prefix}.ATAC.sync.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

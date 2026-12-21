@@ -324,8 +324,9 @@ MEANINGS: Dict[str, Meaning] = {
     ),
     ".TFBS.parquet": Meaning(
         "Shannon entropy of the fragment-size distribution at the binding sites "
-        "of 808 transcription factors. A proxy for occupancy and local "
-        "accessibility, and the highest-dimensional single feature emitted.",
+        "of 808 transcription factors (a panel's off-target fragments; every "
+        "fragment for WGS). A proxy for occupancy and local accessibility, and "
+        "the highest-dimensional single feature emitted.",
         "shifts either way depending on the factor — interpret per TF, and "
         "prefer z-scores",
         "Absolute entropy bands are refuted: a healthy-like N(167,30) sample "
@@ -342,7 +343,8 @@ MEANINGS: Dict[str, Meaning] = {
         pon_columns=("z_score",),
     ),
     ".TFBS.ontarget.parquet": Meaning(
-        "As TFBS, over captured regions.", "per-factor; z-scores only"
+        "As TFBS, for the on-target fragments at the sites a target overlaps.",
+        "per-factor; z-scores only",
     ),
     ".TFBS.sync.parquet": Meaning(
         "The fragment-size distribution at each factor's binding sites that "
@@ -355,12 +357,14 @@ MEANINGS: Dict[str, Meaning] = {
         ),
     ),
     ".TFBS.ontarget.sync.parquet": Meaning(
-        "As TFBS.sync, over captured regions.", "as TFBS.sync"
+        "As TFBS.sync, for the on-target fragments at the sites a target overlaps.",
+        "as TFBS.sync",
     ),
     ".ATAC.parquet": Meaning(
         "The same size-entropy computation over each of 23 TCGA cancer types' "
-        "accessible peaks — a panel-compatible accessibility readout, orthogonal "
-        "to OCF's orientation signal.",
+        "accessible peaks (a panel's off-target fragments; every fragment for "
+        "WGS) — a panel-compatible accessibility readout, orthogonal to OCF's "
+        "orientation signal.",
         "shifts at the peaks of the matching cancer type; z-scores only",
         "Absolute entropy bands are refuted — see TFBS.",
         why=(
@@ -375,7 +379,8 @@ MEANINGS: Dict[str, Meaning] = {
         pon_columns=("z_score",),
     ),
     ".ATAC.ontarget.parquet": Meaning(
-        "As ATAC, over captured regions.", "z-scores only"
+        "As ATAC, for the on-target fragments at the peaks a target overlaps.",
+        "z-scores only",
     ),
     ".ATAC.sync.parquet": Meaning(
         "As TFBS.sync, at each cancer type's accessible peaks: the "
@@ -383,7 +388,8 @@ MEANINGS: Dict[str, Meaning] = {
         "as TFBS.sync",
     ),
     ".ATAC.ontarget.sync.parquet": Meaning(
-        "As ATAC.sync, over captured regions.", "as ATAC.sync"
+        "As ATAC.sync, for the on-target fragments at the peaks a target overlaps.",
+        "as ATAC.sync",
     ),
     # -- nucleosome positioning ---------------------------------------------
     ".WPS.parquet": Meaning(

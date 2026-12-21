@@ -183,33 +183,30 @@ chr1  15000  15200  LUAD
 
 ## Panel Mode (Dual Output)
 
-For targeted sequencing panels (like MSK-ACCESS), krewlyzer generates **dual output**:
+For targeted sequencing panels (like MSK-ACCESS), krewlyzer counts each fragment in one table,
+by which side of the targets it lies on:
 
-1. **Genome-wide (`.tsv`)**: All fragments across all TFBS/ATAC regions → WGS-comparable baseline
-2. **Panel-specific (`.ontarget.tsv`)**: Uses pre-intersected panel regions → panel-specific signal
+1. **Main (`.tsv`)**: off-target fragments at every TFBS/ATAC site of the genome-wide set
+2. **On-target (`.ontarget.tsv`)**: on-target fragments at the sites the run's own targets
+   overlap (a site sharing at least one base with a target)
 
 ```mermaid
 flowchart LR
-    subgraph "Genome-wide Output"
-        GW_TFBS["All TFBS regions"]
-        GW_ATAC["All ATAC regions"]
-    end
-    
-    subgraph "Panel-specific Output"
-        PS_TFBS["xs1/xs2 TFBS regions"]
-        PS_ATAC["xs1/xs2 ATAC regions"]
-    end
-    
-    GW_TFBS --> TSV1["sample.TFBS.tsv"]
-    GW_ATAC --> TSV2["sample.ATAC.tsv"]
-    PS_TFBS --> TSV3["sample.TFBS.ontarget.tsv"]
-    PS_ATAC --> TSV4["sample.ATAC.ontarget.tsv"]
+    SITES["Genome-wide TFBS / ATAC sites"]
+    OFF["Off-target fragments"] --> MAIN["sample.TFBS.tsv / sample.ATAC.tsv"]
+    ON["On-target fragments"] --> ONT["sample.TFBS.ontarget.tsv / sample.ATAC.ontarget.tsv"]
+    SITES --> MAIN
+    SITES -->|"sites a target overlaps"| ONT
 ```
+
+One pass reads the sites once for both tables. A table no fragment reached is not written, and
+the sample's record says why (`tfbs_ontarget_status`, `atac_ontarget_status`, and `tfbs_status`,
+`atac_status` for the main tables). A WGS run writes the main tables only, from every fragment.
 
 ### Usage
 
 ```bash
-# With --assay → auto-loads panel-specific region files
+# With --assay → loads the assay's bundled targets
 krewlyzer run-all -i sample.bam -r hg19.fa -o out/ --assay xs2
 
 # Or with target regions → enables panel mode
@@ -221,12 +218,12 @@ krewlyzer run-all -i sample.bam -r hg19.fa -o out/ \
 
 | File | Description | GC Correction |
 |------|-------------|---------------|
-| `{sample}.TFBS.tsv` | All 808 TFs (genome-wide) | Off-target GC model |
-| `{sample}.TFBS.ontarget.tsv` | TFs overlapping panel | **On-target GC model** |
-| `{sample}.TFBS.sync.tsv` | Detailed size distributions | - |
-| `{sample}.TFBS.ontarget.sync.tsv` | Panel size distributions | - |
-| `{sample}.ATAC.tsv` | All 23 cancer types | Off-target GC model |
-| `{sample}.ATAC.ontarget.tsv` | Cancer types in panel | **On-target GC model** |
+| `{sample}.TFBS.tsv` | Off-target fragments, all 808 TFs | Off-target GC model |
+| `{sample}.TFBS.ontarget.tsv` | On-target fragments, TFs with a site a target overlaps | **On-target GC model** |
+| `{sample}.TFBS.sync.tsv` | Detailed size distributions (off-target) | - |
+| `{sample}.TFBS.ontarget.sync.tsv` | Detailed size distributions (on-target) | - |
+| `{sample}.ATAC.tsv` | Off-target fragments, all 23 cancer types | Off-target GC model |
+| `{sample}.ATAC.ontarget.tsv` | On-target fragments, cancer types with a peak a target overlaps | **On-target GC model** |
 
 !!! note
     On-target outputs use on-target GC correction factors, for capture-biased data.

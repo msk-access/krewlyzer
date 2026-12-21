@@ -187,62 +187,10 @@ class AssetManager:
         return self._get_path("TFBS", filename)
 
     @property
-    def tfbs_available(self) -> bool:
-        """Check if TFBS regions are available for this genome"""
-        return self.tfbs_regions.exists()
-
-    def get_tfbs_regions(self, assay: Optional[str] = None) -> Path:
-        """
-        Get TFBS regions BED, optionally filtered for a specific assay.
-
-        Args:
-            assay: Optional assay code (xs1, xs2). If None, returns genome-wide regions.
-
-        Returns:
-            Path to TFBS regions file
-        """
-        if assay:
-            path = self._get_path(
-                "TFBS", f"{assay}.meta_clusters_{self.file_prefix}.bed.gz"
-            )
-            if path.exists():
-                return path
-            logger.warning(
-                f"Panel-specific TFBS regions not found for '{assay}', using genome-wide"
-            )
-        return self.tfbs_regions
-
-    @property
     def atac_regions(self) -> Path:
         """TCGA ATAC-seq cancer peak atlas for size entropy analysis"""
         filename = f"TCGA_ATAC_peak.{self.file_prefix}.bed.gz"
         return self._get_path("ATAC", filename)
-
-    @property
-    def atac_available(self) -> bool:
-        """Check if ATAC regions are available for this genome"""
-        return self.atac_regions.exists()
-
-    def get_atac_regions(self, assay: Optional[str] = None) -> Path:
-        """
-        Get ATAC regions BED, optionally filtered for a specific assay.
-
-        Args:
-            assay: Optional assay code (xs1, xs2). If None, returns genome-wide regions.
-
-        Returns:
-            Path to ATAC regions file
-        """
-        if assay:
-            path = self._get_path(
-                "ATAC", f"{assay}.TCGA_ATAC_peak.{self.file_prefix}.bed.gz"
-            )
-            if path.exists():
-                return path
-            logger.warning(
-                f"Panel-specific ATAC regions not found for '{assay}', using genome-wide"
-            )
-        return self.atac_regions
 
     @property
     def wps_anchors(self) -> Path:
