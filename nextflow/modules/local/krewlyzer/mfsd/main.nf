@@ -44,12 +44,13 @@ process KREWLYZER_MFSD {
     // GC correction: factors are looked up by each fragment's GC, which mFSD computes from the
     // reference, so the reference goes with them (without it, factors were silently ignored).
     // extract names each population's table (gc_assets.factor_table_base); in more than one
-    // format, the Parquet is read first, as the resolver reads it (FACTOR_KINDS).
+    // format, the Parquet is read first, as the resolver reads it (FACTOR_KINDS). Each is told by
+    // how its name ends: a sample ID may hold `.correction_factors.ontarget.` itself.
     def tables = (correction_factors instanceof Collection ? correction_factors : [correction_factors])
         .findAll { it }
         .sort { it.name.endsWith('.parquet') ? 0 : 1 }
-    def ontarget = tables.find { it.name.contains('.correction_factors.ontarget.') }
-    def offtarget = tables.find { !it.name.contains('.correction_factors.ontarget.') }
+    def ontarget = tables.find { it.name ==~ /.*\.correction_factors\.ontarget\.(parquet|tsv\.gz|tsv)/ }
+    def offtarget = tables.find { it.name ==~ /.*\.correction_factors\.(parquet|tsv\.gz|tsv)/ }
     def gc_factors_arg = offtarget ? "--correction-factors ${offtarget}" : ""
     def gc_ontarget_arg = ontarget ? "--correction-factors-ontarget ${ontarget}" : ""
     def ref_arg = fasta ? "--reference ${fasta}" : ""
