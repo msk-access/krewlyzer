@@ -192,11 +192,14 @@ flowchart TB
 | Output | Description |
 |--------|-------------|
 | `correction_factors.tsv` | GC factors from **off-target only** (unbiased) |
-| `correction_factors.ontarget.tsv` | GC factors from **on-target only** (for mFSD) |
+| `correction_factors.ontarget.tsv` | GC factors from **on-target only** (for on-target fragments) |
 | `sample.bed.gz` | All fragments (on + off-target) |
 
 !!! tip
-    Use `.correction_factors.ontarget.tsv` with `krewlyzer mfsd --correction-factors` for panel variant calling—it's trained on the same capture regions as your variants.
+    Every table weights each fragment by its own population's model. For `krewlyzer mfsd`, give
+    both: `--correction-factors` the off-target table, `--correction-factors-ontarget` the
+    on-target one, with the panel's targets (`--target-regions` or `--assay`). run-all passes
+    them itself.
 
 !!! important
     The BED file contains all fragments. Target filtering happens **per-tool** using the same `--target-regions` flag in FSC, FSD, WPS, etc.

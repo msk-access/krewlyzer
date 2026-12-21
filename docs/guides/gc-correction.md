@@ -95,10 +95,13 @@ launch, since an assay loads its bundled PON unasked.
 ### Using Pre-computed Factors
 
 ```bash
-# mFSD can use factors from extract. It computes each fragment's GC from the
-# reference, so the reference is required with them.
+# mFSD can use the tables from extract. It computes each fragment's GC from the
+# reference, so the reference is required with them. On a panel, give both tables and
+# the targets: each fragment is weighted by its own population's table.
 krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
     --correction-factors output/sample.correction_factors.tsv \
+    --correction-factors-ontarget output/sample.correction_factors.ontarget.tsv \
+    --target-regions targets.bed \
     -o output/
 ```
 
@@ -117,7 +120,7 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 | **OCF** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
 | **Region Entropy** | `--gc-correct` | From extract | TFBS/ATAC fragment weighting |
 | **Region MDS** | | N/A | Uses raw motif counts (no GC correction) |
-| **mFSD** | `--correction-factors` | Manual input | Uses pre-computed CSV |
+| **mFSD** | `--correction-factors`, `--correction-factors-ontarget` | From extract, named | Each fragment by its population's table; run-all passes both |
 | **motif** | N/A | N/A | No GC correction |
 | **UXM** | N/A | N/A | No GC correction |
 
@@ -173,7 +176,8 @@ refuses it, in a `--from-outputs` folder or beside a BED.gz donor.
 
 So `gc_correction_applied_*` says how a population's features are corrected by run-all, the tools
 on the unified pipeline and `region-entropy`, with one exception: the single `mfsd` corrects with
-whatever `--correction-factors` names, which the record does not describe.
+whatever `--correction-factors` and `--correction-factors-ontarget` name, which the record does not
+describe.
 
 !!! warning "0.9.x cohorts"
     Up to 0.9.2, panel WPS, every TFBS and ATAC table, and gene FSC looked only for a plain

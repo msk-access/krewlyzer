@@ -38,9 +38,10 @@ from .tool_level import run_bed_tools, run_extract, run_tools
 
 pytestmark = [pytest.mark.invariant, pytest.mark.slow, requires_data]
 
-#: The tables GC correction weights: every fragment count behind them is multiplied by its factor.
-#: The panel-only ones (gene FSC, panel WPS, on-target TFBS/ATAC) take the on-target table.
-CORRECTED = (
+#: The tables GC correction weights that the BED tools write: every fragment count behind them is
+#: multiplied by its factor. The panel-only ones (gene FSC, panel WPS, on-target TFBS/ATAC) take
+#: the on-target table.
+CORRECTED_FROM_BED = (
     "*.FSC.parquet",
     "*.FSC.ontarget.parquet",
     "*.fsc_counts.parquet",
@@ -70,6 +71,10 @@ CORRECTED = (
     "*.ATAC.ontarget.sync.parquet",
 )
 
+#: And mFSD's, which reads the BAM: its weighted counts and GC-corrected VAF move; the raw counts,
+#: sizes and tests are unweighted.
+CORRECTED = CORRECTED_FROM_BED + ("*.mFSD.parquet",)
+
 #: Tables nothing corrects: they must not move with the switch.
 UNCORRECTED = (
     "*.EndMotif*.parquet",
@@ -83,11 +88,6 @@ UNCORRECTED = (
     # fragments while the foreground WPS is weighted. If that changes, move it to CORRECTED.
     "*.WPS_background.parquet",
 )
-
-#: Corrected by run-all only. Run-all hands mFSD extract's factor table (`NonREF_Weighted` moves);
-#: tool-level passes it none, the difference `docs/nextflow/outputs.md` lists, so there it must
-#: not move.
-RUN_ALL_ONLY = ("*.mFSD.parquet",)
 
 #: Corrected tables with no rows on the synthetic sample, by layout, with the reason: equal on
 #: and off because both are empty. Checked to be empty, so an entry goes stale when it is not.
@@ -283,7 +283,7 @@ def test_every_table_is_classified(on_and_off):
     """A table in none of the lists is never compared: a stage that ignored the switch there would
     pass. Gene FSC, panel WPS and on-target TFBS/ATAC were in none until #124's review.
     """
-    globs = CORRECTED + UNCORRECTED + RUN_ALL_ONLY
+    globs = CORRECTED + UNCORRECTED
     tables = _tables(on_and_off[0])
     assert not [n for n in tables if not any(fnmatch.fnmatchcase(n, g) for g in globs)]
 
@@ -302,14 +302,10 @@ def test_every_corrected_table_is_written(on_and_off):
 
 def test_the_switch_moves_every_corrected_table(on_and_off):
     on, off = map(_tables, on_and_off[:2])
-    mode, layout = on_and_off[2:]
+    layout = on_and_off[3]
     assert set(on) == set(off), "the switch changed which tables are written"
     no_rows = [g for (where, g) in NO_ROWS if where == layout]
-    globs = CORRECTED + (RUN_ALL_ONLY if mode == "run-all" else ())
-    assert mode == "tool-level" or any(
-        fnmatch.fnmatchcase(n, RUN_ALL_ONLY[0]) for n in on
-    ), "run-all wrote no mFSD table"
-    corrected = [n for n in on if any(fnmatch.fnmatchcase(n, g) for g in globs)]
+    corrected = [n for n in on if any(fnmatch.fnmatchcase(n, g) for g in CORRECTED)]
     empty = [n for n in corrected if any(fnmatch.fnmatchcase(n, g) for g in no_rows)]
     assert all(on[n].empty for n in empty), f"carry rows now, off NO_ROWS: {empty}"
     corrected = [n for n in corrected if n not in empty]
@@ -326,9 +322,8 @@ def test_the_switch_moves_every_corrected_table(on_and_off):
 
 def test_the_switch_moves_nothing_else(on_and_off):
     on, off = map(_tables, on_and_off[:2])
-    globs = UNCORRECTED + (RUN_ALL_ONLY if on_and_off[2] == "tool-level" else ())
     for name in on:
-        if any(fnmatch.fnmatchcase(name, g) for g in globs):
+        if any(fnmatch.fnmatchcase(name, g) for g in UNCORRECTED):
             pd.testing.assert_frame_equal(on[name], off[name], check_dtype=False)
 
 
@@ -349,8 +344,9 @@ POOLED = {
 #: population only.
 ON_TARGET_TABLES = (".ontarget.", ".gene.", ".regions.", ".panel.")
 
-#: The corrected tables tool-level mode writes from the BED.
-BY_MODEL = tuple(g for g in CORRECTED if g not in NOT_WRITTEN["tool-level"])
+#: The corrected tables tool-level mode writes from the BED. mFSD's, from the BAM, is
+#: `test_mfsd_weights_each_fragment_by_its_populations_model_at_its_gc`.
+BY_MODEL = tuple(g for g in CORRECTED_FROM_BED if g not in NOT_WRITTEN["tool-level"])
 
 
 def _models(name: str) -> set:
@@ -452,8 +448,8 @@ def test_a_panel_without_an_on_target_model_leaves_on_target_tables_uncorrected(
 
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_without_gc_correction_tool_level_equals_run_all(sample, tmp_path, layout):
-    """Invariant #6 under the other setting. With it on, mFSD is the one listed difference
-    (`docs/nextflow/outputs.md`); off, nothing corrects it in either mode."""
+    """Invariant #6 under the other setting: `test_tool_level_matches_runall.py` holds it with
+    GC correction on."""
     s, vcf = sample
     runall = _tables(_run("run-all", layout, False, tmp_path / "r", s, vcf))
     tools = _tables(_run("tool-level", layout, False, tmp_path / "t", s, vcf))
@@ -525,7 +521,9 @@ def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
     monkeypatch.setattr(
         krewlyzer.mfsd,
         "mfsd_stage",
-        lambda **kwargs: given.append(kwargs.get("correction_factors")),
+        lambda **kwargs: given.append(
+            (kwargs["correction_factors"], kwargs["correction_factors_ontarget"])
+        ),
     )
     out, fresh = tmp_path / "out", tmp_path / "fresh"
     _run_all(s, out, layout, variants=vcf, gc_correct=True, **ALL_STAGES)
@@ -536,8 +534,11 @@ def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
     ), "the corrected run fitted no table"
     _run_all(s, out, layout, variants=vcf, gc_correct=False, **ALL_STAGES)
     assert sorted(out.glob("*.correction_factors*")), "the BED was not reused: void"
-    assert given[0] is not None, "mFSD was given no factors with GC correction on"
-    assert given[1] is None, f"mFSD corrected with {given[1]} under --no-gc-correct"
+    assert given[0][0] is not None, "mFSD was given no factors with GC correction on"
+    assert given[1] == (
+        None,
+        None,
+    ), f"mFSD corrected with {given[1]} under --no-gc-correct"
     row = record(out)
     assert str(row["gc_factors_offtarget"]).startswith("none:gc correction disabled")
     after = _corrected_tables(out)

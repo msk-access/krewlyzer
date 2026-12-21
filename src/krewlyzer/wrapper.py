@@ -1115,26 +1115,15 @@ def run_all(
             try:
                 from .mfsd import mfsd_stage
 
-                # The tables the feature pass found, checked, reported and recorded for this BED:
-                # the on-target one where there is one (variants sit in captured regions, whose GC
-                # bias differs from off-target), else the off-target one, as panel WPS, TFBS and
-                # ATAC do (gene FSC runs uncorrected instead). Looking again here skipped the
-                # check and repeated the feature pass's warnings without their remedy.
+                # The tables the feature pass found, checked, reported and recorded for this BED,
+                # both of them, with the run's targets: each fragment is weighted by its own
+                # population's model, as in every other table, and a population without one runs
+                # uncorrected (the feature pass warned, with the remedy). Looking again here
+                # skipped the check and repeated those warnings without the remedy. mfsd_stage
+                # logs which model weights which fragments.
                 tables = feature_outputs.gc_factors_choice
                 # Set by run_features before any feature runs; its failure ended run-all above.
                 assert tables is not None, "the feature pass chose no GC factor tables"
-                population = "on_target" if tables["on_target"].found else "off_target"
-                gc_choice = tables[population]
-                if gc_choice.found:
-                    logger.info(
-                        f"mFSD: GC factors ({population.replace('_', '-')}): "
-                        f"{gc_choice.path.name} [{gc_choice.kind}]"
-                    )
-                else:
-                    logger.info(
-                        "mFSD: no GC factors; runs without GC correction (warned above)"
-                    )
-                correction_factors_path = gc_choice.path
 
                 # Resolve which BAM to use for mFSD. A --mfsd-bam that does not exist fails
                 # the stage (mfsd_stage raises FileNotFoundError): it used to fall back to the
@@ -1164,11 +1153,9 @@ def run_all(
                     output=output,
                     sample_name=sample,
                     reference=reference,
-                    correction_factors=(
-                        correction_factors_path
-                        if correction_factors_path and correction_factors_path.exists()
-                        else None
-                    ),
+                    correction_factors=tables["off_target"].path,
+                    correction_factors_ontarget=tables["on_target"].path,
+                    target_regions=resolved_target_path,
                     mapq=mapq,
                     minlen=minlen,
                     maxlen=maxlen,

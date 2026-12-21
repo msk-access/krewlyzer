@@ -1,9 +1,9 @@
 """Run each tool on the synthetic sample the way tool-level Nextflow mode runs it.
 
 `tool_level/main.nf` runs `extract`, then each tool in its own task. A BED-reading tool's task
-holds the BED and extract's GC factor tables, staged as links. The tools get the sample's mode
-and the format options, and `extract` and `motif`, which read the BAM, the synthetic blacklist
-that run-all is given. Shared by the tests that hold tool-level mode to its declarations
+holds the BED and extract's GC factor tables, staged as links; `mfsd`, which reads the BAM, is
+given those tables by name. The tools get the sample's mode and the format options, and `extract`
+and `motif`, which read the BAM, the synthetic blacklist that run-all is given. Shared by the tests that hold tool-level mode to its declarations
 (`test_tool_level_outputs.py`) and to run-all (`test_tool_level_matches_runall.py`).
 """
 
@@ -37,6 +37,21 @@ def _stage(extracted: Path, folder: Path) -> None:
     for f in extracted.iterdir():
         if f.name.startswith(f"{SAMPLE}.bed.gz") or "correction_factors" in f.name:
             (folder / f.name).symlink_to(f)
+
+
+def mfsd_gc_options(extracted: Path) -> List[str]:
+    """extract's tables, as the mfsd module passes them: the on-target one by its name, the other
+    as the off-target one, the Parquet first."""
+    tables = sorted(
+        extracted.glob("*.correction_factors*"),
+        key=lambda f: not f.name.endswith(".parquet"),
+    )
+    on = [f for f in tables if ".correction_factors.ontarget." in f.name]
+    off = [f for f in tables if ".correction_factors.ontarget." not in f.name]
+    return [
+        *(["-F", off[0]] if off else []),
+        *(["--correction-factors-ontarget", on[0]] if on else []),
+    ]
 
 
 def gc_options(module: str, gc_correct: bool) -> List[str]:
@@ -136,7 +151,17 @@ def run_tools(
             "--skip-pon",
             *mode,
         ],
-        "mfsd": ["mfsd", "-i", s.bam, "-V", vcf, "-g", s.reference],
+        "mfsd": [
+            "mfsd",
+            "-i",
+            s.bam,
+            "-V",
+            vcf,
+            "-g",
+            s.reference,
+            *mfsd_gc_options(folders["extract"]),
+            *mode,
+        ],
         "uxm": ["uxm", "-i", s.bisulfite_bam],
     }
     for module, args in bam_tools.items():

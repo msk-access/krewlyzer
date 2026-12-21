@@ -163,11 +163,20 @@ workflow TOOL_LEVEL {
     // =====================================================
     // 4. mFSD (Mutant Fragment Size Distribution)
     // =====================================================
-    // mFSD: no factor tables in tool-level mode yet, where run-all passes extract's (on-target
-    // first on a panel). How a BAM-only tool chooses its table is decided in the fragment-model
-    // Step 4 (mutant and wild-type fragments GC-matched by locus); docs/nextflow/outputs.md
-    // lists the difference.
-    KREWLYZER_MFSD(ch_mfsd, fasta, [])
+    // mFSD reads the BAM, as run-all's does, and weights each fragment by its own population's
+    // GC model: extract's tables and the sample's targets, from its BED's settings. Joined by
+    // sample ID, since mFSD's meta carries `mfsd_duplex`. `remainder` keeps an mFSD row with no
+    // BED (an `mfsd_bam`-only row), which pads the settings with one null: no extraction, so no
+    // tables. A BED sample with no mFSD row comes back with a null meta and is dropped.
+    ch_mfsd_settings = ch_mfsd
+        .map { meta, bam, bai, variants -> [meta.id, meta, bam, bai, variants] }
+        .join(
+            ch_all_beds.map { meta, bed, gc, pon, targets, anchors -> [meta.id, [gc, targets]] },
+            remainder: true
+        )
+        .filter { row -> row[1] != null }
+        .map { id, meta, bam, bai, variants, settings -> [meta, bam, bai, variants, settings ? settings[0] : [], settings ? settings[1] : []] }
+    KREWLYZER_MFSD(ch_mfsd_settings, fasta)
     ch_versions = ch_versions.mix(KREWLYZER_MFSD.out.versions)
 
     emit:

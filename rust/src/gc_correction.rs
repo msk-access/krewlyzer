@@ -446,8 +446,19 @@ impl PopulationModels {
 
     /// The weight of `fragment` by its population's model: on-target when `on_target`.
     pub fn weight(&self, fragment: &crate::bed::Fragment, on_target: bool) -> f64 {
+        self.factor(on_target, fragment.length, fragment.gc)
+    }
+
+    /// The factor for a fragment of `length` bases and GC fraction `gc` in its population's
+    /// model, on-target when `on_target`; 1.0 when that population has no model.
+    pub fn factor(&self, on_target: bool, length: u64, gc: f64) -> f64 {
         let model = if on_target { &self.on_target } else { &self.off_target };
-        model.as_ref().map_or(1.0, |m| m.get_factor(fragment.length, (fragment.gc * 100.0).round() as u8))
+        model.as_ref().map_or(1.0, |m| m.get_factor(length, (gc * 100.0).round() as u8))
+    }
+
+    /// Whether neither population has a model: then no fragment's GC is needed.
+    pub fn is_empty(&self) -> bool {
+        self.off_target.is_none() && self.on_target.is_none()
     }
 }
 

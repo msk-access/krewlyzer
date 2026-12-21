@@ -588,6 +588,17 @@ All notable changes to this project will be documented in this file.
   of region-entropy's target split, with the off-target table, whose GC bias is not theirs. They
   now run uncorrected, as every other on-target table does, and the warning says so instead of
   naming a fallback.
+- **mFSD weights each fragment by its own population's GC model, at the fragment's GC.** run-all
+  gave mFSD one table for the whole run (the on-target one on a panel), and a fragment whose
+  right-hand read carried the evidence was looked up at that read's GC instead of the fragment's.
+  mFSD now takes both tables and the targets, as every other table does: a fragment sharing a base
+  with a target by the on-target model, any other by the off-target one, at the GC extraction
+  computes for the fragment, from either read. This moves `REF_Weighted`, `ALT_Weighted`,
+  `NonREF_Weighted`, `N_Weighted` and `VAF_GC_Corrected` only; counts, sizes, KS and LLR are
+  unweighted. `krewlyzer mfsd` takes `--correction-factors-ontarget` and the targets
+  (`--target-regions`, `--assay`, `--genome`, `--skip-target-regions`), compared with the
+  sample's record, and tool-level Nextflow gives it extraction's tables and the sample's targets
+  (it gave none).
 - **A malformed targets file is refused on every route, before any work.** Each tool checked an
   explicit `--target-regions` by its first 10 lines, and the bundled targets an assay resolves to
   not at all; `build-gc-reference` read its `--target-regions` only after its genome-wide steps,

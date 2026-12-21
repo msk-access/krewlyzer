@@ -2158,11 +2158,14 @@ flowchart TB
 | Output | Description |
 |--------|-------------|
 | `correction_factors.tsv` | GC factors from **off-target only** (unbiased) |
-| `correction_factors.ontarget.tsv` | GC factors from **on-target only** (for mFSD) |
+| `correction_factors.ontarget.tsv` | GC factors from **on-target only** (for on-target fragments) |
 | `sample.bed.gz` | All fragments (on + off-target) |
 
 !!! tip
-    Use `.correction_factors.ontarget.tsv` with `krewlyzer mfsd --correction-factors` for panel variant calling—it's trained on the same capture regions as your variants.
+    Every table weights each fragment by its own population's model. For `krewlyzer mfsd`, give
+    both: `--correction-factors` the off-target table, `--correction-factors-ontarget` the
+    on-target one, with the panel's targets (`--target-regions` or `--assay`). run-all passes
+    them itself.
 
 !!! important
     The BED file contains all fragments. Target filtering happens **per-tool** using the same `--target-regions` flag in FSC, FSD, WPS, etc.
@@ -6148,9 +6151,12 @@ This module quantifies this difference using high-depth targeted sequencing data
 # Basic usage with VCF
 krewlyzer mfsd -i sample.bam -V variants.vcf -o output_dir/
 
-# With MAF file and GC correction
-krewlyzer mfsd -i sample.bam -V variants.maf -o output/ \
-    -r hg19.fa --correction-factors factors.tsv
+# With MAF file and GC correction, on a panel: each fragment is weighted by its own
+# population's model from extract, on-target fragments by the on-target one
+krewlyzer mfsd -i sample.bam -V variants.maf -o output/ -g hg19.fa \
+    --correction-factors extract/sample.correction_factors.parquet \
+    --correction-factors-ontarget extract/sample.correction_factors.ontarget.parquet \
+    --assay xs2
 
 # With per-variant distributions
 krewlyzer mfsd -i sample.bam -V variants.vcf -o output/ \
@@ -6203,8 +6209,13 @@ ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,,/path/to
 | `--variants` | `-V` | PATH | *required* | VCF or MAF file with variants, plain or gzipped (`.vcf.gz` / bgzip) |
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
-| `--reference` | `-r` | PATH | | Reference FASTA for GC correction |
-| `--correction-factors` | `-F` | PATH | | Pre-computed correction factors CSV |
+| `--reference` | `-g` | PATH | | Reference FASTA for GC correction |
+| `--correction-factors` | `-F` | PATH | | extract's off-target (genome-wide) GC table: weights every fragment not on a target |
+| `--correction-factors-ontarget` | | PATH | | extract's on-target GC table on a panel: weights the fragments on a target. Refused without targets |
+| `--target-regions` | `-T` | PATH | | Target BED: a fragment sharing a base with a target is on target |
+| `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for its bundled targets |
+| `--genome` | `-G` | TEXT | hg19 | Genome build, for `--assay`'s bundled targets |
+| `--skip-target-regions` | | FLAG | | No targets even when `--assay` has bundled ones |
 | `--duplex` | `-D` | FLAG | | Enable duplex consensus weighting (fgbio/Marianas) |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
@@ -7690,10 +7701,13 @@ launch, since an assay loads its bundled PON unasked.
 ### Using Pre-computed Factors
 
 ```bash
-# mFSD can use factors from extract. It computes each fragment's GC from the
-# reference, so the reference is required with them.
+# mFSD can use the tables from extract. It computes each fragment's GC from the
+# reference, so the reference is required with them. On a panel, give both tables and
+# the targets: each fragment is weighted by its own population's table.
 krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
     --correction-factors output/sample.correction_factors.tsv \
+    --correction-factors-ontarget output/sample.correction_factors.ontarget.tsv \
+    --target-regions targets.bed \
     -o output/
 ```
 
@@ -7712,7 +7726,7 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 | **OCF** | `--gc-correct` | From extract | Via `run_unified_pipeline` |
 | **Region Entropy** | `--gc-correct` | From extract | TFBS/ATAC fragment weighting |
 | **Region MDS** | | N/A | Uses raw motif counts (no GC correction) |
-| **mFSD** | `--correction-factors` | Manual input | Uses pre-computed CSV |
+| **mFSD** | `--correction-factors`, `--correction-factors-ontarget` | From extract, named | Each fragment by its population's table; run-all passes both |
 | **motif** | N/A | N/A | No GC correction |
 | **UXM** | N/A | N/A | No GC correction |
 
@@ -7768,7 +7782,8 @@ refuses it, in a `--from-outputs` folder or beside a BED.gz donor.
 
 So `gc_correction_applied_*` says how a population's features are corrected by run-all, the tools
 on the unified pipeline and `region-entropy`, with one exception: the single `mfsd` corrects with
-whatever `--correction-factors` names, which the record does not describe.
+whatever `--correction-factors` and `--correction-factors-ontarget` name, which the record does not
+describe.
 
 !!! warning "0.9.x cohorts"
     Up to 0.9.2, panel WPS, every TFBS and ATAC table, and gene FSC looked only for a plain
@@ -9052,8 +9067,9 @@ Still different from run-all:
 
 - `region-entropy` run on its own writes no `TFBS/ATAC.sync` tables
   ([#100](https://github.com/msk-access/krewlyzer/issues/100)).
-- mFSD is not GC-corrected. Run-all passes extract's factor table (on-target first on a panel);
-  tool-level passes none until the GC redesign decides how a BAM-only tool chooses its table.
+- mFSD is GC-corrected only for a sample the run extracts: it reads the BAM and is given
+  extraction's tables, so for a samplesheet BED's sample (the BED tools read the tables beside
+  that BED) and an `mfsd_bam`-only row it runs uncorrected. Run-all always extracts.
 - `--region_mds_e1_only` is not applied: `krewlyzer region-mds` has no such option.
 - A sample with no variants in the MAF gets a 0-row `mFSD` table. Run-all writes none and records
   `mfsd_status = no_variants`. Tool-level mode drops only filtered MAFs of 100 bytes or less, and a
@@ -10465,7 +10481,7 @@ length_bin_min	length_bin_max	gc_percent	observed	expected	correction_factor
 
 - Every feature step that corrects (`run-all`, the tools on the unified pipeline, and
   `region-entropy`): the tables `extract` wrote beside the BED. No option names another.
-- `--correction-factors` (`mfsd`).
+- `--correction-factors` and `--correction-factors-ontarget` (`mfsd`).
 - `--gc-factors` (`validate`): checks a table.
 
 ---

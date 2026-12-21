@@ -26,7 +26,7 @@ use noodles::bgzf;
 use crate::motif_utils::{reverse_complement, calculate_gc};
 use crate::contigs::{norm_chrom, ContigNames};
 use crate::targets::Targets;
-use crate::inputs::{open_bam, open_reference, undecodable_read};
+use crate::inputs::{open_bam, open_reference, undecodable_read, Reference};
 
 struct Chunk {
     tid: u32,
@@ -115,6 +115,34 @@ fn overlaps_region(chrom: &str, start: u64, end: u64, exclude: &HashSet<(String,
 }
 
 // NOTE: reverse_complement and calculate_gc moved to motif_utils.rs
+
+/// The reference interval `[start, end)` of a fragment `length` bases long, from either of its
+/// reads: extraction's definition, which mFSD shares.
+///
+/// The fragment spans the outermost bases of the pair, which is not `pos() + length` when this
+/// read is the rightmost one: there `pos()` is near the fragment's 3' end and the interval lands
+/// ~(length - read_length) too far right. Consensus BAMs normalise R1 to forward so this is rare
+/// there (<1%), but uncollapsed and WGS input run ~50%.
+///
+/// Branch on the TLEN sign, not on is_reverse(). htslib gives the rightmost segment of a pair a
+/// negative TLEN, and "am I the rightmost read" is exactly the question here. The two agree for
+/// well-formed FR pairs and diverge for malformed ones -- data contains records flagged forward
+/// whose mate lies to their left. A read with TLEN 0 is its own fragment, from its start.
+pub(crate) fn fragment_span(record: &rust_htslib::bam::Record, length: u64) -> (u64, u64) {
+    if record.insert_size() >= 0 {
+        let start = record.pos() as u64;
+        (start, start + length)
+    } else {
+        let end = record.cigar().end_pos() as u64;
+        (end.saturating_sub(length), end)
+    }
+}
+
+/// The GC fraction of `[start, end)` on the reference's contig `name`, as extraction computes the
+/// GC its factor tables are fitted on: N bases are not counted. None when the fetch fails.
+pub(crate) fn fragment_gc(fasta: &Reference, name: &str, start: u64, end: u64) -> Option<f64> {
+    fasta.fetch_seq(name, start as usize, (end - 1) as usize).ok().map(|seq| calculate_gc(&seq))
+}
 
 #[derive(Clone)]
 pub struct UnifiedConfig {
@@ -314,22 +342,7 @@ pub fn process_bam_parallel(
             let tlen = tlen_signed.unsigned_abs();
             if tlen < config.min_len as u64 || tlen > config.max_len as u64 { continue; }
 
-            // The fragment spans the outermost bases of the pair, which is not `pos() + |tlen|`
-            // when this mate is the rightmost one: there `pos()` is near the fragment's 3' end and
-            // the interval lands ~(tlen - read_length) too far right. Consensus BAMs normalise R1
-            // to forward so this is rare there (<1%), but uncollapsed and WGS input run ~50%.
-            //
-            // Branch on the TLEN sign, not on is_reverse(). htslib gives the rightmost segment of
-            // a pair a negative TLEN, and "am I the rightmost mate" is exactly the question here.
-            // The two agree for well-formed FR pairs and diverge for malformed ones -- real data
-            // contains records flagged forward whose mate lies to their left.
-            let (start, end) = if tlen_signed >= 0 {
-                let s = record.pos() as u64;
-                (s, s + tlen)
-            } else {
-                let e = record.cigar().end_pos() as u64;
-                (e.saturating_sub(tlen), e)
-            };
+            let (start, end) = fragment_span(&record, tlen);
 
             if !exclude_arc.is_empty() && overlaps_region(&chunk.chrom, start, end, &exclude_arc) {
                 continue;
@@ -346,10 +359,11 @@ pub fn process_bam_parallel(
                     // is still written (GC 0.0 in the BED, as before) but enters no GC observation:
                     // counted at 0% it would bias the model's lowest bin.
                     let gc = match (fasta_name, &local_fasta) {
-                        (Some(name), Some(fa)) => match fa.fetch_seq(name, start as usize, (end - 1) as usize) {
-                            Ok(seq) => Some(calculate_gc(&seq)),
-                            Err(_) => { result.n_gc_fetch_failed += 1; None }
-                        },
+                        (Some(name), Some(fa)) => {
+                            let gc = fragment_gc(fa, name, start, end);
+                            if gc.is_none() { result.n_gc_fetch_failed += 1; }
+                            gc
+                        }
                         // Not reached: the reference opens above whenever the BED is written.
                         (Some(_), None) => { result.n_gc_fetch_failed += 1; None }
                         (None, _) => None,

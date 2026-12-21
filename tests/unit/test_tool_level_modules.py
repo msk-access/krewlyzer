@@ -474,7 +474,8 @@ _TOOL_ONLY = {
     ): "logging only; run-all has no quiet mode, and no table changes",
     # Run-all hands mFSD the factor tables its feature pass chose, inside the CLI, and takes the
     # reference as `-r`, which `flags` does not read.
-    ("mfsd", "--correction-factors"): "run-all hands mFSD the feature pass's table",
+    ("mfsd", "--correction-factors"): "run-all hands mFSD the feature pass's tables",
+    ("mfsd", "--correction-factors-ontarget"): "as --correction-factors",
     ("mfsd", "--reference"): "run-all's module passes the reference as `-r`",
 }
 

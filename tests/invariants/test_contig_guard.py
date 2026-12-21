@@ -19,7 +19,13 @@ import pytest
 from krewlyzer import _core
 from krewlyzer.core.gc_assets import CONTIG_MISMATCH_WARN_SHARE, check_reference_contigs
 
-from .synth import DEFAULT_CONTIGS, Contig, make_reference, make_sample
+from .synth import (
+    DEFAULT_CONTIGS,
+    Contig,
+    make_reference,
+    make_sample,
+    write_factor_table,
+)
 
 pytestmark = [pytest.mark.invariant, pytest.mark.rust]
 
@@ -149,18 +155,6 @@ def test_any_failed_reference_fetch_is_warned_about(caplog):
     assert "3 fragments" in caplog.text and "could not be fetched" in caplog.text
 
 
-def _factor_table(path):
-    """A strict-format factor table whose factor rises with GC, so GC weighting shows."""
-    header = "length_bin_min\tlength_bin_max\tgc_percent\tobserved\texpected\tcorrection_factor"
-    rows = [
-        f"{lo}\t{lo + 4}\t{gc}\t100\t100\t{1 + gc / 100}"
-        for lo in range(60, 1000, 5)
-        for gc in range(101)
-    ]
-    path.write_text("\n".join([header, *rows]) + "\n")
-    return path
-
-
 def _mfsd(sample, reference, factors, out):
     """mFSD at a reference-matching SNV inside the first synthetic fragment."""
     frag = sample.fragments[0]
@@ -178,11 +172,11 @@ def _mfsd(sample, reference, factors, out):
         1000,
         False,
         str(reference),
-        str(factors) if factors else None,
-        False,
-        False,
-        True,
-        20,
+        correction_factors_path=str(factors) if factors else None,
+        require_proper_pair=False,
+        duplex_mode=False,
+        silent=True,
+        min_baseq=20,
     )
     return out.read_text()
 
@@ -193,7 +187,7 @@ def test_mfsd_gc_lookups_resolve_the_other_spelling(tmp_path):
         tmp_path / "other.fa",
         [Contig(_other_spelling(c.name), c.length) for c in sample.contigs],
     )
-    factors = _factor_table(tmp_path / "f.tsv")
+    factors = write_factor_table(tmp_path / "f.tsv")
     same = _mfsd(sample, sample.reference, factors, tmp_path / "same.tsv")
     assert same != _mfsd(
         sample, sample.reference, None, tmp_path / "plain.tsv"
@@ -207,7 +201,7 @@ def test_mfsd_refuses_a_reference_of_another_assembly(tmp_path):
         tmp_path / "other.fa", [Contig(c.name, c.length - 1000) for c in sample.contigs]
     )
     with pytest.raises(ValueError, match="different assembly"):
-        _mfsd(sample, other, _factor_table(tmp_path / "f.tsv"), tmp_path / "m.tsv")
+        _mfsd(sample, other, write_factor_table(tmp_path / "f.tsv"), tmp_path / "m.tsv")
 
 
 def test_the_expected_gc_reference_resolves_the_reference_spelling(tmp_path):

@@ -163,8 +163,9 @@ Still different from run-all:
 
 - `region-entropy` run on its own writes no `TFBS/ATAC.sync` tables
   ([#100](https://github.com/msk-access/krewlyzer/issues/100)).
-- mFSD is not GC-corrected. Run-all passes extract's factor table (on-target first on a panel);
-  tool-level passes none until the GC redesign decides how a BAM-only tool chooses its table.
+- mFSD is GC-corrected only for a sample the run extracts: it reads the BAM and is given
+  extraction's tables, so for a samplesheet BED's sample (the BED tools read the tables beside
+  that BED) and an `mfsd_bam`-only row it runs uncorrected. Run-all always extracts.
 - `--region_mds_e1_only` is not applied: `krewlyzer region-mds` has no such option.
 - A sample with no variants in the MAF gets a 0-row `mFSD` table. Run-all writes none and records
   `mfsd_status = no_variants`. Tool-level mode drops only filtered MAFs of 100 bytes or less, and a

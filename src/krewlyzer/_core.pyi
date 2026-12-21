@@ -227,16 +227,23 @@ class mfsd:
         min_frag_len: int,
         max_frag_len: int,
         output_distributions: bool,
-        reference_path: str | None,
-        correction_factors_path: str | None,
-        require_proper_pair: bool,
-        duplex_mode: bool,
+        reference_path: str | None = None,
+        correction_factors_path: str | None = None,
+        correction_ontarget_path: str | None = None,
+        target_regions_path: str | None = None,
+        require_proper_pair: bool = False,
+        duplex_mode: bool = False,
         silent: bool = False,
-        *,
         min_baseq: int = 20,
         skip_duplicates: bool = True,
     ) -> None:
-        """Compute mutant Fragment Size Distribution statistics from BAM + MAF/VCF."""
+        """Compute mutant Fragment Size Distribution statistics from BAM + MAF/VCF.
+
+        Each fragment's GC weight is its own population's factor at the fragment's GC, both from
+        the fragment's span as extraction computes them: on-target (sharing a base with a target
+        in ``target_regions_path``) from ``correction_ontarget_path``, any other from
+        ``correction_factors_path``. A population without its table weighs 1.0, never the other's.
+        """
         ...
 
     @staticmethod

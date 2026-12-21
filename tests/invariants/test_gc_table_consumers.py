@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 
 import pandas as pd
+import pysam
 import pytest
 from typer.testing import CliRunner
 
@@ -28,6 +29,7 @@ from krewlyzer.cli import app
 
 from .pon_donor import dense_panel, extract, factor_tables
 from .runall import SAMPLE, outcomes, synth_run_all, write_vcf
+from .synth import Contig, FragmentSpec, write_bam, write_factor_table
 
 pytestmark = [pytest.mark.invariant, requires_data]
 
@@ -195,11 +197,14 @@ def test_gc_factors_is_not_an_option(dense, chr1, tmp_path):
 
 
 @clean_commit
-def test_run_all_mfsd_does_not_repeat_the_gc_warning(dense, chr1, tmp_path, caplog):
-    """With both tables mFSD takes the on-target one (variants sit in captured regions). On a
-    rerun over a folder whose on-target table is gone (the BED is reused, so nothing fits it
-    again), the feature pass warns once, with the remedy, and mFSD falls back to the off-target
-    table and adds no warning of its own."""
+def test_run_all_mfsd_takes_both_models_and_repeats_no_gc_warning(
+    dense, chr1, tmp_path, caplog
+):
+    """run-all gives mFSD both tables and the targets, so each fragment is weighted by its own
+    population's model; it took the on-target table for every fragment. On a rerun over a folder
+    whose on-target table is gone (the BED is reused, so nothing fits it again), the feature pass
+    warns once, with the remedy, and mFSD runs its on-target fragments uncorrected and adds no
+    warning of its own."""
     sample, _ = dense
     out = tmp_path / "out"
     options = dict(
@@ -209,10 +214,9 @@ def test_run_all_mfsd_does_not_repeat_the_gc_warning(dense, chr1, tmp_path, capl
     )
     with caplog.at_level(logging.INFO):
         assert synth_run_all(sample, out, **options) is None
-    assert any(
-        r.getMessage().startswith("mFSD: GC factors (on-target)")
-        for r in caplog.records
-    ), "with both tables, mFSD did not take the on-target one"
+    (off,) = factor_tables(out, "off_target")
+    (on,) = factor_tables(out, "on_target")
+    assert _mfsd_models(caplog) == [f"off-target {off}, on-target {on}"]
     fitted = factor_tables(out, "on_target")
     assert fitted, "extraction fitted no on-target table to remove"
     for name in fitted:
@@ -224,8 +228,59 @@ def test_run_all_mfsd_does_not_repeat_the_gc_warning(dense, chr1, tmp_path, capl
         m for m in _warnings(caplog) if "on-target" in m and "GC factors" in m
     ]
     assert len(about_on_target) == 1, about_on_target
-    assert any(
-        r.getMessage().startswith("mFSD: GC factors (off-target)")
-        for r in caplog.records
-    ), "mFSD did not say which table it corrects with"
+    assert _mfsd_models(caplog) == [f"off-target {off}, on-target none (uncorrected)"]
     assert outcomes(out)["mfsd"] == ("ran", "")
+
+
+def _mfsd_models(caplog):
+    """What mFSD said weights which fragments."""
+    prefix = "GC models: "
+    return [
+        r.getMessage().removeprefix(prefix)
+        for r in caplog.records
+        if r.name == "mfsd" and r.getMessage().startswith(prefix)
+    ]
+
+
+@pytest.mark.parametrize(
+    "targets, weight",
+    [(None, 1.75), ("chr1\t1100\t1110\n", 3.75), ("chr1\t5000\t5100\n", 1.75)],
+    ids=["wgs", "panel-on-target", "panel-off-target"],
+)
+def test_mfsd_weights_each_fragment_by_its_populations_model_at_its_gc(
+    tmp_path, targets, weight
+):
+    """A fragment's GC weight is its own population's factor at the fragment's GC, computed as
+    extraction computes the GC the models are fitted on. On target means the fragment, not the
+    read, shares a base with a target. mFSD took one table for the whole run, and looked it up at
+    the read's GC when the right-hand mate carried the evidence.
+
+    The fragment [1000, 1200) is 150 G then 50 A, 75% GC; its right-hand read [1150, 1200), the
+    only one over the variant, is 0% GC and misses the on-target interval. Factors are 1 + GC off
+    target and 3 + GC on target."""
+    contig = Contig("chr1", 10000)
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chr1\n" + "A" * 1000 + "G" * 150 + "A" * 8850 + "\n")
+    pysam.faidx(str(fasta))
+    bam = write_bam(
+        tmp_path / "s.bam", [FragmentSpec("chr1", 1000, 200)], [contig], fasta, 50
+    )
+    vcf = tmp_path / "s.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\nchr1\t1171\t.\tA\tT\n"
+    )
+    options = ["-g", str(fasta), "-F", str(write_factor_table(tmp_path / "off.tsv", 1))]
+    if targets:
+        (tmp_path / "targets.bed").write_text(targets)
+        options += ["-T", str(tmp_path / "targets.bed")]
+        on = write_factor_table(tmp_path / "on.tsv", 3)
+        options += ["--correction-factors-ontarget", str(on)]
+    out = tmp_path / "out"
+    result = CliRunner().invoke(
+        app,
+        ["mfsd", "-i", str(bam), "-V", str(vcf), "-o", str(out), "-s", "s", *options],
+    )
+    assert result.exit_code == 0, result.output
+    row = pd.read_csv(out / "s.mFSD.tsv", sep="\t").iloc[0]
+    assert int(row["REF_Count"]) == 1, "the fragment was not counted: void"
+    assert row["REF_Weighted"] == pytest.approx(weight)
