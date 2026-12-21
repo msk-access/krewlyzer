@@ -109,7 +109,7 @@ def run_all(
         None,
         "--target-regions",
         "-T",
-        help="Target regions BED (for panel data: GC model from off-target reads only)",
+        help="Target regions BED (panel data: on- and off-target fragments each get their own GC model)",
     ),
     assay: Optional[str] = typer.Option(
         None,
@@ -613,7 +613,7 @@ def run_all(
         # resolved_target_path is guaranteed non-None when is_panel_mode=True
         assert resolved_target_path is not None
         logger.info(
-            f"Panel mode: GC model will use off-target reads only (targets: {resolved_target_path.name})"
+            f"Panel mode: one GC model per population (targets: {resolved_target_path.name})"
         )
 
     # Determine which optional tools will run, and record what each optional stage did.

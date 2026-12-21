@@ -387,6 +387,34 @@ def test_each_population_model_is_fitted_against_its_own_expected(tmp_path, layo
     )
 
 
+@pytest.mark.parametrize("gc_correct", [True, False], ids=["gc-on", "gc-off"])
+def test_a_panel_extraction_logs_only_the_gc_fits_it_makes(
+    tmp_path, caplog, gc_correct
+):
+    """A panel extraction fits a GC model for each population, so no line says the model uses
+    off-target fragments only. The on-target model's expected counts are made, and logged, only
+    when that model is fitted: under `--no-gc-correct` they were counted and reported for nothing.
+    With correction on the line is there, which shows this test can see the engine's log at all.
+    """
+    dense, _ = dense_panel(tmp_path)
+    targets = tmp_path / "targets.bed"
+    targets.write_text(TARGET_LAYOUTS["split"])
+    with caplog.at_level(logging.INFO):
+        result = extract(
+            dense,
+            tmp_path / "out",
+            targets,
+            *([] if gc_correct else ["--no-gc-correct"]),
+        )
+    assert result.exit_code == 0, result.output
+    log = [r.getMessage() for r in caplog.records]
+    assert not [
+        m for m in log if "off-target reads only" in m or "off-target GC from" in m
+    ]
+    expected = [m for m in log if "fragments its targets could yield" in m]
+    assert bool(expected) == gc_correct, expected
+
+
 def _arms(sample):
     return sample.directory / "arms.validated.bed"  # written by synth_run_all
 

@@ -180,7 +180,7 @@ krewlyzer build-pon samples.txt -a msk-access-v2 -r hg19.fa -T targets.bed -o po
 
 This enables:
 
-- **GC model trained on off-target only** — Avoids capture bias
+- **Each donor corrected per population** — on- and off-target fragments with their own GC models, as every sample is
 - **Separate on/off-target baselines** — FSD, MDS, OCF each get on-target variants
 - **A targets check** — Scoring refuses a PON built on other targets than the run's ([Targets compatibility](#targets-compatibility))
 

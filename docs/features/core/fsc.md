@@ -143,7 +143,7 @@ channel_count += weight  # Instead of += 1
 
 This removes GC bias **before** ML, not after. The correction factors come from:
 - **WGS**: Computed from all genome-wide fragments
-- **Panel**: Computed from **off-target reads only** (when `--target-regions` provided)
+- **Panel** (`--target-regions`): one model per population, each fitted on its own fragments; a fragment is weighted by its population's model ([GC correction](../../guides/gc-correction.md#panel-data-target-regions))
 
 ### Bin Assignment
 

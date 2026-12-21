@@ -304,6 +304,8 @@ def extract_sample(
     sample_name: Optional[str] = None,
     # Genome for assets
     genome: str = "hg19",
+    # GC
+    gc_correct: bool = True,
 ) -> ExtractionResult:
     """
     Extract cfDNA fragments and motifs from BAM/CRAM in a single pass.
@@ -321,8 +323,8 @@ def extract_sample(
     - GC content observations for bias correction
 
     For panel data (when target_regions is provided), the function
-    separates on-target and off-target data. Off-target GC observations
-    are used for unbiased GC model training.
+    separates on-target and off-target data: each population's GC
+    observations fit its own model.
 
     Args:
         input_path: BAM or CRAM file (sorted, indexed)
@@ -334,7 +336,7 @@ def extract_sample(
         threads: Number of threads, 0=auto (default: 4)
         skip_duplicates: Skip PCR duplicate reads (default: True)
         require_proper_pair: Require proper read pairs (default: True)
-        target_regions: BED file for panel mode (off-target GC only)
+        target_regions: BED file for panel mode (splits fragments on- and off-target)
         exclude_regions: BED file for excluded regions (blacklist)
         write_bed: Whether to write BED.gz output (default: True)
         output_dir: Directory for BED.gz (required if write_bed=True). The engine writes
@@ -342,6 +344,8 @@ def extract_sample(
             folder gets its BED from `extract_to_folder`, which passes a staging folder here
         sample_name: Sample ID (derived from input filename if None)
         genome: Genome build for asset resolution (default: hg19)
+        gc_correct: Whether this extraction's GC models will be fitted (default: True). Only
+            then are the on-target model's expected counts made (`gc_expected_ontarget`).
 
     Returns:
         ExtractionResult containing all extraction data
@@ -410,7 +414,7 @@ def extract_sample(
         # target_regions is guaranteed non-None when is_panel_mode=True:
         # is_panel_mode = target_regions is not None and target_regions.exists()
         assert target_regions is not None  # narrows Optional[Path] → Path for mypy
-        logger.info(f"  Panel mode: off-target GC from {target_regions.name}")
+        logger.info(f"  Panel mode: on- and off-target split by {target_regions.name}")
 
     # Note: exclude_regions is NOT auto-resolved here.
     # The caller (wrapper.py, extract.py) should pass it explicitly.
@@ -449,6 +453,7 @@ def extract_sample(
             skip_duplicates,
             require_proper_pair,
             True,  # silent=True (no Rust progress bar)
+            gc_correct,
         )
     except Exception as e:
         logger.error(f"Rust extraction failed: {e}")
@@ -1136,6 +1141,7 @@ def extract_to_folder(
             output_dir=stage,
             sample_name=sample_name,
             genome=genome,
+            gc_correct=compute_gc_factors,
         )
         written = write_extraction_outputs(
             result,

@@ -255,7 +255,7 @@ pub(crate) fn on_target_expected(
         })
         .collect();
     info!(
-        "On-target GC model: fitted against the {} fragments its targets could yield{}",
+        "On-target GC model: its expected counts are the {} fragments its targets could yield{}",
         counts.values().sum::<u64>(),
         if absent > 0 { format!(" ({absent} target intervals on contigs the reference lacks add none)") } else { String::new() }
     );
@@ -277,7 +277,7 @@ pub struct UnifiedConfig {
 /// Unified Parallel Engine
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (bam_path, fasta_path, mapq=20, min_len=65, max_len=400, kmer=4, threads=0, output_bed_path=None, output_motif_prefix=None, exclude_path=None, target_regions_path=None, skip_duplicates=true, require_proper_pair=true, silent=false))]
+#[pyo3(signature = (bam_path, fasta_path, mapq=20, min_len=65, max_len=400, kmer=4, threads=0, output_bed_path=None, output_motif_prefix=None, exclude_path=None, target_regions_path=None, skip_duplicates=true, require_proper_pair=true, silent=false, gc_correct=true))]
 pub fn process_bam_parallel(
     py: Python<'_>,
     bam_path: String,
@@ -294,6 +294,7 @@ pub fn process_bam_parallel(
     skip_duplicates: bool,
     require_proper_pair: bool,
     silent: bool,
+    gc_correct: bool,
 ) -> PyResult<(
     u64,                      // fragment count
     HashMap<String, u64>,     // end_motifs (off-target)
@@ -329,7 +330,7 @@ pub fn process_bam_parallel(
         Some(ref p) => {
             let targets = Targets::read(Path::new(p))
                 .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(e.to_string()))?;
-            info!("Panel mode: GC model will use off-target reads only ({} target intervals)", targets.len());
+            info!("Panel mode: fragments split on- and off-target by {} target intervals", targets.len());
             Some(targets)
         },
         None => None,
@@ -343,9 +344,10 @@ pub fn process_bam_parallel(
         .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
 
     // The fragments these targets could yield, under this extraction's blacklist and GC: what the
-    // on-target model is fitted against. Only with the BED, the one way GC is observed.
+    // on-target model is fitted against. Only with the BED, the one way GC is observed, and only
+    // when the model is to be fitted (`gc_correct`).
     let gc_expected_ontarget = match targets.as_ref() {
-        Some(t) if output_bed_path.is_some() => {
+        Some(t) if gc_correct && output_bed_path.is_some() => {
             let fa = open_reference(Path::new(&fasta_path)).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
             on_target_expected(&fa, &contig_names, t, &exclude_arc).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?
         }
@@ -694,9 +696,9 @@ mod tests {
     use super::*;
     use crate::bed::test_beds::{self, N_REGIONS};
 
-    /// A one-contig FASTA (`chr1`, `len` bases) whose GC swings from 20% to 80% every 250 bases,
+    /// A one-contig FASTA (`name`, `len` bases) whose GC swings from 20% to 80% every 250 bases,
     /// with a run of Ns, so the expected counts span many GC percentages.
-    fn write_varied_fasta(path: &Path, len: usize) {
+    fn write_varied_fasta(path: &Path, name: &str, len: usize) {
         let mut x: u32 = 2_463_534_242;
         let mut seq = Vec::with_capacity(len);
         for i in 0..len {
@@ -713,7 +715,7 @@ mod tests {
                 (false, false) => b'T',
             });
         }
-        let mut text = String::from(">chr1\n");
+        let mut text = format!(">{name}\n");
         for line in seq.chunks(60) {
             text.push_str(std::str::from_utf8(line).unwrap());
             text.push('\n');
@@ -721,21 +723,22 @@ mod tests {
         std::fs::write(path, text).unwrap();
     }
 
-    /// Every fragment extraction could count on-target on `chr1`, counted the slow way: each start
-    /// of each bin's midpoint length, tested with extraction's own overlap, blacklist and GC.
+    /// Every fragment extraction could count on-target on `contig`, counted the slow way: each
+    /// start of each bin's midpoint length, tested with extraction's own overlap, blacklist and GC.
     fn brute_force_expected(
         fa: &Reference,
+        contig: &str,
         targets: &Targets,
         exclude: &HashSet<(String, u64, u64)>,
     ) -> HashMap<(u8, u8), u64> {
-        let len = fa.fetch_seq_len("chr1");
+        let len = fa.fetch_seq_len(contig);
         let mut counts = HashMap::new();
         for bin in 0..GC_LENGTH_BINS {
             let l = bin_midpoint(bin);
             for start in 0..=len - l {
                 let end = start + l;
-                if targets.overlaps("chr1", start, end) && !overlaps_region("chr1", start, end, exclude) {
-                    let gc = fragment_gc(fa, "chr1", start, end).unwrap();
+                if targets.overlaps(contig, start, end) && !overlaps_region(contig, start, end, exclude) {
+                    let gc = fragment_gc(fa, contig, start, end).unwrap();
                     *counts.entry((bin, gc_percent(gc))).or_insert(0) += 1;
                 }
             }
@@ -747,14 +750,12 @@ mod tests {
     /// on-target: fitted against the genome instead, the model removed the targets' own GC
     /// composition and inverted the bias. Each layout is a way to count wrong: a fragment over two
     /// targets counted twice, one past the contig's end, one under the blacklist, a target on a
-    /// contig the reference lacks.
+    /// contig the reference lacks, a target inside another or given twice and then one that reaches
+    /// back over them. Each runs against a reference whose contig has the targets' `chr` and one
+    /// whose contig lacks it.
     #[test]
     fn on_target_expected_counts_each_fragment_extraction_could_count_on_target() {
         let dir = tempfile::tempdir().unwrap();
-        let fasta = dir.path().join("ref.fa");
-        write_varied_fasta(&fasta, 2_500);
-        let fa = open_reference(&fasta).unwrap();
-        let names = ContigNames::from_faidx(&fa);
         let blacklist: HashSet<(String, u64, u64)> = [("1".to_string(), 1_250, 1_600)].into_iter().collect();
         let layouts = [
             ("one block", "chr1\t1000\t1200\n"),
@@ -762,21 +763,32 @@ mod tests {
             ("blocks at the contig's start and end", "chr1\t0\t100\nchr1\t2400\t2500\n"),
             ("a block under the blacklist", "chr1\t1100\t1400\n"),
             ("a target on a contig the reference lacks", "chr9\t0\t100\nchr1\t500\t700\n"),
+            (
+                "a target inside another, one given twice, and one reaching back over them",
+                "chr1\t1000\t1300\nchr1\t1050\t1100\nchr1\t1000\t1300\nchr1\t1200\t1500\n",
+            ),
+            ("targets without chr", "1\t1000\t1200\n"),
         ];
         let mut wrong = Vec::new();
-        for (layout, bed) in layouts {
-            let path = dir.path().join("targets.bed");
-            std::fs::write(&path, bed).unwrap();
-            let targets = Targets::read(&path).unwrap();
-            let want = brute_force_expected(&fa, &targets, &blacklist);
-            assert!(!want.is_empty(), "{layout}: the brute force counts nothing");
-            match on_target_expected(&fa, &names, &targets, &blacklist) {
-                Ok(got) if got == want => {}
-                Ok(got) => wrong.push(format!(
-                    "{layout}: {} fragments in {} cells, want {} in {}",
-                    got.values().sum::<u64>(), got.len(), want.values().sum::<u64>(), want.len()
-                )),
-                Err(e) => wrong.push(format!("{layout}: {e}")),
+        for contig in ["chr1", "1"] {
+            let fasta = dir.path().join(format!("{contig}.fa"));
+            write_varied_fasta(&fasta, contig, 2_500);
+            let fa = open_reference(&fasta).unwrap();
+            let names = ContigNames::from_faidx(&fa);
+            for (layout, bed) in layouts {
+                let path = dir.path().join("targets.bed");
+                std::fs::write(&path, bed).unwrap();
+                let targets = Targets::read(&path).unwrap();
+                let want = brute_force_expected(&fa, contig, &targets, &blacklist);
+                assert!(!want.is_empty(), "{layout}, reference {contig}: the brute force counts nothing");
+                match on_target_expected(&fa, &names, &targets, &blacklist) {
+                    Ok(got) if got == want => {}
+                    Ok(got) => wrong.push(format!(
+                        "{layout}, reference {contig}: {} fragments in {} cells, want {} in {}",
+                        got.values().sum::<u64>(), got.len(), want.values().sum::<u64>(), want.len()
+                    )),
+                    Err(e) => wrong.push(format!("{layout}, reference {contig}: {e}")),
+                }
             }
         }
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));

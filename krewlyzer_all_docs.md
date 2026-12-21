@@ -2019,7 +2019,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--genome` | `-G` | TEXT | hg19 | Genome build for bundled assets (targets, blacklist, GC reference); an unknown build is an error, and so is a bundled file the run needs that is missing (see `--assay` and `--exclude-regions`) |
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for auto-loading bundled targets. A named assay whose bundled targets are missing is an error, not WGS; `wgs` has none by design |
-| `--target-regions` | `-T` | PATH | | Target BED (panel mode: GC from off-target) |
+| `--target-regions` | `-T` | PATH | | Target BED (panel mode: one GC model per population) |
 | `--skip-target-regions` | | FLAG | | Disable panel mode even when --assay is specified |
 | `--gc-correct` | | FLAG | True | Compute GC correction factors. The genome's GC reference must then be in the data folder (`KREWLYZER_DATA_DIR`, or the copy in the package): a missing one, an unfetched LFS pointer, or a file the fit cannot read, fails the run before the pass over the BAM. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
 | `--exclude-regions` | `-x` | PATH | bundled blacklist | BED file of regions to exclude (default: the genome's bundled blacklist, with or without `--gc-correct`; if it is missing, that is an error). To exclude nothing, pass an empty file or `/dev/null`. A directory is refused, and so is anything else not a regular file (a pipe, as process substitution gives, or a device): its bytes are read for the record's digest and again by the filter |
@@ -2350,7 +2350,7 @@ channel_count += weight  # Instead of += 1
 
 This removes GC bias **before** ML, not after. The correction factors come from:
 - **WGS**: Computed from all genome-wide fragments
-- **Panel**: Computed from **off-target reads only** (when `--target-regions` provided)
+- **Panel** (`--target-regions`): one model per population, each fitted on its own fragments; a fragment is weighted by its population's model ([GC correction](../../guides/gc-correction.md#panel-data-target-regions))
 
 ### Bin Assignment
 
@@ -7692,7 +7692,11 @@ So is a population without a model, with correction on: a panel whose on-target 
 too few to fit one runs them uncorrected, and run-all, the tools on the unified pipeline and
 `region-entropy` refuse a PON for it, naming the population. run-all refuses after extraction,
 the first moment the models are known, and before any table is scored; the folder keeps the
-extraction, and a rerun into it with `--skip-pon` writes the features unscored.
+extraction, and a rerun into it with `--skip-pon` writes the features unscored. In Nextflow the
+refusal fails the sample's run-all task: a profile that retries a failed task and then ignores it,
+as the institutional one does, extracts the sample again on each retry and then leaves it out, and
+the cohort check reports it as `EXPECTED.NO_FINGERPRINT` ([outputs](../nextflow/outputs.md)); its
+task log names the population. Rerun it in a samplesheet of its own with `--skip_pon`.
 
 In Nextflow, `--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every
 tool that takes it in tool-level mode, and needs `--skip_pon`: without it the pipeline stops at
@@ -8274,9 +8278,10 @@ Panel Mode:   Off-target fragments → GC model → Unbiased correction curve
               On-target fragments → GC model → Capture-aware correction curve
 ```
 
-The GC model is built from off-target fragments because:
-- On-target fragments have probe-specific GC bias
-- Off-target fragments represent natural cfDNA (similar to WGS)
+Each population has its own GC model because:
+- On-target fragments carry the probes' capture GC bias, which off-target fragments do not
+- The targets' GC composition is not the genome's, so the on-target model is fitted against the
+  fragments its targets could yield, and the off-target one against the genome's GC reference
 
 ### Dual Correction Factor Files
 
@@ -11661,7 +11666,9 @@ features = {
 
 **File:** `{sample}.correction_factors.tsv` / `{sample}.correction_factors.ontarget.tsv`
 
-GC-bias correction weights per (fragment length bin, GC content) pair.
+GC-bias correction weights per (fragment length bin, GC content) pair, one table per fragment
+population: the off-target model fitted against the genome's GC reference, the `.ontarget` one
+against the fragments its targets could yield ([GC correction](../guides/gc-correction.md#how-it-works)).
 
 #### Columns
 
@@ -11670,15 +11677,15 @@ GC-bias correction weights per (fragment length bin, GC content) pair.
 | `length_bin_min` | Fragment length bin lower bound (bp) |
 | `length_bin_max` | Fragment length bin upper bound (bp) |
 | `gc_percent` | GC content percentage (0–100) |
-| `observed` | Observed fragment count |
-| `expected` | Expected count from GC model |
-| `correction_factor` | `expected / observed` — multiply raw counts by this |
+| `observed` | Fragments extraction counted in the cell |
+| `expected` | The cell's expected count: the genome's GC reference (off-target table) or the fragments the targets could yield (`.ontarget` table) |
+| `correction_factor` | The fragment's weight: the bin's mean observed/expected ratio over the smoothed ratio at this GC |
 
 #### Purpose & Use Cases
 
 - **Library QC**: Values far from 1.0 indicate GC bias in sequencing/capture
 - **Batch effect debugging**: Compare correction factors across runs to detect systematic issues
-- **Input to GC model PON**: Used to build PON correction factor baselines
+- **PON donors**: `build-pon` refuses a donor without them, since every baseline is fitted to corrected donors; it does not read the factors
 
 !!! note "Not for ML features"
     GC correction is already applied to FSC, FSR, FSD, and WPS outputs. Use those corrected values. `correction_factors.tsv` is diagnostic data.
@@ -12085,7 +12092,7 @@ krewlyzer build-pon samples.txt -a msk-access-v2 -r hg19.fa -T targets.bed -o po
 
 This enables:
 
-- **GC model trained on off-target only** — Avoids capture bias
+- **Each donor corrected per population** — on- and off-target fragments with their own GC models, as every sample is
 - **Separate on/off-target baselines** — FSD, MDS, OCF each get on-target variants
 - **A targets check** — Scoring refuses a PON built on other targets than the run's ([Targets compatibility](#targets-compatibility))
 

@@ -110,6 +110,7 @@ class extract_motif:
         skip_duplicates: bool,
         require_proper_pair: bool,
         silent: bool,
+        gc_correct: bool = True,
     ) -> tuple[
         int,  # fragment count
         dict[str, int],  # end_motifs (off-target)
@@ -128,7 +129,8 @@ class extract_motif:
         Returns a 9-tuple of (fragment_count, end_motifs, bp_motifs, gc_obs, end_motifs_on,
         bp_motifs_on, gc_obs_on, contig_guard, gc_expected_on). ``gc_expected_on`` counts the
         fragments the targets could yield (each bin's midpoint length, inside the contig, clear of
-        the blacklist), keyed as ``gc_obs_on``; empty without targets or without the BED. Target
+        the blacklist), keyed as ``gc_obs_on``; empty without targets, without the BED, or when
+        ``gc_correct`` is false and no model is to be fitted against them. Target
         regions match with or without a leading `chr`.
         """
         ...

@@ -607,8 +607,12 @@ All notable changes to this project will be documented in this file.
   it, AT-rich targets corrected far above GC-rich ones. Extraction now counts the fragments its
   targets could yield (each length bin's midpoint, inside the contig, clear of the blacklist, at
   its own GC) and fits the on-target model against them; the off-target model keeps the genome's.
-  The `expected` column of `.correction_factors.ontarget.*` holds these counts. Every on-target
+  It counts them only with GC correction on: under `--no-gc-correct` no model is fitted. The
+  `expected` column of `.correction_factors.ontarget.*` holds these counts. Every on-target
   feature changes, so every PON is rebuilt before the release that ships this.
+- **No help text or log line says a panel's GC model uses off-target fragments only.** `-T` on
+  `extract` and `run-all` said so, and extraction logged it on every panel run; each population
+  has its own model.
 - **The help and the GC guide no longer say a PON corrects GC.** `--pon-model` on `fsc`, `fsr`,
   `run-all` and `check-pon` read "for hybrid GC correction" or "for GC correction and z-scores",
   and the guide described a PON correction followed by a residual LOESS: no code does either. A

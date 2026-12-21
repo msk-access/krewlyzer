@@ -1158,7 +1158,9 @@ features = {
 
 **File:** `{sample}.correction_factors.tsv` / `{sample}.correction_factors.ontarget.tsv`
 
-GC-bias correction weights per (fragment length bin, GC content) pair.
+GC-bias correction weights per (fragment length bin, GC content) pair, one table per fragment
+population: the off-target model fitted against the genome's GC reference, the `.ontarget` one
+against the fragments its targets could yield ([GC correction](../guides/gc-correction.md#how-it-works)).
 
 #### Columns
 
@@ -1167,15 +1169,15 @@ GC-bias correction weights per (fragment length bin, GC content) pair.
 | `length_bin_min` | Fragment length bin lower bound (bp) |
 | `length_bin_max` | Fragment length bin upper bound (bp) |
 | `gc_percent` | GC content percentage (0–100) |
-| `observed` | Observed fragment count |
-| `expected` | Expected count from GC model |
-| `correction_factor` | `expected / observed` — multiply raw counts by this |
+| `observed` | Fragments extraction counted in the cell |
+| `expected` | The cell's expected count: the genome's GC reference (off-target table) or the fragments the targets could yield (`.ontarget` table) |
+| `correction_factor` | The fragment's weight: the bin's mean observed/expected ratio over the smoothed ratio at this GC |
 
 #### Purpose & Use Cases
 
 - **Library QC**: Values far from 1.0 indicate GC bias in sequencing/capture
 - **Batch effect debugging**: Compare correction factors across runs to detect systematic issues
-- **Input to GC model PON**: Used to build PON correction factor baselines
+- **PON donors**: `build-pon` refuses a donor without them, since every baseline is fitted to corrected donors; it does not read the factors
 
 !!! note "Not for ML features"
     GC correction is already applied to FSC, FSR, FSD, and WPS outputs. Use those corrected values. `correction_factors.tsv` is diagnostic data.

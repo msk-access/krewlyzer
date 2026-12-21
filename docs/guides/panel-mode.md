@@ -138,9 +138,10 @@ Panel Mode:   Off-target fragments → GC model → Unbiased correction curve
               On-target fragments → GC model → Capture-aware correction curve
 ```
 
-The GC model is built from off-target fragments because:
-- On-target fragments have probe-specific GC bias
-- Off-target fragments represent natural cfDNA (similar to WGS)
+Each population has its own GC model because:
+- On-target fragments carry the probes' capture GC bias, which off-target fragments do not
+- The targets' GC composition is not the genome's, so the on-target model is fitted against the
+  fragments its targets could yield, and the off-target one against the genome's GC reference
 
 ### Dual Correction Factor Files
 

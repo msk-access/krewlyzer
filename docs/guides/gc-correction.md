@@ -84,7 +84,11 @@ So is a population without a model, with correction on: a panel whose on-target 
 too few to fit one runs them uncorrected, and run-all, the tools on the unified pipeline and
 `region-entropy` refuse a PON for it, naming the population. run-all refuses after extraction,
 the first moment the models are known, and before any table is scored; the folder keeps the
-extraction, and a rerun into it with `--skip-pon` writes the features unscored.
+extraction, and a rerun into it with `--skip-pon` writes the features unscored. In Nextflow the
+refusal fails the sample's run-all task: a profile that retries a failed task and then ignores it,
+as the institutional one does, extracts the sample again on each retry and then leaves it out, and
+the cohort check reports it as `EXPECTED.NO_FINGERPRINT` ([outputs](../nextflow/outputs.md)); its
+task log names the population. Rerun it in a samplesheet of its own with `--skip_pon`.
 
 In Nextflow, `--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every
 tool that takes it in tool-level mode, and needs `--skip_pon`: without it the pipeline stops at
