@@ -394,6 +394,7 @@ def run_features(
         skip_pon=skip_pon_zscore,
         choices=outputs.gc_factors_choice,
         populations=gc_populations_needed(bool(is_panel_mode)),
+        bed_path=bed_path,
     )
     outputs.panel_mode = bool(is_panel_mode)
 

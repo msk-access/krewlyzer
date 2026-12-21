@@ -254,7 +254,10 @@ length_bin_min	length_bin_max	gc_percent	observed	expected	correction_factor
 
 A PON corrects nothing. Each sample is corrected with its own models, and a PON's baselines are
 fitted to donors corrected the same way: that is why uncorrected features, or a population
-without a model, are not scored against one ([above](#disable-gc-correction)). FSC divides each
+without a model, are not scored against one ([above](#disable-gc-correction)). The same way means
+by the same method: a table says nothing of how it was fitted, so a run scored against a PON
+refuses tables from an extraction older than the PON's floor, or from one that recorded no
+release beside the BED ([Version compatibility](../reference/pon-models.md#version-compatibility)). FSC divides each
 channel by the PON's baseline for it, from its `gc_bias` block (`gc_bias_ontarget` on target),
 for its `*_log2` columns. FSR divides its short and long counts by the `gc_bias` baselines before
 taking their ratio.

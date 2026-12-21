@@ -1224,6 +1224,7 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `fragments_on_missing_contig` | int | Fragments on contigs the reference FASTA lacks under either `chr` spelling, such as decoys and alts; their GC is unresolved and they enter no GC model. A non-primary contig at another length counts here too. Warned about above 1% of fragments. A primary contig the reference lacks, or has at another length, is refused before extraction |
 | `gc_fetch_failed` | int | Fragments whose reference sequence could not be fetched; they enter no GC model, and any is warned about |
 | `timestamp` | str | ISO timestamp of the run |
+| `extraction_krewlyzer_version` | str | The release that extracted the sample: its BED, and the GC factor tables fitted with it. A run scored against a PON refuses tables whose extraction recorded no release, or one below the PON's floor ([Version compatibility](pon-models.md#version-compatibility)). Absent from a record written before it was recorded |
 
 **Provenance, since 0.9.0.** Which build wrote this sample, and what it was
 scored against. Absent from any directory produced by an earlier release — and

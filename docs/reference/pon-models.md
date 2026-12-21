@@ -130,12 +130,21 @@ The floor is a compatibility floor, not the package version: it moves only when 
 release changes what a feature means, not with every release. The release that ships
 the new WPS coordinate convention raises it, and every bundled PON is rebuilt with it.
 
+**A sample's GC tables are held to the same floor.** A GC factor table says nothing of how it
+was fitted, and a PON's donors were corrected as the extraction of its release fits GC models.
+So a run scored against a PON reads the release that extracted the sample, recorded beside its
+BED (`extraction_krewlyzer_version`), and refuses tables from an extraction older than the floor,
+or from one that recorded none: every extraction before the release was recorded there, which on
+a panel fitted the on-target model against the genome. Re-extract the sample, or pass `--skip-pon` to
+write its features unscored.
+
 ```bash
 # Deliberately score against an older model anyway
 KREWLYZER_ALLOW_OLD_PON=1 krewlyzer run-all ...
 ```
 
-It lifts the version check only. A panel PON built before the targets digest is still
+It lifts both version checks, the PON's and its tables', and nothing else: tables whose record
+cannot be read are still refused, and a panel PON built before the targets digest is still
 refused by the [targets check](#targets-compatibility) below.
 
 The escape hatch exists on purpose. Without a documented way out, someone who

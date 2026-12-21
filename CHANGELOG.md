@@ -610,6 +610,14 @@ All notable changes to this project will be documented in this file.
   It counts them only with GC correction on: under `--no-gc-correct` no model is fitted. The
   `expected` column of `.correction_factors.ontarget.*` holds these counts. Every on-target
   feature changes, so every PON is rebuilt before the release that ships this.
+- **A sample's GC tables are scored against a PON only if a release at its floor fitted them.** A
+  factor table says nothing of how it was fitted, so a BED extracted before the on-target model was
+  fitted against its targets, scored against a PON rebuilt since, read the difference as signal.
+  Extraction now records its release beside the BED (`extraction_krewlyzer_version` in
+  `{sample}.metadata.*`), and run-all, the tools on the unified pipeline and `region-entropy`
+  refuse a PON for tables whose extraction recorded none or a release below the PON floor, or
+  whose record cannot be read: re-extract, or pass `--skip-pon`. `KREWLYZER_ALLOW_OLD_PON` lifts
+  it as it lifts the PON's own check.
 - **No help text or log line says a panel's GC model uses off-target fragments only.** `-T` on
   `extract` and `run-all` said so, and extraction logged it on every panel run; each population
   has its own model.

@@ -222,12 +222,22 @@ def test_the_loader_refuses_a_pon_built_for_another_assay(
     ), str(e.value)
 
 
-def _fragments(directory):
+#: `_fragments` without the record extraction writes beside its BED.
+NO_RECORD = object()
+#: A record beside the BED that cannot be read.
+UNREADABLE = object()
+
+
+def _fragments(directory, record=None):
     """A fragment file in extract's format, on contig 1, with both populations' GC factor tables
-    beside it, as extraction leaves them: a PON scores only GC-corrected tables."""
+    beside it, as extraction leaves them: a PON scores only GC-corrected tables, and only those
+    its record shows a release at the floor fitted. The record's columns are ``record``'s, by
+    default the release this one (`EXTRACTION_VERSION`); `NO_RECORD` writes none."""
     import pysam
 
+    from krewlyzer import __version__
     from krewlyzer.core.gc_assets import POPULATIONS, factor_table_path
+    from krewlyzer.core.output_provenance import EXTRACTION_VERSION
     from tests.invariants.synth import write_factor_table
 
     text = directory / "s.bed"
@@ -239,6 +249,11 @@ def _fragments(directory):
     pysam.tabix_compress(str(text), str(gz), force=True)
     for population in POPULATIONS:
         write_factor_table(factor_table_path(directory, "s", population))
+    if record is not NO_RECORD:
+        columns = {EXTRACTION_VERSION: __version__} if record is None else record
+        pd.DataFrame([{"sample_id": "s", **columns}]).to_csv(
+            directory / "s.metadata.tsv", sep="\t", index=False
+        )
     return gz
 
 
@@ -342,6 +357,78 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
         # An error line on the console, not a traceback.
         assert isinstance(result.exception, SystemExit), repr(result.exception)
         assert f"ERROR: PON {pon.name} was built for assay 'xs1'" in printed, printed
+    written = (
+        sorted(p.name for p in out.rglob("*") if p.is_file()) if out.exists() else []
+    )
+    assert not written, f"{route} wrote {written}"
+
+
+@pytest.mark.parametrize("route", ["fsd", "region-entropy"])
+@pytest.mark.parametrize(
+    "release, allow, says",
+    [
+        (NO_RECORD, False, ("recorded no release", CURRENT, ALLOW_OLD_PON_ENV)),
+        ({}, False, ("recorded no release", CURRENT, ALLOW_OLD_PON_ENV)),
+        ("0.0.1", False, ("krewlyzer 0.0.1", CURRENT, ALLOW_OLD_PON_ENV)),
+        ("0.0.1", True, None),
+        (UNREADABLE, True, ("cannot be read",)),
+        (CURRENT, False, None),
+    ],
+    ids=[
+        "no-record",
+        "no-release",
+        "older",
+        "older-allowed",
+        "unreadable-allowed",
+        "at-the-floor",
+    ],
+)
+def test_scoring_refuses_gc_tables_an_extraction_below_the_floor_fitted(
+    route, release, allow, says, tmp_path, monkeypatch
+):
+    """A GC factor table says nothing of how it was fitted, and a PON's donors were corrected as
+    the extraction of its release fits. Before the on-target model counted only the fragments its
+    targets could yield, it counted those of the whole genome: a table fitted so, scored against
+    a PON rebuilt since, reads the difference as signal under `pon_applied=True`. So the floor
+    that refuses an older PON refuses such tables, by the release extraction recorded beside the
+    BED; a BED whose record names none, every extraction before it was recorded, is refused too.
+    The PON's escape hatch lifts it, and not a record that cannot be read, which says nothing of
+    the release. run-all is not a route here: it extracts, or reuses a BED
+    only that very code extracted, so its record always names this release."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+    from krewlyzer.core.output_provenance import EXTRACTION_VERSION
+
+    if allow:
+        monkeypatch.setenv(ALLOW_OLD_PON_ENV, "1")
+    else:
+        monkeypatch.delenv(ALLOW_OLD_PON_ENV, raising=False)
+    if release is UNREADABLE:  # a damaged Parquet, read before the TSV beside it
+        bed = _fragments(tmp_path)
+        (tmp_path / "s.metadata.parquet").write_bytes(b"not a parquet file")
+    else:
+        record = (
+            release if not isinstance(release, str) else {EXTRACTION_VERSION: release}
+        )
+        bed = _fragments(tmp_path, record=record)
+    out = tmp_path / "out"
+    pon = _pon(tmp_path, CURRENT)
+    args = [route, "-i", str(bed), "-s", "S", "-o", str(out), "-P", str(pon)]
+    result = CliRunner().invoke(app, args + ["--assay", "xs1", "--skip-target-regions"])
+
+    said = " ".join(
+        re.sub(
+            r"\x1b\[[0-9;]*m", "", f"{result.output} {result.exception or ''}"
+        ).split()
+    )
+    if says is None:
+        assert result.exit_code == 0, said[-800:]
+        return
+    assert result.exit_code == 1, said[-800:]
+    assert "Traceback" not in said
+    for named in ("GC factor tables", "--skip-pon", *says):
+        assert named in said, (named, said[-800:])
     written = (
         sorted(p.name for p in out.rglob("*") if p.is_file()) if out.exists() else []
     )

@@ -277,6 +277,7 @@ def region_entropy(
             skip_pon=skip_pon,
             choices={"off_target": gc_off, "on_target": gc_on},
             populations=gc_populations,
+            bed_path=bedgz_input,
         )
     except ValueError as e:  # a `ConfigurationMismatch` is a ValueError
         console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")

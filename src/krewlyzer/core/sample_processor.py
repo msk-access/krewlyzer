@@ -42,10 +42,11 @@ from .output_utils import (
     write_table,
 )  # Unified TSV/Parquet reader + writer for metadata
 
-from krewlyzer import _core
+from krewlyzer import _core, __version__
 from krewlyzer.identity import identity_fields
 from .unified_processor import run_features, FeatureOutputs
 from .output_provenance import (
+    EXTRACTION_VERSION,
     TABLE_FORMATS,
     Outcome,
     adopt_extraction_record,
@@ -972,6 +973,9 @@ def write_extraction_outputs(
         # Which code made the folder: a folder extracted from a BED holds this record alone, and
         # build-pon reads its donors' code from it (#99).
         **identity_fields(),
+        # Which release, so a scored run can hold the GC factor tables below to the PON's floor:
+        # a table says nothing of how it was fitted.
+        EXTRACTION_VERSION: __version__,
         # What this folder's tables are written in, so a rerun in another format is refused.
         TABLE_FORMATS: table_formats(output_format=output_format, compress=compress),
     }

@@ -972,6 +972,7 @@ def run_all(
                         skip_pon=_resolve_bool(skip_pon, False),
                         choices={"off_target": gc_off, "on_target": gc_on},
                         populations=gc_populations_needed(is_panel_mode),
+                        bed_path=bedgz_file,
                     )
 
                 # Write motif outputs (EDM, BPM, MDS with z-score)

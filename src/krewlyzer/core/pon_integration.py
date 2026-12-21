@@ -198,8 +198,10 @@ def refuse_uncorrected_scoring(
     skip_pon: bool,
     choices: Optional[Mapping[str, "GcFactorsChoice"]] = None,
     populations: Sequence[str] = (),
+    bed_path: Optional[Path] = None,
 ) -> None:
-    """Refuse to z-score GC-weighted features computed without GC correction against a PON.
+    """Refuse to z-score GC-weighted features against a PON without the GC correction its donors
+    had.
 
     Every PON baseline is fitted to GC-corrected donors (`from_outputs.gc_reason` refuses a donor
     without its factor tables), so an uncorrected FSC, FSR, FSD, WPS, OCF, TFBS or ATAC
@@ -208,6 +210,11 @@ def refuse_uncorrected_scoring(
     no model stands in for another, so they run uncorrected. ``choices`` are the run's factor
     tables by population (`gc_assets.resolve_feature_gc_tables`), ``populations`` the ones it
     corrects with; without them only the switch is checked, as run-all does before extraction.
+    Corrected otherwise than the donors is no better: tables an extraction below the PON's floor
+    fitted, by the release recorded beside ``bed_path`` (`output_provenance.extraction_release`),
+    are refused as an older PON is (`provenance.check_extraction_version`), and so are tables
+    whose record cannot be read. ``bed_path`` is the BED the tables were found beside, and goes
+    with ``choices``.
 
     Called before any table is scored by run-all (before extraction for the switch, after it for
     the models), `run_features` and `region-entropy`; motif and region-MDS z-score tables nothing
@@ -238,6 +245,27 @@ def refuse_uncorrected_scoring(
             "says why it fitted none. Pass --skip-pon to write the features unscored, or "
             "re-extract with GC correction and keep its tables beside the BED."
         )
+    from krewlyzer.pon.provenance import check_extraction_version
+
+    from .output_provenance import extraction_release
+
+    # A caller's error, not a record's: not to be reported as a record that cannot be read.
+    if bed_path is None:
+        raise TypeError(
+            "refuse_uncorrected_scoring: choices without the BED they are beside"
+        )
+    try:
+        release = extraction_release(bed_path)
+    except Exception as exc:  # what the record says decides: one unread says nothing
+        raise ConfigurationMismatch(
+            f"The record beside the BED cannot be read ({type(exc).__name__}), so nothing shows "
+            "which release fitted its GC factor tables, and they cannot be z-scored against the "
+            "PON's baselines. Re-extract the sample, or pass --skip-pon to write the features "
+            "unscored."
+        ) from exc
+    complaint = check_extraction_version(release)
+    if complaint:
+        raise ConfigurationMismatch(complaint)
 
 
 def compute_nrl_zscore(

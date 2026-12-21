@@ -1516,6 +1516,11 @@ If you do raise it, every bundled PON must be rebuilt — not merely re-stamped.
 Stamping a model that predates the change would launder exactly the
 incompatibility the floor exists to catch.
 
+Raising it also refuses, when scored against a PON, every sample an older release
+extracted: its GC factor tables are held to the same floor, by the release recorded
+beside its BED. Cohorts scored against the rebuilt PONs are re-extracted, not only
+re-scored.
+
 The floor guards one direction only. A release before it refuses only a model
 older than *its own* floor, so it accepts a model built by a release that raised
 it and scores against it with no error: after the WPS convention change, WPS
@@ -7865,7 +7870,10 @@ length_bin_min	length_bin_max	gc_percent	observed	expected	correction_factor
 
 A PON corrects nothing. Each sample is corrected with its own models, and a PON's baselines are
 fitted to donors corrected the same way: that is why uncorrected features, or a population
-without a model, are not scored against one ([above](#disable-gc-correction)). FSC divides each
+without a model, are not scored against one ([above](#disable-gc-correction)). The same way means
+by the same method: a table says nothing of how it was fitted, so a run scored against a PON
+refuses tables from an extraction older than the PON's floor, or from one that recorded no
+release beside the BED ([Version compatibility](../reference/pon-models.md#version-compatibility)). FSC divides each
 channel by the PON's baseline for it, from its `gc_bias` block (`gc_bias_ontarget` on target),
 for its `*_log2` columns. FSR divides its short and long counts by the `gc_bias` baselines before
 taking their ratio.
@@ -11735,6 +11743,7 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `fragments_on_missing_contig` | int | Fragments on contigs the reference FASTA lacks under either `chr` spelling, such as decoys and alts; their GC is unresolved and they enter no GC model. A non-primary contig at another length counts here too. Warned about above 1% of fragments. A primary contig the reference lacks, or has at another length, is refused before extraction |
 | `gc_fetch_failed` | int | Fragments whose reference sequence could not be fetched; they enter no GC model, and any is warned about |
 | `timestamp` | str | ISO timestamp of the run |
+| `extraction_krewlyzer_version` | str | The release that extracted the sample: its BED, and the GC factor tables fitted with it. A run scored against a PON refuses tables whose extraction recorded no release, or one below the PON's floor ([Version compatibility](pon-models.md#version-compatibility)). Absent from a record written before it was recorded |
 
 **Provenance, since 0.9.0.** Which build wrote this sample, and what it was
 scored against. Absent from any directory produced by an earlier release — and
@@ -12045,12 +12054,21 @@ The floor is a compatibility floor, not the package version: it moves only when 
 release changes what a feature means, not with every release. The release that ships
 the new WPS coordinate convention raises it, and every bundled PON is rebuilt with it.
 
+**A sample's GC tables are held to the same floor.** A GC factor table says nothing of how it
+was fitted, and a PON's donors were corrected as the extraction of its release fits GC models.
+So a run scored against a PON reads the release that extracted the sample, recorded beside its
+BED (`extraction_krewlyzer_version`), and refuses tables from an extraction older than the floor,
+or from one that recorded none: every extraction before the release was recorded there, which on
+a panel fitted the on-target model against the genome. Re-extract the sample, or pass `--skip-pon` to
+write its features unscored.
+
 ```bash
 # Deliberately score against an older model anyway
 KREWLYZER_ALLOW_OLD_PON=1 krewlyzer run-all ...
 ```
 
-It lifts the version check only. A panel PON built before the targets digest is still
+It lifts both version checks, the PON's and its tables', and nothing else: tables whose record
+cannot be read are still refused, and a panel PON built before the targets digest is still
 refused by the [targets check](#targets-compatibility) below.
 
 The escape hatch exists on purpose. Without a documented way out, someone who
