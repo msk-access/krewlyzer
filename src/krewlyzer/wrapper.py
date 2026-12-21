@@ -947,6 +947,30 @@ def run_all(
                         genome=genome,
                     )
 
+                if pon is not None:
+                    # Before any table is scored: a population without a model (too few of its
+                    # fragments to fit one) runs uncorrected, and is not z-scored against the
+                    # PON's corrected baselines. Only now are the models known; the feature pass
+                    # checks again, but after the motif tables would be scored.
+                    from .core.gc_assets import (
+                        gc_populations_needed,
+                        resolve_feature_gc_tables,
+                    )
+                    from .core.pon_integration import refuse_uncorrected_scoring
+
+                    gc_off, gc_on = resolve_feature_gc_tables(
+                        bedgz_file,
+                        gc_correct=resolved_gc_correct,
+                        panel_mode=is_panel_mode,
+                    )
+                    refuse_uncorrected_scoring(
+                        pon,
+                        gc_correct=resolved_gc_correct,
+                        skip_pon=_resolve_bool(skip_pon, False),
+                        choices={"off_target": gc_off, "on_target": gc_on},
+                        populations=gc_populations_needed(is_panel_mode),
+                    )
+
                 # Write motif outputs (EDM, BPM, MDS with z-score)
                 _, motif_outcomes = write_motif_tables(
                     result=extraction_result,
@@ -964,6 +988,16 @@ def run_all(
                     completed=100,
                 )
 
+            except (
+                ConfigurationMismatch
+            ) as e:  # a refusal, not a failure: say it as one
+                progress.update(
+                    task_extract,
+                    description="[1/5] Extract + Motif  ✗ Refused",
+                    completed=100,
+                )
+                console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
+                raise typer.Exit(1)
             except Exception as e:
                 progress.update(
                     task_extract,

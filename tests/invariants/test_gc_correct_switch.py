@@ -18,7 +18,7 @@ import logging
 import shutil
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Iterator, Tuple
+from typing import Dict, Iterator, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -32,9 +32,9 @@ from krewlyzer.core import gene_bed as gene_bed_module
 from krewlyzer.core.gc_assets import POPULATIONS
 
 from .pon_donor import factor_tables
-from .runall import SAMPLE, record, synth_run_all, write_vcf
+from .runall import SAMPLE, record, synth_run_all, write_arms, write_vcf
 from .synth import GC_FIT, make_sample
-from .tool_level import run_bed_tools, run_extract, run_tools
+from .tool_level import mode_options, run_bed_tools, run_extract, run_tools
 
 pytestmark = [pytest.mark.invariant, pytest.mark.slow, requires_data]
 
@@ -627,19 +627,25 @@ def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
     assert not differ, f"the rerun is not the fresh run, exactly: {differ}"
 
 
-def _pon(path: Path) -> Path:
-    """A PON that loads: every PON is built from GC-corrected donors (`from_outputs.gc_reason`)."""
-    pd.DataFrame(
-        [
-            {
-                "table": "metadata",
-                "schema_version": "1.0",
-                "assay": "xs1",
-                "n_samples": 21.0,
-                "krewlyzer_version": format_version(MIN_PON_VERSION),
-            }
-        ]
-    ).to_parquet(path)
+def _pon(path: Path, targets: Optional[Path] = None) -> Path:
+    """A PON that loads: every PON is built from GC-corrected donors (`from_outputs.gc_reason`).
+    With ``targets``, a panel PON built on them."""
+    from krewlyzer.core.output_provenance import target_regions_digest
+
+    row = {
+        "table": "metadata",
+        "schema_version": "1.0",
+        "assay": "xs1",
+        "n_samples": 21.0,
+        "krewlyzer_version": format_version(MIN_PON_VERSION),
+    }
+    if targets is not None:
+        row.update(
+            panel_mode=True,
+            target_regions_file=targets.name,
+            target_regions_sha256=target_regions_digest(targets),
+        )
+    pd.DataFrame([row]).to_parquet(path)
     return path
 
 
@@ -708,6 +714,66 @@ def test_a_tool_refuses_to_score_uncorrected_features_against_a_pon(
     result = CliRunner().invoke(app, [str(a) for a in args])
     assert result.exit_code == 1, result.output
     assert "--skip-pon" in result.output and "Traceback" not in result.output
+
+
+#: A table each route writes with its fragments corrected, once rerun with `--skip-pon`.
+WRITES = {"run-all": "FSD.ontarget", "fsd": "FSD.ontarget", "region-entropy": "TFBS"}
+
+
+@pytest.mark.parametrize("route", sorted(WRITES))
+def test_a_missing_population_model_refuses_scoring(sample, tmp_path, capsys, route):
+    """No model stands in for another, so a population without one runs uncorrected; z-scored
+    against a PON's baselines, fitted to GC-corrected donors, its tables would read the sample's
+    GC bias as signal under `pon_applied=True`. The sparse panel's extraction fits no on-target
+    model. With a PON the run is refused before any table is scored, naming the model and the way
+    out; with `--skip-pon` it writes its tables unscored (run-all into the folder it refused), and
+    the record says why there is no model. run-all, `run_features` (`fsd`) and
+    `region-entropy` each check."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    s, _ = sample
+    refused = tmp_path / "refused"
+    with _layout(s, SPARSE) as (s, panel):
+        pon = _pon(tmp_path / "p.pon.parquet", targets=s.assets.targets)
+        if route == "run-all":
+            code = synth_run_all(s, refused, pon_model=pon, skip_pon=False, **panel)
+            said = capsys.readouterr().err  # run-all's console is stderr
+        else:
+            fmt = ["--output-format", "parquet"]
+            extracted = run_extract(s, tmp_path / "extract", fmt, panel=True)
+            args = [route, "-i", extracted / f"{SAMPLE}.bed.gz", "-s", SAMPLE, *fmt]
+            args += mode_options(s, True)
+            if route == "fsd":
+                args += ["-a", write_arms(s.directory / "arms.validated.bed", s)]
+            result = CliRunner().invoke(
+                app, [str(a) for a in args + ["-o", refused, "-P", pon]]
+            )
+            code, said = result.exit_code, result.output
+        said = " ".join(said.split())
+        assert code == 1, said[-2000:]
+        assert "on-target GC model" in said and "--skip-pon" in said, said[-2000:]
+        assert "Traceback" not in said
+        scored = [
+            f.name
+            for f in refused.glob("*.parquet")
+            if not f.name.endswith(".metadata.parquet")
+            and ".correction_factors" not in f.name
+        ]
+        assert not scored, f"a refused run wrote {scored}"
+
+        if route == "run-all":
+            assert synth_run_all(s, refused, **panel) is None
+            unscored = extracted = refused
+        else:
+            unscored = tmp_path / "unscored"
+            again = CliRunner().invoke(
+                app, [str(a) for a in args + ["-o", unscored, "--skip-pon"]]
+            )
+            assert again.exit_code == 0, again.output[-2000:]
+    assert (unscored / f"{SAMPLE}.{WRITES[route]}.parquet").exists()
+    assert str(record(extracted)["gc_factors_ontarget"]).startswith("none:")
 
 
 def test_motif_and_region_mds_score_against_a_pon_after_an_uncorrected_extract(

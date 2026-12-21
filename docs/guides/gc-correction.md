@@ -88,6 +88,12 @@ bias as signal. Add `--skip-pon` to write them unscored. Under run-all that leav
 scored. The single `motif` and `region-mds` tools take no GC option, and what they write nothing
 GC-weights, so over a folder `extract --no-gc-correct` wrote they still z-score against a PON.
 
+So is a population without a model, with correction on: a panel whose on-target fragments are
+too few to fit one runs them uncorrected, and run-all, the tools on the unified pipeline and
+`region-entropy` refuse a PON for it, naming the population. run-all refuses after extraction,
+the first moment the models are known, and before any table is scored; the folder keeps the
+extraction, and a rerun into it with `--skip-pon` writes the features unscored.
+
 In Nextflow, `--gc_correct false` passes `--no-gc-correct` to run-all, or to `extract` and every
 tool that takes it in tool-level mode, and needs `--skip_pon`: without it the pipeline stops at
 launch, since an assay loads its bundled PON unasked.
@@ -135,7 +141,7 @@ When `--target-regions` is provided to `extract`:
   any other with the off-target one. Gene FSC and the panel TFBS and ATAC sites use the on-target
   table for all their fragments, the genome-wide TFBS and ATAC the off-target one
 - No table stands in for another: a population without its table runs uncorrected wherever its
-  fragments are counted
+  fragments are counted, and is not scored against a PON (below)
 
 **Which table a feature uses.** Every consumer finds its table through one resolver
 (`core.gc_assets.resolve_gc_factors`): beside the BED only, where extraction wrote it with the

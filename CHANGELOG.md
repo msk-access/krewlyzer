@@ -588,6 +588,12 @@ All notable changes to this project will be documented in this file.
   of region-entropy's target split, with the off-target table, whose GC bias is not theirs. They
   now run uncorrected, as every other on-target table does, and the warning says so instead of
   naming a fallback.
+- **A population without a GC model is not scored against a PON.** A panel whose on-target
+  fragments were too few to fit a model ran them uncorrected and still z-scored them against the
+  PON's baselines, fitted to GC-corrected donors, so the sample's GC bias read as signal under
+  `pon_applied=True`. run-all (after extraction, before any table is scored), the tools on the
+  unified pipeline and `region-entropy` now refuse a PON for such a run, naming the population, as
+  they refuse one under `--no-gc-correct`; `--skip-pon` writes the features unscored.
 - **mFSD weights each fragment by its own population's GC model, at the fragment's GC.** run-all
   gave mFSD one table for the whole run (the on-target one on a panel), and a fragment whose
   right-hand read carried the evidence was looked up at that read's GC instead of the fragment's.

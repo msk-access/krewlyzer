@@ -285,9 +285,6 @@ def run_features(
         output_format=resolved_output_format,
         compress=resolved_compress,
     )
-    refuse_uncorrected_scoring(
-        loaded_pon, gc_correct=gc_correct, skip_pon=skip_pon_zscore
-    )
     resolved_fsc_bins = _resolve_path(fsc_bins)
     resolved_fsd_arms = _resolve_path(fsd_arms)
     resolved_wps_anchors = _resolve_path(wps_anchors)
@@ -389,6 +386,15 @@ def run_features(
     )
     # run-all's mFSD corrects with these too, so it neither looks again nor warns again.
     outputs.gc_factors_choice = {"off_target": gc_off, "on_target": gc_on}
+    # Before any work: uncorrected fragments, every one under --no-gc-correct or a population's
+    # without its model, are not z-scored against corrected baselines.
+    refuse_uncorrected_scoring(
+        loaded_pon,
+        gc_correct=gc_correct,
+        skip_pon=skip_pon_zscore,
+        choices=outputs.gc_factors_choice,
+        populations=gc_populations_needed(bool(is_panel_mode)),
+    )
     outputs.panel_mode = bool(is_panel_mode)
 
     # FSC/FSR bins (shared - only load if either enabled)

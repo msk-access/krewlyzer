@@ -14,10 +14,13 @@ See the following Rust entry points:
 """
 
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Mapping, Optional, Sequence
 import logging
 
 from krewlyzer.pon.model import GENOME_WIDE_GROUP
+
+if TYPE_CHECKING:
+    from .gc_assets import GcFactorsChoice
 
 logger = logging.getLogger("core.pon_integration")
 
@@ -188,25 +191,53 @@ def refuse_other_targets(pon, run_targets: Optional[Path], *, name: str) -> None
     )
 
 
-def refuse_uncorrected_scoring(pon, *, gc_correct: bool, skip_pon: bool) -> None:
+def refuse_uncorrected_scoring(
+    pon,
+    *,
+    gc_correct: bool,
+    skip_pon: bool,
+    choices: Optional[Mapping[str, "GcFactorsChoice"]] = None,
+    populations: Sequence[str] = (),
+) -> None:
     """Refuse to z-score GC-weighted features computed without GC correction against a PON.
 
     Every PON baseline is fitted to GC-corrected donors (`from_outputs.gc_reason` refuses a donor
     without its factor tables), so an uncorrected FSC, FSR, FSD, WPS, OCF, TFBS or ATAC
-    scored against one carries the sample's GC bias as signal, under `pon_applied=True`. Called
-    before any work by run-all, `run_features` and `region-entropy`; motif and region-MDS z-score
-    tables nothing GC-weights, and do not call it. Raises `ConfigurationMismatch`, which every
-    caller already reports and exits on.
+    scored against one carries the sample's GC bias as signal, under `pon_applied=True`. That is
+    every fragment under `--no-gc-correct`, and a population's fragments when it has no model:
+    no model stands in for another, so they run uncorrected. ``choices`` are the run's factor
+    tables by population (`gc_assets.resolve_feature_gc_tables`), ``populations`` the ones it
+    corrects with; without them only the switch is checked, as run-all does before extraction.
+
+    Called before any table is scored by run-all (before extraction for the switch, after it for
+    the models), `run_features` and `region-entropy`; motif and region-MDS z-score tables nothing
+    GC-weights, and do not call it. Raises `ConfigurationMismatch`, which every caller reports
+    and exits on.
     """
-    if pon is None or gc_correct or skip_pon:
+    if pon is None or skip_pon:
         return
     from .output_provenance import ConfigurationMismatch
 
-    raise ConfigurationMismatch(
-        "--no-gc-correct with a PON: its baselines are fitted to GC-corrected donors, so "
-        "uncorrected features cannot be z-scored against them. Pass --skip-pon to write them "
-        "unscored, or drop --no-gc-correct."
-    )
+    if not gc_correct:
+        raise ConfigurationMismatch(
+            "--no-gc-correct with a PON: its baselines are fitted to GC-corrected donors, so "
+            "uncorrected features cannot be z-scored against them. Pass --skip-pon to write "
+            "them unscored, or drop --no-gc-correct."
+        )
+    if choices is None:  # only the switch is known yet: run-all before extraction
+        return
+    missing = [p for p in populations if not choices[p].found]
+    if missing:
+        named = " and ".join(
+            f"{p.replace('_', '-')} GC model ({choices[p].reason})" for p in missing
+        )
+        raise ConfigurationMismatch(
+            f"No {named}: those fragments run without GC correction, and the PON's baselines "
+            "are fitted to GC-corrected donors, so they cannot be z-scored against them. "
+            "Extraction fits a model only from enough of a population's fragments, and its log "
+            "says why it fitted none. Pass --skip-pon to write the features unscored, or "
+            "re-extract with GC correction and keep its tables beside the BED."
+        )
 
 
 def compute_nrl_zscore(
