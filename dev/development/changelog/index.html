@@ -3353,6 +3353,14 @@
 <h3 id="removed">Removed</h3>
 <ul>
 <li>
+<p><strong><code>build-gc-reference --target-regions</code> (<code>-T</code>).</strong> It wrote
+  <code>ref_genome_GC_{genome}.ontarget.parquet</code>: the expected counts over the 100 kb genome bins that
+  touch a target, whose <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> is the genome's, not the targets'. Nothing read it. The on-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
+  model is now fitted at extraction against the fragments its targets could yield, so the panel
+  mode is gone with its two outputs and <code>_core.gc.generate_valid_regions_ontarget</code>; <code>-T</code> is
+  refused as an unknown option (exit 2). The genome's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference is unchanged.</p>
+</li>
+<li>
 <p><strong><code>krewlyzer.pon.calculate_on_target_rate</code>.</strong> No command called it. It was a sixth reader of
   the targets file, with its own rule (a fragment on-target by its midpoint). With it go
   <code>ValidationResult.on_target_rate</code>, which nothing set, and the <code>on_target_rate</code> key the JSON
@@ -3836,6 +3844,67 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>Each fragment is corrected with its own population's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model.</strong> The unified pipeline (<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>,
+  <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>) corrected every fragment with the off-target model, its <code>.ontarget</code> tables
+  included, so a panel's on-target fragments were weighted for the off-target fragments' <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias,
+  and panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> corrected every fragment with the on-target model. Each fragment is now weighted
+  by its own population's model: an on-target one by the on-target table, any other by the
+  off-target one (a WGS run's genome-wide table). A population without a table runs uncorrected,
+  never with the other's. A tool on the unified pipeline over a panel's targets now holds the
+  on-target table to the sample's record too, and stops before any work when they differ: <code>fsd</code>
+  ran on when the on-target table was gone. Gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and the panel <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> sites still use
+  the on-target table for all their fragments, and the genome-wide <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> the off-target
+  one.</li>
+<li><strong>No <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model stands in for the other population's.</strong> A panel with no on-target table (too few
+  on-target fragments to fit one) corrected the panel <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> sites, and the on-target half
+  of region-entropy's target split, with the off-target table, whose <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias is not theirs. They
+  now run uncorrected, as every other on-target table does, and the warning says so instead of
+  naming a fallback.</li>
+<li><strong>A population without a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model is not scored against a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>.</strong> A panel whose on-target
+  fragments were too few to fit a model ran them uncorrected and still z-scored them against the
+  <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s baselines, fitted to <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-corrected donors, so the sample's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias read as signal under
+  <code>pon_applied=True</code>. run-all (after extraction, before any table is scored), the tools on the
+  unified pipeline and <code>region-entropy</code> now refuse a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> for such a run, naming the population, as
+  they refuse one under <code>--no-gc-correct</code>; <code>--skip-pon</code> writes the features unscored.</li>
+<li><strong>The on-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model is fitted against its targets, not the genome.</strong> Its expected counts
+  were the genome-wide reference's, so it took the targets' own <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> composition for bias and
+  removed it too: on the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> donors' panels it inverted the on-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias instead of flattening
+  it, AT-rich targets corrected far above <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-rich ones. Extraction now counts the fragments its
+  targets could yield (each length bin's midpoint, inside the contig, clear of the blacklist, at
+  its own <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>) and fits the on-target model against them; the off-target model keeps the genome's.
+  It counts them only with <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction on: under <code>--no-gc-correct</code> no model is fitted. The
+  <code>expected</code> column of <code>.correction_factors.ontarget.*</code> holds these counts. Every on-target
+  feature changes, so every <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is rebuilt before the release that ships this.</li>
+<li><strong>A sample's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> tables are scored against a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> only if a release at its floor fitted them.</strong> A
+  factor table says nothing of how it was fitted, so a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> extracted before the on-target model was
+  fitted against its targets, scored against a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> rebuilt since, read the difference as signal.
+  Extraction now records its release beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (<code>extraction_krewlyzer_version</code> in
+  <code>{sample}.metadata.*</code>), and run-all, the tools on the unified pipeline and <code>region-entropy</code>
+  refuse a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> for tables whose extraction recorded none or a release below the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> floor, or
+  whose record cannot be read: re-extract, or pass <code>--skip-pon</code>. <code>KREWLYZER_ALLOW_OLD_PON</code> lifts
+  it as it lifts the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s own check.</li>
+<li><strong>No help text or log line says a panel's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model uses off-target fragments only.</strong> <code>-T</code> on
+  <code>extract</code> and <code>run-all</code> said so, and extraction logged it on every panel run; each population
+  has its own model.</li>
+<li><strong>The help and the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> guide no longer say a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> corrects <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>.</strong> <code>--pon-model</code> on <code>fsc</code>, <code>fsr</code>,
+  <code>run-all</code> and <code>check-pon</code> read "for hybrid <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction" or "for <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction and z-scores",
+  and the guide described a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> correction followed by a residual LOESS: no code does either. A
+  <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s baselines are fitted to donors corrected the same way, and <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr> divide by them.
+  The guide's description of the fit was also of another one (17 bins of 20 bp, a LOESS of
+  counts, <code>expected / observed</code>): it now gives the fit as the code runs it, with every number it
+  quotes asserted against the code, and the extract, panel-mode and JSON output pages say each
+  population's model is fitted against its own expected counts.</li>
+<li><strong><abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> weights each fragment by its own population's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model, at the fragment's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>.</strong> run-all
+  gave <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> one table for the whole run (the on-target one on a panel), and a fragment whose
+  right-hand read carried the evidence was looked up at that read's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> instead of the fragment's.
+  <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> now takes both tables and the targets, as every other table does: a fragment sharing a base
+  with a target by the on-target model, any other by the off-target one, at the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> extraction
+  computes for the fragment, from either read. This moves <code>REF_Weighted</code>, <code>ALT_Weighted</code>,
+  <code>NonREF_Weighted</code>, <code>N_Weighted</code> and <code>VAF_GC_Corrected</code> only; counts, sizes, KS and LLR are
+  unweighted. <code>krewlyzer mfsd</code> takes <code>--correction-factors-ontarget</code> and the targets
+  (<code>--target-regions</code>, <code>--assay</code>, <code>--genome</code>, <code>--skip-target-regions</code>), compared with the
+  sample's record, and tool-level Nextflow gives it extraction's tables and the sample's targets
+  (it gave none).</li>
 <li>
 <p><strong>A malformed targets file is refused on every route, before any work.</strong> Each tool checked an
   explicit <code>--target-regions</code> by its first 10 lines, and the bundled targets an assay resolves to
