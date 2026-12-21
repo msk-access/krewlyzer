@@ -111,12 +111,13 @@ def test_without_an_off_target_table_region_entropy_warns_with_the_remedy(
     ), _warnings(caplog)
 
 
-def test_a_panel_without_an_on_target_table_warns_of_the_fallback(
+def test_a_panel_without_an_on_target_table_warns_that_its_fragments_run_uncorrected(
     dense, chr1, tmp_path, caplog
 ):
-    """No on-target table beside the BED: the split's on-target fragments are corrected with the
-    off-target table, which Rust logged at debug only. Into a folder with no record: in
-    extraction's own, the record names the table removed, and region-entropy stops instead.
+    """No on-target table beside the BED: the on-target fragments run uncorrected, never with
+    the off-target table, and the warning says so. They were corrected with the off-target
+    table, which Rust logged at debug only. Into a folder with no record: in extraction's own,
+    the record names the table removed, and region-entropy stops instead.
     """
     sample, _ = dense
     out = tmp_path / "out"
@@ -129,7 +130,9 @@ def test_a_panel_without_an_on_target_table_warns_of_the_fallback(
         result = _region_entropy(sample, bed, tmp_path / "elsewhere", chr1)
     assert result.exit_code == 0, result.output
     assert any(
-        "GC factors (on-target)" in m and "off-target table" in m
+        "GC factors (on-target)" in m
+        and "without GC correction" in m
+        and "fall back" not in m
         for m in _warnings(caplog)
     ), _warnings(caplog)
 

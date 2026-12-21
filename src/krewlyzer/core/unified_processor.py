@@ -382,8 +382,8 @@ def run_features(
         panel_mode=bool(is_panel_mode),
         off_effect="Every feature that corrects with it runs without GC correction.",
         on_effect=(
-            "on-target fragments run without GC correction in the unified pass and gene "
-            "FSC, and the panel TFBS and ATAC sites fall back to the off-target table."
+            "on-target fragments run without GC correction in every table, never with the "
+            "off-target table."
         ),
         log=logger,
     )
@@ -1358,7 +1358,7 @@ def run_features(
                             str(bed_path),  # Fragment BED.gz
                             str(tfbs_regions_panel),  # TFBS regions (panel-specific)
                             str(out_tfbs_ont_raw),  # Output path
-                            gc_ontarget_str or gc_str,  # Use on-target GC if available
+                            gc_ontarget_str,  # on-target model; none: uncorrected
                             None,  # No split
                             None,  # No target filtering
                             True,  # Silent mode
@@ -1499,7 +1499,7 @@ def run_features(
                             str(bed_path),  # Fragment BED.gz
                             str(atac_regions_panel),  # ATAC regions (panel-specific)
                             str(out_atac_ont_raw),  # Output path
-                            gc_ontarget_str or gc_str,  # Use on-target GC if available
+                            gc_ontarget_str,  # on-target model; none: uncorrected
                             None,  # No split
                             None,  # No target filtering
                             True,  # Silent mode

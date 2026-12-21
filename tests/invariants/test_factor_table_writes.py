@@ -431,7 +431,9 @@ def test_a_run_all_rerun_does_not_take_an_earlier_builds_refit_for_extractions(
 
 
 def test_run_all_says_how_to_get_the_on_target_table_it_lacks(sample, tmp_path, caplog):
-    """The on-target warning names the remedy, as the off-target one does."""
+    """The on-target warning names the remedy, as the off-target one does, and what runs without
+    the table: its fragments, uncorrected. It said panel TFBS and ATAC fell back to the
+    off-target table, which no table does now."""
     out = tmp_path / "out"
     with caplog.at_level(logging.WARNING, logger="krewlyzer.core.unified_processor"):
         code = synth_run_all(
@@ -448,7 +450,11 @@ def test_run_all_says_how_to_get_the_on_target_table_it_lacks(sample, tmp_path, 
     ]
     assert warned, "a missing on-target table went unsaid"
     assert all(
-        "re-extract with GC correction" in m and "nothing to fit" in m for m in warned
+        "re-extract with GC correction" in m
+        and "nothing to fit" in m
+        and "without GC correction" in m
+        and "fall back" not in m
+        for m in warned
     ), warned
 
 

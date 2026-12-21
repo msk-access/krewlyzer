@@ -5569,9 +5569,9 @@ krewlyzer run-all -i sample.bam -r hg19.fa -o out/ \
 | `{sample}.ATAC.ontarget.tsv` | Cancer types in panel | **On-target GC model** |
 
 !!! note
-    On-target outputs use on-target GC correction factors when available,
-    providing better accuracy for capture-biased data. Without an on-target table
-    they fall back to the off-target one, and the run warns, as run-all does.
+    On-target outputs use on-target GC correction factors, for capture-biased data.
+    Without an on-target table they run uncorrected, never with the off-target one,
+    and the run warns, as run-all does.
 
 ---
 
@@ -7726,6 +7726,8 @@ When `--target-regions` is provided to `extract`:
   pipeline (FSC, FSR, FSD, OCF, WPS, panel WPS): an on-target fragment with the on-target one,
   any other with the off-target one. Gene FSC and the panel TFBS and ATAC sites use the on-target
   table for all their fragments, the genome-wide TFBS and ATAC the off-target one
+- No table stands in for another: a population without its table runs uncorrected wherever its
+  fragments are counted
 
 **Which table a feature uses.** Every consumer finds its table through one resolver
 (`core.gc_assets.resolve_gc_factors`): beside the BED only, where extraction wrote it with the
@@ -7738,8 +7740,8 @@ almost every fragment), or the table is not beside the BED, no feature step fits
 tools on the unified pipeline (`fsc`, `fsr`, `fsd`, `wps`, `ocf`) and `region-entropy` run the
 features that correct with it uncorrected, and warn, saying whether re-extracting can give one; a
 single tool whose sample record names a table stops instead (below). A panel with no on-target
-table leaves its on-target fragments uncorrected in the unified pipeline's tables and gene FSC
-runs uncorrected, while the panel TFBS and ATAC sites correct with the off-target one; it warns. Extraction records it (`gc_correction_applied_offtarget=False`). Extraction never goes on
+table runs its on-target fragments uncorrected in every table, never with the off-target one,
+and warns. Extraction records it (`gc_correction_applied_offtarget=False`). Extraction never goes on
 without a table it could not write, or without the genome's GC reference: either fails it, and a
 rerun's earlier files stay as they were ([extract](../features/core/extract.md)). A table
 that cannot be read stops the run before any feature that corrects with it is computed. A table
@@ -7765,11 +7767,8 @@ off-target one. A record without these fields, as 0.9.x wrote, stays without the
 refuses it, in a `--from-outputs` folder or beside a BED.gz donor.
 
 So `gc_correction_applied_*` says how a population's features are corrected by run-all, the tools
-on the unified pipeline and `region-entropy`, with two exceptions. A panel with no on-target table
-records `gc_correction_applied_ontarget=False`, yet corrects the panel TFBS and ATAC sites, and the
-on-target half of region-entropy's target split, with the off-target one (above). The
-single `mfsd` corrects with whatever `--correction-factors` names, which the record does not
-describe.
+on the unified pipeline and `region-entropy`, with one exception: the single `mfsd` corrects with
+whatever `--correction-factors` names, which the record does not describe.
 
 !!! warning "0.9.x cohorts"
     Up to 0.9.2, panel WPS, every TFBS and ATAC table, and gene FSC looked only for a plain

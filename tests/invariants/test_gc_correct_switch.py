@@ -128,6 +128,11 @@ NOT_WRITTEN = {
 MODES = ("run-all", "tool-level")
 LAYOUTS = ("panel", "wgs")
 
+#: A panel whose targets are one 2 kb region of each contig: too few on-target fragments to fit
+#: a table, so extraction fits the off-target one only and records why there is no other. The
+#: regions are OCF's and TFBS/ATAC's, so every on-target table holds rows.
+SPARSE = "sparse-panel"
+
 
 def _tables(folder_of: Dict[str, Path]) -> Dict[str, pd.DataFrame]:
     return {
@@ -154,16 +159,24 @@ def _layout(s, layout: str) -> Iterator[Tuple[object, dict]]:
     The bundled xs1 gene BED, panel WPS anchors and panel TFBS/ATAC regions are hg19 coordinates
     outside the synthetic contigs: gene FSC counted zeros, and WPS.panel, TFBS.ontarget and
     ATAC.ontarget held no rows, all equal on and off for nothing. They are pointed at synthetic
-    files here. The targets are the whole of chr1: the 8 x 2 kb ones hold too few fragments for
-    an on-target factor table, the one gene FSC corrects with, so it ran uncorrected both ways.
+    files here. The panel's targets are the whole of chr1: the 8 x 2 kb ones hold too few
+    fragments for an on-target factor table, the one gene FSC corrects with, so it ran
+    uncorrected both ways. `SPARSE` is a panel with too few for that, on purpose.
     """
-    if layout != "panel":
+    if layout not in ("panel", SPARSE):
         yield s, {}
         return
     folder = s.directory / "panel"
     folder.mkdir(exist_ok=True)
-    targets = folder / "targets.bed"
-    targets.write_text("chr1\t0\t300000\n")
+    targets = folder / f"{layout}.targets.bed"
+    if layout == SPARSE:
+        first = {}
+        for line in s.assets.regions.read_text().splitlines():
+            chrom, start, end = line.split("\t")[:3]
+            first.setdefault(chrom, f"{chrom}\t{start}\t{end}\n")
+        targets.write_text("".join(first.values()))
+    else:
+        targets.write_text("chr1\t0\t300000\n")
     genes = folder / "genes.bed"
     rows = [PANEL_GENE_HEADER]
     for exon, line in enumerate(s.assets.targets.read_text().splitlines()):
@@ -395,6 +408,46 @@ def test_each_table_reads_only_its_population_model(by_model, table):
     assert not fitted.empty, f"{name} holds no rows: void"
     moved = {p for p in POPULATIONS if not _same(fitted, by_model[p][name])}
     assert moved == _models(name), f"{name} moved with {sorted(moved)}"
+
+
+@pytest.fixture(scope="module")
+def without_on_target_model(sample, tmp_path_factory):
+    """``{gc_correct: {table name: table}}``: the sparse panel's BED tools, with GC correction on
+    (extraction fits the off-target model only) and off."""
+    s, _ = sample
+    root = tmp_path_factory.mktemp("without_on_target_model")
+    fmt = ["--output-format", "parquet"]
+    runs = {}
+    with _layout(s, SPARSE) as (s, _):
+        for gc_correct in (True, False):
+            run = root / ("on" if gc_correct else "off")
+            extracted = run_extract(s, run / "extract", fmt, True, gc_correct)
+            if gc_correct:
+                assert factor_tables(extracted, "off_target"), "no model at all: void"
+                assert not factor_tables(extracted, "on_target"), "an on-target model"
+            runs[gc_correct] = _tables(
+                _published(run_bed_tools(s, extracted, run, fmt, True, gc_correct))
+            )
+    return runs
+
+
+@pytest.mark.parametrize("table", BY_MODEL, ids=lambda g: g[2 : -len(".parquet")])
+def test_a_panel_without_an_on_target_model_leaves_on_target_tables_uncorrected(
+    without_on_target_model, table
+):
+    """No model stands in for another. With no on-target model, a table whose fragments only the
+    on-target model would correct is the table GC correction off writes, and a table with
+    off-target fragments is still corrected. The panel TFBS and ATAC sites were corrected with
+    the off-target model instead."""
+    on, off = (without_on_target_model[gc] for gc in (True, False))
+    (name,) = fnmatch.filter(on, table)
+    assert not on[name].empty, f"{name} holds no rows: void"
+    if _models(name) == {"on_target"}:
+        assert _same(
+            on[name], off[name]
+        ), f"{name} was corrected with no model of its own"
+    else:
+        assert not _same(on[name], off[name]), f"{name} was not corrected"
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)

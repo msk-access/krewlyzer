@@ -229,9 +229,9 @@ krewlyzer run-all -i sample.bam -r hg19.fa -o out/ \
 | `{sample}.ATAC.ontarget.tsv` | Cancer types in panel | **On-target GC model** |
 
 !!! note
-    On-target outputs use on-target GC correction factors when available,
-    providing better accuracy for capture-biased data. Without an on-target table
-    they fall back to the off-target one, and the run warns, as run-all does.
+    On-target outputs use on-target GC correction factors, for capture-biased data.
+    Without an on-target table they run uncorrected, never with the off-target one,
+    and the run warns, as run-all does.
 
 ---
 

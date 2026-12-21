@@ -267,7 +267,7 @@ def region_entropy(
         off_effect="Genome-wide TFBS and ATAC run without GC correction.",
         on_effect=(
             "the on-target half of the target split, and with --assay the panel TFBS and "
-            "ATAC, fall back to the off-target table."
+            "ATAC, run without GC correction, never with the off-target table."
         ),
         log=logger,
     )
@@ -379,7 +379,7 @@ def region_entropy(
                         str(bedgz_input),
                         str(tfbs_path_panel),
                         str(out_raw_ont),
-                        gc_ontarget_str or gc_str,  # on-target table, as run-all
+                        gc_ontarget_str,  # on-target model, as run-all; none: uncorrected
                         None,  # gc_correction_ontarget_path
                         None,  # target_regions_path (no split for panel-specific)
                         not verbose,
@@ -454,7 +454,7 @@ def region_entropy(
                         str(bedgz_input),
                         str(atac_path_panel),
                         str(out_raw_ont),
-                        gc_ontarget_str or gc_str,  # on-target table, as run-all
+                        gc_ontarget_str,  # on-target model, as run-all; none: uncorrected
                         None,  # gc_correction_ontarget_path
                         None,  # target_regions_path (no split for panel-specific)
                         not verbose,

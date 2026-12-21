@@ -583,6 +583,11 @@ All notable changes to this project will be documented in this file.
   ran on when the on-target table was gone. Gene FSC and the panel TFBS and ATAC sites still use
   the on-target table for all their fragments, and the genome-wide TFBS and ATAC the off-target
   one.
+- **No GC model stands in for the other population's.** A panel with no on-target table (too few
+  on-target fragments to fit one) corrected the panel TFBS and ATAC sites, and the on-target half
+  of region-entropy's target split, with the off-target table, whose GC bias is not theirs. They
+  now run uncorrected, as every other on-target table does, and the warning says so instead of
+  naming a fallback.
 - **A malformed targets file is refused on every route, before any work.** Each tool checked an
   explicit `--target-regions` by its first 10 lines, and the bundled targets an assay resolves to
   not at all; `build-gc-reference` read its `--target-regions` only after its genome-wide steps,
