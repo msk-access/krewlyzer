@@ -1892,7 +1892,9 @@ fn wps_fisher_z(r: f64) -> f64 {
 /// ended on its own window edge.
 ///
 /// The edge flag is `nrl_at_band_limit` one level down: a search that stops at
-/// its boundary has found the boundary, not a measurement.
+/// its boundary has found the boundary, not a measurement. The boundary is
+/// `max_lag`, or the last displacement searched where missing bins cut the
+/// search short.
 fn wps_phase_shift(profile: &[f64], baseline: &[f64], max_lag: i32) -> (f64, bool) {
     let n = profile.len().min(baseline.len());
     if (n as i32) < 4 * max_lag {
@@ -1902,14 +1904,17 @@ fn wps_phase_shift(profile: &[f64], baseline: &[f64], max_lag: i32) -> (f64, boo
     let core = &baseline[lo..n - lo];
     let mut best_r = f64::NEG_INFINITY;
     let mut best_lag = 0i32;
+    // The first and last displacement searched
+    let mut edges: Option<(i32, i32)> = None;
     for k in -max_lag..=max_lag {
         let start = (lo as i32 + k) as usize;
         let window = &profile[start..start + core.len()];
         // As many bins in common as the shortest profile searched has: over a few, one displacement
-        // correlates by chance. Only bins with no measurement (NaN) leave fewer.
+        // correlates by chance, so it is not searched. Only bins with no measurement (NaN) leave fewer.
         if window.iter().zip(core).filter(|(a, b)| a.is_finite() && b.is_finite()).count() < 2 * lo {
-            return (f64::NAN, false);
+            continue;
         }
+        edges = Some((edges.map_or(k, |(first, _)| first), k));
         let r = wps_shape_correlation(window, core);
         // Strictly greater, so a tie keeps the earliest lag scanned -- the most
         // negative. Reproduced from the Python deliberately; see the header.
@@ -1921,7 +1926,7 @@ fn wps_phase_shift(profile: &[f64], baseline: &[f64], max_lag: i32) -> (f64, boo
     if !best_r.is_finite() {
         return (f64::NAN, false);
     }
-    (best_lag as f64, best_lag.abs() == max_lag)
+    (best_lag as f64, edges.is_some_and(|(first, last)| best_lag == first || best_lag == last))
 }
 
 /// `(x - mean) / std` per position, NaN where sigma is unusable.
@@ -2039,6 +2044,22 @@ mod pon_scoring_tests {
         };
         assert!((measured(100) - 3.0).abs() <= 1.0, "{}", measured(100));
         assert!(measured(40).is_nan(), "{}", measured(40));
+    }
+
+    /// A window cut short on one side has too few bins in common at some displacements only: here
+    /// bins 0-89 are missing, so those below -20 are not searched, and the rest still are. A search
+    /// that ends where it was cut short has found that edge, not the shift.
+    #[test]
+    fn a_shift_is_searched_at_the_displacements_with_enough_bins() {
+        let cut = |v: Vec<f64>| -> Vec<f64> {
+            v.into_iter().enumerate().map(|(i, x)| if i < 90 { f64::NAN } else { x }).collect()
+        };
+        let found = |shift: f64| {
+            wps_phase_shift(&cut(wave(200, 12.0, shift, 1.0)), &cut(wave(200, 12.0, 0.0, 1.0)), PHASE_MAX_LAG)
+        };
+        assert_eq!(found(10.0), (10.0, false));
+        assert_eq!(found(-10.0), (-10.0, false));
+        assert_eq!(found(-25.0), (-20.0, true));
     }
 
     #[test]

@@ -31,6 +31,7 @@ from .pon_donor import factor_tables
 from .runall import (
     SAMPLE,
     SPARSE,
+    outcomes,
     panel_layout,
     record,
     synth_run_all,
@@ -568,6 +569,48 @@ def _pon(path: Path, targets: Optional[Path] = None) -> Path:
         )
     pd.DataFrame([row]).to_parquet(path)
     return path
+
+
+@pytest.mark.parametrize("route", ["run-all", "wps"])
+def test_a_panel_wps_score_that_fails_fails_its_stage_alone(
+    sample, tmp_path, caplog, route
+):
+    """Panel WPS is an optional stage: when its scoring fails, run-all records it `failed` and
+    goes on, so the stages after it still run, and `wps`, asked for it, exits 1 naming it.
+    """
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+    from krewlyzer.core import wps_pon
+
+    scored = wps_pon.apply_wps_pon
+
+    def fails_for_the_panel(*args, baseline_table="wps_baseline", **kwargs):
+        if baseline_table == "wps_baseline_panel":
+            raise OSError("no space left")
+        return scored(*args, baseline_table=baseline_table, **kwargs)
+
+    s, _ = sample
+    out = tmp_path / "out"
+    with panel_layout(s, "panel") as (s, panel), pytest.MonkeyPatch.context() as mp:
+        mp.setattr(wps_pon, "apply_wps_pon", fails_for_the_panel)
+        pon = _pon(tmp_path / "p.pon.parquet", targets=s.assets.targets)
+        if route == "run-all":
+            code = synth_run_all(s, out, pon_model=pon, skip_pon=False, **panel)
+            assert code is None, caplog.text
+        else:
+            fmt = ["--output-format", "parquet"]
+            extracted = run_extract(s, out, fmt, panel=True)
+            args = ["wps", "-i", extracted / f"{SAMPLE}.bed.gz", "-o", extracted]
+            args += ["-s", SAMPLE, "--wps-anchors", s.assets.anchors, "-P", pon]
+            args += [*mode_options(s, True), *fmt]
+            result = CliRunner().invoke(app, [str(a) for a in args])
+            assert result.exit_code == 1, caplog.text
+            assert "panel_wps failed (OSError)" in caplog.text, caplog.text
+            return
+    recorded = outcomes(out)
+    assert recorded["panel_wps"] == ("failed", "OSError")
+    assert recorded["ocf"][0] == recorded["gene_fsc"][0] == "ran", recorded
 
 
 def _mds_pon(path: Path) -> Path:

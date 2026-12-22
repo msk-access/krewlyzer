@@ -132,6 +132,19 @@ def test_each_position_averages_the_anchors_that_reach_it():
     )
 
 
+def test_the_band_stops_where_no_two_anchors_have_a_value():
+    """Anchors with targets on both sides have values at both ends and none between: one band
+    joined the ends across bins nothing was measured in."""
+    frame = _panel_frame([N_BINS, N_BINS])
+    gap = slice(60, 140)
+    for profile in frame["wps_nuc"]:
+        profile[gap] = np.nan
+    chart = wps_panel_profile(frame)
+    spans = [(min(b.x), max(b.x)) for b in _bands(chart)]
+    x = _lines(chart)[0].x
+    assert spans == [(x[0], x[59]), (x[140], x[-1])]
+
+
 def test_the_legend_says_how_many_anchors_each_curve_averages():
     """n is the difference between a mean over 105 anchors and over 34,851."""
     chart = wps_anchor_profile(_wps_frame(n=7))

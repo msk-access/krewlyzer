@@ -579,8 +579,8 @@ a z of zero is a claim of perfect agreement.
 | `wps_log_amplitude_z` | double | Its z against the PON's `wps_shape_baseline`. |
 | `wps_shape_corr` | double | Pearson *r* between the sample profile and the baseline mean profile. |
 | `wps_shape_corr_z` | double | Its z, computed on the Fisher (`arctanh`) scale — a bounded *r* left 302 of 400 anchors unable to reach +2. |
-| `wps_phase_shift_bp` | double | Displacement against the baseline, in positions. **Deliberately not z-scored**: per anchor its intraclass correlation is 0.479, so roughly half of any lag is noise. NaN unless every displacement searched has at least 60 bins measured in both. |
-| `wps_phase_at_search_limit` | bool | The ±30 search ended on its own edge, so `wps_phase_shift_bp` is a boundary, not a measurement (invariant #3). Check this before believing a large shift. |
+| `wps_phase_shift_bp` | double | Displacement against the baseline, in positions. **Deliberately not z-scored**: per anchor its intraclass correlation is 0.479, so roughly half of any lag is noise. Only displacements with at least 60 bins measured in both are searched; NaN when none has. |
+| `wps_phase_at_search_limit` | bool | The search ended on its own edge (±30, or the last displacement with enough bins), so `wps_phase_shift_bp` is a boundary, not a measurement (invariant #3). Check this before believing a large shift. |
 
 !!! danger "Do not average `wps_nuc_z` across positions"
     Adjacent WPS positions have lag-1 autocorrelation **0.986** — a fragment spans

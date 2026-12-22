@@ -1021,18 +1021,23 @@ def run_features(
     # removed an earlier run's (#143), so the file is this run's or absent.
     if outputs.wps_panel:
         if outputs.wps_panel.exists():
-            if pon_for_zscore is not None and pon_parquet:
-                from .wps_pon import apply_wps_pon
+            try:
+                if pon_for_zscore is not None and pon_parquet:
+                    from .wps_pon import apply_wps_pon
 
-                n_panel = apply_wps_pon(
-                    outputs.wps_panel,
-                    pon_parquet,
-                    output_base=outputs.wps_panel.with_suffix(""),
-                    baseline_table="wps_baseline_panel",
-                )
-                logger.info(f"✓ WPS panel: {n_panel} anchors scored vs PON")
-            logger.info(f"✓ WPS panel: {outputs.wps_panel.name}")
-            stage_outcomes["panel_wps"] = Outcome("ran")
+                    n_panel = apply_wps_pon(
+                        outputs.wps_panel,
+                        pon_parquet,
+                        output_base=outputs.wps_panel.with_suffix(""),
+                        baseline_table="wps_baseline_panel",
+                    )
+                    logger.info(f"✓ WPS panel: {n_panel} anchors scored vs PON")
+                logger.info(f"✓ WPS panel: {outputs.wps_panel.name}")
+                stage_outcomes["panel_wps"] = Outcome("ran")
+            except Exception as e:
+                # An optional stage: run-all goes on to the features after it, with this recorded.
+                logger.warning(f"Panel WPS scoring failed: {e}")
+                stage_outcomes["panel_wps"] = Outcome.failed(e)
         else:
             no_split_table(["panel_wps"], ["WPS.panel"])
             outputs.wps_panel = None

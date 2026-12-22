@@ -1010,10 +1010,14 @@ def _anchor_profile_chart(
         # instead of being told. It is the difference between a curve over
         # 34,851 anchors and one over 105, and describing that in prose invites
         # the caption to draw the conclusion for them.
-        spread = n_at > 1  # one anchor has no spread to show
-        if spread.any():
-            sem = np.nanstd(stacked[:, spread], axis=0, ddof=1) / np.sqrt(n_at[spread])
-            at, middle = list(np.asarray(x)[spread]), mean[spread]
+        # One band for each run of positions two anchors or more have a value at: one has no spread
+        # to show, and a band over a gap would cover positions nothing was measured in.
+        spread = np.flatnonzero(n_at > 1)
+        for run in np.split(spread, np.flatnonzero(np.diff(spread) > 1) + 1):
+            if not run.size:
+                continue
+            sem = np.nanstd(stacked[:, run], axis=0, ddof=1) / np.sqrt(n_at[run])
+            at, middle = [x[j] for j in run], mean[run]
             fig.add_trace(
                 go.Scatter(
                     x=at + at[::-1],

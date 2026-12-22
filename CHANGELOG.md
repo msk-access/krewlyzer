@@ -651,7 +651,8 @@ All notable changes to this project will be documented in this file.
   fragment covered an anchor of is not written, and the record says why (`unavailable`).
   - `WPS.panel` gains `reachable_nuc` and `reachable_tf`: the bins an on-target fragment can reach.
     The rest have no WPS (NaN, where they held 0), and the baselines, z-scores, amplitude and shape
-    read the others alone. `wps_phase_shift_bp` is NaN when too few bins are left to search.
+    read the others alone. `wps_phase_shift_bp` is searched where enough bins are left, and
+    `wps_phase_at_search_limit` marks an end of that search too.
   - The panel anchors' amplitude and shape have baselines of their own in the PON's
     `wps_shape_baseline`; they were scored by the genome-wide table's rows.
   - `WPS_background` leaves out the Alus with a target within reach, whose captured fragments
