@@ -8,7 +8,7 @@
 //! Features:
 //! - GC correction (compute or load factors)
 //! - On/off-target splitting for panel data
-//! - BaitMask for WPS edge detection
+//! - The WPS anchor split and the panel table's reach masks
 
 use pyo3::prelude::*;
 use std::path::PathBuf;
@@ -55,6 +55,7 @@ impl MultiConsumer {
         _empty: bool,     // for WPS (unused with Parquet)
         output_format: &str,
         compress: bool,
+        targets: Option<&crate::targets::Targets>, // for the panel WPS table's reach masks
     ) -> Result<Vec<String>> {
         if let Some(c) = &self.fsc {
             if let Some(p) = fsc_path {
@@ -65,9 +66,12 @@ impl MultiConsumer {
         }
         
         // WPS is always written as Parquet (ML-ready vectors — no TSV variant in pipeline)
-        for (consumer, path) in [(&self.wps, wps_parquet_path), (&self.wps_panel, wps_panel_path)] {
+        for (consumer, path, targets) in [
+            (&self.wps, wps_parquet_path, None),
+            (&self.wps_panel, wps_panel_path, targets),
+        ] {
             if let (Some(c), Some(p)) = (consumer, path) {
-                c.write_parquet(&p, None).context("WPS Parquet write failed")?;
+                c.write_parquet(&p, targets).context("WPS Parquet write failed")?;
             }
         }
         
@@ -161,8 +165,6 @@ impl FragmentConsumer for MultiConsumer {
     ocf_regions=None, ocf_output=None,
     // Target regions for on/off-target split (panel data)
     target_regions_path=None,
-    // Bait edge padding (adaptive safety applies)
-    bait_padding=50,
     // Output format control
     output_format="tsv",
     compress=false,
@@ -193,8 +195,6 @@ pub fn run_unified_pipeline(
     ocf_regions: Option<PathBuf>, ocf_output: Option<PathBuf>,
     // Target regions for on/off-target split (panel data like MSK-ACCESS)
     target_regions_path: Option<PathBuf>,
-    // Bait edge padding in bp (default 50, adaptive safety applies)
-    bait_padding: u64,
     // Output format: "tsv", "parquet", or "both"
     output_format: &str,
     // Gzip TSV outputs when true (only for tsv/both format)
@@ -223,8 +223,8 @@ pub fn run_unified_pipeline(
     let mut chrom_map = ChromosomeMap::new();
     
     // 2. Initialize Consumers (with GC correction)
-    // The targets, read once: every consumer that splits on/off-target, and the WPS edge mask,
-    // reads these intervals by one rule.
+    // The targets, read once: every consumer that splits on/off-target, and the WPS anchor split and
+    // reach masks, reads these intervals by one rule.
     let targets = target_regions_path
         .as_deref()
         .map(crate::targets::Targets::read)
@@ -267,12 +267,7 @@ pub fn run_unified_pipeline(
             );
         }
         let mut consumer = |regions, on_target| {
-            let c = WpsConsumer::new(regions, &mut chrom_map, models.clone(), targets_by_id.clone(), on_target, config.clone());
-            // The capture-edge mask, from the same targets
-            match &targets {
-                Some(t) => c.with_bait_mask(crate::wps::BaitMask::new(t, bait_padding)),
-                None => c,
-            }
+            WpsConsumer::new(regions, &mut chrom_map, models.clone(), targets_by_id.clone(), on_target, config.clone())
         };
         wps_consumer = Some(consumer(main, false));
         if targets.is_some() {
@@ -328,6 +323,7 @@ pub fn run_unified_pipeline(
         wps_empty,
         output_format,
         compress,
+        targets.as_ref(),
     )
     // `{:#}`: the whole context chain. `to_string()` kept only the outermost context ("Writing
     // FSD output") and dropped the path a writer named in its own error.

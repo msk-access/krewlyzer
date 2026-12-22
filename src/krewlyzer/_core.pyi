@@ -66,7 +66,6 @@ def run_unified_pipeline(
     ocf_regions: str | None,
     ocf_output: str | None,
     target_regions_path: str | None,
-    bait_padding: int,
     output_format: str,
     compress: bool,
     silent: bool,

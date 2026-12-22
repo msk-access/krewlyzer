@@ -305,7 +305,9 @@ pub fn compute_fsd_baseline(py: Python<'_>, fsd_paths: Vec<String>) -> PyResult<
     Ok(result.into())
 }
 
-/// Extract 200-element WPS vector from a ListArray column.
+/// Extract 200-element WPS vector from a ListArray column. A bin with no measurement is NaN,
+/// also when the file stores it as null (pandas does), which is how the scorer reads it: as 0.0 it
+/// gave the baseline a mean nobody measured.
 /// Returns None if the column is not a List type or extraction fails.
 fn extract_wps_vector(col: &dyn arrow::array::Array, row: usize) -> Option<Vec<f32>> {
     use arrow::array::{Float32Array, ListArray, Array};
@@ -316,7 +318,7 @@ fn extract_wps_vector(col: &dyn arrow::array::Array, row: usize) -> Option<Vec<f
             if let Some(f32_arr) = inner.as_any().downcast_ref::<Float32Array>() {
                 // Extract all values from the list
                 let vec: Vec<f32> = (0..f32_arr.len())
-                    .map(|i| if f32_arr.is_null(i) { 0.0 } else { f32_arr.value(i) })
+                    .map(|i| if f32_arr.is_null(i) { f32::NAN } else { f32_arr.value(i) })
                     .collect();
                 return Some(vec);
             }

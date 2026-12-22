@@ -268,7 +268,6 @@ def _pipeline(bed, targets, out, **features):
         args["ocf_regions"],
         args["ocf_output"],
         str(targets),
-        0,
         "tsv",
         False,
         True,

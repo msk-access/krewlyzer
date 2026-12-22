@@ -243,7 +243,6 @@ def run_features(
     resolved_threads = _resolve_int(threads, 0)
     resolved_fsc_windows = _resolve_int(fsc_windows, 100000)
     resolved_fsc_continue_n = _resolve_int(fsc_continue_n, 50)
-    resolved_wps_bait_padding = _resolve_int(wps_bait_padding, 50)
 
     # Resolve optional Path parameters (handles typer.OptionInfo when called directly)
     resolved_target_regions = _resolve_path(target_regions)
@@ -545,8 +544,6 @@ def run_features(
                 str(ocf_tmp_dir) if ocf_tmp_dir else None,
                 # Target regions for on/off-target split
                 str(resolved_target_regions) if is_panel_mode else None,
-                # Bait edge padding
-                resolved_wps_bait_padding,
                 # Output format control — MUST come before silent
                 resolved_output_format,
                 resolved_compress,
