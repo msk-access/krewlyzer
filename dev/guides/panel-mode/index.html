@@ -1724,10 +1724,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#dual-wps-output" class="md-nav__link">
+  <a href="#two-wps-tables" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Dual WPS Output
+        Two WPS Tables
       
     </span>
   </a>
@@ -1883,45 +1883,6 @@
     <span class="md-ellipsis">
       
         Supported Assays
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#panel-wps-anchors-msk-access" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Panel WPS Anchors (MSK-ACCESS)
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Panel WPS Anchors (MSK-ACCESS)">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#bundled-panel-anchors" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Bundled Panel Anchors
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#anchor-types" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Anchor Types
       
     </span>
   </a>
@@ -2747,10 +2708,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#dual-wps-output" class="md-nav__link">
+  <a href="#two-wps-tables" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Dual WPS Output
+        Two WPS Tables
       
     </span>
   </a>
@@ -2918,45 +2879,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#panel-wps-anchors-msk-access" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Panel WPS Anchors (MSK-ACCESS)
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Panel WPS Anchors (MSK-ACCESS)">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#bundled-panel-anchors" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Bundled Panel Anchors
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#anchor-types" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Anchor Types
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#pon-compatibility" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3083,14 +3005,9 @@ could yield. A new panel needs only its targets <abbr title="Browser Extensible 
 <td>+ Gene-level aggregation (<code>FSC.gene.tsv</code>)</td>
 </tr>
 <tr>
-<td><strong><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> Anchors</strong></td>
-<td>Genome-wide (~15k)</td>
-<td>Panel-specific (~2k + genome-wide)</td>
-</tr>
-<tr>
 <td><strong><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> Output</strong></td>
 <td>Single <code>WPS.parquet</code></td>
-<td>Dual: <code>WPS.parquet</code> + <code>WPS.panel.parquet</code></td>
+<td><code>WPS.parquet</code> + <code>WPS.panel.parquet</code> (from the assay's targets)</td>
 </tr>
 <tr>
 <td><strong>JSON Output</strong></td>
@@ -3099,30 +3016,31 @@ could yield. A new panel needs only its targets <abbr title="Browser Extensible 
 </tr>
 </tbody>
 </table>
-<h3 id="dual-wps-output">Dual <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> Output</h3>
-<p>With <code>--assay</code>, Krewlyzer generates <strong>two</strong> <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> files:</p>
+<h3 id="two-wps-tables">Two <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> Tables</h3>
+<p>With targets (<code>--assay</code>'s own, or <code>--target-regions</code>), Krewlyzer writes <strong>two</strong> <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> tables, one
+fragment population each:</p>
 <table>
 <thead>
 <tr>
 <th>File</th>
 <th>Anchors</th>
-<th>Use Case</th>
+<th>Fragments</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>{sample}.WPS.parquet</code></td>
-<td>Genome-wide <abbr title="Transcription Start Site - Gene transcription initiation position">TSS</abbr>+<abbr title="CCCTC-binding factor - Chromatin architecture protein">CTCF</abbr></td>
-<td>Cancer detection signature</td>
+<td>No target within reach</td>
+<td>Off-target</td>
 </tr>
 <tr>
 <td><code>{sample}.WPS.panel.parquet</code></td>
-<td>Panel gene anchors</td>
-<td>Targeted gene profiling</td>
+<td>A target within reach</td>
+<td>On-target</td>
 </tr>
 </tbody>
 </table>
-<p>This dual output provides both broad cancer signals and focused gene-level analysis.</p>
+<p>See <a href="../../features/core/wps/#on-a-panel-one-population-per-table"><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> on a panel</a>.</p>
 <h3 id="minimal-panel-mode-no-pon">Minimal Panel Mode (No <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>)</h3>
 <p>For quick analysis without a custom <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>krewlyzer<span class="w"> </span>run-all<span class="w"> </span>-i<span class="w"> </span>sample.bam<span class="w"> </span>-r<span class="w"> </span>hg19.fa<span class="w"> </span>-o<span class="w"> </span>out/<span class="w"> </span><span class="se">\</span>
@@ -3280,8 +3198,9 @@ table only, from every fragment:</p>
 </tbody>
 </table>
 <p>The panel's own regions are read from its on-target fragments: gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> (<code>.FSC.gene.tsv</code>,
-<code>.FSC.regions.tsv</code>) and region <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> (<code>.MDS.gene.tsv</code>, <code>.MDS.exon.tsv</code>). The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> tables read every
-fragment at their anchors.</p>
+<code>.FSC.regions.tsv</code>), region <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> (<code>.MDS.gene.tsv</code>, <code>.MDS.exon.tsv</code>) and panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>
+(<code>.WPS.panel.parquet</code>: the anchors with a target within reach). The main <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> table and the Alu
+background hold the off-target fragments, over the anchors and elements no captured one reaches.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>Each fragment is corrected with its own population's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> table: on-target fragments with
@@ -3325,8 +3244,7 @@ fragment at their anchors.</p>
 <li>Plain and gzipped (bgzip included) files are read alike.</li>
 </ul>
 <p><strong>A fragment is on-target when it shares at least one base with a target</strong>, by this one rule in
-every table: <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, region entropy, region <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>, the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models and the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> edge
-mask.</p>
+every table: <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, region entropy, region <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> and the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models.</p>
 <p>The run records the targets by name and by a digest of their parsed intervals
 (<code>target_regions_sha256</code>): the same targets gzipped, <code>chr</code>-named or in another order give one
 digest.</p>
@@ -3382,51 +3300,14 @@ digest.</p>
 </tbody>
 </table>
 <p>The gene groupings are bundled with krewlyzer in <code>data/genes/GRCh37/</code>.</p>
-<h2 id="panel-wps-anchors-msk-access">Panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> Anchors (MSK-ACCESS)</h2>
-<p>For MSK-ACCESS panels, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> analysis uses <strong>panel-specific anchors</strong> filtered to genes in the panel:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># WPS with panel-specific anchors for MSK-ACCESS v2</span>
-<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>krewlyzer<span class="w"> </span>wps<span class="w"> </span>-i<span class="w"> </span>sample.bed.gz<span class="w"> </span>-o<span class="w"> </span>out/<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">    </span>--wps-anchors<span class="w"> </span><span class="k">$(</span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from krewlyzer.core.wps_anchor_filter import get_bundled_wps_anchors; print(get_bundled_wps_anchors('xs2', 'GRCh37'))"</span><span class="k">)</span>
-</code></pre></div>
-<h3 id="bundled-panel-anchors">Bundled Panel Anchors</h3>
-<table>
-<thead>
-<tr>
-<th>Assay</th>
-<th>File</th>
-<th style="text-align: center;">Anchors</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>MSK-ACCESS v1</td>
-<td><code>xs1.wps_anchors.bed.gz</code></td>
-<td style="text-align: center;">1,611</td>
-</tr>
-<tr>
-<td>MSK-ACCESS v2</td>
-<td><code>xs2.wps_anchors.bed.gz</code></td>
-<td style="text-align: center;">1,820</td>
-</tr>
-</tbody>
-</table>
-<h3 id="anchor-types">Anchor Types</h3>
-<ul>
-<li><strong><abbr title="Transcription Start Site - Gene transcription initiation position">TSS</abbr> anchors</strong>: Transcription start sites for panel genes</li>
-<li><strong><abbr title="CCCTC-binding factor - Chromatin architecture protein">CTCF</abbr> anchors</strong>: <abbr title="CCCTC-binding factor - Chromatin architecture protein">CTCF</abbr> binding sites within 100kb of panel <abbr title="Transcription Start Site - Gene transcription initiation position">TSS</abbr> sites</li>
-</ul>
-<div class="admonition tip">
-<p class="admonition-title">Tip</p>
-<p>Using panel-specific anchors reduces noise from irrelevant genome-wide signals and focuses <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> analysis on oncologically relevant regions.</p>
-</div>
 <h2 id="pon-compatibility"><abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> Compatibility</h2>
 <p>The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> model stores whether it was built in panel mode, and on which targets:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">krewlyzer.pon.model</span><span class="w"> </span><span class="kn">import</span> <span class="n">PonModel</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="n">pon</span> <span class="o">=</span> <span class="n">PonModel</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">"msk-access.pon.parquet"</span><span class="p">)</span>
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Panel mode: </span><span class="si">{</span><span class="n">pon</span><span class="o">.</span><span class="n">panel_mode</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Target file: </span><span class="si">{</span><span class="n">pon</span><span class="o">.</span><span class="n">target_regions_file</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Targets digest: </span><span class="si">{</span><span class="n">pon</span><span class="o">.</span><span class="n">target_regions_sha256</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">krewlyzer.pon.model</span><span class="w"> </span><span class="kn">import</span> <span class="n">PonModel</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="n">pon</span> <span class="o">=</span> <span class="n">PonModel</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">"msk-access.pon.parquet"</span><span class="p">)</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Panel mode: </span><span class="si">{</span><span class="n">pon</span><span class="o">.</span><span class="n">panel_mode</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Target file: </span><span class="si">{</span><span class="n">pon</span><span class="o">.</span><span class="n">target_regions_file</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Targets digest: </span><span class="si">{</span><span class="n">pon</span><span class="o">.</span><span class="n">target_regions_sha256</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
 <p><strong>Scoring refuses a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built on other targets than the run's</strong>, before any work, with an error
 naming both targets files. The digests are compared, so the same targets gzipped or <code>chr</code>-named
@@ -3458,7 +3339,7 @@ features unscored. See <a href="../../reference/pon-models/#targets-compatibilit
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 15:46:42 UTC"><span class="timeago" datetime="2026-12-22T15:46:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 15:46:42 UTC">2026-12-22</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 20:52:22 UTC"><span class="timeago" datetime="2026-12-22T20:52:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 20:52:22 UTC">2026-12-22</span>
   </span>
 
     

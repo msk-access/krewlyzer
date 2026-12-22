@@ -1910,11 +1910,11 @@ Use mouse to pan and zoom
 <a href="#__codelineno-1-12" id="__codelineno-1-12" name="__codelineno-1-12"></a><span class="n">_core</span><span class="o">.</span><span class="n">run_unified_pipeline</span><span class="p">(</span>
 <a href="#__codelineno-1-13" id="__codelineno-1-13" name="__codelineno-1-13"></a>    <span class="n">bed_path</span><span class="p">,</span> <span class="n">correction_input_path</span><span class="p">,</span>
 <a href="#__codelineno-1-14" id="__codelineno-1-14" name="__codelineno-1-14"></a>    <span class="n">fsc_bins</span><span class="p">,</span> <span class="n">fsc_output</span><span class="p">,</span>
-<a href="#__codelineno-1-15" id="__codelineno-1-15" name="__codelineno-1-15"></a>    <span class="n">wps_regions</span><span class="p">,</span> <span class="n">wps_output</span><span class="p">,</span>
+<a href="#__codelineno-1-15" id="__codelineno-1-15" name="__codelineno-1-15"></a>    <span class="n">wps_regions</span><span class="p">,</span> <span class="n">wps_output</span><span class="p">,</span> <span class="n">wps_panel_output</span><span class="p">,</span>
 <a href="#__codelineno-1-16" id="__codelineno-1-16" name="__codelineno-1-16"></a>    <span class="n">wps_background_regions</span><span class="p">,</span> <span class="n">wps_background_output</span><span class="p">,</span> <span class="n">wps_empty</span><span class="p">,</span>
 <a href="#__codelineno-1-17" id="__codelineno-1-17" name="__codelineno-1-17"></a>    <span class="n">fsd_arms</span><span class="p">,</span> <span class="n">fsd_output</span><span class="p">,</span>
 <a href="#__codelineno-1-18" id="__codelineno-1-18" name="__codelineno-1-18"></a>    <span class="n">ocf_regions</span><span class="p">,</span> <span class="n">ocf_output</span><span class="p">,</span>
-<a href="#__codelineno-1-19" id="__codelineno-1-19" name="__codelineno-1-19"></a>    <span class="n">target_regions_path</span><span class="p">,</span> <span class="n">bait_padding</span><span class="p">,</span>
+<a href="#__codelineno-1-19" id="__codelineno-1-19" name="__codelineno-1-19"></a>    <span class="n">target_regions_path</span><span class="p">,</span>
 <a href="#__codelineno-1-20" id="__codelineno-1-20" name="__codelineno-1-20"></a>    <span class="n">output_format</span><span class="p">,</span> <span class="n">compress</span><span class="p">,</span> <span class="n">silent</span>
 <a href="#__codelineno-1-21" id="__codelineno-1-21" name="__codelineno-1-21"></a><span class="p">)</span>
 <a href="#__codelineno-1-22" id="__codelineno-1-22" name="__codelineno-1-22"></a>
@@ -1959,7 +1959,12 @@ Use mouse to pan and zoom
 <tr>
 <td><code>wps_output</code></td>
 <td>Option<pathbuf></pathbuf></td>
-<td><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> foreground output parquet</td>
+<td><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> foreground output parquet: with targets, the off-target fragments over the anchors no target is within reach of</td>
+</tr>
+<tr>
+<td><code>wps_panel_output</code></td>
+<td>Option<pathbuf></pathbuf></td>
+<td>With targets, the on-target fragments over the rest</td>
 </tr>
 <tr>
 <td><code>wps_background_regions</code></td>
@@ -2000,11 +2005,6 @@ Use mouse to pan and zoom
 <td><code>target_regions_path</code></td>
 <td>Option<pathbuf></pathbuf></td>
 <td>Panel target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (on/off split)</td>
-</tr>
-<tr>
-<td><code>bait_padding</code></td>
-<td>u64</td>
-<td>Bait edge padding in bp (default: 50)</td>
 </tr>
 <tr>
 <td><code>silent</code></td>
@@ -2064,10 +2064,6 @@ Use mouse to pan and zoom
 <tr>
 <td><code>wps_processor.py</code></td>
 <td><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> post-processing</td>
-</tr>
-<tr>
-<td><code>wps_anchor_filter.py</code></td>
-<td>Panel-specific anchor filtering</td>
 </tr>
 <tr>
 <td><code>motif_processor.py</code></td>
@@ -2194,17 +2190,13 @@ Use mouse to pan and zoom
 </table>
 <h3 id="assay-specific-assets">Assay-Specific Assets</h3>
 <p>For MSK-ACCESS panels, <code>AssetManager</code> provides assay-aware resolution:</p>
-<div class="highlight"><pre><span></span><code><a href="#__codelineno-3-1" id="__codelineno-3-1" name="__codelineno-3-1"></a><span class="c1"># Get panel-specific WPS anchors</span>
-<a href="#__codelineno-3-2" id="__codelineno-3-2" name="__codelineno-3-2"></a><span class="n">xs2_anchors</span> <span class="o">=</span> <span class="n">assets</span><span class="o">.</span><span class="n">get_wps_anchors</span><span class="p">(</span><span class="s2">"xs2"</span><span class="p">)</span>  
-<a href="#__codelineno-3-3" id="__codelineno-3-3" name="__codelineno-3-3"></a><span class="c1"># → WpsAnchors/GRCh37/xs2.wps_anchors.bed.gz</span>
+<div class="highlight"><pre><span></span><code><a href="#__codelineno-3-1" id="__codelineno-3-1" name="__codelineno-3-1"></a><span class="c1"># Get panel targets</span>
+<a href="#__codelineno-3-2" id="__codelineno-3-2" name="__codelineno-3-2"></a><span class="n">xs2_targets</span> <span class="o">=</span> <span class="n">assets</span><span class="o">.</span><span class="n">get_targets</span><span class="p">(</span><span class="s2">"xs2"</span><span class="p">)</span>
+<a href="#__codelineno-3-3" id="__codelineno-3-3" name="__codelineno-3-3"></a><span class="c1"># → targets/GRCh37/xs2.targets.bed</span>
 <a href="#__codelineno-3-4" id="__codelineno-3-4" name="__codelineno-3-4"></a>
-<a href="#__codelineno-3-5" id="__codelineno-3-5" name="__codelineno-3-5"></a><span class="c1"># Get panel targets</span>
-<a href="#__codelineno-3-6" id="__codelineno-3-6" name="__codelineno-3-6"></a><span class="n">xs2_targets</span> <span class="o">=</span> <span class="n">assets</span><span class="o">.</span><span class="n">get_targets</span><span class="p">(</span><span class="s2">"xs2"</span><span class="p">)</span>
-<a href="#__codelineno-3-7" id="__codelineno-3-7" name="__codelineno-3-7"></a><span class="c1"># → targets/GRCh37/xs2.targets.bed</span>
-<a href="#__codelineno-3-8" id="__codelineno-3-8" name="__codelineno-3-8"></a>
-<a href="#__codelineno-3-9" id="__codelineno-3-9" name="__codelineno-3-9"></a><span class="c1"># Get panel PON</span>
-<a href="#__codelineno-3-10" id="__codelineno-3-10" name="__codelineno-3-10"></a><span class="n">xs2_pon</span> <span class="o">=</span> <span class="n">assets</span><span class="o">.</span><span class="n">get_pon</span><span class="p">(</span><span class="s2">"xs2"</span><span class="p">)</span>
-<a href="#__codelineno-3-11" id="__codelineno-3-11" name="__codelineno-3-11"></a><span class="c1"># → pon/GRCh37/xs2.all_unique.pon.parquet</span>
+<a href="#__codelineno-3-5" id="__codelineno-3-5" name="__codelineno-3-5"></a><span class="c1"># Get panel PON</span>
+<a href="#__codelineno-3-6" id="__codelineno-3-6" name="__codelineno-3-6"></a><span class="n">xs2_pon</span> <span class="o">=</span> <span class="n">assets</span><span class="o">.</span><span class="n">get_pon</span><span class="p">(</span><span class="s2">"xs2"</span><span class="p">)</span>
+<a href="#__codelineno-3-7" id="__codelineno-3-7" name="__codelineno-3-7"></a><span class="c1"># → pon/GRCh37/xs2.all_unique.pon.parquet</span>
 </code></pre></div>
 <h3 id="auto-loading-with-assay">Auto-Loading with <code>--assay</code></h3>
 <p>All CLI tools support auto-loading bundled assets via <code>--assay</code>:</p>
@@ -2221,7 +2213,6 @@ Use mouse to pan and zoom
 <thead>
 <tr>
 <th>Assay</th>
-<th style="text-align: center;"><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> Anchors</th>
 <th style="text-align: center;">Target Genes</th>
 <th style="text-align: center;"><abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr></th>
 </tr>
@@ -2229,13 +2220,11 @@ Use mouse to pan and zoom
 <tbody>
 <tr>
 <td><code>xs1</code> (MSK-ACCESS v1)</td>
-<td style="text-align: center;">1,611</td>
 <td style="text-align: center;">128</td>
 <td style="text-align: center;">✓</td>
 </tr>
 <tr>
 <td><code>xs2</code> (MSK-ACCESS v2)</td>
-<td style="text-align: center;">1,820</td>
 <td style="text-align: center;">146</td>
 <td style="text-align: center;">✓</td>
 </tr>
@@ -2246,15 +2235,13 @@ Use mouse to pan and zoom
 <a href="#__codelineno-5-2" id="__codelineno-5-2" name="__codelineno-5-2"></a>├── ChromosomeArms/{GRCh37,GRCh38}/
 <a href="#__codelineno-5-3" id="__codelineno-5-3" name="__codelineno-5-3"></a>├── ChromosomeBins/{GRCh37,GRCh38}/
 <a href="#__codelineno-5-4" id="__codelineno-5-4" name="__codelineno-5-4"></a>├── WpsAnchors/{GRCh37,GRCh38}/
-<a href="#__codelineno-5-5" id="__codelineno-5-5" name="__codelineno-5-5"></a>│   ├── {hg19,hg38}.wps_anchors.bed.gz    # Genome-wide
-<a href="#__codelineno-5-6" id="__codelineno-5-6" name="__codelineno-5-6"></a>│   ├── xs1.wps_anchors.bed.gz             # MSK-ACCESS v1
-<a href="#__codelineno-5-7" id="__codelineno-5-7" name="__codelineno-5-7"></a>│   └── xs2.wps_anchors.bed.gz             # MSK-ACCESS v2
-<a href="#__codelineno-5-8" id="__codelineno-5-8" name="__codelineno-5-8"></a>├── WpsBackground/{GRCh37,GRCh38}/
-<a href="#__codelineno-5-9" id="__codelineno-5-9" name="__codelineno-5-9"></a>├── OpenChromatinRegion/{GRCh37}/          # hg19 only
-<a href="#__codelineno-5-10" id="__codelineno-5-10" name="__codelineno-5-10"></a>├── gc/{GRCh37,GRCh38}/
-<a href="#__codelineno-5-11" id="__codelineno-5-11" name="__codelineno-5-11"></a>├── genes/{GRCh37}/                         # Gene BEDs per assay
-<a href="#__codelineno-5-12" id="__codelineno-5-12" name="__codelineno-5-12"></a>├── targets/{GRCh37}/                       # Target BEDs per assay
-<a href="#__codelineno-5-13" id="__codelineno-5-13" name="__codelineno-5-13"></a>└── pon/{GRCh37}/                           # Pre-built PON models
+<a href="#__codelineno-5-5" id="__codelineno-5-5" name="__codelineno-5-5"></a>│   └── {hg19,hg38}.wps_anchors.bed.gz    # Genome-wide
+<a href="#__codelineno-5-6" id="__codelineno-5-6" name="__codelineno-5-6"></a>├── WpsBackground/{GRCh37,GRCh38}/
+<a href="#__codelineno-5-7" id="__codelineno-5-7" name="__codelineno-5-7"></a>├── OpenChromatinRegion/{GRCh37}/          # hg19 only
+<a href="#__codelineno-5-8" id="__codelineno-5-8" name="__codelineno-5-8"></a>├── gc/{GRCh37,GRCh38}/
+<a href="#__codelineno-5-9" id="__codelineno-5-9" name="__codelineno-5-9"></a>├── genes/{GRCh37}/                         # Gene BEDs per assay
+<a href="#__codelineno-5-10" id="__codelineno-5-10" name="__codelineno-5-10"></a>├── targets/{GRCh37}/                       # Target BEDs per assay
+<a href="#__codelineno-5-11" id="__codelineno-5-11" name="__codelineno-5-11"></a>└── pon/{GRCh37}/                           # Pre-built PON models
 </code></pre></div>
 <hr>
 <h2 id="python-vs-rust-responsibilities">Python vs Rust Responsibilities</h2>
@@ -2654,7 +2641,7 @@ Use mouse to pan and zoom
 <span class="md-icon" title="Last update">
 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
 </span>
-<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 14, 2026 03:18:11 UTC"><span class="timeago" datetime="2026-12-14T03:18:11+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 14, 2026 03:18:11 UTC">2026-12-14</span>
+<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 20:52:22 UTC"><span class="timeago" datetime="2026-12-22T20:52:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 20:52:22 UTC">2026-12-22</span>
 </span>
 <span class="md-source-file__fact">
 <span class="md-icon" title="Created">

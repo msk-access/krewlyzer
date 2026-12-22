@@ -3353,6 +3353,16 @@
 <h3 id="removed">Removed</h3>
 <ul>
 <li>
+<p><strong><code>--bait-padding</code> (<code>wps</code>, <code>run-all</code>), Nextflow's <code>--bait_padding</code> and <code>--asset_dir</code>, and the
+  <code>capture_mask</code> column (breaking).</strong> The mask marked the bins inside a bait and away from its
+  edges, and nothing scored by it; <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> now says which bins its fragments can reach instead (see
+  Changed). <code>--asset_dir</code> was read only for an assay's own <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> anchors, which no longer exist.
+  Each option is refused as unknown: by the command line with exit 2, and by Nextflow 26.04 at
+  launch. Take <code>--asset_dir</code> and <code>--bait_padding</code> out of launch commands. With them go
+  <code>AssetManager.get_wps_anchors</code> and <code>krewlyzer._core.wps.calculate_wps</code>, a per-base writer no
+  command called.</p>
+</li>
+<li>
 <p><strong><code>build-gc-reference --target-regions</code> (<code>-T</code>).</strong> It wrote
   <code>ref_genome_GC_{genome}.ontarget.parquet</code>: the expected counts over the 100 kb genome bins that
   touch a target, whose <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> is the genome's, not the targets'. Nothing read it. The on-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
@@ -3895,6 +3905,34 @@ every fragment, and on-target ones from the bundled site subsets.
 <code>.OCF.offtarget</code> table is written; read <code>.OCF</code>. The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s <code>ocf_baseline_offtarget</code> block is
 gone: <code>ocf_baseline</code> is built from the donors' main tables. build-pon refuses a donor whose
 record has no <code>ocf_status</code> (rerun it). Rebuild the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>.
+- <strong>A panel's <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> tables hold one population each, split by reach.</strong> <code>WPS</code> and <code>WPS.panel</code>
+  counted every fragment near their anchors, so capture moved both as much as the sample did, and
+  the pipeline measured <code>WPS</code> over the assay's own anchors when <code>--asset_dir</code> was set. Now each
+  genome-wide anchor belongs to one table: <code>WPS.panel</code> holds those with a target within reach, over the
+  on-target fragments, and <code>WPS</code> the rest, over the off-target ones. Reach is how far past a target an
+  on-target fragment can change the score, worked out from the fragment lengths and windows <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>
+  uses: 239 bp past the anchor's window for the nucleosome stream. The panel table follows the
+  run's targets, not its assay, so it exists for any panel and on GRCh38; without targets there is
+  none, whatever the assay, and run-all records <code>panel_wps_status=not_requested</code>. One no on-target
+  fragment covered an anchor of is not written, and the record says why (<code>unavailable</code>).
+  - <code>WPS.panel</code> gains <code>reachable_nuc</code> and <code>reachable_tf</code>: the bins an on-target fragment can reach.
+    The rest have no <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> (NaN, where they held 0), and the baselines, z-scores, amplitude and shape
+    read the others alone. <code>wps_phase_shift_bp</code> is searched where enough bins are left, and
+    <code>wps_phase_at_search_limit</code> marks an end of that search too.
+  - The panel anchors' amplitude and shape have baselines of their own in the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s
+    <code>wps_shape_baseline</code>; they were scored by the genome-wide table's rows.
+  - <code>WPS_background</code> leaves out the Alus with a target within reach, whose captured fragments
+    made up an estimated 59% (XS1) and 24% (XS2) of the stack, and the run logs how many: about
+    0.15% of them for MSK-ACCESS.
+  - <code>--wps-anchors</code> (Nextflow's <code>--wps_anchors</code>) with a panel's own anchors, which the docs
+    recommended for MSK-ACCESS (<code>xs1.wps_anchors.bed.gz</code>), is refused, naming the file: all of them have a
+    target within reach, which leaves the main table none. Leave the option out. A main table with
+    no row for another reason is a WARNING, where it was logged as done and, with a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>, blamed
+    on the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>.</p>
+<p><strong>Output change:</strong> a panel's <code>WPS</code>, <code>WPS.panel</code> and <code>WPS_background</code> change, and <code>capture_mask</code>
+is gone from both <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> tables. A bin of <code>WPS.panel</code> out of reach is NaN: reduce its profiles with
+a NaN-aware mean. WGS values do not change, but for <code>stacked_wps_tf</code> (see Fixed). Rebuild the
+<abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>: its <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> baselines were built from the old tables.
 - <strong>Each fragment is corrected with its own population's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model.</strong> The unified pipeline (<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>,
   <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>) corrected every fragment with the off-target model, its <code>.ontarget</code> tables
   included, so a panel's on-target fragments were weighted for the off-target fragments' <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias,
@@ -3922,8 +3960,14 @@ counts.
 <strong>Output change:</strong> a panel's <code>MDS.exon</code> and <code>MDS.gene</code> values and <code>n_fragments</code> change.
 Rebuild the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>: its <code>region_mds</code> and <code>region_mds_exon</code> baselines were built from the old
 counts.
+- <strong>The Alu background's TF stack is measured.</strong> <code>stacked_wps_tf</code> and <code>mean_wps_tf</code> were 0 in
+  every sample: both streams were stacked over the nucleosome's 121-base window, which no TF
+  fragment (at most 80 bp) spans. Each stream now uses its own. <code>validate-output</code> checks both
+  stacks, which it did not.
+- <strong>The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> baseline reads a missing bin as missing.</strong> A bin a donor's table stored as null,
+  as pandas writes NaN, was read as 0, and the baseline's mean and spread there came from it.
 - <strong>A single tool exits 1 when a stage it asked for fails.</strong> <code>fsc</code> with an assay whose gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>
-  failed, <code>wps</code> whose panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> failed, and <code>region-entropy</code> whose <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> or <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> failed each logged
+  failed and <code>region-entropy</code> whose <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> or <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> failed each logged
   a WARNING, recorded the stage <code>failed</code> and exited 0, with the table missing; <code>region-entropy</code>
   had exited 1 when it called Rust itself. Each now exits 1 once the record is written, naming
   the stage and the error's class. run-all and <code>build-pon</code> still carry on past a failed stage.
@@ -4069,7 +4113,7 @@ counts.
   <code>pon/GRCh37/&lt;assay&gt;.pon.parquet</code>, a name the shipped PONs do not have, and ignored
   <code>--pon_variant</code>, and for <code>targets/GRCh37/&lt;assay&gt;.targets.bed</code>, where the shipped targets are
   <code>.bed.gz</code>: with the shipped data it found neither, warned, and krewlyzer resolved them in each
-  task. krewlyzer alone resolves them now; <code>--asset_dir</code> serves only <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> anchors. A folder of
+  task. krewlyzer alone resolves them now. A folder of
   uncompressed targets laid out as the pipeline looked for them is no longer read: name its
   file in the row's <code>targets</code> or <code>--targets</code>.</p>
 <ul>
@@ -4112,22 +4156,6 @@ counts.
   longer hands it one. The check that every flag a module passes is an option of its tool read
   only <code>--long</code> flags; it now reads single-dash ones too (<code>-r</code>, and <code>-mq</code> whole). A stub run
   executes no tool, so it could not see this either.</li>
-<li><strong>Panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> is measured only over a panel's own anchors (#110).</strong> An assay with no <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>
-  anchors of its own for the run's genome -- <code>--assay wgs</code>, <code>xs1</code> or <code>xs2</code> on GRCh38, or any
-  assay none are bundled for -- had the genome-wide anchors stand in for them, after a
-  warning: panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> measured them and recorded <code>panel_wps_status=ran</code>, and without
-  <code>--wps-anchors</code> <code>WPS.panel.parquet</code> was <code>WPS.parquet</code> again, row for row. <code>--assay wgs</code> now
-  asks for no panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>: no table, no warning, and run-all records <code>not_requested</code>, as it does
-  for a run with no assay. Another assay without anchors writes no table and records
-  <code>unavailable</code>, with a warning that names the genome. A run-all rerun into a folder that holds
-  the earlier table removes it. A panel <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> whose assay has no anchors for the genome is no
-  longer written: <code>build-pon</code> stops, naming the missing <code>wps_baseline_panel</code> block, where it
-  stored the genome-wide anchors as the panel baseline. <code>validate-output</code> reports the absent
-  <code>WPS.panel.parquet</code> as an error (<code>WPS.panel.ABSENT</code>): for a sample of such an assay, which
-  passed while the stand-in table was written, with the reason <code>panel_wps=unavailable</code>, so
-  <code>run-all --strict-validation</code> exits 1; and for a WGS sample, as it did for one run without
-  <code>--assay</code>. Whether a table downstream reads may be absent when its stage was not requested or
-  unavailable is the open #110 decision on WGS samples.</li>
 <li><strong>A log written to a file keeps each line whole (#110).</strong> Every command logs through Rich, which
   in a file (a SLURM or Nextflow log) laid each record out at 80 columns: it wrapped every longer
   line, padded each line to the width and left the time blank where it repeated. The
@@ -4657,11 +4685,11 @@ fresh folders.</p>
   <code>-params-file</code>, are not affected (<code>tests/nextflow_stub/test_boolean_params.py</code>, local).</p>
 </li>
 <li><strong>On Nextflow 26.04, a number given on the command line reached the pipeline as text.</strong> The
-  modules pass <code>--mapq</code>, <code>--minlen</code>, <code>--maxlen</code>, <code>--min-baseq</code> and <code>--bait-padding</code> only when
+  modules pass <code>--mapq</code>, <code>--minlen</code>, <code>--maxlen</code> and <code>--min-baseq</code> only when
   the value differs from the default, and text never equals a number, so <code>--mapq 20</code> put
   <code>--mapq 20</code> on every task, which changed nothing. A value that is not a whole number
   (<code>--mapq lots</code>, <code>--minlen 20.5</code>) was passed to every task, and each tool refused it (exit 2)
-  after the launch. <code>main.nf</code> now types the eight number params, so such a value stops the run
+  after the launch. <code>main.nf</code> now types the seven number params, so such a value stops the run
   at launch, as an empty value or a bare <code>--mapq</code> does; for <code>--queue_size</code> the message is the
   config's, <code>Unable to parse config file</code>, which does not name it. <code>nextflow_schema.json</code> now
   lists <code>min_baseq</code>, <code>queue_size</code> and <code>validate_min_samples</code>. Runs on 25.10, and numbers given
@@ -5164,8 +5192,8 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   not. The launch check
   now refuses, in its one error, an assay other than <code>XS1</code>, <code>XS2</code> or <code>WGS</code> (in any case; a row for
   another panel leaves it empty and gives <code>pon</code> and <code>targets</code>), a path the row's route reads that
-  does not exist, a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> it reads with no <code>.bai</code>, and a <code>--targets</code>, <code>--wps_anchors</code>,
-  <code>--wps_background</code> or <code>--asset_dir</code> that does not exist. A path the route does not read may be
+  does not exist, a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> it reads with no <code>.bai</code>, and a <code>--targets</code>, <code>--wps_anchors</code> or
+  <code>--wps_background</code> that does not exist. A path the route does not read may be
   missing: a <code>vcf</code> beside a <code>maf</code>, a <code>bed</code> beside a <code>bam</code>, an <code>mfsd_bam</code> with no variants (now not
   staged either, with a warning, so a run that copies its inputs does not fail on it), a <code>pon</code> or
   <code>targets</code> on a row no <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> or <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> tool reads or under its skip flag. The assay is handed on in
@@ -5602,8 +5630,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   the same inputs. The running sums now snap residue to exactly zero where they
   are integrated, and a bin no fragment reaches reports NaN -- 0/0 is not a
   protection fraction, and 0.0 would read as "nothing protected" -- so every
-  value is in [0, 1] or NaN (<code>null</code> in <code>features.json</code>). Its capture mask is unchanged (empty is not
-  unreliable) and its <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> stays 0.0, a real zero. <code>validate-output</code> now
+  value is in [0, 1] or NaN (<code>null</code> in <code>features.json</code>). Its <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> stays 0.0, a true zero. <code>validate-output</code> now
   reduces list columns with a mean of their non-NaN values: with a plain mean
   one NaN bin made the whole row NaN, every sample hashed alike, and a column
   that varies would have been reported as constant across the cohort. Fingerprints are now
@@ -5660,7 +5687,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   strands and requires identical vectors. In a window truncated by a
   chromosome start the anchor used to land outside its bin and the bins past
   the array kept their initial <code>0.0</code>, a reading where nothing was read; they
-  are now NaN, with an unreliable capture mask, and smoothing reads each run of
+  are now NaN, and smoothing reads each run of
   bins with a value on its own: the 11-bin filter does not skip NaN, and
   smoothing the whole vector made the five measured bins beside them NaN too.
   The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> builder fitted the shape baseline with a correlation of its own that

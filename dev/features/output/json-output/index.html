@@ -3570,9 +3570,9 @@ absent for WGS. <code>sync</code> and <code>sync_ontarget</code> follow the same
 </div>
 <hr>
 <h3 id="wps-panel-panel-mode-only"><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> Panel (Panel Mode Only)</h3>
-<p>Same schema as standard <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>/Parquet <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> output, but stored as row records and filtered to panel gene anchors.</p>
+<p><code>WPS.panel.parquet</code> as row records: the on-target fragments over the anchors with a target within reach, with the bins they can reach (<code>reachable_nuc</code>, <code>reachable_tf</code>). A bin out of reach is <code>null</code> in the profiles.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="nt">"wps_panel"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span><span class="nt">"n_anchors"</span><span class="p">:</span><span class="w"> </span><span class="mi">1820</span><span class="p">,</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span><span class="nt">"n_anchors"</span><span class="p">:</span><span class="w"> </span><span class="mi">373</span><span class="p">,</span>
 <a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">  </span><span class="nt">"data"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
 <a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">    </span><span class="p">{</span>
 <a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">      </span><span class="nt">"region_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ATM_TSS"</span><span class="p">,</span>
@@ -4019,7 +4019,7 @@ population without a table has no key.</p>
 - <code>fsc_gene</code>: 146 genes (gene-level <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>)
 - <code>fsc_region</code>: per-exon <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>
 - <code>fsc_region_e1</code>: first-exon <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>
-- <code>wps_panel</code>: 1,820 anchors
+- <code>wps_panel</code>: the anchors with a target within reach
 - <code>wps_background</code>: Alu stacking profiles
 - <code>ocf.on_target</code>, <code>tfbs.on_target</code>, <code>atac.on_target</code>: panel-specific entropy
 - <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> z-scores across all features</p>
@@ -4043,7 +4043,7 @@ population without a table has no key.</p>
 <h3 id="wps-windowed-protection-score_1"><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> (Windowed Protection Score)</h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>out/
 <a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>├── sample.WPS.parquet               # Per-region WPS profiles (foreground)
-<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>├── sample.WPS.panel.parquet         # Panel-specific anchors (with --assay)
+<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>├── sample.WPS.panel.parquet         # On-target, anchors near a target
 <a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a>└── sample.WPS_background.parquet    # Alu stacking profiles (background)
 </code></pre></div>
 <h3 id="motif-tissue-of-origin">Motif &amp; Tissue-of-Origin</h3>
@@ -4121,7 +4121,7 @@ population without a table has no key.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 15:46:42 UTC"><span class="timeago" datetime="2026-12-22T15:46:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 15:46:42 UTC">2026-12-22</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 20:52:22 UTC"><span class="timeago" datetime="2026-12-22T20:52:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 20:52:22 UTC">2026-12-22</span>
   </span>
 
     

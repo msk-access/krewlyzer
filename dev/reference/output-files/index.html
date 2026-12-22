@@ -5242,8 +5242,8 @@
 <tr>
 <td><a href="#wps-panel"><code>{s}.WPS.panel.parquet</code></a></td>
 <td><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr></td>
-<td>Panel anchors</td>
-<td>Gene-level nucleosome</td>
+<td>Per anchor near a target</td>
+<td>On-target nucleosome</td>
 </tr>
 <tr>
 <td><a href="#wps-background"><code>{s}.WPS_background.parquet</code></a></td>
@@ -5603,8 +5603,8 @@ JSON generation is independent of <code>--output-format</code> — you can use b
 </tbody>
 </table>
 <p>The tables of the panel's own regions have no variant: <code>FSC.gene</code>, <code>FSC.regions</code>,
-<code>FSC.regions.e1only</code>, <code>MDS.gene</code> and <code>MDS.exon</code> read the on-target fragments only. The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> tables
-read every fragment at their anchors.</p>
+<code>FSC.regions.e1only</code>, <code>MDS.gene</code>, <code>MDS.exon</code> and <code>WPS.panel</code> read the on-target fragments only.
+<code>WPS</code> and <code>WPS_background</code> read the off-target ones.</p>
 <p><strong>When a variant is absent.</strong> A panel run writes the on-target variant of <code>fsc_counts</code>, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>,
 <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <code>EndMotif</code>, <code>BreakPointMotif</code> and <code>MDS</code> only when it counted some on-target fragment:
 each counts only its own fragments (<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr> in their bins, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> within an arm and in
@@ -6197,11 +6197,6 @@ example below indexed columns that do not exist and raised <code>KeyError</code>
 <td>TF-footprint <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> per position (35–80 bp fragments)</td>
 </tr>
 <tr>
-<td><code>capture_mask</code></td>
-<td>list[int8]</td>
-<td>Per-position flag for panel capture overlap</td>
-</tr>
-<tr>
 <td><code>prot_frac_nuc</code></td>
 <td>list[float]</td>
 <td>Per-bin protected fraction, nucleosomal: spanning / (spanning + endpoints), in [0, 1]; NaN where no fragment reaches the bin (0/0)</td>
@@ -6218,6 +6213,8 @@ example below indexed columns that do not exist and raised <code>KeyError</code>
 </tr>
 </tbody>
 </table>
+<p>On a panel the table holds the off-target fragments, over the anchors with no target within reach
+(<a href="#wps-panel"><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> Panel</a> holds the rest). <code>capture_mask</code>, which earlier versions wrote, is gone.</p>
 <p><strong>With <code>--pon-model</code>, seven more.</strong> Absent from a <code>--skip-pon</code> run, and absent
 per anchor when that anchor is not in the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> — <code>null</code> rather than <code>0.0</code>, since
 a z of zero is a claim of perfect agreement.</p>
@@ -6258,12 +6255,12 @@ a z of zero is a claim of perfect agreement.</p>
 <tr>
 <td><code>wps_phase_shift_bp</code></td>
 <td>double</td>
-<td>Displacement against the baseline, in positions. <strong>Deliberately not z-scored</strong>: per anchor its intraclass correlation is 0.479, so roughly half of any lag is noise.</td>
+<td>Displacement against the baseline, in positions. <strong>Deliberately not z-scored</strong>: per anchor its intraclass correlation is 0.479, so roughly half of any lag is noise. Only displacements with at least 60 bins measured in both are searched; NaN when none has.</td>
 </tr>
 <tr>
 <td><code>wps_phase_at_search_limit</code></td>
 <td>bool</td>
-<td>The ±30 search ended on its own edge, so <code>wps_phase_shift_bp</code> is a boundary, not a measurement (invariant #3). Check this before believing a large shift.</td>
+<td>The search ended on its own edge (±30, or the last displacement with enough bins), so <code>wps_phase_shift_bp</code> is a boundary, not a measurement (invariant #3). Check this before believing a large shift.</td>
 </tr>
 </tbody>
 </table>
@@ -6278,7 +6275,7 @@ which is z-scored against a baseline of itself.</p>
 </div>
 <h4 id="purpose-use-cases_7">Purpose &amp; Use Cases</h4>
 <ul>
-<li><strong>Nucleosome positioning</strong>: <code>wps_nuc_smooth</code> detects nucleosome phasing at <abbr title="Transcription Start Site - Gene transcription initiation position">TSS</abbr>/<abbr title="CCCTC-binding factor - Chromatin architecture protein">CTCF</abbr> anchors</li>
+<li><strong>Nucleosome positioning</strong>: <code>wps_nuc</code> detects nucleosome phasing at <abbr title="Transcription Start Site - Gene transcription initiation position">TSS</abbr>/<abbr title="CCCTC-binding factor - Chromatin architecture protein">CTCF</abbr> anchors</li>
 <li><strong>TF accessibility</strong>: <code>wps_tf</code> / <code>prot_frac_tf</code> reflects accessible chromatin at TF binding sites</li>
 <li><strong>Cancer signal</strong>: Tumor DNA shows flattened/disrupted <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> profiles at <abbr title="Transcription Start Site - Gene transcription initiation position">TSS</abbr> of active genes</li>
 <li><strong>NRL (Nucleosome Repeat Length)</strong>: Computed in <code>WPS_background.parquet</code> from Alu stacking</li>
@@ -6318,27 +6315,41 @@ which is z-scored against a baseline of itself.</p>
 <hr>
 <h3 id="wps-panel"><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> Panel</h3>
 <p><strong>File:</strong> <code>{sample}.WPS.panel.parquet</code><br>
-<strong>Requires:</strong> <code>--assay</code> naming a panel whose anchors are bundled for the run's genome:
-<code>xs1</code> or <code>xs2</code> on GRCh37</p>
-<p>Same columns as <code>WPS.parquet</code>, filtered to panel gene anchors (~1,820 for xs2). Rows are panel-gene <abbr title="Transcription Start Site - Gene transcription initiation position">TSS</abbr> and <abbr title="CCCTC-binding factor - Chromatin architecture protein">CTCF</abbr> sites.</p>
-<p><strong>Since 0.9.0 these anchors are <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>-scored.</strong> They carry the same derived
-columns as <code>WPS.parquet</code> — <code>wps_nuc_z</code>, <code>wps_log_amplitude</code>,
-<code>wps_shape_corr</code>, <code>wps_phase_shift_bp</code> and their z-scores — computed against
-the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s <code>wps_baseline_panel</code> block. Before 0.9.0 that block was built and
-stored by every panel-mode <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> and read by nothing, so the anchors closest to
-the targeted regions were the only <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> output with no healthy comparison. The
-shape statistics borrow the genome-wide <code>wps_shape_baseline</code>: a few hundred
-panel anchors is too few to fit a second one, and they overlap the
-genome-wide set.</p>
-<p><code>--assay wgs</code> asks for no panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>: there is no table, and run-all records
-<code>panel_wps_status=not_requested</code>. Any other assay without anchors for the run's
-genome (<code>xs1</code> or <code>xs2</code> on GRCh38, or an assay none are bundled for) writes no
-table either, and records <code>unavailable</code> with a warning. Up to 0.9.2 the
-genome-wide anchors stood in for the missing ones and the stage was recorded as
-run: without <code>--wps-anchors</code>, the table was <code>WPS.parquet</code> again, row for row.
-<code>validate-output</code> reports the absent table as an error in both cases
-(<code>WPS.panel.ABSENT</code>, with the reason <code>panel_wps=unavailable</code> for an assay without
-anchors), so <code>run-all --strict-validation</code> exits 1.</p>
+<strong>Requires:</strong> targets, from <code>--assay</code> (<code>xs1</code> or <code>xs2</code> on GRCh37) or <code>--target-regions</code></p>
+<p>The anchors with a target within reach of their window, over the on-target fragments: the ones
+<code>WPS.parquet</code> leaves out, so an anchor is in one of the two tables, never both. Same columns as
+<code>WPS.parquet</code>, and two more:</p>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>reachable_nuc</code></td>
+<td>list[int8]</td>
+<td>1 where an on-target fragment can reach the bin in the nucleosome stream</td>
+</tr>
+<tr>
+<td><code>reachable_tf</code></td>
+<td>list[int8]</td>
+<td>The same for the TF stream, whose reach is shorter</td>
+</tr>
+</tbody>
+</table>
+<p>A bin out of reach has no <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> (NaN). Which ones are follows from the targets alone, so they are the
+same in every sample of a panel and in its <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>
+(<a href="../../features/core/wps/#on-a-panel-one-population-per-table">how reach is worked out</a>).</p>
+<p>With <code>--pon-model</code> the reachable bins are scored against the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s <code>wps_baseline_panel</code>, and the
+amplitude and shape against the panel anchors' own rows of <code>wps_shape_baseline</code>.</p>
+<p>A run without targets asks for no panel <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, whatever the assay: there is no table, and run-all
+records <code>panel_wps_status=not_requested</code>. A panel run in which no on-target fragment covered such
+an anchor writes no table either, removes an earlier run's, and records <code>unavailable</code> with a
+warning. <code>validate-output</code> reports the absent table as an error in both cases
+(<code>WPS.panel.ABSENT</code>), so <code>run-all --strict-validation</code> exits 1.</p>
 <h4 id="ml-use-case_7">ML Use Case</h4>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="n">df</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">read_parquet</span><span class="p">(</span><span class="s2">"sample.WPS.panel.parquet"</span><span class="p">)</span>
 <a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>
@@ -6346,8 +6357,8 @@ anchors), so <code>run-all --strict-validation</code> exits 1.</p>
 <a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a>
 <a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="n">X</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">([</span>
-<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>    <span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">"wps_nuc"</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">())</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span>
-<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>    <span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">"wps_tf"</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">())</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>    <span class="n">np</span><span class="o">.</span><span class="n">nanmean</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">"wps_nuc"</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span>        <span class="c1"># the reachable bins</span>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>    <span class="n">np</span><span class="o">.</span><span class="n">nanmean</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">"wps_tf"</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span>         <span class="c1"># NaN for anchors with none</span>
 <a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>    <span class="n">np</span><span class="o">.</span><span class="n">nanmean</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">"prot_frac_nuc"</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span>
 <a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a>    <span class="n">np</span><span class="o">.</span><span class="n">nanmean</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">(</span><span class="n">df</span><span class="p">[</span><span class="s2">"prot_frac_tf"</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span>   <span class="c1"># NaN for anchors with no TF fragment</span>
 <a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="p">])</span>
@@ -6359,7 +6370,7 @@ anchors), so <code>run-all --strict-validation</code> exits 1.</p>
 <hr>
 <h3 id="wps-background"><abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> Background</h3>
 <p><strong>File:</strong> <code>{sample}.WPS_background.parquet</code></p>
-<p>Hierarchical Alu element stacking analysis capturing <strong>global chromatin state and nucleosome repeat length (NRL)</strong>.</p>
+<p>Hierarchical Alu element stacking analysis capturing <strong>global chromatin state and nucleosome repeat length (NRL)</strong>. On a panel it is off-target: an element with a target within reach of its window is left out.</p>
 <h4 id="columns_5">Columns</h4>
 <table>
 <thead>
@@ -6378,22 +6389,22 @@ anchors), so <code>run-all --strict-validation</code> exits 1.</p>
 <tr>
 <td><code>stacked_wps_nuc</code></td>
 <td>float[]</td>
-<td>30-position binned stacked <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> (nucleosomal)</td>
+<td>Stacked <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> (nucleosomal), 200 bins of 10 bp</td>
 </tr>
 <tr>
 <td><code>stacked_wps_tf</code></td>
 <td>float[]</td>
-<td>30-position binned stacked <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> (TF)</td>
+<td>Stacked <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> (TF), 200 bins of 10 bp</td>
 </tr>
 <tr>
 <td><code>alu_count</code></td>
 <td>int</td>
-<td>Number of Alu elements in this group</td>
+<td>Fragment-element overlaps counted in this group</td>
 </tr>
 <tr>
-<td><code>mean_wps_nuc</code></td>
+<td><code>mean_wps_nuc</code>, <code>mean_wps_tf</code></td>
 <td>float</td>
-<td>Mean <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> amplitude</td>
+<td>Mean of each stack</td>
 </tr>
 <tr>
 <td><code>nrl_bp</code></td>
@@ -7417,7 +7428,7 @@ produced by one build against one baseline.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 15:46:42 UTC"><span class="timeago" datetime="2026-12-22T15:46:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 15:46:42 UTC">2026-12-22</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 20:52:22 UTC"><span class="timeago" datetime="2026-12-22T20:52:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 20:52:22 UTC">2026-12-22</span>
   </span>
 
     
