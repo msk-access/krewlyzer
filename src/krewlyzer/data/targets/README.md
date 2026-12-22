@@ -14,6 +14,29 @@ from here by `--assay` and `--genome` (`AssetManager.get_target_bed`), or from t
 No targets are bundled for GRCh38: a run with `--assay xs1` or `xs2` on that build is refused,
 never run as WGS.
 
+## What they are
+
+The capture probes of each panel, not the regions it was designed to cover: a fragment caught by a
+probe outside a designed region is on-target all the same. Each probe is one row, padded on both
+sides by the `PAD` of `scripts/build_targets.py`, and probes may overlap or repeat.
+
+They are built from the probe lists in `GRCh37/sources/`, which are the rows of the panels' Picard
+interval lists (1-based, both ends included):
+
+| Assay | Probe lists |
+|-------|-------------|
+| `xs1` | `xs1.probe-A.intervals.tsv`, `xs1.probe-B.intervals.tsv` |
+| `xs2` | `xs2.probes.intervals.tsv` |
+
+To rebuild one after its probe lists or the padding change:
+
+```bash
+python scripts/build_targets.py --assay xs2
+```
+
+A test rebuilds both and compares them with the bundled files. Changing either file changes its
+digest (below), so every PON built on it has to be built again.
+
 ## How a targets file is read
 
 One reader (`rust/src/targets.rs`) reads every targets file, bundled or given with

@@ -194,6 +194,14 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **The bundled XS1 and XS2 targets are the capture probes.** `xs2.targets.bed.gz` held the
+  regions the panel was designed to cover, so a fragment caught by a probe outside them counted as
+  off-target. It now holds the 3,547 probes, 427,925 bases against 308,257. `xs1.targets.bed.gz`
+  already held its 3,339 probes. Every probe in both is padded by 1 base on each side, which gives
+  XS1's 4 zero-length fingerprint probes a length. The probe lists are bundled beside them, and
+  `scripts/build_targets.py` builds both files. They have 3 columns: the region names are gone, and
+  nothing read them. On- and off-target tables change, most for XS2, and a PON built on the earlier
+  targets is refused: build it again.
 - **Every record gains `motif_status` and `motif_error` (#110).** The `motif` stage is the
   genome-wide motif tables (`EndMotif`, `EndMotif1mer`, `BreakPointMotif`, `MDS`): `ran` when they
   are written, `unavailable` for a `build-pon` donor given as a fragment BED, which has no reads to

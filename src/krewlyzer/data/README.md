@@ -29,7 +29,8 @@ data/
 ├── targets/             # Target region BEDs for panels
 │   └── GRCh37/
 │       ├── xs1.targets.bed.gz          # MSK-ACCESS v1 targets (probe-A + probe-B)
-│       └── xs2.targets.bed.gz          # MSK-ACCESS v2 targets
+│       ├── xs2.targets.bed.gz          # MSK-ACCESS v2 targets
+│       └── sources/                    # The probe lists both are built from
 ├── pon/                 # Panel of Normals models
 ├── TFBS/                # Transcription factor binding sites for region entropy
 └── ATAC/                # ATAC-seq peaks for region entropy
@@ -89,8 +90,9 @@ Panel of Normals (PON) models for z-score normalization.
 
 ### targets
 Target region BED files for panel sequencing.
-- `xs1.targets.bed.gz` - MSK-ACCESS v1 capture regions (probe-A + probe-B, BGZF compressed)
-- `xs2.targets.bed.gz` - MSK-ACCESS v2 capture regions (BGZF compressed)
+- `xs1.targets.bed.gz` - MSK-ACCESS v1 capture probes (probe-A + probe-B)
+- `xs2.targets.bed.gz` - MSK-ACCESS v2 capture probes
+- `sources/` - the probe lists `scripts/build_targets.py` builds them from (see `targets/README.md`)
 
 ### genes
 Gene-grouped target regions for gene-centric analysis.

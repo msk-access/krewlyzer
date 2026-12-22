@@ -699,7 +699,9 @@ git lfs pull
 
 ### 1. Target Regions
 
-Place in `src/krewlyzer/data/targets/GRCh37/`. The on-target TFBS and ATAC tables
+Place in `src/krewlyzer/data/targets/GRCh37/`. Use the panel's capture probes, not its designed
+regions: a fragment is on-target when it overlaps a target. `scripts/build_targets.py` builds the
+file from a probe list. The on-target TFBS and ATAC tables
 read the genome-wide sites these targets overlap, so a panel needs no site files of its own:
 
 ```bash
