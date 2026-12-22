@@ -64,6 +64,7 @@ OFF_TARGET = (
     ".ATAC.parquet",
     ".ATAC.sync.parquet",
     ".WPS.parquet",
+    ".WPS_background.parquet",
 )
 
 #: The tables its on-target fragments make: the `.ontarget` tables, and those of the panel's own
@@ -90,10 +91,6 @@ ON_TARGET = (
     ".MDS.exon.parquet",
     ".WPS.panel.parquet",
 )
-
-#: The Alu background still reads every fragment: the invariance tests expect it to fail,
-#: strictly, until it holds the off-target ones and moves into the list above.
-POOLED_UNTIL_PR4 = (".WPS_background.parquet",)
 
 #: Tables that are no one population's, and why.
 NOT_SPLIT = {
@@ -212,19 +209,12 @@ def _unchanged_by_the_other_side(runs, suffix: str, other: str, own: str) -> Non
     ), f"{base.name} did not change when fragments were added {own} target"
 
 
-def _pooled(tables):
-    return [
-        pytest.param(t, marks=pytest.mark.xfail(strict=True, reason="WPS: PR 4"))
-        for t in tables
-    ]
-
-
-@pytest.mark.parametrize("table", [*OFF_TARGET, *_pooled(POOLED_UNTIL_PR4)])
+@pytest.mark.parametrize("table", OFF_TARGET)
 def test_adding_on_target_fragments_leaves_off_target_tables_unchanged(runs, table):
     _unchanged_by_the_other_side(runs, table, other="on", own="off")
 
 
-@pytest.mark.parametrize("table", [*ON_TARGET, *_pooled(POOLED_UNTIL_PR4)])
+@pytest.mark.parametrize("table", ON_TARGET)
 def test_adding_off_target_fragments_leaves_on_target_tables_unchanged(runs, table):
     _unchanged_by_the_other_side(runs, table, other="off", own="on")
 
@@ -232,7 +222,7 @@ def test_adding_off_target_fragments_leaves_on_target_tables_unchanged(runs, tab
 def test_every_table_is_classified(runs):
     """Every table the contract declares or a panel run writes is in exactly one list above, so a
     new table cannot go unchecked."""
-    lists = [*OFF_TARGET, *ON_TARGET, *POOLED_UNTIL_PR4, *NOT_SPLIT]
+    lists = [*OFF_TARGET, *ON_TARGET, *NOT_SPLIT]
     assert len(lists) == len(set(lists)), "a table is in two lists"
     declared = {
         *feature_table_suffixes(),

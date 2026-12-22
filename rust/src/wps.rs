@@ -1140,9 +1140,25 @@ impl WpsBackgroundConsumer {
     /// Total stacked profile: 850 + 300 + 850 = 2000bp, Alu body centred.
     const PROFILE_LENGTH: usize = Self::FLANK_BP * 2 + Self::ALU_BODY_BP;
     
-    pub fn new(regions: Vec<AluRegion>, chrom_map: &mut crate::bed::ChromosomeMap) -> Self {
+    /// The stack over `regions`, less those a target is within reach of (none without targets): the
+    /// main anchors' rule, over an element's window of its body and `FLANK_BP` a side. Near a target
+    /// that window would lose the fragments that also touch it, by construction, and the stack
+    /// weighs every fragment alike, so the captured ones there made up much of it. No on-target
+    /// fragment WPS counts gets to an element that is left, so none is stacked.
+    pub fn new(
+        mut regions: Vec<AluRegion>,
+        chrom_map: &mut crate::bed::ChromosomeMap,
+        targets: Option<&Targets>,
+        config: WpsConfig,
+    ) -> Self {
         use coitrees::{COITree, IntervalNode};
         
+        if let Some(t) = targets {
+            let (n, flank) = (regions.len(), Self::FLANK_BP as u64);
+            regions.retain(|r| !t.within(&r.chrom, r.start.saturating_sub(flank), r.end + flank, config.reach_nuc()));
+            info!("WPS background: {} of {n} Alus; {} within reach of a target", regions.len(), n - regions.len());
+        }
+
         // Initialize accumulators for all groups
         let mut accumulators: HashMap<String, (Vec<f64>, Vec<f64>, u64, u64, u64)> = HashMap::new();
         
@@ -1195,22 +1211,17 @@ impl WpsBackgroundConsumer {
         Self {
             trees: Arc::new(trees),
             regions: Arc::new(regions),
-            config: Arc::new(WpsConfig::default()),
+            config: Arc::new(config),
             accumulators,
         }
     }
     
-    /// Helper to add signal to a group accumulator
-    fn add_to_group(&mut self, group_name: &str, pos: usize, nuc_weight: f64, tf_weight: f64, is_valid_frag: bool) {
-        if let Some((wps_nuc, wps_tf, count, nuc_frags, tf_frags)) = self.accumulators.get_mut(group_name) {
+    /// Add signal at one position of a group's stacks
+    fn add_to_group(&mut self, group_name: &str, pos: usize, nuc_weight: f64, tf_weight: f64) {
+        if let Some((wps_nuc, wps_tf, ..)) = self.accumulators.get_mut(group_name) {
             if pos < Self::PROFILE_LENGTH {
                 wps_nuc[pos] += nuc_weight;
                 wps_tf[pos] += tf_weight;
-            }
-            if is_valid_frag {
-                *count += 1;
-                if nuc_weight > 0.0 { *nuc_frags += 1; }
-                if tf_weight > 0.0 { *tf_frags += 1; }
             }
         }
     }
@@ -1567,54 +1578,46 @@ impl crate::engine::FragmentConsumer for WpsBackgroundConsumer {
                 let is_minus = region.strand == "-";
                 let subfamily = region.subfamily.clone();
                 let chrom = region.chrom.clone();
-                // Not `continue` when the range is empty: the overlap is still
-                // counted below whether or not the fragment spans anything.
-                let (lo, hi) = background_spanning_range(
-                    region.start,
-                    Self::FLANK_BP as i64,
-                    fragment.start,
-                    fragment.end,
-                    self.config.nuc_window,
-                    Self::PROFILE_LENGTH,
-                );
-
-                // Spanning positions (none when lo > hi)
-                for pos in lo..=hi {
-                    let idx = if is_minus {
-                        Self::PROFILE_LENGTH as i64 - 1 - pos
-                    } else {
-                        pos
-                    } as usize;
-                    
-                    // Add to Global_All
-                    self.add_to_group("Global_All", idx, nuc_weight, tf_weight, false);
-                    
-                    // Add to Family group
-                    let family_key = format!("Family_{}", subfamily);
-                    self.add_to_group(&family_key, idx, nuc_weight, tf_weight, false);
-                    
-                    // Add to Chromosome group
-                    let chr_key = format!("Chr{}_All", chrom);
-                    self.add_to_group(&chr_key, idx, nuc_weight, tf_weight, false);
+                let region_start = region.start;
+                let groups = ["Global_All".to_string(), format!("Family_{subfamily}"), format!("Chr{chrom}_All")];
+                // Each stream over its own protection window: a TF fragment spans no nucleosome one.
+                // A stream the fragment is not of, or spans nothing in, adds nothing here; the
+                // overlap is counted below all the same.
+                for (nuc, tf, window) in [
+                    (nuc_weight, 0.0, self.config.nuc_window),
+                    (0.0, tf_weight, self.config.tf_window),
+                ] {
+                    if nuc == 0.0 && tf == 0.0 {
+                        continue;
+                    }
+                    let (lo, hi) = background_spanning_range(
+                        region_start,
+                        Self::FLANK_BP as i64,
+                        fragment.start,
+                        fragment.end,
+                        window,
+                        Self::PROFILE_LENGTH,
+                    );
+                    // Spanning positions (none when lo > hi)
+                    for pos in lo..=hi {
+                        let idx = if is_minus {
+                            Self::PROFILE_LENGTH as i64 - 1 - pos
+                        } else {
+                            pos
+                        } as usize;
+                        for group in &groups {
+                            self.add_to_group(group, idx, nuc, tf);
+                        }
+                    }
                 }
                 
                 // Count once per region overlap
-                if let Some((_, _, count, nuc_frags, tf_frags)) = self.accumulators.get_mut("Global_All") {
-                    *count += 1;
-                    if nuc_weight > 0.0 { *nuc_frags += 1; }
-                    if tf_weight > 0.0 { *tf_frags += 1; }
-                }
-                let family_key = format!("Family_{}", subfamily);
-                if let Some((_, _, count, nuc_frags, tf_frags)) = self.accumulators.get_mut(&family_key) {
-                    *count += 1;
-                    if nuc_weight > 0.0 { *nuc_frags += 1; }
-                    if tf_weight > 0.0 { *tf_frags += 1; }
-                }
-                let chr_key = format!("Chr{}_All", chrom);
-                if let Some((_, _, count, nuc_frags, tf_frags)) = self.accumulators.get_mut(&chr_key) {
-                    *count += 1;
-                    if nuc_weight > 0.0 { *nuc_frags += 1; }
-                    if tf_weight > 0.0 { *tf_frags += 1; }
+                for group in &groups {
+                    if let Some((_, _, count, nuc_frags, tf_frags)) = self.accumulators.get_mut(group) {
+                        *count += 1;
+                        if nuc_weight > 0.0 { *nuc_frags += 1; }
+                        if tf_weight > 0.0 { *tf_frags += 1; }
+                    }
                 }
             }
         }
@@ -3233,6 +3236,77 @@ mod population_tests {
         let (main, panel) = partition_anchors(anchors.clone(), Some(&targets()), &WpsConfig::default());
         assert_eq!(ids(&main), ids(&anchors));
         assert!(panel.is_empty());
+    }
+
+    fn alu(start: u64) -> AluRegion {
+        AluRegion { chrom: "1".to_string(), start, end: start + 300, strand: "+".to_string(), subfamily: "AluY".to_string() }
+    }
+
+    /// The `(nucleosome, TF)` stacks over `alus` from fragments `(start, length)`.
+    fn stacks(alus: Vec<AluRegion>, targets: Option<&Targets>, fragments: &[(u64, u64)]) -> (Vec<f64>, Vec<f64>) {
+        let mut chrom_map = ChromosomeMap::new();
+        let mut c = WpsBackgroundConsumer::new(alus, &mut chrom_map, targets, WpsConfig::default());
+        for &(start, length) in fragments {
+            let chrom_id = chrom_map.get_id("1");
+            c.consume(&Fragment { chrom_id, start, end: start + length, length, gc: 0.5, weight: 1.0 });
+        }
+        let (nuc, tf, ..) = &c.accumulators["Global_All"];
+        (nuc.clone(), tf.clone())
+    }
+
+    /// Each stream's stack is of its own fragments, over its own protection window. A TF fragment
+    /// (at most 80 bp) spans no 121-base nucleosome window, so judged by that one the TF stack was
+    /// 0 in every sample.
+    #[test]
+    fn each_background_stream_stacks_its_own_fragments() {
+        let stacked = |length| {
+            let (nuc, tf) = stacks(vec![alu(80_000)], None, &[(80_100, length)]);
+            [nuc, tf].map(|s| s.iter().filter(|&&v| v != 0.0).count() as u64)
+        };
+        let cfg = WpsConfig::default();
+        assert_eq!(stacked(167), [167 - 2 * cfg.nuc_window as u64, 0]);
+        assert_eq!(stacked(70), [0, 70 - 2 * cfg.tf_window as u64]);
+    }
+
+    /// The main anchors' rule, over the element's stacked window: its body and `FLANK_BP` a side.
+    #[test]
+    fn an_alu_within_reach_of_a_target_is_left_out() {
+        let cfg = WpsConfig::default();
+        let flank = WpsBackgroundConsumer::FLANK_BP as u64;
+        for (gap, kept) in [(cfg.reach_nuc(), 0), (cfg.reach_nuc() + 1, 1)] {
+            for start in [
+                50_099 + gap + flank,           // the window starts `gap` past the last target base
+                50_000 - gap - flank - 300 + 1, // and ends `gap` before the first
+            ] {
+                let mut chrom_map = ChromosomeMap::new();
+                let c = WpsBackgroundConsumer::new(vec![alu(start)], &mut chrom_map, Some(&targets()), cfg.clone());
+                assert_eq!(c.regions.len(), kept, "Alu at {start}, {gap} bp from the target");
+            }
+        }
+    }
+
+    /// An Alu near a target loses the fragments that also touch it, by construction, and the stack
+    /// weighs every fragment alike: a handful of such elements would move it.
+    #[test]
+    fn a_synthetic_alu_beside_a_target_changes_the_stack_only_without_the_rule() {
+        let (far, beside) = (alu(80_000), alu(50_500));
+        let off_target = [(80_100, 167), (50_400, 167), (50_600, 167)];
+        let t = targets();
+        let both = |rule: bool| stacks(vec![far.clone(), beside.clone()], rule.then_some(&t), &off_target);
+        let far_alone = stacks(vec![far.clone()], None, &off_target);
+        assert_eq!(both(true), far_alone);
+        assert_ne!(both(false), far_alone);
+    }
+
+    /// No fragment WPS counts gets from a target to an Alu the rule keeps.
+    #[test]
+    fn background_ignores_on_target_fragments() {
+        let first_kept = 50_099 + WpsConfig::default().reach_nuc() + 1 + WpsBackgroundConsumer::FLANK_BP as u64;
+        let t = targets();
+        let from = |fragments: &[(u64, u64)]| stacks(vec![alu(first_kept)], Some(&t), fragments);
+        let own = (first_kept + 50, 167);
+        assert!(from(&[own]).0.iter().any(|&v| v != 0.0), "void: the Alu's own fragment does not count");
+        assert_eq!(from(&[own, (49_900, 180), (50_000, 80), (50_099, 180)]), from(&[own]));
     }
 
     /// The WPS a consumer of one population accumulates at an anchor beside the target from

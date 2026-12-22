@@ -297,7 +297,9 @@ pub fn run_unified_pipeline(
     if let Some(bg_regions_path) = wps_background_regions {
         let regions = crate::wps::parse_alu_regions(&bg_regions_path)
              .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-        let consumer = crate::wps::WpsBackgroundConsumer::new(regions, &mut chrom_map);
+        let consumer = crate::wps::WpsBackgroundConsumer::new(
+            regions, &mut chrom_map, targets.as_ref(), crate::wps::WpsConfig::default(),
+        );
         wps_background_consumer = Some(consumer);
         info!("WPS Background: Enabled hierarchical Alu stacking");
     }
