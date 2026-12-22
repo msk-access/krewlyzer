@@ -65,14 +65,15 @@ SPARSE = "sparse-panel"
 def panel_layout(s, layout: str) -> Iterator[Tuple[object, dict]]:
     """``(the sample, run-all's layout options)``, with a panel's assets on the synthetic contigs.
 
-    The bundled xs1 gene BED and panel WPS anchors are hg19 coordinates outside the synthetic
-    contigs: gene FSC counted zeros and WPS.panel held no rows, so a test compared empty tables.
-    They are pointed at synthetic files here, and so are the TFBS and ATAC sites, at the OCF regions:
+    The bundled xs1 gene BED is hg19 coordinates outside the synthetic contigs: gene FSC counted
+    zeros, so a test compared empty tables. It is pointed at a synthetic file here, and so are the
+    TFBS and ATAC sites, at the OCF regions:
     a panel's on-target tables hold the sites its targets overlap, and the targets overlap some
     of these and not others, so both tables of each hold rows. The panel's targets are the whole
     of chr1: the 8 x 2 kb ones hold too few fragments for an on-target factor table, the one gene
     FSC corrects with, so it ran uncorrected. `SPARSE` is a panel with too few for that, on
-    purpose.
+    purpose. One more anchor a contig, inside its first OCF region, which is `SPARSE`'s target:
+    the sample's own are out of every such target's reach, so WPS.panel would hold no row there.
     """
     if layout not in ("panel", SPARSE):
         yield s, {}
@@ -80,38 +81,46 @@ def panel_layout(s, layout: str) -> Iterator[Tuple[object, dict]]:
     folder = s.directory / "panel"
     folder.mkdir(exist_ok=True)
     targets = folder / f"{layout}.targets.bed"
+    first = {}
+    for line in s.assets.regions.read_text().splitlines():
+        chrom, start, end = line.split("\t")[:3]
+        first.setdefault(chrom, (int(start), int(end)))
     if layout == SPARSE:
-        first = {}
-        for line in s.assets.regions.read_text().splitlines():
-            chrom, start, end = line.split("\t")[:3]
-            first.setdefault(chrom, f"{chrom}\t{start}\t{end}\n")
-        targets.write_text("".join(first.values()))
+        targets.write_text("".join(f"{c}\t{b}\t{e}\n" for c, (b, e) in first.items()))
     else:
         targets.write_text("chr1\t0\t300000\n")
     genes = folder / "genes.bed"
     rows = [PANEL_GENE_HEADER]
     for exon, line in enumerate(s.assets.targets.read_text().splitlines()):
         chrom, start, end = line.split("\t")[:3]
-        first = int(exon % 4 == 0)  # four exons a contig, one gene a contig
+        e1 = int(exon % 4 == 0)  # four exons a contig, one gene a contig
         rows.append(
             f"{chrom}\t{start}\t{end}\tGENE_{chrom}\texon_{exon}\tENST_{chrom}"
-            f"\t{exon % 4 + 1}\t+\t{first}\t0\t{first}"
+            f"\t{exon % 4 + 1}\t+\t{e1}\t0\t{e1}"
         )
     genes.write_text("\n".join(rows) + "\n")
-    anchors, regions = s.assets.anchors, s.assets.regions
+    anchors = folder / "anchors.bed"
+    mid = {c: (b + e) // 2 for c, (b, e) in first.items()}
+    anchors.write_text(
+        s.assets.anchors.read_text()
+        + "".join(f"{c}\t{m}\t{m + 1}\tCTCF\t0\t+\n" for c, m in mid.items())
+    )
+    regions = s.assets.regions
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(gene_bed_module, "get_bundled_gene_bed", lambda *a, **k: genes)
         mp.setattr(
             AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes
         )
-        mp.setattr(AssetManager, "get_wps_anchors", lambda self, assay=None: anchors)
         mp.setattr(AssetManager, "tfbs_regions", property(lambda self: regions))
         mp.setattr(AssetManager, "atac_regions", property(lambda self: regions))
         panel = dataclasses.replace(
-            s, assets=dataclasses.replace(s.assets, targets=targets)
+            s, assets=dataclasses.replace(s.assets, targets=targets, anchors=anchors)
         )
         yield panel, dict(
-            skip_target_regions=False, target_regions=targets, assay="xs1"
+            skip_target_regions=False,
+            target_regions=targets,
+            assay="xs1",
+            wps_anchors=anchors,
         )
 
 

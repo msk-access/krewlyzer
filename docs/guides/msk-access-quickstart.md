@@ -50,7 +50,7 @@ krewlyzer run-all -i ACCESS_sample.bam \
 | File | Description |
 |------|-------------|
 | `sample.FSC.gene.tsv` | **Gene-level FSC** (146 genes for xs2) |
-| `sample.WPS.panel.parquet` | **Panel-focused WPS** (~2k anchors) |
+| `sample.WPS.panel.parquet` | **On-target WPS** at the anchors near a target (a few hundred) |
 
 ---
 
@@ -91,10 +91,10 @@ This creates `sample.features.json` with all features. See [JSON Output](../feat
 
 ## Assay Options
 
-| Assay Code | Panel | Genes | WPS Anchors |
-|------------|-------|:-----:|:-----------:|
-| `xs1` | MSK-ACCESS v1 | 128 | 1,611 |
-| `xs2` | MSK-ACCESS v2 | 146 | 1,820 |
+| Assay Code | Panel | Genes |
+|------------|-------|:-----:|
+| `xs1` | MSK-ACCESS v1 | 128 |
+| `xs2` | MSK-ACCESS v2 | 146 |
 
 ---
 

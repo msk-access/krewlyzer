@@ -10,9 +10,9 @@ The third thing 26.04 rejected, and the first outside the config:
 only declarations at the top level of a `.nf`. A plain `def name(args) { }` is
 a declaration and is accepted by both 25 and 26.
 
-Only top-level assignments are a problem. The same file has three closures
-inside its `workflow` block -- `resolvePon`, `resolveTargets`,
-`resolveWpsAnchors` -- and those are fine, which is why this checks indentation
+Only top-level assignments are a problem. The same file had closures
+inside its `workflow` block -- `resolvePon` and `resolveTargets`
+among them -- and those are fine, which is why this checks indentation
 rather than banning the construct outright.
 """
 

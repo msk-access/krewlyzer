@@ -533,7 +533,6 @@ _NUMBERS = {
     "minlen": 65,
     "maxlen": 1000,
     "min_baseq": 20,
-    "bait_padding": 50,
 }
 
 

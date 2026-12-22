@@ -216,7 +216,6 @@ process KREWLYZER_RUNALL {
     def proper_pair_arg = params.require_proper_pair == false ? "--no-require-proper-pair" : ""
     def duplex_arg = params.duplex ? "--duplex" : ""
     def min_baseq_arg = params.min_baseq != 20 ? "--min-baseq ${params.min_baseq}" : ""
-    def bait_padding_arg = params.bait_padding != 50 ? "--bait-padding ${params.bait_padding}" : ""
     def gc_arg = params.gc_correct == false ? "--no-gc-correct" : ""
     
     // Skip/disable flags
@@ -257,7 +256,6 @@ process KREWLYZER_RUNALL {
         $proper_pair_arg \\
         $duplex_arg \\
         $min_baseq_arg \\
-        $bait_padding_arg \\
         $gc_arg \\
         $skip_pon_arg \\
         $pon_variant_arg \\

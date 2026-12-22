@@ -134,7 +134,7 @@ Quick reference for terminology used throughout Krewlyzer documentation.
 | **On-target** | Captured regions | Fragments overlapping panel target regions |
 | **Off-target** | Background DNA | Fragments not overlapping targets (unbiased background) |
 | **Bait** | Capture probe | Oligonucleotide used to pull down target DNA in hybridization capture |
-| **Bait padding** | Edge buffer | bp to trim from bait edges to avoid capture artifacts |
+| **Reach** | How far capture acts | How far past a target an on-target fragment can change a WPS value: 239 bp (nucleosome), 87 bp (TF) |
 
 ### MSK-ACCESS Assay Codes
 

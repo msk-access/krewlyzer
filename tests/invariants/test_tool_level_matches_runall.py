@@ -56,9 +56,6 @@ NO_DATA_ON_THE_SYNTHETIC_SAMPLE = {
         "synthetic contigs; run-all takes no other"
     ),
     ("panel", "*.MDS.gene.parquet"): "as MDS.exon",
-    ("panel", "*.WPS.panel.parquet"): (
-        "the bundled xs1 WPS anchors: hg19, none on the synthetic contigs"
-    ),
 }
 
 #: Where a row is rather than what was measured there: a table of 1725 exons with

@@ -573,8 +573,6 @@ def test_the_assays_the_check_knows_are_the_documented_ones():
     assert codes, "--help lists no assay codes"
     helped = re.findall(r"^[ \t]+([A-Z0-9]+)[ \t]", codes.group(1), re.M)
     assert assays == documented == helped, (assays, documented, helped)
-    looked_up = set(re.findall(r"^\s*'(\w+)'\s*:\s*'GRCh", _input_check(), re.M))
-    assert looked_up and looked_up <= set(assays), (looked_up, assays)
 
 
 def test_the_assays_the_check_knows_are_the_bundled_ones():
@@ -768,9 +766,8 @@ def test_the_index_checked_is_the_index_staged():
 
 
 def test_the_run_level_paths_are_checked_with_the_rows():
-    """``--targets``, ``--wps_anchors``, ``--wps_background`` and ``--asset_dir`` reached every
-    task unchecked: a missing ``--targets`` failed every sample. They are refused in the rows'
-    error, not by ``checkIfExists``, which throws at once and would hide the rows' refusals
+    """``--targets``, ``--wps_anchors`` and ``--wps_background`` reached every task unchecked: a
+    missing ``--targets`` failed every sample. They are refused in the rows' error, not by ``checkIfExists``, which throws at once and would hide the rows' refusals
     until the next launch; ``--targets`` only when ``--skip_target_regions`` does not skip it.
     """
     fn = _check_function()
@@ -786,7 +783,6 @@ def test_the_run_level_paths_are_checked_with_the_rows():
         "targets": "params.skip_target_regions ? null : params.targets",
         "wps_anchors": "params.wps_anchors",
         "wps_background": "params.wps_background",
-        "asset_dir": "params.asset_dir",
     }, listed
     refusal = re.search(
         r"run_paths\.each\s*\{\s*name\s*,\s*path\s*->\s*"

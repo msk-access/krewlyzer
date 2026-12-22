@@ -8,7 +8,7 @@
 //! Features:
 //! - GC correction (compute or load factors)
 //! - On/off-target splitting for panel data
-//! - BaitMask for WPS edge detection
+//! - The WPS anchor split and the panel table's reach masks
 
 use pyo3::prelude::*;
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ use crate::ocf::OcfConsumer;
 pub struct MultiConsumer {
     fsc: Option<FscConsumer>,
     wps: Option<WpsConsumer>,
+    wps_panel: Option<WpsConsumer>,
     wps_background: Option<WpsBackgroundConsumer>,
     fsd: Option<FsdConsumer>,
     ocf: Option<OcfConsumer>,
@@ -35,23 +36,26 @@ impl MultiConsumer {
     pub fn new(
         fsc: Option<FscConsumer>,
         wps: Option<WpsConsumer>,
+        wps_panel: Option<WpsConsumer>,
         wps_background: Option<WpsBackgroundConsumer>,
         fsd: Option<FsdConsumer>,
         ocf: Option<OcfConsumer>,
     ) -> Self {
-        Self { fsc, wps, wps_background, fsd, ocf }
+        Self { fsc, wps, wps_panel, wps_background, fsd, ocf }
     }
     
     pub fn write_outputs(
         &self,
         fsc_path: Option<PathBuf>,
         wps_parquet_path: Option<PathBuf>,   // Foreground Parquet (TSS/CTCF) — always Parquet
+        wps_panel_path: Option<PathBuf>,     // The anchors within reach of a target — always Parquet
         wps_background_path: Option<PathBuf>, // Background Parquet (Alu stacking) — always Parquet
         fsd_path: Option<PathBuf>,
         ocf_dir: Option<PathBuf>,
         _empty: bool,     // for WPS (unused with Parquet)
         output_format: &str,
         compress: bool,
+        targets: Option<&crate::targets::Targets>, // for the panel WPS table's reach masks
     ) -> Result<Vec<String>> {
         if let Some(c) = &self.fsc {
             if let Some(p) = fsc_path {
@@ -61,13 +65,13 @@ impl MultiConsumer {
             }
         }
         
-        if let Some(c) = &self.wps {
-            // WPS is always written as Parquet (ML-ready vectors — no TSV variant in pipeline)
-            if let Some(p) = wps_parquet_path {
-                if let Err(e) = c.write_parquet(&p, None) {
-                    let full_error = format!("WPS Parquet write failed: {:#}", e);
-                    return Err(anyhow::anyhow!(full_error));
-                }
+        // WPS is always written as Parquet (ML-ready vectors — no TSV variant in pipeline)
+        for (consumer, path, targets) in [
+            (&self.wps, wps_parquet_path, None),
+            (&self.wps_panel, wps_panel_path, targets),
+        ] {
+            if let (Some(c), Some(p)) = (consumer, path) {
+                c.write_parquet(&p, targets).context("WPS Parquet write failed")?;
             }
         }
         
@@ -122,6 +126,7 @@ impl FragmentConsumer for MultiConsumer {
     fn consume(&mut self, fragment: &Fragment) {
         if let Some(c) = &mut self.fsc { c.consume(fragment); }
         if let Some(c) = &mut self.wps { c.consume(fragment); }
+        if let Some(c) = &mut self.wps_panel { c.consume(fragment); }
         if let Some(c) = &mut self.wps_background { c.consume(fragment); }
         if let Some(c) = &mut self.fsd { c.consume(fragment); }
         if let Some(c) = &mut self.ocf { c.consume(fragment); }
@@ -130,6 +135,7 @@ impl FragmentConsumer for MultiConsumer {
     fn merge(&mut self, other: Self) {
         if let (Some(a), Some(b)) = (&mut self.fsc, other.fsc) { a.merge(b); }
         if let (Some(a), Some(b)) = (&mut self.wps, other.wps) { a.merge(b); }
+        if let (Some(a), Some(b)) = (&mut self.wps_panel, other.wps_panel) { a.merge(b); }
         if let (Some(a), Some(b)) = (&mut self.wps_background, other.wps_background) { a.merge(b); }
         if let (Some(a), Some(b)) = (&mut self.fsd, other.fsd) { a.merge(b); }
         if let (Some(a), Some(b)) = (&mut self.ocf, other.ocf) { a.merge(b); }
@@ -149,7 +155,7 @@ impl FragmentConsumer for MultiConsumer {
     // FSC Args
     fsc_bins=None, fsc_output=None,
     // WPS Args (Foreground Parquet)
-    wps_regions=None, wps_output=None,
+    wps_regions=None, wps_output=None, wps_panel_output=None,
     // WPS Background Args (Alu stacking)
     wps_background_regions=None, wps_background_output=None,
     wps_empty=false,
@@ -159,8 +165,6 @@ impl FragmentConsumer for MultiConsumer {
     ocf_regions=None, ocf_output=None,
     // Target regions for on/off-target split (panel data)
     target_regions_path=None,
-    // Bait edge padding (adaptive safety applies)
-    bait_padding=50,
     // Output format control
     output_format="tsv",
     compress=false,
@@ -177,8 +181,11 @@ pub fn run_unified_pipeline(
     correction_ontarget_path: Option<PathBuf>,
     // FSC
     fsc_bins: Option<PathBuf>, fsc_output: Option<PathBuf>,
-    // WPS Foreground (TSS/CTCF Parquet)
-    wps_regions: Option<PathBuf>, wps_output: Option<PathBuf>,
+    // WPS Foreground (TSS/CTCF Parquet). With targets, `wps_output` holds the off-target fragments
+    // over the anchors no target is within reach of, and `wps_panel_output` the on-target ones over
+    // the rest (not written when none reached them); without targets, every fragment over every
+    // anchor goes to `wps_output`.
+    wps_regions: Option<PathBuf>, wps_output: Option<PathBuf>, wps_panel_output: Option<PathBuf>,
     // WPS Background (Alu stacking)
     wps_background_regions: Option<PathBuf>, wps_background_output: Option<PathBuf>,
     wps_empty: bool,
@@ -188,8 +195,6 @@ pub fn run_unified_pipeline(
     ocf_regions: Option<PathBuf>, ocf_output: Option<PathBuf>,
     // Target regions for on/off-target split (panel data like MSK-ACCESS)
     target_regions_path: Option<PathBuf>,
-    // Bait edge padding in bp (default 50, adaptive safety applies)
-    bait_padding: u64,
     // Output format: "tsv", "parquet", or "both"
     output_format: &str,
     // Gzip TSV outputs when true (only for tsv/both format)
@@ -218,8 +223,8 @@ pub fn run_unified_pipeline(
     let mut chrom_map = ChromosomeMap::new();
     
     // 2. Initialize Consumers (with GC correction)
-    // The targets, read once: every consumer that splits on/off-target, and the WPS edge mask,
-    // reads these intervals by one rule.
+    // The targets, read once: every consumer that splits on/off-target, and the WPS anchor split and
+    // reach masks, reads these intervals by one rule.
     let targets = target_regions_path
         .as_deref()
         .map(crate::targets::Targets::read)
@@ -247,21 +252,37 @@ pub fn run_unified_pipeline(
     }
     
     let mut wps_consumer = None;
+    let mut wps_panel_consumer = None;
     if let Some(regs) = wps_regions {
         // Parse regions using exposed helper
         let regions = crate::wps::parse_regions(&regs)
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to parse WPS regions: {}", e)))?;
         
-        // Create base consumer
-        let mut consumer = WpsConsumer::new(regions, &mut chrom_map, models.clone(), targets_by_id.clone());
-        
-        // The capture-edge mask, from the same targets
-        if let Some(ref targets) = targets {
-            consumer = consumer.with_bait_mask(crate::wps::BaitMask::new(targets, bait_padding));
-            info!("WPS: BaitMask enabled, padding={}bp (adaptive safety applies)", bait_padding);
+        let config = crate::wps::WpsConfig::default();
+        let (main, panel) = crate::wps::partition_anchors(regions, targets.as_ref(), &config);
+        if targets.is_some() {
+            info!(
+                "WPS: {} anchors in the main table, {} with a target within {} bp of their window in the panel table",
+                main.len(), panel.len(), config.reach_nuc()
+            );
         }
-        
-        wps_consumer = Some(consumer);
+        // A panel's own anchors in place of the genome-wide ones: the main table would be written
+        // with no row, and read downstream as columns the sample lacks.
+        if main.is_empty() && !panel.is_empty() {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "{}: all {} WPS anchors have a target within reach, which leaves the main WPS table \
+                 none; leave --wps-anchors out for the bundled genome-wide ones, which the run splits \
+                 between the two tables, or give a genome-wide file",
+                crate::bed::shown(&regs), panel.len()
+            )));
+        }
+        let mut consumer = |regions, on_target| {
+            WpsConsumer::new(regions, &mut chrom_map, models.clone(), targets_by_id.clone(), on_target, config.clone())
+        };
+        wps_consumer = Some(consumer(main, false));
+        if targets.is_some() {
+            wps_panel_consumer = Some(consumer(panel, true));
+        }
     }
     
     let mut fsd_consumer = None;
@@ -286,13 +307,17 @@ pub fn run_unified_pipeline(
     if let Some(bg_regions_path) = wps_background_regions {
         let regions = crate::wps::parse_alu_regions(&bg_regions_path)
              .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-        let consumer = crate::wps::WpsBackgroundConsumer::new(regions, &mut chrom_map);
+        let consumer = crate::wps::WpsBackgroundConsumer::new(
+            regions, &mut chrom_map, targets.as_ref(), crate::wps::WpsConfig::default(),
+        );
         wps_background_consumer = Some(consumer);
         info!("WPS Background: Enabled hierarchical Alu stacking");
     }
     
     // 3. Create MultiConsumer
-    let consumer = MultiConsumer::new(fsc_consumer, wps_consumer, wps_background_consumer, fsd_consumer, ocf_consumer);
+    let consumer = MultiConsumer::new(
+        fsc_consumer, wps_consumer, wps_panel_consumer, wps_background_consumer, fsd_consumer, ocf_consumer,
+    );
     
     // 4. Run Analysis
     let analyzer = FragmentAnalyzer::new(consumer, 100_000);
@@ -303,12 +328,14 @@ pub fn run_unified_pipeline(
     let ocf_written = final_consumer.write_outputs(
         fsc_output,
         wps_output,
+        wps_panel_output,
         wps_background_output,
         fsd_output,
         ocf_output,
         wps_empty,
         output_format,
         compress,
+        targets.as_ref(),
     )
     // `{:#}`: the whole context chain. `to_string()` kept only the outermost context ("Writing
     // FSD output") and dropped the path a writer named in its own error.

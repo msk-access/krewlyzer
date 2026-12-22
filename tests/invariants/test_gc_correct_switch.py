@@ -31,6 +31,7 @@ from .pon_donor import factor_tables
 from .runall import (
     SAMPLE,
     SPARSE,
+    outcomes,
     panel_layout,
     record,
     synth_run_all,
@@ -256,16 +257,9 @@ def test_the_switch_moves_nothing_else(on_and_off):
             pd.testing.assert_frame_equal(on[name], off[name], check_dtype=False)
 
 
-#: Tables both populations' fragments reach, until each holds one: their fragments are corrected
-#: each with its own population's model, so both models move them. Checked, so an entry goes
-#: stale when its table holds one population.
-POOLED = {
-    "*.WPS.parquet": "every fragment near an anchor, until the main WPS is off-target by reach",
-    "*.WPS.panel.parquet": "every fragment near a panel anchor, until it is on-target",
-}
-
-#: Name parts of the tables of on-target fragments, chosen by their regions (panel genes, panel
-#: anchors, sites a target overlaps): every other table, each main one included, is off-target.
+#: Name parts of the tables of on-target fragments, chosen by their regions (panel genes, anchors
+#: within reach of a target, sites a target overlaps): every other table, each main one included,
+#: is off-target.
 ON_TARGET_TABLES = (".ontarget.", ".gene.", ".regions.", ".panel.")
 
 #: The corrected tables tool-level mode writes from the BED. mFSD's, from the BAM, is
@@ -273,12 +267,10 @@ ON_TARGET_TABLES = (".ontarget.", ".gene.", ".regions.", ".panel.")
 BY_MODEL = CORRECTED_FROM_BED
 
 
-def _models(name: str) -> set:
-    """The populations whose model corrects some fragment of the table ``name``."""
-    if any(fnmatch.fnmatchcase(name, g) for g in POOLED):
-        return set(POPULATIONS)
+def _model(name: str) -> str:
+    """The population whose model corrects the fragments of the table ``name``."""
     on_target = any(k in name for k in ON_TARGET_TABLES)
-    return {"on_target" if on_target else "off_target"}
+    return "on_target" if on_target else "off_target"
 
 
 def _perturb(folder: Path, population: str) -> None:
@@ -327,7 +319,7 @@ def test_each_table_reads_only_its_population_model(by_model, table):
     fitted = by_model["fitted"][name]
     assert not fitted.empty, f"{name} holds no rows: void"
     moved = {p for p in POPULATIONS if not _same(fitted, by_model[p][name])}
-    assert moved == _models(name), f"{name} moved with {sorted(moved)}"
+    assert moved == {_model(name)}, f"{name} moved with {sorted(moved)}"
 
 
 @pytest.fixture(scope="module")
@@ -362,7 +354,7 @@ def test_a_panel_without_an_on_target_model_leaves_on_target_tables_uncorrected(
     on, off = (without_on_target_model[gc] for gc in (True, False))
     (name,) = fnmatch.filter(on, table)
     assert not on[name].empty, f"{name} holds no rows: void"
-    if _models(name) == {"on_target"}:
+    if _model(name) == "on_target":
         assert _same(
             on[name], off[name]
         ), f"{name} was corrected with no model of its own"
@@ -577,6 +569,48 @@ def _pon(path: Path, targets: Optional[Path] = None) -> Path:
         )
     pd.DataFrame([row]).to_parquet(path)
     return path
+
+
+@pytest.mark.parametrize("route", ["run-all", "wps"])
+def test_a_panel_wps_score_that_fails_fails_its_stage_alone(
+    sample, tmp_path, caplog, route
+):
+    """Panel WPS is an optional stage: when its scoring fails, run-all records it `failed` and
+    goes on, so the stages after it still run, and `wps`, asked for it, exits 1 naming it.
+    """
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+    from krewlyzer.core import wps_pon
+
+    scored = wps_pon.apply_wps_pon
+
+    def fails_for_the_panel(*args, baseline_table="wps_baseline", **kwargs):
+        if baseline_table == "wps_baseline_panel":
+            raise OSError("no space left")
+        return scored(*args, baseline_table=baseline_table, **kwargs)
+
+    s, _ = sample
+    out = tmp_path / "out"
+    with panel_layout(s, "panel") as (s, panel), pytest.MonkeyPatch.context() as mp:
+        mp.setattr(wps_pon, "apply_wps_pon", fails_for_the_panel)
+        pon = _pon(tmp_path / "p.pon.parquet", targets=s.assets.targets)
+        if route == "run-all":
+            code = synth_run_all(s, out, pon_model=pon, skip_pon=False, **panel)
+            assert code is None, caplog.text
+        else:
+            fmt = ["--output-format", "parquet"]
+            extracted = run_extract(s, out, fmt, panel=True)
+            args = ["wps", "-i", extracted / f"{SAMPLE}.bed.gz", "-o", extracted]
+            args += ["-s", SAMPLE, "--wps-anchors", s.assets.anchors, "-P", pon]
+            args += [*mode_options(s, True), *fmt]
+            result = CliRunner().invoke(app, [str(a) for a in args])
+            assert result.exit_code == 1, caplog.text
+            assert "panel_wps failed (OSError)" in caplog.text, caplog.text
+            return
+    recorded = outcomes(out)
+    assert recorded["panel_wps"] == ("failed", "OSError")
+    assert recorded["ocf"][0] == recorded["gene_fsc"][0] == "ran", recorded
 
 
 def _mds_pon(path: Path) -> Path:

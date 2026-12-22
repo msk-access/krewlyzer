@@ -16,7 +16,7 @@ Complete reference for every file Krewlyzer produces — what it contains, what 
 | [`{s}.FSC.regions.e1only.tsv`](#fsc-e1-only) | FSC-E1 | Per gene (E1) | Promoter-proximal signal |
 | [`{s}.fsc_counts.tsv`](#fsc-counts) | FSC-raw | Per 100 kb bin | Fragment counts behind FSC and FSR |
 | [`{s}.WPS.parquet`](#wps-windowed-protection-score) | WPS | Per anchor | Nucleosome positioning |
-| [`{s}.WPS.panel.parquet`](#wps-panel) | WPS | Panel anchors | Gene-level nucleosome |
+| [`{s}.WPS.panel.parquet`](#wps-panel) | WPS | Per anchor near a target | On-target nucleosome |
 | [`{s}.WPS_background.parquet`](#wps-background) | WPS-bg | Alu stacks | Global chromatin state |
 | [`{s}.EndMotif.tsv`](#endmotif) | Motif | Global (1 row) | 256 4-mer end frequencies |
 | [`{s}.EndMotif1mer.tsv`](#endmotif-1-mer) | Motif | Global (4 rows) | Base composition at ends |
@@ -164,8 +164,8 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 | `{s}.correction_factors.tsv` | `{s}.correction_factors.ontarget.tsv` | — |
 
 The tables of the panel's own regions have no variant: `FSC.gene`, `FSC.regions`,
-`FSC.regions.e1only`, `MDS.gene` and `MDS.exon` read the on-target fragments only. The WPS tables
-read every fragment at their anchors.
+`FSC.regions.e1only`, `MDS.gene`, `MDS.exon` and `WPS.panel` read the on-target fragments only.
+`WPS` and `WPS_background` read the off-target ones.
 
 **When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
 FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when it counted some on-target fragment:
@@ -561,10 +561,12 @@ Per-anchor nucleosome protection profiles. Each row is one genomic anchor (gene 
 | `region_type` | str | `TSS`, `CTCF`, etc. |
 | `wps_nuc` | list[float] | Nucleosomal WPS per position (120–180 bp fragments) |
 | `wps_tf` | list[float] | TF-footprint WPS per position (35–80 bp fragments) |
-| `capture_mask` | list[int8] | Per-position flag for panel capture overlap |
 | `prot_frac_nuc` | list[float] | Per-bin protected fraction, nucleosomal: spanning / (spanning + endpoints), in [0, 1]; NaN where no fragment reaches the bin (0/0) |
 | `prot_frac_tf` | list[float] | Per-bin protected fraction, TF; same definition and range. Mostly NaN on panel data (~99.5% of bins on an XS2 sample): few 35–80 bp fragments reach the anchors |
 | `local_depth` | float | Weighted mean coverage over the anchor window |
+
+On a panel the table holds the off-target fragments, over the anchors with no target within reach
+([WPS Panel](#wps-panel) holds the rest). `capture_mask`, which earlier versions wrote, is gone.
 
 **With `--pon-model`, seven more.** Absent from a `--skip-pon` run, and absent
 per anchor when that anchor is not in the PON — `null` rather than `0.0`, since
@@ -577,8 +579,8 @@ a z of zero is a claim of perfect agreement.
 | `wps_log_amplitude_z` | double | Its z against the PON's `wps_shape_baseline`. |
 | `wps_shape_corr` | double | Pearson *r* between the sample profile and the baseline mean profile. |
 | `wps_shape_corr_z` | double | Its z, computed on the Fisher (`arctanh`) scale — a bounded *r* left 302 of 400 anchors unable to reach +2. |
-| `wps_phase_shift_bp` | double | Displacement against the baseline, in positions. **Deliberately not z-scored**: per anchor its intraclass correlation is 0.479, so roughly half of any lag is noise. |
-| `wps_phase_at_search_limit` | bool | The ±30 search ended on its own edge, so `wps_phase_shift_bp` is a boundary, not a measurement (invariant #3). Check this before believing a large shift. |
+| `wps_phase_shift_bp` | double | Displacement against the baseline, in positions. **Deliberately not z-scored**: per anchor its intraclass correlation is 0.479, so roughly half of any lag is noise. Only displacements with at least 60 bins measured in both are searched; NaN when none has. |
+| `wps_phase_at_search_limit` | bool | The search ended on its own edge (±30, or the last displacement with enough bins), so `wps_phase_shift_bp` is a boundary, not a measurement (invariant #3). Check this before believing a large shift. |
 
 !!! danger "Do not average `wps_nuc_z` across positions"
     Adjacent WPS positions have lag-1 autocorrelation **0.986** — a fragment spans
@@ -591,7 +593,7 @@ a z of zero is a claim of perfect agreement.
 
 #### Purpose & Use Cases
 
-- **Nucleosome positioning**: `wps_nuc_smooth` detects nucleosome phasing at TSS/CTCF anchors
+- **Nucleosome positioning**: `wps_nuc` detects nucleosome phasing at TSS/CTCF anchors
 - **TF accessibility**: `wps_tf` / `prot_frac_tf` reflects accessible chromatin at TF binding sites
 - **Cancer signal**: Tumor DNA shows flattened/disrupted WPS profiles at TSS of active genes
 - **NRL (Nucleosome Repeat Length)**: Computed in `WPS_background.parquet` from Alu stacking
@@ -637,30 +639,29 @@ X = np.column_stack([
 ### WPS Panel
 
 **File:** `{sample}.WPS.panel.parquet`  
-**Requires:** `--assay` naming a panel whose anchors are bundled for the run's genome:
-`xs1` or `xs2` on GRCh37
+**Requires:** targets, from `--assay` (`xs1` or `xs2` on GRCh37) or `--target-regions`
 
-Same columns as `WPS.parquet`, filtered to panel gene anchors (~1,820 for xs2). Rows are panel-gene TSS and CTCF sites.
+The anchors with a target within reach of their window, over the on-target fragments: the ones
+`WPS.parquet` leaves out, so an anchor is in one of the two tables, never both. Same columns as
+`WPS.parquet`, and two more:
 
-**Since 0.9.0 these anchors are PON-scored.** They carry the same derived
-columns as `WPS.parquet` — `wps_nuc_z`, `wps_log_amplitude`,
-`wps_shape_corr`, `wps_phase_shift_bp` and their z-scores — computed against
-the PON's `wps_baseline_panel` block. Before 0.9.0 that block was built and
-stored by every panel-mode PON and read by nothing, so the anchors closest to
-the targeted regions were the only WPS output with no healthy comparison. The
-shape statistics borrow the genome-wide `wps_shape_baseline`: a few hundred
-panel anchors is too few to fit a second one, and they overlap the
-genome-wide set.
+| Column | Type | Description |
+|--------|------|-------------|
+| `reachable_nuc` | list[int8] | 1 where an on-target fragment can reach the bin in the nucleosome stream |
+| `reachable_tf` | list[int8] | The same for the TF stream, whose reach is shorter |
 
-`--assay wgs` asks for no panel WPS: there is no table, and run-all records
-`panel_wps_status=not_requested`. Any other assay without anchors for the run's
-genome (`xs1` or `xs2` on GRCh38, or an assay none are bundled for) writes no
-table either, and records `unavailable` with a warning. Up to 0.9.2 the
-genome-wide anchors stood in for the missing ones and the stage was recorded as
-run: without `--wps-anchors`, the table was `WPS.parquet` again, row for row.
-`validate-output` reports the absent table as an error in both cases
-(`WPS.panel.ABSENT`, with the reason `panel_wps=unavailable` for an assay without
-anchors), so `run-all --strict-validation` exits 1.
+A bin out of reach has no WPS (NaN). Which ones are follows from the targets alone, so they are the
+same in every sample of a panel and in its PON
+([how reach is worked out](../features/core/wps.md#on-a-panel-one-population-per-table)).
+
+With `--pon-model` the reachable bins are scored against the PON's `wps_baseline_panel`, and the
+amplitude and shape against the panel anchors' own rows of `wps_shape_baseline`.
+
+A run without targets asks for no panel WPS, whatever the assay: there is no table, and run-all
+records `panel_wps_status=not_requested`. A panel run in which no on-target fragment covered such
+an anchor writes no table either, removes an earlier run's, and records `unavailable` with a
+warning. `validate-output` reports the absent table as an error in both cases
+(`WPS.panel.ABSENT`), so `run-all --strict-validation` exits 1.
 
 #### ML Use Case
 
@@ -671,8 +672,8 @@ df = pd.read_parquet("sample.WPS.panel.parquet")
 import numpy as np
 
 X = np.column_stack([
-    np.vstack(df["wps_nuc"].to_numpy()).mean(axis=1),
-    np.vstack(df["wps_tf"].to_numpy()).mean(axis=1),
+    np.nanmean(np.vstack(df["wps_nuc"].to_numpy()), axis=1),        # the reachable bins
+    np.nanmean(np.vstack(df["wps_tf"].to_numpy()), axis=1),         # NaN for anchors with none
     np.nanmean(np.vstack(df["prot_frac_nuc"].to_numpy()), axis=1),
     np.nanmean(np.vstack(df["prot_frac_tf"].to_numpy()), axis=1),   # NaN for anchors with no TF fragment
 ])
@@ -688,17 +689,17 @@ tp53_profile = np.asarray(df_gene.loc["TP53_TSS", "wps_nuc"])   # 200 values
 
 **File:** `{sample}.WPS_background.parquet`
 
-Hierarchical Alu element stacking analysis capturing **global chromatin state and nucleosome repeat length (NRL)**.
+Hierarchical Alu element stacking analysis capturing **global chromatin state and nucleosome repeat length (NRL)**. On a panel it is off-target: an element with a target within reach of its window is left out.
 
 #### Columns
 
 | Column | Type | Description |
 |--------|------|-------------|
 | `group_id` | str | `Global_All`, `Family_AluY/S/J/Other`, `Chr{N}_All` |
-| `stacked_wps_nuc` | float[] | 30-position binned stacked WPS (nucleosomal) |
-| `stacked_wps_tf` | float[] | 30-position binned stacked WPS (TF) |
-| `alu_count` | int | Number of Alu elements in this group |
-| `mean_wps_nuc` | float | Mean WPS amplitude |
+| `stacked_wps_nuc` | float[] | Stacked WPS (nucleosomal), 200 bins of 10 bp |
+| `stacked_wps_tf` | float[] | Stacked WPS (TF), 200 bins of 10 bp |
+| `alu_count` | int | Fragment-element overlaps counted in this group |
+| `mean_wps_nuc`, `mean_wps_tf` | float | Mean of each stack |
 | `nrl_bp` | float | Estimated Nucleosome Repeat Length in bp (~190 in healthy) |
 | `nrl_deviation_bp` | float | Deviation from expected 190 bp NRL |
 | `periodicity_score` | float | Signal-to-noise ratio of periodicity (0–1) |

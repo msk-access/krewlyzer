@@ -63,10 +63,12 @@ OFF_TARGET = (
     ".TFBS.sync.parquet",
     ".ATAC.parquet",
     ".ATAC.sync.parquet",
+    ".WPS.parquet",
+    ".WPS_background.parquet",
 )
 
 #: The tables its on-target fragments make: the `.ontarget` tables, and those of the panel's own
-#: gene and exon regions (gene FSC, region MDS).
+#: gene and exon regions (gene FSC, region MDS) and its anchors within reach of a target.
 ON_TARGET = (
     ".FSD.ontarget.parquet",
     ".FSR.ontarget.parquet",
@@ -87,12 +89,8 @@ ON_TARGET = (
     ".FSC.regions.e1only.parquet",
     ".MDS.gene.parquet",
     ".MDS.exon.parquet",
+    ".WPS.panel.parquet",
 )
-
-#: WPS still reads every fragment at its anchors. Its tables are split by population in PR 4,
-#: which moves them into the lists above: until then the invariance tests expect them to fail,
-#: strictly, so the move cannot be forgotten.
-POOLED_UNTIL_PR4 = (".WPS.parquet", ".WPS_background.parquet", ".WPS.panel.parquet")
 
 #: Tables that are no one population's, and why.
 NOT_SPLIT = {
@@ -104,7 +102,8 @@ NOT_SPLIT = {
     ".UXM.parquet": "the bisulfite BAM's fragments, not the sample's",
 }
 
-#: OCF's, TFBS's and ATAC's tables, for the anti-degeneracy check of their metrics.
+#: OCF's, TFBS's, ATAC's and WPS's tables, for the anti-degeneracy check of their metrics. The Alu
+#: background's are checked on periodic profiles (`wps.rs`, `background_periodicity_tests`).
 REGION_SUMMARIES = (
     ".OCF.parquet",
     ".OCF.ontarget.parquet",
@@ -112,6 +111,8 @@ REGION_SUMMARIES = (
     ".TFBS.ontarget.parquet",
     ".ATAC.parquet",
     ".ATAC.ontarget.parquet",
+    ".WPS.parquet",
+    ".WPS.panel.parquet",
 )
 
 #: Fragments added to one side of the targets: enough to move every table there.
@@ -123,7 +124,11 @@ RTOL = ATOL = 1e-12
 
 
 def _added(contig: Contig, seed: int) -> List[FragmentSpec]:
-    profile = dataclasses.replace(GC_FIT, name="added", n_fragments=ADDED, seed=seed)
+    # Some of TF length: the sample has none, so no TF column could move.
+    lengths = ((167, 5, 0.8), (70, 3, 0.2))
+    profile = dataclasses.replace(
+        GC_FIT, name="added", n_fragments=ADDED, seed=seed, length_mixture=lengths
+    )
     return make_fragments(profile, [contig])
 
 
@@ -211,19 +216,12 @@ def _unchanged_by_the_other_side(runs, suffix: str, other: str, own: str) -> Non
     ), f"{base.name} did not change when fragments were added {own} target"
 
 
-def _pooled(tables):
-    return [
-        pytest.param(t, marks=pytest.mark.xfail(strict=True, reason="WPS: PR 4"))
-        for t in tables
-    ]
-
-
-@pytest.mark.parametrize("table", [*OFF_TARGET, *_pooled(POOLED_UNTIL_PR4)])
+@pytest.mark.parametrize("table", OFF_TARGET)
 def test_adding_on_target_fragments_leaves_off_target_tables_unchanged(runs, table):
     _unchanged_by_the_other_side(runs, table, other="on", own="off")
 
 
-@pytest.mark.parametrize("table", [*ON_TARGET, *_pooled(POOLED_UNTIL_PR4)])
+@pytest.mark.parametrize("table", ON_TARGET)
 def test_adding_off_target_fragments_leaves_on_target_tables_unchanged(runs, table):
     _unchanged_by_the_other_side(runs, table, other="off", own="on")
 
@@ -231,7 +229,7 @@ def test_adding_off_target_fragments_leaves_on_target_tables_unchanged(runs, tab
 def test_every_table_is_classified(runs):
     """Every table the contract declares or a panel run writes is in exactly one list above, so a
     new table cannot go unchecked."""
-    lists = [*OFF_TARGET, *ON_TARGET, *POOLED_UNTIL_PR4, *NOT_SPLIT]
+    lists = [*OFF_TARGET, *ON_TARGET, *NOT_SPLIT]
     assert len(lists) == len(set(lists)), "a table is in two lists"
     declared = {
         *feature_table_suffixes(),
@@ -251,9 +249,10 @@ def test_every_table_is_classified(runs):
 
 @pytest.mark.parametrize("table", REGION_SUMMARIES)
 def test_region_summaries_move_with_their_own_population(runs, table):
-    """Anti-degeneracy (invariant 1) for OCF, TFBS and ATAC, main and on target: every metric the
-    contract expects to vary differs once the table's own population gains fragments."""
-    own = "on" if ".ontarget." in table else "off"
+    """Anti-degeneracy (invariant 1) for OCF, TFBS, ATAC and WPS, main and on target: every metric
+    the contract expects to vary differs once the table's own population gains fragments.
+    """
+    own = "on" if table in ON_TARGET else "off"
     before = pd.read_parquet(_table(runs["base"], table))
     after = pd.read_parquet(_table(runs[own], table))
     rule = next(r for r in CONTRACT if r.suffix == table)

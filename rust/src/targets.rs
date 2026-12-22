@@ -151,6 +151,11 @@ impl Targets {
         self.contigs.get(norm_chrom(contig)).is_some_and(|c| c.covering.overlaps(start, end))
     }
 
+    /// Whether a target base lies in `[start, end)` on `contig` or within `reach` bases of it.
+    pub fn within(&self, contig: &str, start: u64, end: u64, reach: u64) -> bool {
+        self.overlaps(contig, start.saturating_sub(reach), end.saturating_add(reach))
+    }
+
     /// The targets keyed by `chrom_map`'s id for each contig, named without `chr` as the fragment
     /// reader names them, for the consumers that see a fragment's contig only as an id.
     pub fn by_id(&self, chrom_map: &mut ChromosomeMap) -> TargetsById {
@@ -247,6 +252,15 @@ mod tests {
         assert!(t.overlaps("1", 19, 30));
         assert!(!t.overlaps("1", 20, 30));
         assert!(!t.overlaps("1", 0, 10));
+    }
+
+    #[test]
+    fn within_extends_both_sides() {
+        let t = targets("chr1\t100\t200\n");
+        for (start, end, within) in [(205, 215, true), (210, 220, false), (85, 90, false), (85, 91, true)] {
+            assert_eq!(t.within("1", start, end, 10), within, "[{start}, {end})");
+        }
+        assert!(t.within("1", 0, 1, 500), "a reach past base 0 stops there");
     }
 
     #[test]

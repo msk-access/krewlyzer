@@ -31,7 +31,7 @@ results/
 When assay or targets are provided, additional on-target and panel-specific files are generated.
 Each table holds one population: every main table above holds the off-target fragments, each
 `.ontarget` table the on-target ones, and the gene FSC, region FSC and region MDS tables the
-on-target fragments in their regions. The WPS tables read every fragment at their anchors.
+on-target fragments in their regions, as `WPS.panel` does at the anchors near a target.
 
 ```
 results/
@@ -54,8 +54,8 @@ results/
 │── # FSD (on-target split)
 ├── {sample}.FSD.ontarget.tsv
 │
-│── # WPS (panel-specific anchors)
-├── {sample}.WPS.panel.parquet                  # Panel gene WPS profiles
+│── # WPS on-target (the anchors with a target within reach)
+├── {sample}.WPS.panel.parquet                  # Their WPS profiles
 │
 │── # OCF on-target (the main OCF tables hold the off-target fragments)
 ├── {sample}.OCF.ontarget.tsv

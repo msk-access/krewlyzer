@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 def is_wgs_assay(assay: Optional[str]) -> bool:
     """`--assay wgs`, in any case: whole-genome sequencing, which has no panel, so no
-    targets and no panel WPS anchors."""
+    targets."""
     return assay is not None and assay.lower() == "wgs"
 
 

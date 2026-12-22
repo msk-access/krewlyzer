@@ -49,20 +49,20 @@ krewlyzer run-all -i sample.bam -r hg19.fa -o out/ \
 | Feature | Without --assay | With --assay |
 |---------|-----------------|--------------|
 | **Gene FSC** | Window-based only | + Gene-level aggregation (`FSC.gene.tsv`) |
-| **WPS Anchors** | Genome-wide (~15k) | Panel-specific (~2k + genome-wide) |
-| **WPS Output** | Single `WPS.parquet` | Dual: `WPS.parquet` + `WPS.panel.parquet` |
+| **WPS Output** | Single `WPS.parquet` | `WPS.parquet` + `WPS.panel.parquet` (from the assay's targets) |
 | **JSON Output** | Standard features | + `fsc_gene`, `wps_panel` |
 
-### Dual WPS Output
+### Two WPS Tables
 
-With `--assay`, Krewlyzer generates **two** WPS files:
+With targets (`--assay`'s own, or `--target-regions`), Krewlyzer writes **two** WPS tables, one
+fragment population each:
 
-| File | Anchors | Use Case |
+| File | Anchors | Fragments |
 |------|---------|----------|
-| `{sample}.WPS.parquet` | Genome-wide TSS+CTCF | Cancer detection signature |
-| `{sample}.WPS.panel.parquet` | Panel gene anchors | Targeted gene profiling |
+| `{sample}.WPS.parquet` | No target within reach | Off-target |
+| `{sample}.WPS.panel.parquet` | A target within reach | On-target |
 
-This dual output provides both broad cancer signals and focused gene-level analysis.
+See [WPS on a panel](../features/core/wps.md#on-a-panel-one-population-per-table).
 
 ### Minimal Panel Mode (No PON)
 
@@ -170,8 +170,9 @@ table only, from every fragment:
 | MDS | `.MDS.tsv` | `.MDS.ontarget.tsv` |
 
 The panel's own regions are read from its on-target fragments: gene FSC (`.FSC.gene.tsv`,
-`.FSC.regions.tsv`) and region MDS (`.MDS.gene.tsv`, `.MDS.exon.tsv`). The WPS tables read every
-fragment at their anchors.
+`.FSC.regions.tsv`), region MDS (`.MDS.gene.tsv`, `.MDS.exon.tsv`) and panel WPS
+(`.WPS.panel.parquet`: the anchors with a target within reach). The main WPS table and the Alu
+background hold the off-target fragments, over the anchors and elements no captured one reaches.
 
 !!! note
     Each fragment is corrected with its own population's GC table: on-target fragments with
@@ -223,8 +224,7 @@ Every route reads the file with one reader (`rust/src/targets.rs`), before any w
 - Plain and gzipped (bgzip included) files are read alike.
 
 **A fragment is on-target when it shares at least one base with a target**, by this one rule in
-every table: FSD, FSC, gene FSC, OCF, region entropy, region MDS, the GC models and the WPS edge
-mask.
+every table: FSD, FSC, gene FSC, OCF, WPS, region entropy, region MDS and the GC models.
 
 The run records the targets by name and by a digest of their parsed intervals
 (`target_regions_sha256`): the same targets gzipped, `chr`-named or in another order give one
@@ -263,32 +263,6 @@ BRCA2   42         5689      ...
 | MSK-ACCESS v2 | `--assay xs2` | 146 |
 
 The gene groupings are bundled with krewlyzer in `data/genes/GRCh37/`.
-
-
-## Panel WPS Anchors (MSK-ACCESS)
-
-For MSK-ACCESS panels, WPS analysis uses **panel-specific anchors** filtered to genes in the panel:
-
-```bash
-# WPS with panel-specific anchors for MSK-ACCESS v2
-krewlyzer wps -i sample.bed.gz -o out/ \
-    --wps-anchors $(python -c "from krewlyzer.core.wps_anchor_filter import get_bundled_wps_anchors; print(get_bundled_wps_anchors('xs2', 'GRCh37'))")
-```
-
-### Bundled Panel Anchors
-
-| Assay | File | Anchors |
-|-------|------|:-------:|
-| MSK-ACCESS v1 | `xs1.wps_anchors.bed.gz` | 1,611 |
-| MSK-ACCESS v2 | `xs2.wps_anchors.bed.gz` | 1,820 |
-
-### Anchor Types
-
-- **TSS anchors**: Transcription start sites for panel genes
-- **CTCF anchors**: CTCF binding sites within 100kb of panel TSS sites
-
-!!! tip
-    Using panel-specific anchors reduces noise from irrelevant genome-wide signals and focuses WPS analysis on oncologically relevant regions.
 
 
 ## PON Compatibility

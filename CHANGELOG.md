@@ -108,6 +108,15 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+- **`--bait-padding` (`wps`, `run-all`), Nextflow's `--bait_padding` and `--asset_dir`, and the
+  `capture_mask` column (breaking).** The mask marked the bins inside a bait and away from its
+  edges, and nothing scored by it; WPS now says which bins its fragments can reach instead (see
+  Changed). `--asset_dir` was read only for an assay's own WPS anchors, which no longer exist.
+  Each option is refused as unknown: by the command line with exit 2, and by Nextflow 26.04 at
+  launch. Take `--asset_dir` and `--bait_padding` out of launch commands. With them go
+  `AssetManager.get_wps_anchors` and `krewlyzer._core.wps.calculate_wps`, a per-base writer no
+  command called.
+
 - **`build-gc-reference --target-regions` (`-T`).** It wrote
   `ref_genome_GC_{genome}.ontarget.parquet`: the expected counts over the 100 kb genome bins that
   touch a target, whose GC is the genome's, not the targets'. Nothing read it. The on-target GC
@@ -630,6 +639,35 @@ All notable changes to this project will be documented in this file.
   > `.OCF.offtarget` table is written; read `.OCF`. The PON's `ocf_baseline_offtarget` block is
   > gone: `ocf_baseline` is built from the donors' main tables. build-pon refuses a donor whose
   > record has no `ocf_status` (rerun it). Rebuild the PON.
+- **A panel's WPS tables hold one population each, split by reach.** `WPS` and `WPS.panel`
+  counted every fragment near their anchors, so capture moved both as much as the sample did, and
+  the pipeline measured `WPS` over the assay's own anchors when `--asset_dir` was set. Now each
+  genome-wide anchor belongs to one table: `WPS.panel` holds those with a target within reach, over the
+  on-target fragments, and `WPS` the rest, over the off-target ones. Reach is how far past a target an
+  on-target fragment can change the score, worked out from the fragment lengths and windows WPS
+  uses: 239 bp past the anchor's window for the nucleosome stream. The panel table follows the
+  run's targets, not its assay, so it exists for any panel and on GRCh38; without targets there is
+  none, whatever the assay, and run-all records `panel_wps_status=not_requested`. One no on-target
+  fragment covered an anchor of is not written, and the record says why (`unavailable`).
+  - `WPS.panel` gains `reachable_nuc` and `reachable_tf`: the bins an on-target fragment can reach.
+    The rest have no WPS (NaN, where they held 0), and the baselines, z-scores, amplitude and shape
+    read the others alone. `wps_phase_shift_bp` is searched where enough bins are left, and
+    `wps_phase_at_search_limit` marks an end of that search too.
+  - The panel anchors' amplitude and shape have baselines of their own in the PON's
+    `wps_shape_baseline`; they were scored by the genome-wide table's rows.
+  - `WPS_background` leaves out the Alus with a target within reach, whose captured fragments
+    made up an estimated 59% (XS1) and 24% (XS2) of the stack, and the run logs how many: about
+    0.15% of them for MSK-ACCESS.
+  - `--wps-anchors` (Nextflow's `--wps_anchors`) with a panel's own anchors, which the docs
+    recommended for MSK-ACCESS (`xs1.wps_anchors.bed.gz`), is refused, naming the file: all of them have a
+    target within reach, which leaves the main table none. Leave the option out. A main table with
+    no row for another reason is a WARNING, where it was logged as done and, with a PON, blamed
+    on the PON.
+
+  > **Output change:** a panel's `WPS`, `WPS.panel` and `WPS_background` change, and `capture_mask`
+  > is gone from both WPS tables. A bin of `WPS.panel` out of reach is NaN: reduce its profiles with
+  > a NaN-aware mean. WGS values do not change, but for `stacked_wps_tf` (see Fixed). Rebuild the
+  > PON: its WPS baselines were built from the old tables.
 - **Each fragment is corrected with its own population's GC model.** The unified pipeline (FSC,
   FSR, FSD, OCF, WPS) corrected every fragment with the off-target model, its `.ontarget` tables
   included, so a panel's on-target fragments were weighted for the off-target fragments' GC bias,
@@ -657,8 +695,14 @@ All notable changes to this project will be documented in this file.
   > **Output change:** a panel's `MDS.exon` and `MDS.gene` values and `n_fragments` change.
   > Rebuild the PON: its `region_mds` and `region_mds_exon` baselines were built from the old
   > counts.
+- **The Alu background's TF stack is measured.** `stacked_wps_tf` and `mean_wps_tf` were 0 in
+  every sample: both streams were stacked over the nucleosome's 121-base window, which no TF
+  fragment (at most 80 bp) spans. Each stream now uses its own. `validate-output` checks both
+  stacks, which it did not.
+- **The PON's WPS baseline reads a missing bin as missing.** A bin a donor's table stored as null,
+  as pandas writes NaN, was read as 0, and the baseline's mean and spread there came from it.
 - **A single tool exits 1 when a stage it asked for fails.** `fsc` with an assay whose gene FSC
-  failed, `wps` whose panel WPS failed, and `region-entropy` whose TFBS or ATAC failed each logged
+  failed and `region-entropy` whose TFBS or ATAC failed each logged
   a WARNING, recorded the stage `failed` and exited 0, with the table missing; `region-entropy`
   had exited 1 when it called Rust itself. Each now exits 1 once the record is written, naming
   the stage and the error's class. run-all and `build-pon` still carry on past a failed stage.
@@ -799,7 +843,7 @@ All notable changes to this project will be documented in this file.
   `pon/GRCh37/<assay>.pon.parquet`, a name the shipped PONs do not have, and ignored
   `--pon_variant`, and for `targets/GRCh37/<assay>.targets.bed`, where the shipped targets are
   `.bed.gz`: with the shipped data it found neither, warned, and krewlyzer resolved them in each
-  task. krewlyzer alone resolves them now; `--asset_dir` serves only WPS anchors. A folder of
+  task. krewlyzer alone resolves them now. A folder of
   uncompressed targets laid out as the pipeline looked for them is no longer read: name its
   file in the row's `targets` or `--targets`.
 
@@ -839,22 +883,6 @@ All notable changes to this project will be documented in this file.
   longer hands it one. The check that every flag a module passes is an option of its tool read
   only `--long` flags; it now reads single-dash ones too (`-r`, and `-mq` whole). A stub run
   executes no tool, so it could not see this either.
-- **Panel WPS is measured only over a panel's own anchors (#110).** An assay with no WPS
-  anchors of its own for the run's genome -- `--assay wgs`, `xs1` or `xs2` on GRCh38, or any
-  assay none are bundled for -- had the genome-wide anchors stand in for them, after a
-  warning: panel WPS measured them and recorded `panel_wps_status=ran`, and without
-  `--wps-anchors` `WPS.panel.parquet` was `WPS.parquet` again, row for row. `--assay wgs` now
-  asks for no panel WPS: no table, no warning, and run-all records `not_requested`, as it does
-  for a run with no assay. Another assay without anchors writes no table and records
-  `unavailable`, with a warning that names the genome. A run-all rerun into a folder that holds
-  the earlier table removes it. A panel PON whose assay has no anchors for the genome is no
-  longer written: `build-pon` stops, naming the missing `wps_baseline_panel` block, where it
-  stored the genome-wide anchors as the panel baseline. `validate-output` reports the absent
-  `WPS.panel.parquet` as an error (`WPS.panel.ABSENT`): for a sample of such an assay, which
-  passed while the stand-in table was written, with the reason `panel_wps=unavailable`, so
-  `run-all --strict-validation` exits 1; and for a WGS sample, as it did for one run without
-  `--assay`. Whether a table downstream reads may be absent when its stage was not requested or
-  unavailable is the open #110 decision on WGS samples.
 - **A log written to a file keeps each line whole (#110).** Every command logs through Rich, which
   in a file (a SLURM or Nextflow log) laid each record out at 80 columns: it wrapped every longer
   line, padded each line to the width and left the time blank where it repeated. The
@@ -1373,11 +1401,11 @@ All notable changes to this project will be documented in this file.
   run wrote and the rerun does not. Runs on 25.10 or earlier, and runs given their booleans in a
   `-params-file`, are not affected (`tests/nextflow_stub/test_boolean_params.py`, local).
 - **On Nextflow 26.04, a number given on the command line reached the pipeline as text.** The
-  modules pass `--mapq`, `--minlen`, `--maxlen`, `--min-baseq` and `--bait-padding` only when
+  modules pass `--mapq`, `--minlen`, `--maxlen` and `--min-baseq` only when
   the value differs from the default, and text never equals a number, so `--mapq 20` put
   `--mapq 20` on every task, which changed nothing. A value that is not a whole number
   (`--mapq lots`, `--minlen 20.5`) was passed to every task, and each tool refused it (exit 2)
-  after the launch. `main.nf` now types the eight number params, so such a value stops the run
+  after the launch. `main.nf` now types the seven number params, so such a value stops the run
   at launch, as an empty value or a bare `--mapq` does; for `--queue_size` the message is the
   config's, `Unable to parse config file`, which does not name it. `nextflow_schema.json` now
   lists `min_baseq`, `queue_size` and `validate_min_samples`. Runs on 25.10, and numbers given
@@ -1879,8 +1907,8 @@ All notable changes to this project will be documented in this file.
   not. The launch check
   now refuses, in its one error, an assay other than `XS1`, `XS2` or `WGS` (in any case; a row for
   another panel leaves it empty and gives `pon` and `targets`), a path the row's route reads that
-  does not exist, a BAM it reads with no `.bai`, and a `--targets`, `--wps_anchors`,
-  `--wps_background` or `--asset_dir` that does not exist. A path the route does not read may be
+  does not exist, a BAM it reads with no `.bai`, and a `--targets`, `--wps_anchors` or
+  `--wps_background` that does not exist. A path the route does not read may be
   missing: a `vcf` beside a `maf`, a `bed` beside a `bam`, an `mfsd_bam` with no variants (now not
   staged either, with a warning, so a run that copies its inputs does not fail on it), a `pon` or
   `targets` on a row no BAM or BED tool reads or under its skip flag. The assay is handed on in
@@ -2304,8 +2332,7 @@ All notable changes to this project will be documented in this file.
   the same inputs. The running sums now snap residue to exactly zero where they
   are integrated, and a bin no fragment reaches reports NaN -- 0/0 is not a
   protection fraction, and 0.0 would read as "nothing protected" -- so every
-  value is in [0, 1] or NaN (`null` in `features.json`). Its capture mask is unchanged (empty is not
-  unreliable) and its WPS stays 0.0, a real zero. `validate-output` now
+  value is in [0, 1] or NaN (`null` in `features.json`). Its WPS stays 0.0, a true zero. `validate-output` now
   reduces list columns with a mean of their non-NaN values: with a plain mean
   one NaN bin made the whole row NaN, every sample hashed alike, and a column
   that varies would have been reported as constant across the cohort. Fingerprints are now
@@ -2360,7 +2387,7 @@ All notable changes to this project will be documented in this file.
   strands and requires identical vectors. In a window truncated by a
   chromosome start the anchor used to land outside its bin and the bins past
   the array kept their initial `0.0`, a reading where nothing was read; they
-  are now NaN, with an unreliable capture mask, and smoothing reads each run of
+  are now NaN, and smoothing reads each run of
   bins with a value on its own: the 11-bin filter does not skip NaN, and
   smoothing the whole vector made the five measured bins beside them NaN too.
   The PON builder fitted the shape baseline with a correlation of its own that

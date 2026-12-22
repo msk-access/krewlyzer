@@ -116,7 +116,7 @@ pub fn run_unified_pipeline(
     // FSC
     fsc_bins: Option<PathBuf>, fsc_output: Option<PathBuf>,
     // WPS Foreground (TSS/CTCF anchors)
-    wps_regions: Option<PathBuf>, wps_output: Option<PathBuf>,
+    wps_regions: Option<PathBuf>, wps_output: Option<PathBuf>, wps_panel_output: Option<PathBuf>,
     // WPS Background (Alu stacking)
     wps_background_regions: Option<PathBuf>, wps_background_output: Option<PathBuf>,
     wps_empty: bool,
@@ -126,7 +126,6 @@ pub fn run_unified_pipeline(
     ocf_regions: Option<PathBuf>, ocf_output: Option<PathBuf>,
     // Target regions for on/off-target split (panel mode)
     target_regions_path: Option<PathBuf>,
-    bait_padding: u64,
     // Output format: "tsv", "parquet", or "both"
     output_format: &str,
     // Gzip-compress TSV outputs
@@ -188,7 +187,6 @@ assets.wps_anchors       # WPS anchors BED
 
 # Assay-aware methods
 assets.get_gene_bed("xs2")     # Panel gene BED
-assets.get_wps_anchors("xs2")  # Panel WPS anchors
 assets.get_pon("xs2")          # Bundled PON
 ```
 

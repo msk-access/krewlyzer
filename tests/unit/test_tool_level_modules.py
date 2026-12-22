@@ -439,8 +439,8 @@ _OWN_CONDITION = {
 
 @pytest.mark.parametrize("module", [m for m, _ in nf.TOOL_MODULES])
 def test_a_flag_is_passed_under_run_alls_condition(module):
-    """Passing the flag is not enough: `wps` passed `--bait-padding` only when it was truthy, so
-    `--bait_padding 0` reached run-all and not the tool, which then used 50."""
+    """Passing the flag is not enough: a number passed only when it is truthy reaches run-all as 0
+    and not the tool, which then uses its default, as `wps`'s bait padding once did."""
     run_all = _conditions("runall")
     differ = {
         flag: (condition, run_all[flag])

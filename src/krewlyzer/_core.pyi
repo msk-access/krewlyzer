@@ -57,6 +57,7 @@ def run_unified_pipeline(
     fsc_output: str | None,
     wps_regions: str | None,
     wps_output: str | None,
+    wps_panel_output: str | None,
     wps_background_regions: str | None,
     wps_background_output: str | None,
     wps_empty: bool,
@@ -65,14 +66,16 @@ def run_unified_pipeline(
     ocf_regions: str | None,
     ocf_output: str | None,
     target_regions_path: str | None,
-    bait_padding: int,
     output_format: str,
     compress: bool,
     silent: bool,
 ) -> list[str]:
     """Single-pass Rust engine: FSC, WPS, FSD and OCF over the fragment BED, each fragment
     weighted by its own population's GC table (the on-target one when the targets cover it, else
-    the off-target one); a population without a table runs uncorrected. Returns the name of
+    the off-target one); a population without a table runs uncorrected. With targets, WPS is
+    one population per file: ``wps_output`` the off-target fragments over the anchors with no
+    target within reach, ``wps_panel_output`` the on-target ones over the rest, removed when no
+    fragment reached them. Returns the name of
     every OCF intermediate written into ``ocf_output``: the main pair, then in panel mode the
     on-target pair, and none for a population no fragment reached or without OCF."""
     ...
@@ -310,7 +313,7 @@ class wps:
         columns; every input column is carried through untouched.
 
         `baseline_table` selects the vector baseline: "wps_baseline" for the
-        genome-wide anchors, "wps_baseline_panel" for the assay-specific ones.
+        main table, "wps_baseline_panel" for the panel one (the anchors near a target).
 
         `output_path` is required and is written only when the PON carries a
         matching baseline -- a return of 0 means nothing was written, so the

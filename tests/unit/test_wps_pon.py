@@ -288,6 +288,43 @@ def test_an_anchor_absent_from_the_baseline_gets_null_not_zero(tmp_path):
     ), "amplitude needs no baseline and is still readable"
 
 
+def test_the_panel_baseline_ignores_unreachable_bins(tmp_path):
+    """A bin no on-target fragment can reach is NaN in every donor and sample alike. The baseline and
+    the per-bin z are absent exactly there, and the amplitude and shape are measured over the
+    rest: the same as with those bins cut out of the profiles."""
+    from krewlyzer.core.wps_pon import apply_wps_pon
+
+    unreachable = np.r_[0:60, 170:200]
+
+    def scored(folder: str, masked):
+        out = tmp_path / folder
+        out.mkdir()
+        frames = [_frame(seed) for seed in range(6)]
+        for frame in frames:
+            frame["wps_nuc"] = [masked(v) for v in frame["wps_nuc"]]
+        pon, paths = _pon_from(frames, out)
+        assert apply_wps_pon(paths[0], pon) == len(frames[0])
+        return pd.read_parquet(paths[0])
+
+    def as_nan(v):
+        v = v.copy()
+        v[unreachable] = np.nan
+        return v
+
+    kept = scored("kept", as_nan)
+    cut = scored("cut", lambda v: np.delete(v, unreachable))
+    for z in kept["wps_nuc_z"]:
+        assert np.array_equal(np.flatnonzero(np.isnan(z)), unreachable)
+    for column in (
+        "wps_log_amplitude",
+        "wps_log_amplitude_z",
+        "wps_shape_corr",
+        "wps_shape_corr_z",
+    ):
+        assert np.isfinite(kept[column]).all(), column
+        np.testing.assert_allclose(kept[column], cut[column], rtol=1e-6, err_msg=column)
+
+
 def test_scoring_a_sample_inside_its_own_baseline_shrinks_z(tmp_path):
     """Why self-inclusion cannot be used to claim calibration.
 

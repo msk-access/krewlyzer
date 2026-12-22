@@ -234,7 +234,7 @@ def resolve_feature_gc_tables(
     bed_path: Path, gc_correct: bool, panel_mode: bool
 ) -> "tuple[GcFactorsChoice, GcFactorsChoice]":
     """The (off-target, on-target) factor tables a sample's features correct with: run_features'
-    Rust pass and its Python-side consumers (gene FSC, panel WPS, TFBS, ATAC), the single tool
+    Rust pass and its Python-side consumers (gene FSC, TFBS, ATAC), the single tool
     `region-entropy`, and run-all's mFSD, which takes run_features' choice.
     """
     if not gc_correct:

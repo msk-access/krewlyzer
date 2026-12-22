@@ -297,11 +297,11 @@ Nucleosome positioning profiles. Stored as **columnar arrays** (one entry per re
 
 ### WPS Panel (Panel Mode Only)
 
-Same schema as standard TSV/Parquet WPS output, but stored as row records and filtered to panel gene anchors.
+`WPS.panel.parquet` as row records: the on-target fragments over the anchors with a target within reach, with the bins they can reach (`reachable_nuc`, `reachable_tf`). A bin out of reach is `null` in the profiles.
 
 ```json
 "wps_panel": {
-  "n_anchors": 1820,
+  "n_anchors": 373,
   "data": [
     {
       "region_id": "ATM_TSS",
@@ -625,7 +625,7 @@ Panel mode adds these additional features to the JSON:
 - `fsc_gene`: 146 genes (gene-level FSC)
 - `fsc_region`: per-exon FSC
 - `fsc_region_e1`: first-exon FSC
-- `wps_panel`: 1,820 anchors
+- `wps_panel`: the anchors with a target within reach
 - `wps_background`: Alu stacking profiles
 - `ocf.on_target`, `tfbs.on_target`, `atac.on_target`: panel-specific entropy
 - PON z-scores across all features
@@ -658,7 +658,7 @@ out/
 ```
 out/
 ├── sample.WPS.parquet               # Per-region WPS profiles (foreground)
-├── sample.WPS.panel.parquet         # Panel-specific anchors (with --assay)
+├── sample.WPS.panel.parquet         # On-target, anchors near a target
 └── sample.WPS_background.parquet    # Alu stacking profiles (background)
 ```
 

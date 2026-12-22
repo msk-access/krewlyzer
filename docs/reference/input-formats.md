@@ -274,6 +274,11 @@ chr1	29553	31109	MIR1302-2_TSS	0	+
 chr17	7676594	7676707	TP53_TSS	0	-
 ```
 
+On a panel, give a genome-wide file: the run splits it between `WPS.parquet` and
+`WPS.panel.parquet` by the targets
+([how](../features/core/wps.md#on-a-panel-one-population-per-table)). A file of the panel's own
+anchors, all with a target within reach, stops the run.
+
 ### Used By
 
 - `--wps-anchors` - Custom WPS anchor regions

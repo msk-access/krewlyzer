@@ -436,7 +436,7 @@ class FeatureSerializer:
         if wps_path is not None:
             serializer.add_wps(pd.read_parquet(wps_path))
 
-        # Panel-specific WPS (for panel mode with --assay)
+        # On-target WPS, over the anchors near a target (a run with targets)
         if wps_panel_path is not None:
             panel_df = pd.read_parquet(wps_panel_path)
             serializer.features["wps_panel"] = {

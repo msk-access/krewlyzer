@@ -36,7 +36,9 @@ from .synth import (
 
 def dense_panel(directory: Path) -> Tuple[SynthSample, Path]:
     """A panel whose targets hold all but a sliver of the fragments: extraction's off-target tally
-    is too small to fit, while the whole BED (on-target fragments included) fits a table.
+    is too small to fit, while the whole BED (on-target fragments included) fits a table. One WPS
+    anchor is on a contig no target names: with all of them near a target a run is refused, the main
+    WPS table having none.
     """
     profile = SynthProfile(
         "dense", n_fragments=60_000, length_mixture=((167, 2, 1.0),), seed=7
@@ -45,6 +47,8 @@ def dense_panel(directory: Path) -> Tuple[SynthSample, Path]:
     dense = make_sample(directory / "in", profile, contigs=contigs)
     targets = directory / "targets.bed"
     targets.write_text("chr1\t0\t300000\nchr2\t0\t298500\n")
+    with open(dense.assets.anchors, "a") as fh:
+        fh.write("chr3\t150000\t150001\tCTCF\t0\t+\n")
     return dense, targets
 
 

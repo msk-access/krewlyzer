@@ -94,8 +94,8 @@ def apply_wps_pon(
     """Add PON-derived columns to a WPS table. Returns anchors scored.
 
     ``baseline_table`` selects which vector baseline to score against:
-    ``wps_baseline`` for the genome-wide anchors, ``wps_baseline_panel`` for
-    the assay-specific ones. The panel baseline was built and stored by every
+    ``wps_baseline`` for the main table, ``wps_baseline_panel`` for the panel
+    one (the anchors with a target within reach). The panel baseline was built and stored by every
     panel-mode PON and read by nothing, so the ``.WPS.panel`` output shipped
     raw -- the anchors closest to the targeted regions were the only ones with
     no comparison to a healthy cohort.

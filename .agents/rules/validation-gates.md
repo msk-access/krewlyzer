@@ -72,8 +72,8 @@ Then ask these five, every time. Each is a defect from #89 that every gate passe
 3. **Outcome or intent.** Is every *found*, *applied* or *succeeded* flag set from what happened?
    A factor table counted as found because the file existed, even when it could not be read.
 4. **Where errors land.** Follow each new error up to whatever catches it. If that code logs and
-   carries on, the error is silent again. The strict loader raised; gene FSC, panel WPS, TFBS and
-   ATAC each caught it and continued.
+   carries on, the error is silent again. The strict loader raised; gene FSC, TFBS and ATAC
+   each caught it and continued.
 5. **Claims against code.** For every *strict*, *validates* or *always* in a comment, docstring or
    CHANGELOG entry, does the code do all of it? The "strict" loaders never required
    `length_bin_max`.

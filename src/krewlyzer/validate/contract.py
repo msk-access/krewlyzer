@@ -406,6 +406,9 @@ STAGE_UNAVAILABLE: Dict[str, str] = {
     "fsc_ontarget": _NO_FRAGMENT_ON_TARGET,
     "fsr_ontarget": _NO_FRAGMENT_ON_TARGET,
     "fsd_ontarget": _NO_FRAGMENT_ON_TARGET,
+    "panel_wps": (
+        "no on-target fragment of this run covered a WPS anchor with a target within reach"
+    ),
     # OCF counts a fragment only at an OCF region it starts or ends in, which ship for GRCh37
     # only: fragments can reach the targets and still leave OCF's on-target table empty.
     "ocf": (
@@ -600,7 +603,23 @@ CONTRACT: Tuple[TableRule, ...] = (
     ),
     TableRule(
         ".WPS.panel.parquet",
-        (*_WPS_COLS, metric("local_depth", Vary.BOTH), *_WPS_PON_COLS),
+        (
+            *_WPS_COLS,
+            metric("local_depth", Vary.BOTH),
+            *(
+                ColumnRule(
+                    name,
+                    Kind.LIST,
+                    Vary.NEVER,
+                    constant_reason=(
+                        "which bins an on-target fragment can reach follows from the targets and "
+                        "WpsConfig alone: the same in every sample of a panel"
+                    ),
+                )
+                for name in ("reachable_nuc", "reachable_tf")
+            ),
+            *_WPS_PON_COLS,
+        ),
         checks=("wps_arrays_nonempty",),
         scan_rows=256,
     ),
@@ -608,6 +627,9 @@ CONTRACT: Tuple[TableRule, ...] = (
         ".WPS_background.parquet",
         (
             label("group_id", _ID),
+            ColumnRule("stacked_wps_nuc", Kind.LIST, Vary.BOTH),
+            # 0 in every sample until each stream was stacked over its own window, and undeclared.
+            ColumnRule("stacked_wps_tf", Kind.LIST, Vary.BOTH),
             metric("nrl_bp"),
             metric("nrl_deviation_bp"),
             metric("periodicity_score"),

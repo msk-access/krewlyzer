@@ -641,8 +641,8 @@ def test_a_refused_pon_setting_stops_the_run_before_any_sample(
 ):
     """Any one setting refused stops every sample, those with other settings included: `b`
     is one row's PON, and `t` one row's targets. `xs1` is the default ACCESS launch: XS rows,
-    no `pon`, no `targets`, no `--asset_dir`, each sample given `--assay xs1` and the bundled
-    PON and targets krewlyzer resolves for it."""
+    no `pon`, no `targets`, each sample given `--assay xs1` and the bundled PON and targets
+    krewlyzer resolves for it."""
     folder = pon_stand_in if policy == "pipeline" else pon_outranked
     run = _checked_run(
         nextflow, pons, folder, tmp_path / "run", refuse=refuse, mode=mode
@@ -706,14 +706,10 @@ def test_the_check_is_given_what_each_sample_is_given(
     under `--use_runall false` every tool that scores, and the row's assay as they get it:
     `XS2` as `--assay xs2`, `wgs` (read as `WGS`) as no assay. The targets are the row's
     `targets`, else `--targets`, and none under `--skip_target_regions`; with neither,
-    krewlyzer resolves the assay's own, and an `--asset_dir` laid out as the pipeline once
-    read it is not read for them. A tool given fewer than the check compares its PON with
+    krewlyzer resolves the assay's own. A tool given fewer than the check compares its PON with
     other targets, and refuses the sample the check passed. Under `--skip_pon` no PON is
     given, and `--skip-pon` is: the targets are still resolved.
     """
-    assets = tmp_path / "assets"
-    (assets / "targets" / "GRCh37").mkdir(parents=True)
-    (assets / "targets" / "GRCh37" / "xs2.targets.bed").write_text("1\t100\t200\n")
     row = f"S_ONE,{{i}}/s.bam,,,,,,,{assay},,{'{i}/' + row_targets if row_targets else ''}"
     run = _checked_run(
         nextflow,
@@ -725,7 +721,6 @@ def test_the_check_is_given_what_each_sample_is_given(
         params={
             "pon_model": str(pons / "c.pon.parquet"),
             "pon_variant": "duplex",
-            "asset_dir": str(assets),
             **{k: str(pons / v) if k == "targets" else v for k, v in params.items()},
         },
     )

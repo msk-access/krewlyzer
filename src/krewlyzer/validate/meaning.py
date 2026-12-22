@@ -410,7 +410,11 @@ MEANINGS: Dict[str, Meaning] = {
             "wps_shape_corr_z",
         ),
     ),
-    ".WPS.panel.parquet": Meaning("As WPS, over the panel's anchors.", "as WPS"),
+    ".WPS.panel.parquet": Meaning(
+        "As WPS, from the on-target fragments over the anchors with a target within "
+        "reach. A bin those fragments cannot reach has no value.",
+        "as WPS",
+    ),
     ".WPS_background.parquet": Meaning(
         "WPS stacked over Alu elements, giving a genome-wide chromatin quality "
         "readout and the nucleosome repeat length from its periodicity.",

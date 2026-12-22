@@ -32,6 +32,8 @@ from typing import Any, Dict, Optional
 import logging
 import time
 
+import pyarrow.parquet as pq
+
 from ..assets import AssetManager
 from .asset_resolution import is_wgs_assay
 from .gc_assets import (
@@ -83,7 +85,7 @@ class FeatureOutputs:
     fsd_ontarget: Optional[Path] = None  # On-target FSD (panel)
     wps: Optional[Path] = None  # WPS parquet
     wps_background: Optional[Path] = None  # WPS Alu stacking
-    wps_panel: Optional[Path] = None  # Panel WPS (assay-specific)
+    wps_panel: Optional[Path] = None  # On-target WPS, anchors near a target
     # OCF: the main tables every fragment (a panel's off-target ones), `.ontarget` a panel's
     # on-target ones, over the same OCF regions.
     ocf: Optional[Path] = None
@@ -140,7 +142,6 @@ def run_features(
     wps_anchors: Optional[Path] = None,
     wps_tsv: Optional[Path] = None,  # Legacy transcript file
     wps_background: Optional[Path] = None,  # Alu BED for stacking
-    wps_bait_padding: int = 50,
     wps_empty: bool = False,
     # OCF-specific options
     ocf_regions: Optional[Path] = None,
@@ -183,7 +184,6 @@ def run_features(
         wps_anchors: WPS anchors BED (merged TSS+CTCF)
         wps_tsv: Legacy transcript TSV for WPS
         wps_background: Alu BED for WPS background stacking
-        wps_bait_padding: Bait edge padding for panel WPS (default: 50)
         wps_empty: Include regions with no coverage
         ocf_regions: Custom OCF regions file (default: bundled)
         tfbs_regions: Custom TFBS sites file (default: bundled genome-wide)
@@ -243,7 +243,6 @@ def run_features(
     resolved_threads = _resolve_int(threads, 0)
     resolved_fsc_windows = _resolve_int(fsc_windows, 100000)
     resolved_fsc_continue_n = _resolve_int(fsc_continue_n, 50)
-    resolved_wps_bait_padding = _resolve_int(wps_bait_padding, 50)
 
     # Resolve optional Path parameters (handles typer.OptionInfo when called directly)
     resolved_target_regions = _resolve_path(target_regions)
@@ -341,11 +340,7 @@ def run_features(
         logger.info(f"  Target regions: {resolved_target_regions.name}")
 
     if resolved_assay:
-        enables = (
-            ""
-            if is_wgs_assay(resolved_assay)
-            else " (enables gene-centric FSC, panel WPS)"
-        )
+        enables = "" if is_wgs_assay(resolved_assay) else " (enables gene-centric FSC)"
         logger.info(f"Assay: {resolved_assay}{enables}")
 
     # =========================================================================
@@ -362,7 +357,7 @@ def run_features(
 
     # GC factor tables: the ones extraction fitted beside the BED, or none -- no feature step fits
     # one. One resolver (core.gc_assets.resolve_gc_factors) for the Rust pass and for gene FSC,
-    # panel WPS, TFBS and ATAC. Each Python call site used to build its own
+    # TFBS and ATAC. Each Python call site used to build its own
     # `.correction_factors[.ontarget].tsv` path; production (`--output-format both --compress`)
     # writes only `.tsv.gz` and `.parquet`, so those features ran uncorrected against PON donors
     # that were corrected (TSV is forced for PON builds).
@@ -497,6 +492,8 @@ def run_features(
     # WPS outputs
     if enable_wps:
         outputs.wps = output_dir / f"{sample_name}.WPS.parquet"
+        if is_panel_mode:
+            outputs.wps_panel = output_dir / f"{sample_name}.WPS.panel.parquet"
         if res_wps_bg:
             outputs.wps_background = (
                 output_dir / f"{sample_name}.WPS_background.parquet"
@@ -534,6 +531,7 @@ def run_features(
                 # WPS foreground
                 str(res_wps) if enable_wps else None,
                 str(outputs.wps) if enable_wps else None,
+                str(outputs.wps_panel) if outputs.wps_panel else None,
                 # WPS background
                 str(res_wps_bg) if res_wps_bg else None,
                 str(outputs.wps_background) if res_wps_bg else None,
@@ -546,8 +544,6 @@ def run_features(
                 str(ocf_tmp_dir) if ocf_tmp_dir else None,
                 # Target regions for on/off-target split
                 str(resolved_target_regions) if is_panel_mode else None,
-                # Bait edge padding
-                resolved_wps_bait_padding,
                 # Output format control — MUST come before silent
                 resolved_output_format,
                 resolved_compress,
@@ -997,7 +993,12 @@ def run_features(
         if skip_pon_zscore and pon:
             logger.info("  WPS: --skip-pon active, outputting raw values (no z-scores)")
         post_process_wps(outputs.wps, outputs.wps_background, pon=pon_for_zscore)
-        if pon_for_zscore is not None and pon_parquet:
+        n_anchors = pq.read_metadata(outputs.wps).num_rows
+        if not n_anchors:
+            logger.warning(
+                f"{outputs.wps.name} has no row: no fragment covered an anchor of its table"
+            )
+        elif pon_for_zscore is not None and pon_parquet:
             # The largest baseline in the PON, and until 0.9.0 read by nothing.
             from .wps_pon import apply_wps_pon
 
@@ -1012,49 +1013,15 @@ def run_features(
                 pon_parquet,
                 output_base=outputs.wps.with_suffix(""),
             )
-        logger.info(f"✓ WPS: {outputs.wps.name}")
+        if n_anchors:
+            logger.info(f"✓ WPS: {outputs.wps.name} ({n_anchors} anchors)")
 
-    # Panel WPS: WPS over the assay's own anchors, beside the genome-wide `{sample}.WPS`.
-    # Not for WGS, which has no panel: run-all records it as not requested. A panel assay
-    # with no anchors on this genome is unavailable, never measured over the genome-wide
-    # ones: by default that wrote `{sample}.WPS` again as `{sample}.WPS.panel`.
-    if resolved_assay and enable_wps and not is_wgs_assay(resolved_assay):
-        try:
-            panel_anchors = assets.get_wps_anchors(resolved_assay)
-            if panel_anchors is not None:
-                outputs.wps_panel = output_dir / f"{sample_name}.WPS.panel.parquet"
-                logger.info(f"Running panel WPS ({resolved_assay})...")
-                _core.run_unified_pipeline(
-                    str(bed_path),
-                    # GC models, as the main pass: each fragment by its own population's
-                    gc_str,
-                    gc_ontarget_str,
-                    None,
-                    None,  # No FSC
-                    str(panel_anchors),
-                    str(outputs.wps_panel),
-                    None,
-                    None,
-                    False,  # No background
-                    None,
-                    None,  # No FSD
-                    None,
-                    None,  # No OCF
-                    str(resolved_target_regions) if is_panel_mode else None,
-                    resolved_wps_bait_padding,
-                    # Output format control — consistent with primary pipeline call
-                    resolved_output_format,
-                    resolved_compress,
-                    True,  # silent
-                )
-                # Score the panel anchors against the panel baseline.
-                #
-                # `wps_baseline_panel` was built by every panel-mode PON,
-                # written to the parquet, read back into the model -- and
-                # consumed by nothing. `apply_wps_pon` ran only on the
-                # genome-wide file, so the anchors nearest the targeted
-                # regions were the one WPS output with no comparison to a
-                # healthy cohort.
+    # Panel WPS: the on-target fragments over the anchors with a target within reach, which the main
+    # table leaves out. The Rust pass wrote it only when some fragment covered one, and otherwise
+    # removed an earlier run's (#143), so the file is this run's or absent.
+    if outputs.wps_panel:
+        if outputs.wps_panel.exists():
+            try:
                 if pon_for_zscore is not None and pon_parquet:
                     from .wps_pon import apply_wps_pon
 
@@ -1067,16 +1034,13 @@ def run_features(
                     logger.info(f"✓ WPS panel: {n_panel} anchors scored vs PON")
                 logger.info(f"✓ WPS panel: {outputs.wps_panel.name}")
                 stage_outcomes["panel_wps"] = Outcome("ran")
-            else:
-                logger.warning(
-                    f"Panel WPS skipped: no WPS anchors for assay '{resolved_assay}' "
-                    f"on {assets.genome_dir}"
-                )
-                stage_outcomes["panel_wps"] = Outcome("unavailable")
-        except Exception as e:
-            # Warning, not debug: this stage failing used to leave no trace at the default level.
-            logger.warning(f"Panel WPS failed: {e}")
-            stage_outcomes["panel_wps"] = Outcome.failed(e)
+            except Exception as e:
+                # An optional stage: run-all goes on to the features after it, with this recorded.
+                logger.warning(f"Panel WPS scoring failed: {e}")
+                stage_outcomes["panel_wps"] = Outcome.failed(e)
+        else:
+            no_split_table(["panel_wps"], ["WPS.panel"])
+            outputs.wps_panel = None
 
     # OCF: one population per table, each scored against its own PON baseline. The main table
     # holds a panel's off-target fragments and every fragment without targets; `.ontarget` a
@@ -1334,8 +1298,8 @@ def run_features(
     )
     # A separate call: the stamp returns early for a single tool that keeps the record, and a
     # single tool's own stages must still be recorded. Only what this run attempted: gene FSC
-    # needs an assay, panel WPS one other than wgs, TFBS and ATAC need enabling, and their
-    # on-target tables targets too. run-all, owning the record, also says which were not
+    # needs an assay, panel WPS targets, TFBS and ATAC need enabling, and their on-target
+    # tables targets too. run-all, owning the record, also says which were not
     # requested; a single tool never does.
     if owns_sample_record:
         for stage in (

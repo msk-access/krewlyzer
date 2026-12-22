@@ -80,8 +80,8 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | `gc_bias` | Expected coverage by GC content per fragment type | FSC, FSR, WPS |
 | `fsd_baseline` | Size distribution per chromosome arm | FSD |
 | `wps_baseline` | 200-position mean and σ profiles per anchor | WPS |
-| `wps_baseline_panel` | As `wps_baseline`, over the assay's panel anchors | WPS panel |
-| `wps_shape_baseline` | Per-anchor baselines for the derived shape statistics | WPS |
+| `wps_baseline_panel` | As `wps_baseline`, on-target, over the anchors with a target within reach | WPS panel |
+| `wps_shape_baseline` | Per-anchor baselines for the derived shape statistics, of both tables | WPS, WPS panel |
 | `wps_background` | NRL and periodicity per Alu group | WPS background |
 | `ocf_baseline` | Open-chromatin scores per tissue | OCF |
 | `mds_baseline` | End-motif k-mer frequencies and motif diversity | EndMotif, MDS |
@@ -190,11 +190,10 @@ krewlyzer build-pon samples.txt -a msk-access-v2 -r hg19.fa -T targets.bed -o po
 This enables:
 
 - **Each donor corrected per population** — on- and off-target fragments with their own GC models, as every sample is
-- **Separate on/off-target baselines** — each main baseline except WPS's is built from the donors'
-  off-target fragments (their main tables), and its `_ontarget` twin from their on-target tables.
-  The gene FSC, region FSC and region MDS baselines read the donors' on-target fragments in their
-  regions. The WPS baselines still read every fragment at their anchors, on- and off-target
-  together, as each sample's WPS tables do.
+- **Separate on/off-target baselines** — each main baseline is built from the donors' off-target
+  fragments (their main tables), and its `_ontarget` twin from their on-target tables. The gene
+  FSC, region FSC, region MDS and panel WPS baselines read the donors' on-target fragments in
+  their regions.
 - **A targets check** — Scoring refuses a PON built on other targets than the run's ([Targets compatibility](#targets-compatibility))
 
 Panel mode generates these additional baselines:
@@ -205,7 +204,7 @@ Panel mode generates these additional baselines:
 | `fsd_baseline_ontarget` | Size distribution from on-target fragments |
 | `mds_baseline_ontarget` | End-motif diversity from on-target fragments |
 | `breakpoint_motif_baseline_ontarget` | Breakpoint motifs from on-target fragments |
-| `wps_baseline_panel` | WPS profiles over the assay's panel anchors |
+| `wps_baseline_panel` | WPS profiles from on-target fragments, over the anchors with a target within reach |
 | `ocf_baseline_ontarget` | OCF scores from on-target reads |
 | `tfbs_baseline_ontarget` | TFBS entropy from on-target reads |
 | `atac_baseline_ontarget` | ATAC entropy from on-target reads |
