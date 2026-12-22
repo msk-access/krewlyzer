@@ -65,7 +65,6 @@ params {
     minlen: Integer
     maxlen: Integer
     min_baseq: Integer
-    bait_padding: Integer
     threads: Integer
     queue_size: Integer
     validate_min_samples: Integer
@@ -111,7 +110,6 @@ def helpMessage() {
      Panel Mode:
      --skip_pon        Skip PON z-score normalization
      --skip_target_regions  Force WGS mode (ignore bundled targets)
-     --bait_padding    Bait edge padding in bp (default: 50)
      
      Feature Control:
      --no_tfbs         Disable TFBS entropy analysis

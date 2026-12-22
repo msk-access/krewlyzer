@@ -13,8 +13,8 @@ parameters, so a value given on the command line means what a `-params-file` wou
 - Any other value (`no`, `yes`, `1`) stops the run at launch, from the command line or a
   `-params-file`. In a YAML params file, YAML itself reads an unquoted `no` as `false` and
   `yes` as `true` before Nextflow sees them, so those two run; quoted (`'no'`), they stop it.
-- A number parameter (`--mapq`, `--minlen`, `--maxlen`, `--min_baseq`, `--bait_padding`,
-  `--threads`, `--queue_size`, `--validate_min_samples`) takes a whole number; anything else
+- A number parameter (`--mapq`, `--minlen`, `--maxlen`, `--min_baseq`, `--threads`,
+  `--queue_size`, `--validate_min_samples`) takes a whole number; anything else
   stops the run at launch. For `--queue_size` the message is `Unable to parse config file`,
   which does not name it, as the config reads it.
 - So does a parameter neither the pipeline nor the profile's config declares: a misspelling, or
@@ -36,7 +36,6 @@ or `false` too.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--outdir` | `./results` | Output directory |
-| `--asset_dir` | | Base directory for an assay's WPS anchors (enables their assay resolution); a PON or targets are not read from it. One that does not exist stops the run at launch |
 | `--targets` | | Targets for every row whose `targets` is empty. With neither, an `XS1` or `XS2` row uses krewlyzer's bundled targets for `--genome`, and stops the run at its check on hg38, where none are bundled; a `WGS` row, or one with no assay, runs without targets. One that does not exist stops the run at launch, unless `--skip_target_regions` |
 | `--genome` | `hg19` | Genome build: `hg19`, `GRCh37`, `hg38` or `GRCh38` (the enum in `nextflow_schema.json`). Anything else stops the run at launch |
 | `--threads` | `8` | Threads per process |
@@ -61,8 +60,7 @@ or `false` too.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--bait_padding` | `50` | Bait edge padding for WPS (bp) |
-| `--wps_anchors` | | Custom WPS anchors BED (auto-loaded from assay if not set). One that does not exist stops the run at launch |
+| `--wps_anchors` | | WPS anchors BED, in place of the bundled genome-wide one. One that does not exist stops the run at launch |
 | `--wps_background` | | Custom WPS background Alu BED (auto-loaded if not set). One that does not exist stops the run at launch |
 
 ## Filter & Algorithm Parameters

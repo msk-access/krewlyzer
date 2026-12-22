@@ -142,6 +142,8 @@ def build_frame(
         return pd.DataFrame(
             {
                 "group_id": [f"AluY_{i}" for i in range(n)],
+                "stacked_wps_nuc": [rng.random(8) + offset for _ in range(n)],
+                "stacked_wps_tf": [rng.random(8) + offset for _ in range(n)],
                 "nrl_bp": 180.0 + rng.random(n) * 20 + offset,
                 "nrl_deviation_bp": rng.random(n) * 10 + offset,
                 "periodicity_score": rng.random(n) + offset,
@@ -160,6 +162,8 @@ def build_frame(
         }
         if "panel" in suffix:
             frame["local_depth"] = rng.random(n) * 100
+            frame["reachable_nuc"] = [np.ones(8, dtype=np.int8) for _ in range(n)]
+            frame["reachable_tf"] = [np.ones(8, dtype=np.int8) for _ in range(n)]
         if pon_applied:
             # What PON scoring produces. Written here so the default cohort is a
             # *scored* one -- the realistic case, and the one where the gate

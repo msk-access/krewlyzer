@@ -89,19 +89,6 @@ def resolveTargets(row) {
     return []
 }
 
-def resolveWpsAnchors(row) {
-    def assayToWpsAnchors = [
-        'XS1': 'GRCh37/xs1.wps_anchors.bed.gz',
-        'XS2': 'GRCh37/xs2.wps_anchors.bed.gz'
-    ]
-    if (params.wps_anchors) return inputFile(params.wps_anchors)
-    if (row.assay && params.asset_dir && assayToWpsAnchors[row.assay]) {
-        def assay_anchors = inputFile("${params.asset_dir}/WpsAnchors/${assayToWpsAnchors[row.assay]}")
-        if (assay_anchors.exists()) return assay_anchors
-    }
-    return []
-}
-
 // Not a row: a line whose first field starts with `#` (a comment; the documented example has
 // them, and one holding a comma crashed the parse) or a line of blank fields (spreadsheet exports
 // add them). A function, not a closure: Nextflow 26 cannot call a closure assigned to a name
@@ -233,7 +220,7 @@ def samplesheetRows(sheet) {
     // The run's own paths: each reaches every task that reads it, so a missing one failed them all.
     def run_paths = [
         targets: params.skip_target_regions ? null : params.targets,
-        wps_anchors: params.wps_anchors, wps_background: params.wps_background, asset_dir: params.asset_dir
+        wps_anchors: params.wps_anchors, wps_background: params.wps_background
     ]
     run_paths.each { name, path -> if (path && !inputFile(path).exists()) problems << "--${name} does not exist: ${path}" }
     if (problems) {
@@ -299,7 +286,7 @@ workflow INPUT_CHECK {
             // Resolve assets
             def pon = resolvePon(row)
             def targets = resolveTargets(row)
-            def wps_anchors = resolveWpsAnchors(row)
+            def wps_anchors = params.wps_anchors ? inputFile(params.wps_anchors) : []
             def wps_bg = params.wps_background ? inputFile(params.wps_background) : []
 
             [meta, bam, bai, mfsd_bam, mfsd_bai, mbam, mbai, bed, vcf, maf, single, pon, targets, wps_anchors, wps_bg]

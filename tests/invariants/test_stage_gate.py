@@ -253,6 +253,7 @@ _SPLIT_STAGES = (
     "fsd_ontarget",
     "ocf_ontarget",
     "motif_ontarget",
+    "panel_wps",
 )
 
 
@@ -268,6 +269,9 @@ _ABSENT_BECAUSE = {
         "in an OCF region"
     ),
     "motif_ontarget": _NO_FRAGMENT,
+    "panel_wps": (
+        "no on-target fragment of this run covered a WPS anchor with a target within reach"
+    ),
 }
 
 

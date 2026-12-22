@@ -166,6 +166,24 @@ CLAIMS: Tuple[Claim, ...] = (
         RustPattern("wps.rs", r"tf_window: (\d+),", "WPS-TF protection half-window p"),
         "quoted as 16bp; the window is 2p + 1 = 17 bases",
     ),
+    # -- WPS reach ----------------------------------------------------------
+    # docs/features/core/wps.md quotes the reach of an on-target fragment, 239 and 87 bp: the
+    # longest fragment a stream counts, less one, plus the half-window above
+    # (`WpsConfig::reach_nuc`, `reach_tf`). The longest ones are pinned here.
+    Claim(
+        "wps.nuc_max_length",
+        "180",
+        RustPattern(
+            "wps.rs", r"nuc_secondary_max: (\d+),", "longest WPS-Nuc fragment, bp"
+        ),
+        "with nuc_window, the 239 bp nucleosome reach the docs quote",
+    ),
+    Claim(
+        "wps.tf_max_length",
+        "80",
+        RustPattern("wps.rs", r"tf_max: (\d+),", "longest WPS-TF fragment, bp"),
+        "with tf_window, the 87 bp TF reach the docs quote",
+    ),
     # -- WPS profile binning ------------------------------------------------
     # Three numbers that have to stay consistent or every WPS figure silently
     # rescales. The report plotted the bin index and labelled the axis "bp",

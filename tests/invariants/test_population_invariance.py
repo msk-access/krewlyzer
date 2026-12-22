@@ -102,7 +102,8 @@ NOT_SPLIT = {
     ".UXM.parquet": "the bisulfite BAM's fragments, not the sample's",
 }
 
-#: OCF's, TFBS's and ATAC's tables, for the anti-degeneracy check of their metrics.
+#: OCF's, TFBS's, ATAC's and WPS's tables, for the anti-degeneracy check of their metrics. The Alu
+#: background's are checked on periodic profiles (`wps.rs`, `background_periodicity_tests`).
 REGION_SUMMARIES = (
     ".OCF.parquet",
     ".OCF.ontarget.parquet",
@@ -110,6 +111,8 @@ REGION_SUMMARIES = (
     ".TFBS.ontarget.parquet",
     ".ATAC.parquet",
     ".ATAC.ontarget.parquet",
+    ".WPS.parquet",
+    ".WPS.panel.parquet",
 )
 
 #: Fragments added to one side of the targets: enough to move every table there.
@@ -121,7 +124,11 @@ RTOL = ATOL = 1e-12
 
 
 def _added(contig: Contig, seed: int) -> List[FragmentSpec]:
-    profile = dataclasses.replace(GC_FIT, name="added", n_fragments=ADDED, seed=seed)
+    # Some of TF length: the sample has none, so no TF column could move.
+    lengths = ((167, 5, 0.8), (70, 3, 0.2))
+    profile = dataclasses.replace(
+        GC_FIT, name="added", n_fragments=ADDED, seed=seed, length_mixture=lengths
+    )
     return make_fragments(profile, [contig])
 
 
@@ -242,9 +249,10 @@ def test_every_table_is_classified(runs):
 
 @pytest.mark.parametrize("table", REGION_SUMMARIES)
 def test_region_summaries_move_with_their_own_population(runs, table):
-    """Anti-degeneracy (invariant 1) for OCF, TFBS and ATAC, main and on target: every metric the
-    contract expects to vary differs once the table's own population gains fragments."""
-    own = "on" if ".ontarget." in table else "off"
+    """Anti-degeneracy (invariant 1) for OCF, TFBS, ATAC and WPS, main and on target: every metric
+    the contract expects to vary differs once the table's own population gains fragments.
+    """
+    own = "on" if table in ON_TARGET else "off"
     before = pd.read_parquet(_table(runs["base"], table))
     after = pd.read_parquet(_table(runs[own], table))
     rule = next(r for r in CONTRACT if r.suffix == table)

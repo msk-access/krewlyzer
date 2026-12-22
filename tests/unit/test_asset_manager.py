@@ -61,20 +61,6 @@ class TestAssetManagerAssayMethods:
         path = manager.get_target_bed("xs2")
         assert path.exists()
 
-    def test_get_wps_anchors_panel(self, manager):
-        """Get panel-specific WPS anchors."""
-        path = manager.get_wps_anchors("xs2")
-        assert path.exists()
-        assert "xs2" in str(path)
-
-    @pytest.mark.parametrize(
-        "genome, assay", [("hg19", "wgs"), ("hg19", "unknown"), ("hg38", "xs1")]
-    )
-    def test_get_wps_anchors_is_none_without_the_assays_own_file(self, genome, assay):
-        """The genome-wide anchors stood in for it: panel WPS measured them, recorded as
-        run, and by default wrote `{sample}.WPS` again as `{sample}.WPS.panel`."""
-        assert AssetManager(genome).get_wps_anchors(assay) is None
-
     def test_get_pon_xs1(self, manager):
         """Get xs1 PON (may be legacy naming)."""
         try:

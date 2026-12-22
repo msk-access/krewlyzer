@@ -31,7 +31,7 @@ from .synth import BASELINE, GC_FIT, make_sample
 
 pytestmark = [pytest.mark.invariant, requires_data]
 
-ASSET_STAGES = ("region_mds", "gene_fsc", "panel_wps", "tfbs", "atac")
+ASSET_STAGES = ("region_mds", "gene_fsc", "tfbs", "atac")
 
 
 @pytest.fixture(scope="module")
@@ -90,7 +90,6 @@ def failed(sample, tmp_path_factory):
         # Region-MDS reads the gene BED the asset manager names; gene FSC its own lookup.
         (AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: pointer),
         (gene_bed_module, "get_bundled_gene_bed", lambda *a, **k: pointer),
-        (AssetManager, "get_wps_anchors", lambda self, assay=None: pointer),
         (AssetManager, "tfbs_regions", property(lambda self: pointer)),
         (AssetManager, "atac_regions", property(lambda self: pointer)),
     )
@@ -115,7 +114,6 @@ def unavailable(sample, tmp_path_factory):
     absent = root / "absent.bed.gz"
     patches = (
         (AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: None),
-        (AssetManager, "get_wps_anchors", lambda self, assay: None),
         (AssetManager, "tfbs_regions", property(lambda self: absent)),
         (AssetManager, "atac_regions", property(lambda self: absent)),
         (AssetManager, "ocf_regions", property(lambda self: absent)),
@@ -172,7 +170,7 @@ def test_a_missing_mfsd_bam_fails_mfsd_instead_of_using_the_main_bam(failed):
 
 
 def test_a_stage_whose_input_is_missing_records_unavailable(unavailable):
-    for stage in ("uxm", "mfsd", "region_mds", "panel_wps", "tfbs", "atac", "ocf"):
+    for stage in ("uxm", "mfsd", "region_mds", "tfbs", "atac", "ocf"):
         assert unavailable[stage] == ("unavailable", ""), stage
     assert unavailable["gene_fsc"] == ("ran", ""), "its gene BED was not withheld"
     # Without targets no on-target OCF was asked for, OCF regions or not: the record says so,
@@ -185,16 +183,12 @@ def test_a_stage_nobody_asked_for_records_not_requested(not_requested):
         assert not_requested[stage] == ("not_requested", ""), stage
 
 
-def test_a_wgs_run_asks_for_no_panel_wps(sample, tmp_path, caplog):
-    """WGS has no panel, so no panel anchors. The genome-wide ones stood in for them:
-    `--assay wgs` warned that the anchors were missing, then measured the genome-wide
-    ones as `{sample}.WPS.panel` and recorded panel WPS as run."""
+def test_a_run_without_targets_asks_for_no_panel_wps(sample, tmp_path):
+    """The panel table is the targets', whatever the assay: without them no fragment is on target
+    and every anchor is in the main table. `--assay xs1` alone once measured every fragment over
+    the assay's own anchors there."""
     out = tmp_path / "out"
-    with caplog.at_level(logging.WARNING):
-        result = _run(sample, out, assay="wgs")
-    warnings = [r.getMessage() for r in caplog.records]
-    assert not [m for m in warnings if "WPS anchors" in m], warnings
-    assert result["panel_wps"] == ("not_requested", "")
+    assert _run(sample, out, assay="xs1")["panel_wps"] == ("not_requested", "")
     assert not (out / "S.WPS.panel.parquet").exists()
 
 
@@ -350,14 +344,14 @@ def test_uxm_on_the_sample_s_own_bam_records_failed(sample, tmp_path):
 
 
 def test_a_single_tool_never_writes_not_requested_over_run_all(sample, tmp_path):
-    """`krewlyzer fsc`, rerun with run-all's settings, did not attempt panel WPS: it must leave
+    """`krewlyzer fsc`, rerun with run-all's settings, did not attempt TFBS: it must leave
     run-all's `ran` alone rather than record `not_requested`. (Rerun without the assay, it is
     refused before any work: `test_configuration_guard_runs.py`.)"""
     from krewlyzer.core.unified_processor import run_features
 
     out = tmp_path / "out"
-    before = _run(sample, out, assay="xs1")
-    assert before["gene_fsc"] == ("ran", "") and before["panel_wps"] == ("ran", "")
+    before = _run(sample, out, assay="xs1", no_tfbs=False)
+    assert before["gene_fsc"] == ("ran", "") and before["tfbs"] == ("ran", "")
     run_features(
         bed_path=out / "S.bed.gz",
         output_dir=out,
@@ -505,7 +499,6 @@ def test_run_all_reports_each_failed_stage_with_its_reason(failed):
         "mfsd": "warn",
         "region_mds": "error",
         "gene_fsc": "error",
-        "panel_wps": "error",
         "tfbs": "error",
         "atac": "error",
     }
@@ -731,7 +724,6 @@ def test_a_single_region_entropy_after_a_failed_run_all_records_ran(sample, tmp_
         ("region-entropy", "tfbs", "tfbs", ["--no-atac"]),
         ("region-entropy", "atac", "atac", ["--no-tfbs"]),
         ("fsc", "gene_fsc", "genes", ["-b", "{bins}"]),
-        ("wps", "panel_wps", "anchors", ["--wps-anchors", "{anchors}"]),
     ],
 )
 def test_a_single_tool_whose_stage_failed_exits_1_naming_it(
@@ -752,12 +744,8 @@ def test_a_single_tool_whose_stage_failed_exits_1_naming_it(
         "tfbs": (AssetManager, "tfbs_regions", property(lambda self: pointer)),
         "atac": (AssetManager, "atac_regions", property(lambda self: pointer)),
         "genes": (gene_bed_module, "get_bundled_gene_bed", lambda *a, **k: pointer),
-        "anchors": (AssetManager, "get_wps_anchors", lambda self, assay=None: pointer),
     }[asset]
-    own = [
-        o.format(bins=sample.assets.bins, anchors=sample.assets.anchors)
-        for o in options
-    ]
+    own = [o.format(bins=sample.assets.bins) for o in options]
     with pytest.MonkeyPatch.context() as mp, caplog.at_level(logging.ERROR):
         mp.setattr(target, name, value)
         result = CliRunner().invoke(

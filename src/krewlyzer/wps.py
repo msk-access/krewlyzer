@@ -10,14 +10,12 @@ Dual-stream weighted fragment processing:
   * Secondary [120,159]∪[176,180bp]: weight 0.5
 - WPS-TF (Transcription Factor): 17-base window (+-8), fragments [35,80bp]
 
-Output: {sample}.WPS.parquet with columns:
-    - gene_id, chrom, pos
-    - cov_long, cov_short (coverage)
-    - wps_long, wps_short, wps_ratio (raw WPS)
+Output: {sample}.WPS.parquet, one row an anchor, each profile 200 bins of 10 bp.
 
-With --pon-model: Adds wps_long_z and wps_short_z columns (z-scores vs PON)
-With --assay xs1/xs2: Adds {sample}.WPS.panel.parquet over the panel's own anchors
-(none for --assay wgs, or for an assay with no anchors bundled for the genome)
+With targets (--target-regions, or --assay's own), one fragment population a table:
+{sample}.WPS.parquet holds the off-target fragments over the anchors no on-target one can reach,
+and {sample}.WPS.panel.parquet the on-target ones over the rest.
+With --pon-model: Adds the z-scores vs the PON (docs/features/core/wps.md)
 """
 
 import typer
@@ -63,17 +61,12 @@ def wps(
         None,
         "--target-regions",
         "-T",
-        help="Panel capture BED (enables bait edge masking)",
+        help="Panel capture BED: the anchors near a target go to WPS.panel, over the on-target fragments",
     ),
     skip_target_regions: bool = typer.Option(
         False,
         "--skip-target-regions",
         help="Disable panel mode even when --assay has bundled targets",
-    ),
-    bait_padding: int = typer.Option(
-        50,
-        "--bait-padding",
-        help="Bait edge padding in bp (default 50, use 15-20 for small exon panels)",
     ),
     background: Optional[Path] = typer.Option(
         None,
@@ -217,7 +210,6 @@ def wps(
             skip_pon_zscore=skip_pon,
             wps_anchors=wps_anchors,
             wps_background=background,
-            wps_bait_padding=bait_padding,
             wps_empty=empty,
             gc_correct=gc_correct,
             threads=threads,

@@ -25,6 +25,7 @@ import shutil
 from pathlib import Path
 from typing import List, Tuple
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -843,6 +844,74 @@ def test_a_bam_donors_region_mds_is_what_region_mds_writes_for_it(
                 own,
                 obj=f"{name}.{table}",
             )
+
+
+#: Every score a PON gives a panel sample, by table: one per row.
+SCORES = {
+    ".FSD": ["pon_stability"],
+    ".FSD.ontarget": ["pon_stability"],
+    ".MDS": ["mds_z"],
+    ".MDS.ontarget": ["mds_z"],
+    ".MDS.gene": ["mds_z", "mds_e1_z"],
+    ".OCF": ["ocf_z"],
+    ".OCF.ontarget": ["ocf_z"],
+    ".TFBS": ["z_score"],
+    ".TFBS.ontarget": ["z_score"],
+    ".ATAC": ["z_score"],
+    ".ATAC.ontarget": ["z_score"],
+    ".WPS": ["wps_log_amplitude_z", "wps_shape_corr_z"],
+    ".WPS.panel": ["wps_log_amplitude_z", "wps_shape_corr_z"],
+}
+
+
+@pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
+def test_a_cohort_pon_scores_every_panel_row(cohort_env, tmp_path):
+    """A PON built from a panel cohort holds a baseline for every row a sample of that panel
+    writes, main and on target: each table's population and regions are the same in both. An
+    anchor's per-bin z is finite where its bins are reachable, and nowhere else. The panel
+    anchors' amplitude and shape had no baseline once they left the main table, whose anchors
+    alone the build measured."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    built = cohort_build_pon(cohort_env, tmp_path / "build", "--parallel-samples", 1)
+    assert built.exit_code == 0, built.output
+
+    out = tmp_path / "out"
+    result = CliRunner().invoke(
+        app,
+        [
+            "run-all",
+            *("-i", str(cohort_env.bams[0].bam), "-r", str(cohort_env.reference)),
+            *("-o", str(out), "-s", "S", "-A", "xs2"),
+            *("-P", str(tmp_path / "build" / "pon.parquet")),
+            *("--target-regions", str(cohort_env.targets)),
+            *("--bin-input", str(cohort_env.bins)),
+            *("--wps-anchors", str(cohort_env.anchors)),
+            *("--exclude-regions", str(cohort_env.blacklist)),
+            *("--output-format", "parquet"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+
+    unscored = {}
+    for table, scores in SCORES.items():
+        frame = pd.read_parquet(out / f"S{table}.parquet")
+        if table == ".OCF.ontarget":
+            # No target reaches a Liver region here: no fragment is counted, in any donor either.
+            frame = frame[frame["tissue"] != "Liver"]
+        assert len(frame), f"{table}: void"
+        missing = {
+            c: int(frame[c].isna().sum()) for c in scores if frame[c].isna().any()
+        }
+        if missing:
+            unscored[table] = (missing, len(frame))
+    assert not unscored, f"rows with no score, of the table's: {unscored}"
+
+    panel = pd.read_parquet(out / "S.WPS.panel.parquet")
+    for z, reachable in zip(panel["wps_nuc_z"], panel["reachable_nuc"]):
+        assert np.array_equal(np.isfinite(z), reachable == 1)
 
 
 @pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)

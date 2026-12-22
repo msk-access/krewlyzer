@@ -6,11 +6,8 @@ Two defects, both found by reading a real report rather than the code:
   used the *bin index* as the x value while labelling the axis "bp" — so a TSS
   dip at bin +15 read as +15 bp when it is +150, and a ±1000 bp window read as
   ±100. A reader has no way to catch that from the figure;
-* `capture_mask` marks positions inside a bait and away from its edges, and
-  nothing in the Python package read it. On a targeted panel the genome-wide
-  anchors are almost entirely off-bait — one XS2 sample had 506 captured bins
-  of 11,704,400 — so the curve is an off-target readout presented as a clean
-  chromatin profile with nothing saying so.
+* the panel profile rests on the bins its on-target fragments can reach, a
+  different set of anchors at each position, and nothing said so.
 
 Neither made a number wrong. Both made a correct number easy to misread, which
 is the failure mode this repository treats as the expensive one.
@@ -49,13 +46,25 @@ def _profile(depth: float = 1.0) -> list:
     return list(depth * (-10.0 * np.exp(-(x**2) / 200.0) - 1.0))
 
 
-def _wps_frame(captured: int = 0, n: int = 4) -> pd.DataFrame:
-    mask = [1] * captured + [0] * (N_BINS - captured)
+def _wps_frame(n: int = 4) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "region_type": ["TSS"] * n + ["CTCF"] * n,
             "wps_nuc": [_profile(1.0)] * n + [_profile(0.4)] * n,
-            "capture_mask": [mask] * (2 * n),
+        }
+    )
+
+
+def _panel_frame(reach: list) -> pd.DataFrame:
+    """TSS anchors at growing depths, the i-th with a value in its first ``reach[i]`` bins."""
+    masks = [np.arange(N_BINS) < r for r in reach]
+    return pd.DataFrame(
+        {
+            "region_type": ["TSS"] * len(reach),
+            "wps_nuc": [
+                np.where(m, _profile(i + 1.0), np.nan) for i, m in enumerate(masks)
+            ],
+            "reachable_nuc": [m.astype(np.int8) for m in masks],
         }
     )
 
@@ -94,61 +103,33 @@ def test_bin_width_matches_the_window_the_rust_side_writes():
     assert WPS_BIN_BP * N_BINS == 2000
 
 
-def test_an_off_bait_profile_says_so():
-    chart = wps_anchor_profile(_wps_frame(captured=0))
-    assert "Bait coverage:" in chart.caption
-    assert "0 of 8 anchors" in chart.caption, "state the fact, in counts"
+def test_the_panel_caption_says_how_much_of_the_profile_it_reaches():
+    """In counts: a share of a large table rounds to nothing under a fixed-decimal format."""
+    caption = wps_panel_profile(_panel_frame([200, 120, 40, 1])).caption
+    assert "361 of 800 bins" in caption
+    assert "45.1%" in caption and "median 40%" in caption
 
 
-def test_a_fully_captured_profile_says_nothing():
-    """A WGS run has no baits, so the notion does not apply and a note is noise."""
-    chart = wps_anchor_profile(_wps_frame(captured=N_BINS))
-    assert "Bait coverage" not in chart.caption
+def test_a_profile_with_no_reach_mask_claims_nothing_about_reach():
+    """The genome-wide table has none: every bin there is one its fragments can reach."""
+    assert "can reach" not in wps_anchor_profile(_wps_frame()).caption
 
 
-def test_the_note_counts_anchors_not_only_bins():
-    """The bin fraction alone misleads, in both directions.
-
-    A WPS window is 2000 bp against a bait of order 100 bp, so even a perfectly
-    bait-centred anchor captures a small minority of its bins. Anchors-touching
-    -bait is the number that separates a panel anchor set from a genome-wide
-    one: 5 of 166 against 33 of 58,522 on the sample this was written from.
+def test_each_position_averages_the_anchors_that_reach_it():
+    """Two anchors have the first 100 bins and one of them the rest, so the curve goes on where
+    the band stops; divided by all the anchors, the band was too narrow where few reach.
     """
-    # 3 of 8 anchors carry a captured bin.
-    frame = _wps_frame(captured=0, n=4)
-    mask_hit = [1] * 20 + [0] * (N_BINS - 20)
-    frame.loc[[0, 1, 4], "capture_mask"] = pd.Series([mask_hit] * 3, index=[0, 1, 4])
-    caption = wps_anchor_profile(frame).caption
-    assert "3 of 8 anchors" in caption
-    assert "60 of 1,600 bins" in caption
-
-
-def test_the_capture_fraction_never_rounds_away_to_zero():
-    """506 of 11,704,400 is 0.00432%, which every fixed-decimal format hides.
-
-    Reporting it as "0.00%" reads as a rounding artefact rather than a fact, so
-    the note carries counts and a significant-digit percentage.
-    """
-    frame = _wps_frame(captured=1, n=250)  # 250 captured bins of 100,000
-    chart = wps_anchor_profile(frame)
-    assert "0.00%" not in chart.caption
-    assert "500 of 100,000 bins" in chart.caption
-
-
-def test_the_note_does_not_call_panel_anchors_unintended():
-    """An earlier draft said "not the assay's intended capture".
-
-    That was wrong for `.WPS.panel.parquet`: those anchors are precisely what
-    the assay targets, and the low bin fraction is window-versus-bait geometry.
-    """
-    caption = wps_panel_profile(_wps_frame(captured=1)).caption
-    assert "intended capture" not in caption
-
-
-def test_no_capture_column_means_no_claim_about_capture():
-    """The Alu background has no mask; inventing a figure would be worse."""
-    frame = _wps_frame().drop(columns=["capture_mask"])
-    assert "Bait coverage" not in wps_anchor_profile(frame).caption
+    frame = _panel_frame([N_BINS, 100])
+    chart = wps_panel_profile(frame)
+    (line,), (band,) = _lines(chart), _bands(chart)
+    first, second = (np.asarray(v, dtype=float) for v in frame["wps_nuc"])
+    np.testing.assert_allclose(line.y[:100], (first[:100] + second[:100]) / 2)
+    np.testing.assert_allclose(line.y[100:], first[100:])
+    assert max(band.x) == line.x[99]
+    half = abs(first[:100] - second[:100]) / 2  # the SEM of two values
+    np.testing.assert_allclose(
+        np.asarray(band.y)[:100], np.asarray(line.y)[:100] + half
+    )
 
 
 def test_the_legend_says_how_many_anchors_each_curve_averages():
@@ -226,7 +207,7 @@ def test_the_caption_reports_and_does_not_rule():
     targeted measurement" — a verdict on usability. The consumer downstream,
     and the reader, make that call from the numbers and the band.
     """
-    caption = wps_anchor_profile(_wps_frame(captured=1)).caption
+    caption = wps_panel_profile(_panel_frame([200, 40])).caption
     for verdict in ("read this as", "not a targeted measurement", "intended capture"):
         assert verdict not in caption, f"caption editorialises: {verdict!r}"
-    assert "Bait coverage:" in caption, "but it must still report what it rests on"
+    assert "can reach" in caption, "but it must still report what it rests on"

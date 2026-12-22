@@ -295,25 +295,6 @@ class AssetManager:
             + (f"; {reason}" if reason else "")
         )
 
-    def get_wps_anchors(self, assay: str) -> Optional[Path]:
-        """
-        The assay's own WPS anchors on this genome, for panel WPS.
-
-        None when the assay has no anchors file here: `wgs`, an assay with no bundled
-        anchors, or any assay on a genome that bundles none for it. The genome-wide
-        anchors used to stand in for a missing file: panel WPS measured them and was
-        recorded as run, and by default `{sample}.WPS.panel` was `{sample}.WPS` again,
-        row for row.
-
-        Args:
-            assay: Assay code (xs1, xs2).
-
-        Returns:
-            Path to the assay's anchors, or None
-        """
-        path = self._get_path("WpsAnchors", f"{assay}.wps_anchors.bed.gz")
-        return path if path.exists() else None
-
     def get_pon(self, assay: str, variant: str = "all_unique") -> Path:
         """
         Get bundled PON model for a specific assay and variant.

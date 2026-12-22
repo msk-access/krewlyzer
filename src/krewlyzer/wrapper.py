@@ -45,7 +45,6 @@ logger = logging.getLogger("krewlyzer")
 
 # Import shared resolver functions (typer OptionInfo handling)
 from .core.utils import resolve_path as _resolve_path
-from .core.utils import resolve_int as _resolve_int
 from .core.utils import resolve_str as _resolve_str
 from .core.utils import resolve_bool as _resolve_bool
 
@@ -176,11 +175,6 @@ def run_all(
         "--wps-background",
         help="WPS background Alu BED for hierarchical stacking (auto-loaded if not specified)",
     ),
-    bait_padding: int = typer.Option(
-        50,
-        "--bait-padding",
-        help="Bait edge padding in bp (default 50, use 15-20 for small exon panels)",
-    ),
     pon_model: Optional[Path] = typer.Option(
         None,
         "--pon-model",
@@ -277,7 +271,6 @@ def run_all(
     resolved_arms_file = _resolve_path(arms_file)
     resolved_ocr_file = _resolve_path(ocr_file)
     resolved_pon_model = _resolve_path(pon_model)
-    resolved_bait_padding = _resolve_int(bait_padding, 50)
     resolved_assay = _resolve_str(assay)
     # Validate output format; default to 'tsv' for unknown values
     _valid_formats = {"tsv", "parquet", "both"}
@@ -1058,7 +1051,6 @@ def run_all(
                 fsd_arms=resolved_arms_file,
                 wps_anchors=resolved_wps_anchors,
                 wps_background=resolved_wps_background,
-                wps_bait_padding=resolved_bait_padding,
                 ocf_regions=resolved_ocr_file,
                 gc_correct=resolved_gc_correct,
                 threads=threads,

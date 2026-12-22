@@ -17,7 +17,6 @@ nextflow run msk-access/krewlyzer \
 nextflow run msk-access/krewlyzer \
     --samplesheet samples.csv \
     --ref /path/to/hg19.fa \
-    --asset_dir /path/to/krewlyzer/data/ \
     --outdir results/
 ```
 

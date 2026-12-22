@@ -190,37 +190,10 @@ krewlyzer wps -i sample.bed.gz -o output/ --genome hg38
 # With explicit background override
 krewlyzer wps -i sample.bed.gz -o output/ --background custom_alu.bed.gz
 
-# Panel data (MSK-ACCESS)
-krewlyzer wps -i sample.bed.gz -o output/ --target-regions msk_access_baits.bed --bait-padding 20
-
-# Panel data with panel-specific anchors (recommended for MSK-ACCESS)
-krewlyzer wps -i sample.bed.gz -o output/ \
-    --wps-anchors /path/to/xs2.wps_anchors.bed.gz \
-    --target-regions msk_access_baits.bed
+# Panel data (MSK-ACCESS): the assay's own targets, or any capture BED
+krewlyzer wps -i sample.bed.gz -o output/ --assay xs2
+krewlyzer wps -i sample.bed.gz -o output/ --target-regions panel_targets.bed
 ```
-
-### Panel-Specific WPS Anchors
-
-For targeted panels like MSK-ACCESS, genome-wide WPS anchors include many regions with no coverage. Use **panel-specific anchors** for focused analysis:
-
-| Assay | Bundled File | Anchors | Genes |
-|-------|--------------|:-------:|:-----:|
-| MSK-ACCESS v1 | `xs1.wps_anchors.bed.gz` | 1,611 | 128 |
-| MSK-ACCESS v2 | `xs2.wps_anchors.bed.gz` | 1,820 | 146 |
-
-**What's included:**
-- **TSS anchors** for genes in the panel
-- **CTCF anchors** within 100kb of panel genes
-
-**Benefits:**
-- Reduced noise from off-target regions
-- Faster processing
-- More interpretable ML features
-
-**When it runs:** with `--assay xs1` or `xs2` on GRCh37, beside the genome-wide
-`WPS.parquet`. `--assay wgs` asks for no panel WPS. An assay with no anchors bundled
-for the run's genome (GRCh38 bundles none) writes no `WPS.panel.parquet` and records
-panel WPS as unavailable, with a warning.
 
 ## CLI Options
 
@@ -229,11 +202,10 @@ panel WPS as unavailable, with a warning.
 | `--input` | `-i` | PATH | *required* | Input .bed.gz file (output from extract) |
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
-| `--wps-anchors` | | PATH | | WPS anchors BED (TSS+CTCF) for dual-stream profiling |
+| `--wps-anchors` | | PATH | | WPS anchors BED (TSS+CTCF), in place of the bundled genome-wide one |
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for bundled assets |
-| `--target-regions` | `-T` | PATH | | Panel capture BED (enables bait edge masking) |
+| `--target-regions` | `-T` | PATH | | Panel capture BED: splits the anchors and the fragments ([below](#on-a-panel-one-population-per-table)) |
 | `--skip-target-regions` | | FLAG | | Force WGS mode (ignore bundled targets) |
-| `--bait-padding` | | INT | 50 | Bait edge padding in bp |
 | `--background` | `-B` | PATH | | Background Alu BED for hierarchical stacking |
 | `--genome` | `-G` | TEXT | hg19 | Genome build (hg19/hg38) |
 | `--pon-model` | `-P` | PATH | | PON model for z-score computation |
@@ -245,53 +217,41 @@ panel WPS as unavailable, with a warning.
 | `--verbose` | `-v` | FLAG | | Enable verbose logging |
 
 
-### Bait Padding Trade-Off
-
-The `--bait-padding` option controls how many bp to trim from bait edges to avoid capture artifacts.
-
-| Value | Effect | Best For |
-|-------|--------|----------|
-| **50** (default) | Maximum artifact removal | WGS, large targets (>200bp) |
-| **15-20** | Preserves data in small exons | Dense exon panels (MSK-ACCESS) |
-| **0** | No trimming (not recommended) | Debugging only |
-
-**Adaptive Safety**: The tool automatically reduces padding for small targets:
-```
-effective_trim = min(user_trim, target_length / 4)
-```
-This ensures you never mask more than 50% of a small exon (25% per side).
-
 ---
 
-## Dual WPS Output (with `--assay`)
+## On a Panel: One Population per Table
 
-When using `--assay` (e.g., for MSK-ACCESS), Krewlyzer generates **two** WPS output files:
+With targets (`--target-regions`, or the ones bundled for `--assay`), each anchor is in exactly one
+table, and each table counts one population of fragments:
 
-```bash
-krewlyzer wps -i sample.bed.gz -o output/ --assay xs2
-```
+| File | Anchors | Fragments |
+|------|---------|-----------|
+| `{sample}.WPS.parquet` | No target within reach: nearly all of the genome-wide set | Off-target |
+| `{sample}.WPS.panel.parquet` | A target within reach: a few hundred for MSK-ACCESS | On-target (at least one base on a target) |
 
-### Output Files
+The run logs how many anchors went to each. Without targets (WGS, or `--skip-target-regions`) every
+anchor and every fragment is in `WPS.parquet`, and there is no panel table, whatever the assay.
 
-| File | Anchors | Purpose |
-|------|---------|---------|
-| `{sample}.WPS.parquet` | Genome-wide (~15k) | Global cancer detection signature |
-| `{sample}.WPS.panel.parquet` | Panel genes (~2k) | Targeted gene-level profiling |
+**Reach** is how far past a target an on-target fragment can change the score: the longest
+fragment a stream counts, sharing one base with the target, plus its last base's half-window.
 
-### Why Dual Output?
+| Stream | Longest fragment | Half-window | Reach |
+|--------|:---:|:---:|:---:|
+| Nucleosome | 180 bp | 60 bp | 239 bp |
+| TF | 80 bp | 8 bp | 87 bp |
 
-| Scenario | Use |
-|----------|-----|
-| **Pan-cancer detection** | Use `WPS.parquet` (genome-wide) |
-| **Specific gene analysis** | Use `WPS.panel.parquet` (focused) |
-| **Feature vectors for ML** | Combine both via [JSON output](../output/json-output.md) |
+An anchor goes to the panel table when a target lies within its ±1,000 bp window plus the
+nucleosome reach. In the main table its bins near the target would lose the fragments that also
+touch the target, by construction.
 
-### How It Works
+**Only the reachable bins of a panel anchor are measured.** `reachable_nuc` and `reachable_tf` say
+which: 1 where a target base lies within the stream's reach of the bin. The rest have no
+WPS (NaN, not 0: a 0 there would be the capture design, alike in every sample), and the baselines,
+z-scores, amplitude and shape read the others alone.
 
-1. **First pass**: Genome-wide anchors (TSS+CTCF for ~5,000 genes)
-2. **Second pass**: Panel-specific anchors (genes in your assay)
-
-Both use the same pre-computed GC correction factors for consistency.
+!!! tip
+    Model `WPS.parquet` for the genome-wide signal, which capture does not shape. Compare
+    `WPS.panel.parquet` only between samples of one panel: its reach follows from the targets.
 
 ## Output Files
 
@@ -306,14 +266,12 @@ Per-region profiles centered on TSS/CTCF anchors (±1kb, 200 bins × 10bp).
 | `center` | int64 | Anchor center position |
 | `strand` | string | +/- strand |
 | `region_type` | string | TSS/CTCF |
-| `wps_nuc` | float32[200] | Nucleosome WPS profile |
-| `wps_tf` | float32[200] | TF WPS profile |
-| `wps_nuc_smooth` | float32[200] | Savitzky-Golay smoothed |
-| `wps_tf_smooth` | float32[200] | Savitzky-Golay smoothed |
+| `wps_nuc` | float32[200] | Nucleosome WPS profile, Savitzky-Golay smoothed |
+| `wps_tf` | float32[200] | TF WPS profile, Savitzky-Golay smoothed |
 | `prot_frac_nuc` | float32[200] | Protection fraction (nuc) |
 | `prot_frac_tf` | float32[200] | Protection fraction (TF) |
-| `capture_mask` | uint8[200] | Panel mask (1=reliable, 0=edge/off-target) |
 | `local_depth` | float32 | Local fragment coverage |
+| `reachable_nuc`, `reachable_tf` | int8[200] | `WPS.panel.parquet` only: 1 where an on-target fragment can reach the bin |
 
 !!! note "Strand Correction"
     All profiles are strand-corrected.
@@ -322,47 +280,26 @@ Per-region profiles centered on TSS/CTCF anchors (±1kb, 200 bins × 10bp).
     - Genes on `-` strand are **reversed** so they are also 5' → 3'
     - **Result**: Bin 100 is always the TSS, and Bin 110 is always "+100bp downstream", regardless of gene orientation.
 
-#### PON-Normalized Columns (v2.0)
+#### PON-Normalized Columns
 
-When using a v2.0 vector PON, these additional columns are computed:
-
-| Column | Type | Description |
-|--------|------|-------------|
-| `z_vector` | float32[200] | Position-wise z-scores vs healthy baseline |
-| `shape_score` | float32 | Pearson correlation with healthy shape [-1, 1] |
-| `z_amplitude` | float32 | Mean of abs(z_vector) for backward compat |
-
-> [!WARNING]
-> **Not currently emitted.** `compute_shape_score()` and `compute_z_vector()`
-> exist in `src/krewlyzer/pon/model.py` but no pipeline code calls them, so
-> these three columns do not appear in `{sample}.WPS.parquet`.
->
-> Separately, `wps.apply_pon_zscore()` resolves the sample column to
-> `wps_nuc`, which is written as `List<Float32>`, and then downcasts it to
-> `Float64Array`. The downcast fails and the fallback yields `0.0`, so the
-> emitted z-scores are `(0 - mean) / std` for every region while the function
-> still reports success. Do not use WPS PON z-scores until this is fixed;
-> plot the raw `wps_nuc_smooth` / `wps_tf_smooth` profiles instead.
-
-!!! tip
-    **Shape Score Interpretation:**
-    - **0.9-1.0**: Healthy nucleosome positioning
-    - **0.5-0.9**: Mild chromatin disorganization
-    - **<0.5**: Significant disruption (cancer signal)
-
-See [PON v2.0](../../reference/pon-models.md#wps-baseline-wps_baseline) for baseline details.
+With `--pon-model`, each table gains the per-bin `wps_nuc_z`, and the amplitude, shape and phase
+columns with their z-scores
+([column reference](../../reference/output-files.md#wps-windowed-protection-score)). See
+[PON Models](../../reference/pon-models.md#wps-baseline-wps_baseline) for the baselines.
 
 ### Background: `sample.WPS_background.parquet`
 
-Hierarchical stacking of ~770K Alu elements into 29 groups.
+Hierarchical stacking of ~770K Alu elements into 29 groups. On a panel the stack is off-target: an
+element with a target within reach of its window (its body and 850 bp a side) is left out, about
+0.15% of them for MSK-ACCESS, and the run logs how many. The stack weighs every fragment alike, so
+the captured ones at those few elements made up much of it.
 
 | Column | Type | Description |
 |--------|------|-------------|
 | `group_id` | string | Group name (e.g., Global_All, Chr1_H, AluJb) |
-| `stacked_wps_nuc` | float32[30] | Stacked nucleosome profile (200 bins) |
-| `stacked_wps_tf` | float32[30] | Stacked TF profile |
-| `stacked_wps_nuc_smooth` | float32[30] | Savitzky-Golay smoothed profile |
-| `alu_count` | int64 | Number of Alu elements in group |
+| `stacked_wps_nuc` | float32[200] | Stacked nucleosome profile |
+| `stacked_wps_tf` | float32[200] | Stacked TF profile |
+| `alu_count` | int64 | Fragment-element overlaps counted in the group |
 | `nrl_bp` | float32 | Nucleosome Repeat Length in bp (expected ~190bp) |
 | `nrl_deviation_bp` | float32 | **NEW**: Absolute deviation from expected 190bp |
 | `periodicity_score` | float32 | Raw SNR-based quality score (0-1) |
@@ -383,8 +320,8 @@ $$
 | Aspect | WGS | Panel (MSK-ACCESS) |
 |--------|-----|-------------------|
 | **Foreground coverage** | All regions | Sparse off-target |
-| **capture_mask** | All 1s | 1=on-target, 0=off-target |
-| **Background Alu** | Full stacking | **Still works!** (Alu is global) |
+| **Tables** | `WPS.parquet`, every fragment | `WPS.parquet` off-target, `WPS.panel.parquet` on-target |
+| **Background Alu** | Full stacking | Off-target, without the elements near a target |
 | **Best ML features** | Gene-specific vectors | Global periodicity metrics |
 
 **Key insight**: Background Alu stacking works for panels because Alu elements are genome-wide, not restricted to capture regions.

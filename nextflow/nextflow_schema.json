@@ -57,13 +57,6 @@
     "pon_model": {
       "type": "string"
     },
-    "asset_dir": {
-      "type": "string"
-    },
-    "bait_padding": {
-      "type": "integer",
-      "default": 50
-    },
     "wps_anchors": {
       "type": "string"
     },

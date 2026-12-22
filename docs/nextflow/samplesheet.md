@@ -75,8 +75,7 @@ run stops the run with one error that names every such row by its line:
 - a path the row reads that does not exist, or a BAM it reads with no index
   beside it (`x.bam.bai` or `x.bai`; make one with `samtools index`; a `.csi`
   is not used);
-- a `--targets`, `--wps_anchors`, `--wps_background` or `--asset_dir` that
-  does not exist;
+- a `--targets`, `--wps_anchors` or `--wps_background` that does not exist;
 - a samplesheet with no rows.
 
 A row reads its `bam`, `meth_bam` and `maf`; its `mfsd_bam` when it has a
@@ -130,8 +129,7 @@ krewlyzer's bundled targets for `--genome`, and stops the run at its check on hg
 bundled; a `WGS` row, or one with no assay, runs without targets. Each
 setting a row with a `bam` or a `bed` runs with, its assay, its PON and its targets, is checked
 once before any sample starts, under `--skip_pon` too, and a PON built on other targets than the
-row's, or targets that cannot be resolved, stop the run. `--asset_dir` is
-read for WPS anchors only, not for a PON or targets.
+row's, or targets that cannot be resolved, stop the run.
 
 | Assay | Bundled PON (GRCh37, `--pon_variant all_unique`) | Bundled targets (GRCh37) | Genes |
 |-------|-----|---------|:-----:|

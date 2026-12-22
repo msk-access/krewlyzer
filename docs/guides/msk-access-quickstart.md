@@ -91,10 +91,10 @@ This creates `sample.features.json` with all features. See [JSON Output](../feat
 
 ## Assay Options
 
-| Assay Code | Panel | Genes | WPS Anchors |
-|------------|-------|:-----:|:-----------:|
-| `xs1` | MSK-ACCESS v1 | 128 | 1,611 |
-| `xs2` | MSK-ACCESS v2 | 146 | 1,820 |
+| Assay Code | Panel | Genes |
+|------------|-------|:-----:|
+| `xs1` | MSK-ACCESS v1 | 128 |
+| `xs2` | MSK-ACCESS v2 | 146 |
 
 ---
 

@@ -57,17 +57,6 @@ chr1  11166102  11166202  MTOR_exon1
 chr1  27022522  27022622  ARID1A_exon1
 ```
 
-### 2. WPS Anchors
-
-Place in `src/krewlyzer/data/WpsAnchors/GRCh37/`:
-
-```bash
-# File: {assay}.wps_anchors.bed.gz
-# Format: BED6 with TSS/CTCF annotations
-chr1  10000  10500  TSS  100  +
-chr1  15000  15500  CTCF  100  -
-```
-
 ---
 
 ## File Format Requirements

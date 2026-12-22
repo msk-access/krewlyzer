@@ -140,7 +140,6 @@ def run_features(
     wps_anchors: Optional[Path] = None,
     wps_tsv: Optional[Path] = None,  # Legacy transcript file
     wps_background: Optional[Path] = None,  # Alu BED for stacking
-    wps_bait_padding: int = 50,
     wps_empty: bool = False,
     # OCF-specific options
     ocf_regions: Optional[Path] = None,
@@ -183,7 +182,6 @@ def run_features(
         wps_anchors: WPS anchors BED (merged TSS+CTCF)
         wps_tsv: Legacy transcript TSV for WPS
         wps_background: Alu BED for WPS background stacking
-        wps_bait_padding: Bait edge padding for panel WPS (default: 50)
         wps_empty: Include regions with no coverage
         ocf_regions: Custom OCF regions file (default: bundled)
         tfbs_regions: Custom TFBS sites file (default: bundled genome-wide)

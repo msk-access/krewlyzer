@@ -313,7 +313,7 @@ class wps:
         columns; every input column is carried through untouched.
 
         `baseline_table` selects the vector baseline: "wps_baseline" for the
-        genome-wide anchors, "wps_baseline_panel" for the assay-specific ones.
+        main table, "wps_baseline_panel" for the panel one (the anchors near a target).
 
         `output_path` is required and is written only when the PON carries a
         matching baseline -- a return of 0 means nothing was written, so the

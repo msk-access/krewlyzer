@@ -1506,17 +1506,18 @@ def build_pon(
                 wps_background_paths
             )
 
-        # Build WPS panel baseline (panel mode only)
-        # Uses panel-specific anchors overlapping target regions
+        # Build WPS panel baseline (panel mode only): the donors' on-target fragments over the
+        # anchors with a target within reach, which their main tables leave out.
         wps_baseline_panel = None
         if is_panel_mode and wps_panel_paths:
             logger.info(
                 f"  Computing WPS panel baseline ({len(wps_panel_paths)} samples)..."
             )
-            # The panel anchors get their own vector baseline; their shape
-            # statistics are not separately modelled -- 285-326 anchors is too
-            # few to be worth a second block, and they overlap the genome-wide set.
-            wps_baseline_panel, _ = _compute_wps_baseline(wps_panel_paths)
+            wps_baseline_panel, panel_shape = _compute_wps_baseline(wps_panel_paths)
+            # One shape block for both tables, which the scorer reads by anchor: an anchor is in one
+            # of them, never both. Without the panel's, its amplitude and shape have no z-score.
+            if wps_shape_baseline and panel_shape:
+                wps_shape_baseline.regions.update(panel_shape.regions)
 
         # A baseline that cannot be built stops the build, as every other one does: these four
         # once dropped their block with a warning, and the build wrote a PON without it, exit 0.

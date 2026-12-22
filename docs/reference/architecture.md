@@ -147,11 +147,11 @@ _core.extract_motif.process_bam_parallel(
 _core.run_unified_pipeline(
     bed_path, correction_input_path,
     fsc_bins, fsc_output,
-    wps_regions, wps_output,
+    wps_regions, wps_output, wps_panel_output,
     wps_background_regions, wps_background_output, wps_empty,
     fsd_arms, fsd_output,
     ocf_regions, ocf_output,
-    target_regions_path, bait_padding,
+    target_regions_path,
     output_format, compress, silent
 )
 
@@ -168,7 +168,8 @@ _core.gc.compute_and_write_gc_factors(...)
 | `fsc_bins` | Option<PathBuf> | FSC/FSR bins BED |
 | `fsc_output` | Option<PathBuf> | FSC output TSV path |
 | `wps_regions` | Option<PathBuf> | WPS foreground anchors BED |
-| `wps_output` | Option<PathBuf> | WPS foreground output parquet |
+| `wps_output` | Option<PathBuf> | WPS foreground output parquet: with targets, the off-target fragments over the anchors no target is within reach of |
+| `wps_panel_output` | Option<PathBuf> | With targets, the on-target fragments over the rest |
 | `wps_background_regions` | Option<PathBuf> | WPS background (Alu) BED |
 | `wps_background_output` | Option<PathBuf> | WPS background output parquet |
 | `wps_empty` | bool | Include empty WPS regions |
@@ -177,7 +178,6 @@ _core.gc.compute_and_write_gc_factors(...)
 | `ocf_regions` | Option<PathBuf> | Open chromatin regions for OCF |
 | `ocf_output` | Option<PathBuf> | OCF output directory |
 | `target_regions_path` | Option<PathBuf> | Panel target BED (on/off split) |
-| `bait_padding` | u64 | Bait edge padding in bp (default: 50) |
 | `silent` | bool | Suppress progress output |
 
 ---
@@ -205,7 +205,6 @@ The Python layer provides:
 | `fsc_processor.py` | FSC z-score computation |
 | `fsr_processor.py` | FSR ratio calculation |
 | `wps_processor.py` | WPS post-processing |
-| `wps_anchor_filter.py` | Panel-specific anchor filtering |
 | `motif_processor.py` | Motif file writing (EDM, BPM, MDS) |
 | `gene_bed.py` | Gene BED parsing for FSC gene aggregation |
 | `feature_serializer.py` | Unified JSON output generation |
@@ -259,10 +258,6 @@ print(assets.file_prefix)      # "hg19"
 For MSK-ACCESS panels, `AssetManager` provides assay-aware resolution:
 
 ```python
-# Get panel-specific WPS anchors
-xs2_anchors = assets.get_wps_anchors("xs2")  
-# → WpsAnchors/GRCh37/xs2.wps_anchors.bed.gz
-
 # Get panel targets
 xs2_targets = assets.get_targets("xs2")
 # → targets/GRCh37/xs2.targets.bed
@@ -288,10 +283,10 @@ Asset resolution follows this priority:
 4. **None** - WGS mode (`--assay wgs`, or no `--assay`). A named assay whose
    bundled targets are missing is an error, not WGS
 
-| Assay | WPS Anchors | Target Genes | PON |
-|-------|:-----------:|:------------:|:---:|
-| `xs1` (MSK-ACCESS v1) | 1,611 | 128 | ✓ |
-| `xs2` (MSK-ACCESS v2) | 1,820 | 146 | ✓ |
+| Assay | Target Genes | PON |
+|-------|:------------:|:---:|
+| `xs1` (MSK-ACCESS v1) | 128 | ✓ |
+| `xs2` (MSK-ACCESS v2) | 146 | ✓ |
 
 ### Data Folder Structure
 
@@ -300,9 +295,7 @@ data/
 ├── ChromosomeArms/{GRCh37,GRCh38}/
 ├── ChromosomeBins/{GRCh37,GRCh38}/
 ├── WpsAnchors/{GRCh37,GRCh38}/
-│   ├── {hg19,hg38}.wps_anchors.bed.gz    # Genome-wide
-│   ├── xs1.wps_anchors.bed.gz             # MSK-ACCESS v1
-│   └── xs2.wps_anchors.bed.gz             # MSK-ACCESS v2
+│   └── {hg19,hg38}.wps_anchors.bed.gz    # Genome-wide
 ├── WpsBackground/{GRCh37,GRCh38}/
 ├── OpenChromatinRegion/{GRCh37}/          # hg19 only
 ├── gc/{GRCh37,GRCh38}/

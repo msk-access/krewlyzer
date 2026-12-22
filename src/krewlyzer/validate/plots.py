@@ -941,57 +941,24 @@ def _translucent(hex_colour: str, alpha: float) -> str:
     return f"rgba({r},{g},{b},{alpha})"
 
 
-def _capture_note(frame: "pd.DataFrame") -> str:
-    """State how much of the profile sits on capture bait, and per anchor.
+def _reach_note(frame: "pd.DataFrame") -> str:
+    """How much of the panel profile its fragments can reach at all, or "" for another table.
 
-    `capture_mask` is 1 only for bins inside a bait and away from its edges
-    (`rust/src/wps.rs`). Nothing in the Python package read it before this.
-
-    Reported per *anchor* as well as per bin, because the bin fraction alone
-    misleads in both directions. A WPS window is 2000 bp and a bait is of order
-    100 bp, so even a perfectly bait-centred anchor can only ever have a small
-    minority of its bins captured -- on one XS2 sample the best anchor reached
-    103 bins of 200 and the median among capturing anchors was 7. A low bin
-    percentage is therefore the expected geometry, not evidence that the
-    anchors were badly chosen, and an earlier draft of this note said "not the
-    assay's intended capture", which was simply wrong for the panel set: those
-    anchors are exactly what the assay targets.
-
-    What the anchor count does distinguish is real. On that sample 5 of 166
-    panel anchors touched a bait against 33 of 58,522 genome-wide -- the panel
-    set is some thirty times more bait-proximal, and both curves still rest
-    mostly on off-target coverage.
-
-    Returns "" when the column is absent, and when every position is captured:
-    a WGS run has no baits, so the whole notion does not apply and a note would
-    be noise.
+    The panel table counts on-target fragments, which reach only the bins near a target
+    (`reachable_nuc`, `rust/src/wps.rs`); the others have no value and are left out of the mean.
+    So a curve can rest on far fewer anchors at one position than its legend says. Counts beside
+    the percentage: a small share would round to nothing.
     """
-    if "capture_mask" not in getattr(frame, "columns", []):
+    if "reachable_nuc" not in getattr(frame, "columns", []) or not len(frame):
         return ""
     import numpy as np
 
-    masks = [np.asarray(m, dtype=float) for m in frame["capture_mask"] if m is not None]
-    if not masks:
-        return ""
-    stacked = np.vstack(masks)
-    n_bins, n_total = int(stacked.sum()), int(stacked.size)
-    if n_bins == n_total:
-        return ""
-    n_anchors = int((stacked.sum(axis=1) > 0).sum())
-
-    # Counts, not a bare percentage: 506 of 11,704,400 renders as "0.00%" under
-    # every fixed-decimal format and then reads as rounding rather than a fact.
-    pct = 100.0 * n_bins / n_total if n_total else 0.0
-    # States what was measured and the geometry that produced it, and stops
-    # there. An earlier draft ended "read this as a fragmentomic profile, not a
-    # targeted measurement", which is a verdict on usability -- not this
-    # toolkit's call to make. Measure it, report what it rests on, and let the
-    # reader and the downstream consumer decide what it supports.
+    share = np.vstack([np.asarray(m, dtype=float) for m in frame["reachable_nuc"]])
+    n_bins, n_total = int(share.sum()), int(share.size)
     return (
-        f" Bait coverage: {n_anchors:,} of {len(stacked):,} anchors have any "
-        f"bait-covered position, {n_bins:,} of {n_total:,} bins ({pct:.3g}%). "
-        "A WPS window spans 2000 bp and a capture bait is typically far "
-        "narrower, so most of the window lies outside bait regardless."
+        f" On-target fragments can reach {n_bins:,} of {n_total:,} bins "
+        f"({100.0 * n_bins / n_total:.3g}%; a median {100.0 * np.median(share.mean(axis=1)):.3g}% "
+        "of an anchor's); the rest hold no value and are left out."
     )
 
 
@@ -1011,7 +978,7 @@ def _anchor_profile_chart(
 
     import numpy as np
 
-    caption += _capture_note(wps)
+    caption += _reach_note(wps)
 
     groups = (
         wps.groupby("region_type") if "region_type" in wps.columns else [("all", wps)]
@@ -1028,8 +995,13 @@ def _anchor_profile_chart(
         )
         if stacked.size == 0:
             continue
-        mean = np.nanmean(stacked, axis=0)
-        if np.allclose(mean, mean[0]):
+        # Anchors with a value at each position: all of them, but for the panel's, whose bins out of
+        # reach have none. A position no anchor has one at stays out of the curve.
+        n_at = np.isfinite(stacked).sum(axis=0)
+        mean = np.full(stacked.shape[1], np.nan)
+        mean[n_at > 0] = np.nanmean(stacked[:, n_at > 0], axis=0)
+        measured = mean[n_at > 0]
+        if not measured.size or np.allclose(measured, measured[0]):
             continue
         centre = len(mean) // 2
         x = [(j - centre) * WPS_BIN_BP for j in range(len(mean))]
@@ -1038,12 +1010,14 @@ def _anchor_profile_chart(
         # instead of being told. It is the difference between a curve over
         # 34,851 anchors and one over 105, and describing that in prose invites
         # the caption to draw the conclusion for them.
-        if len(stacked) > 1:
-            sem = np.nanstd(stacked, axis=0, ddof=1) / np.sqrt(len(stacked))
+        spread = n_at > 1  # one anchor has no spread to show
+        if spread.any():
+            sem = np.nanstd(stacked[:, spread], axis=0, ddof=1) / np.sqrt(n_at[spread])
+            at, middle = list(np.asarray(x)[spread]), mean[spread]
             fig.add_trace(
                 go.Scatter(
-                    x=x + x[::-1],
-                    y=list(mean + sem) + list((mean - sem)[::-1]),
+                    x=at + at[::-1],
+                    y=list(middle + sem) + list((middle - sem)[::-1]),
                     fill="toself",
                     fillcolor=_translucent(ACCENT if i == 0 else OPPOSE, 0.15),
                     line=dict(width=0),
@@ -1105,7 +1079,8 @@ def wps_anchor_profile(wps: Optional[pd.DataFrame]) -> Chart:
         ".WPS.parquet",
         "Protection around TSS and CTCF",
         "Windowed protection score averaged across genome-wide anchors, by "
-        "anchor type. A positioned nucleosome shields the DNA beneath it, so "
+        "anchor type (a panel's: off-target fragments, over the anchors no "
+        "captured one reaches). A positioned nucleosome shields the DNA beneath it, so "
         "the dip at the anchor traces the nucleosome-depleted region at an "
         "active promoter, and the flanking ridges are the nucleosomes either "
         "side of it.",
@@ -1113,23 +1088,17 @@ def wps_anchor_profile(wps: Optional[pd.DataFrame]) -> Chart:
 
 
 def wps_panel_profile(wps: Optional[pd.DataFrame]) -> Chart:
-    """The same profile over the panel's own anchors.
+    """The same profile over the anchors near a target, from the on-target fragments.
 
-    Worth its own figure rather than a footnote. The genome-wide set is
-    dominated by off-bait positions on a targeted assay, so its curve is an
-    off-target readout; these anchors are the ones the panel was designed
-    around, and on the sample this was written against they carry far more
-    amplitude (262 and 199, against 1.6 and 14.7) from a far smaller n
-    (105 and 61). Two different measurements, and previously only one was
-    plotted while both were written.
+    Worth its own figure rather than a footnote: the other population, over the anchors the
+    genome-wide profile leaves out because captured fragments reach them.
     """
     return _anchor_profile_chart(
         wps,
         ".WPS.panel.parquet",
         "Protection around the panel's anchors",
-        "As the genome-wide profile, but over the anchors the panel targets. "
-        "Far fewer anchors, so the mean is noisier, but they are the positions "
-        "the assay was designed to cover.",
+        "As the genome-wide profile, but over the anchors with a target within reach, from the "
+        "on-target fragments only. Far fewer anchors, so the mean is noisier.",
     )
 
 

@@ -862,7 +862,14 @@ impl WpsConsumer {
         // As every on-target table: one no fragment reached is not written, and an earlier run's is
         // removed, so the file is this run's or absent (#143). The caller says why.
         if self.on_target && valid_results.is_empty() {
-            crate::output_utils::remove_if_present(output_path)?;
+            if crate::output_utils::remove_if_present(output_path)? {
+                // A WARNING naming the file, as the other on-target writers', beside Python's, which
+                // says why (`STAGE_UNAVAILABLE`).
+                warn!(
+                    "WPS on-target: removed {}, which an earlier run left",
+                    output_path.file_name().unwrap_or_default().to_string_lossy()
+                );
+            }
             return Ok(());
         }
         
