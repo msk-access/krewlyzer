@@ -143,13 +143,16 @@ def process_region_entropy(
 
     Returns:
         Number of labels with z-scores computed
+
+    Raises:
+        FileNotFoundError: no raw table at ``raw_path``. Returning 0 left its stage recorded as
+            run beside no table.
     """
     from krewlyzer import _core
 
     # Rust writes the raw table as plain TSV under exactly this name, whatever the run's format.
     if not raw_path.exists():
-        logger.warning(f"Entropy file not found: {raw_path}")
-        return 0
+        raise FileNotFoundError(f"{raw_path.name} was not written")
 
     if pon_parquet_path is None:
         # No PON, so there is no z-score. NaN, not 0.0: a zero here is

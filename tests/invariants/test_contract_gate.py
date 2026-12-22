@@ -102,6 +102,27 @@ def test_an_unscored_sample_claiming_otherwise_is_caught(tmp_path):
     assert any(i.startswith("FSD.MISSING_COLUMN.") for i in ids), ids
 
 
+@pytest.mark.parametrize(
+    "pon_applied, severity",
+    [(True, Severity.ERROR), (False, Severity.SKIP)],
+    ids=["scored", "unscored"],
+)
+def test_an_empty_z_score_is_by_design_only_in_an_unscored_cohort(
+    tmp_path, pon_applied, severity
+):
+    """TFBS's `z_score` is NaN with no PON, and also when the PON that scored the sample holds no
+    TFBS baseline (`process_region_entropy`). Only the first is by design: the second is scoring
+    that is missing from every sample, and must not pass as a SKIP."""
+    for sample in write_cohort(tmp_path, n_samples=3, pon_applied=pon_applied):
+        path = tmp_path / sample / f"{sample}.TFBS.parquet"
+        pd.read_parquet(path).assign(z_score=float("nan")).to_parquet(path, index=False)
+
+    found = [
+        f.severity for f in run(tmp_path).findings if f.id == "TFBS.DEGENERACY.z_score"
+    ]
+    assert found == [severity]
+
+
 def test_a_directory_with_no_provenance_is_reported(tmp_path):
     """A cohort you cannot identify is a cohort you cannot bless.
 

@@ -169,6 +169,8 @@ def run_tools(
         run(*args, "-o", folders[module], "--sample-name", SAMPLE, *fmt)
     if panel:  # run-all and tool-level run region-MDS only with an assay
         folders["region_mds"] = root / "region_mds"
+        # The run's targets, as the tool-level pipeline passes them: they select the fragments
+        # it counts. (Its assay flag is `-a`, so not `mode_options`.)
         run(
             "region-mds",
             s.bam,
@@ -176,6 +178,8 @@ def run_tools(
             folders["region_mds"],
             "--sample-name",
             SAMPLE,
+            "-T",
+            s.assets.targets,
             "-a",
             "xs1",
             "--skip-pon",

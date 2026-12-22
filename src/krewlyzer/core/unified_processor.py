@@ -56,8 +56,8 @@ from .utils import resolve_path as _resolve_path
 from .utils import resolve_bool as _resolve_bool
 from .utils import resolve_str as _resolve_str
 from .output_utils import (
+    convert_rust_tsv,
     drop_tables,
-    read_exact_table,
     write_table,
     written_table,
     cleanup_intermediate_tsv,
@@ -84,26 +84,28 @@ class FeatureOutputs:
     wps: Optional[Path] = None  # WPS parquet
     wps_background: Optional[Path] = None  # WPS Alu stacking
     wps_panel: Optional[Path] = None  # Panel WPS (assay-specific)
-    ocf: Optional[Path] = None  # OCF scores (all fragments - WGS-comparable)
-    ocf_sync: Optional[Path] = None  # OCF sync data (all fragments)
-    ocf_ontarget: Optional[Path] = None  # On-target OCF (panel mode)
-    ocf_ontarget_sync: Optional[Path] = None  # On-target OCF sync data
-    ocf_offtarget: Optional[Path] = None  # Off-target OCF (panel mode)
-    ocf_sync_offtarget: Optional[Path] = None  # Off-target OCF sync data
+    # OCF: the main tables every fragment (a panel's off-target ones), `.ontarget` a panel's
+    # on-target ones, over the same OCF regions.
+    ocf: Optional[Path] = None
+    ocf_sync: Optional[Path] = None
+    ocf_ontarget: Optional[Path] = None
+    ocf_ontarget_sync: Optional[Path] = None
     # Which factor table each population used, or why none (recorded in metadata)
     gc_factors_choice: Optional[dict] = None
     panel_mode: bool = (
         False  # on/off-target split active (targets given or resolved from assay)
     )
-    # Region Entropy (TFBS/ATAC size entropy)
-    tfbs: Optional[Path] = None  # TFBS entropy (all fragments - genome-wide)
-    tfbs_ontarget: Optional[Path] = None  # TFBS entropy (panel-specific regions)
-    tfbs_sync: Optional[Path] = None  # TFBS sync (all fragments)
-    tfbs_sync_ontarget: Optional[Path] = None  # TFBS sync (panel-specific regions)
-    atac: Optional[Path] = None  # ATAC entropy (all fragments - genome-wide)
-    atac_ontarget: Optional[Path] = None  # ATAC entropy (panel-specific regions)
-    atac_sync: Optional[Path] = None  # ATAC sync (all fragments)
-    atac_sync_ontarget: Optional[Path] = None  # ATAC sync (panel-specific regions)
+    # Region Entropy (TFBS/ATAC size entropy), at every site of the genome-wide set: the main
+    # tables every fragment (a panel's off-target ones), `.ontarget` a panel's on-target ones at
+    # the sites a target overlaps.
+    tfbs: Optional[Path] = None
+    tfbs_ontarget: Optional[Path] = None
+    tfbs_sync: Optional[Path] = None
+    tfbs_sync_ontarget: Optional[Path] = None
+    atac: Optional[Path] = None
+    atac_ontarget: Optional[Path] = None
+    atac_sync: Optional[Path] = None
+    atac_sync_ontarget: Optional[Path] = None
 
 
 def run_features(
@@ -142,6 +144,9 @@ def run_features(
     wps_empty: bool = False,
     # OCF-specific options
     ocf_regions: Optional[Path] = None,
+    # TFBS/ATAC sites (default: bundled)
+    tfbs_regions: Optional[Path] = None,
+    atac_regions: Optional[Path] = None,
     # Shared options
     gc_correct: bool = True,
     threads: int = 0,
@@ -181,6 +186,8 @@ def run_features(
         wps_bait_padding: Bait edge padding for panel WPS (default: 50)
         wps_empty: Include regions with no coverage
         ocf_regions: Custom OCF regions file (default: bundled)
+        tfbs_regions: Custom TFBS sites file (default: bundled genome-wide)
+        atac_regions: Custom ATAC peaks file (default: bundled genome-wide)
         gc_correct: Apply GC bias correction
         threads: Number of threads (0=all cores)
         verbose: Enable debug logging
@@ -291,6 +298,8 @@ def run_features(
     resolved_wps_tsv = _resolve_path(wps_tsv)
     resolved_wps_background = _resolve_path(wps_background)
     resolved_ocf_regions = _resolve_path(ocf_regions)
+    resolved_tfbs_regions = _resolve_path(tfbs_regions)
+    resolved_atac_regions = _resolve_path(atac_regions)
 
     # Resolve optional bool and string parameters
     resolved_wps_empty = _resolve_bool(wps_empty, False)
@@ -315,6 +324,10 @@ def run_features(
         features.append("WPS")
     if enable_ocf:
         features.append("OCF")
+    if enable_tfbs:
+        features.append("TFBS")
+    if enable_atac:
+        features.append("ATAC")
     logger.info(f"Features: {', '.join(features) or 'None enabled'}")
 
     # Panel mode detection
@@ -443,7 +456,8 @@ def run_features(
         res_wps = None
         res_wps_bg = None
 
-    # OCF regions - resolve from user input or bundled assets
+    # OCF regions - resolve from user input or bundled assets. Without them OCF stays asked for,
+    # and its stages record why it wrote nothing (below), not that it was never requested.
     if enable_ocf:
         if resolved_ocf_regions and resolved_ocf_regions.exists():
             res_ocf = resolved_ocf_regions
@@ -451,7 +465,6 @@ def run_features(
             res_ocf = assets.ocf_regions
         else:
             logger.warning(f"OCF regions not available for {genome}, skipping OCF")
-            enable_ocf = False
             res_ocf = None
 
         if res_ocf:
@@ -489,13 +502,10 @@ def run_features(
                 output_dir / f"{sample_name}.WPS_background.parquet"
             )
 
-    # OCF outputs (uses temp subdir due to Rust hardcoded names)
-    # Triple-output: Rust produces all/on-target/off-target with sync files
-    if enable_ocf:
+    # OCF intermediates go to a temp subdir under Rust's own names, and are moved from it below
+    if res_ocf:
         ocf_tmp_dir = output_dir / f"{sample_name}_ocf_tmp"
         ocf_tmp_dir.mkdir(parents=True, exist_ok=True)
-        outputs.ocf = output_dir / f"{sample_name}.OCF.tsv"
-        outputs.ocf_sync = output_dir / f"{sample_name}.OCF.sync.tsv"
     else:
         ocf_tmp_dir = None
 
@@ -503,41 +513,47 @@ def run_features(
     # 4. RUN RUST UNIFIED PIPELINE
     # =========================================================================
 
+    # It reads the whole fragment file first, so one that cannot be read fails the run here,
+    # before any stage: a stage records its own failure and the run carries on (TFBS and ATAC,
+    # which read the file again in passes of their own, among them).
     logger.info("Running Rust unified pipeline...")
     rust_start = time.time()
 
     try:
-        _core.run_unified_pipeline(
-            str(bed_path),
-            # GC models: extraction's off-target and on-target tables. Each fragment is weighted
-            # by its own population's; a population without a table runs uncorrected.
-            gc_str,
-            gc_ontarget_str,
-            # FSC
-            str(res_bins) if need_fsc_bins else None,
-            str(out_fsc_counts) if need_fsc_bins else None,
-            # WPS foreground
-            str(res_wps) if enable_wps else None,
-            str(outputs.wps) if enable_wps else None,
-            # WPS background
-            str(res_wps_bg) if res_wps_bg else None,
-            str(outputs.wps_background) if res_wps_bg else None,
-            resolved_wps_empty,
-            # FSD
-            str(res_arms) if enable_fsd else None,
-            str(outputs.fsd) if enable_fsd else None,
-            # OCF
-            str(res_ocf) if enable_ocf else None,
-            str(ocf_tmp_dir) if enable_ocf else None,
-            # Target regions for on/off-target split
-            str(resolved_target_regions) if is_panel_mode else None,
-            # Bait edge padding
-            resolved_wps_bait_padding,
-            # Output format control — MUST come before silent
-            resolved_output_format,
-            resolved_compress,
-            # Progress control
-            not verbose,  # silent = not verbose
+        # The OCF intermediates the pass wrote, by name: empty without OCF.
+        ocf_written = set(
+            _core.run_unified_pipeline(
+                str(bed_path),
+                # GC models: extraction's off-target and on-target tables. Each fragment is weighted
+                # by its own population's; a population without a table runs uncorrected.
+                gc_str,
+                gc_ontarget_str,
+                # FSC
+                str(res_bins) if need_fsc_bins else None,
+                str(out_fsc_counts) if need_fsc_bins else None,
+                # WPS foreground
+                str(res_wps) if enable_wps else None,
+                str(outputs.wps) if enable_wps else None,
+                # WPS background
+                str(res_wps_bg) if res_wps_bg else None,
+                str(outputs.wps_background) if res_wps_bg else None,
+                resolved_wps_empty,
+                # FSD
+                str(res_arms) if enable_fsd else None,
+                str(outputs.fsd) if enable_fsd else None,
+                # OCF
+                str(res_ocf) if res_ocf else None,
+                str(ocf_tmp_dir) if ocf_tmp_dir else None,
+                # Target regions for on/off-target split
+                str(resolved_target_regions) if is_panel_mode else None,
+                # Bait edge padding
+                resolved_wps_bait_padding,
+                # Output format control — MUST come before silent
+                resolved_output_format,
+                resolved_compress,
+                # Progress control
+                not verbose,  # silent = not verbose
+            )
         )
     except Exception as e:
         raise RuntimeError(f"Rust pipeline failed: {e}")
@@ -589,6 +605,24 @@ def run_features(
         drop_tables(output_dir, sample_name, stems, STAGE_UNAVAILABLE[stages[0]])
         for stage in stages:
             stage_outcomes[stage] = Outcome("unavailable")
+
+    def no_main_table(stage, stems) -> None:
+        """This run wrote none of ``stems``, a main table: say why and record ``stage`` as
+        unavailable. An earlier run's copy is not removed here: run-all removes it once its
+        whole record says why (`remove_tables_of_stages_not_run`), and a single tool leaves it to
+        the gate (`STAGE.STALE_TABLE`), as for every main table."""
+        logger.warning(
+            f"{', '.join(stems)} not written for {sample_name}: {STAGE_UNAVAILABLE[stage]}"
+        )
+        stage_outcomes[stage] = Outcome("unavailable")
+
+    def no_table(stage: str, stems, *, split: bool) -> None:
+        """This run wrote none of ``stems``: a target split's are this run's or absent (#143,
+        `no_split_table`), a main table's are left to `no_main_table`."""
+        if split:
+            no_split_table([stage], stems)
+        else:
+            no_main_table(stage, stems)
 
     # The on-target FSC counts. In panel mode the Rust pass wrote them only when it counted some
     # on-target fragment, and otherwise removed an earlier run's (#143), so the TSV is this run's
@@ -736,8 +770,8 @@ def run_features(
             )
             logger.debug(f"fsc_counts.ontarget format conversion: {fsc_counts_on.name}")
 
-    # Gene-centric FSC (if assay provided)
-    # Uses on-target GC correction factors for accurate copy number analysis
+    # Gene-centric FSC (if assay provided): a panel's gene regions are read from its on-target
+    # fragments only, corrected with the on-target GC table; without targets, every fragment.
     if resolved_assay and enable_fsc:
         try:
             from .fsc_processor import (
@@ -759,6 +793,7 @@ def run_features(
             # Gene regions are on-target: use the on-target table (resolved in section 2). Rust
             # loads it from the path; the Python dict path it replaces loaded zero factors.
             gene_fsc_factors = gc_ontarget_str
+            gene_fsc_targets = resolved_target_regions if is_panel_mode else None
             if gene_fsc_factors:
                 logger.info(
                     f"Gene FSC: on-target GC factors ({Path(gene_fsc_factors).name})"
@@ -773,6 +808,7 @@ def run_features(
                 aggregate_by="gene",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
+                target_regions=gene_fsc_targets,
             )
 
             # Apply FSC gene PON z-score normalization (unless --skip-pon)
@@ -819,6 +855,7 @@ def run_features(
                 aggregate_by="region",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
+                target_regions=gene_fsc_targets,
             )
 
             # Apply FSC region PON z-score normalization (unless --skip-pon)
@@ -1041,528 +1078,211 @@ def run_features(
             logger.warning(f"Panel WPS failed: {e}")
             stage_outcomes["panel_wps"] = Outcome.failed(e)
 
-    # Move OCF files from temp dir to final locations
-    # Rust OCF now produces 6 files in panel mode:
-    # - all.ocf.tsv, all.sync.tsv (ALL fragments)
-    # - all.ocf.ontarget.tsv, all.sync.ontarget.tsv (on-target)
-    # - all.ocf.offtarget.tsv, all.sync.offtarget.tsv (off-target)
-    #
-    # These are TSV whatever --output-format says: the temp directory is an
-    # internal intermediate and Python owns OCF's conversion (see the comment
-    # in rust/src/pipeline.rs). The checks below are `.exists()` on those exact
-    # names, so if that ever stops being true the tables vanish silently --
-    # which is precisely what happened under `parquet`, losing all six.
-    if enable_ocf and ocf_tmp_dir:
+    # OCF: one population per table, each scored against its own PON baseline. The main table
+    # holds a panel's off-target fragments and every fragment without targets; `.ontarget` a
+    # panel's on-target ones. The intermediates are TSV whatever --output-format says: the temp
+    # directory is internal and Python owns OCF's conversion (see rust/src/pipeline.rs). The
+    # pass reports each one it wrote (`ocf_written`), so a table it wrote nothing for (no
+    # fragment of its population counted at an OCF region) is told apart from one it reported
+    # and did not leave here, which is a failure: when the names once stopped matching, under
+    # `parquet`, every OCF table vanished without a word.
+    if enable_ocf:
         import shutil
 
-        # Say so when the intermediates are not where they should be.
-        #
-        # Every `if rust_*.exists():` below treats an absent file as "this
-        # split was not produced", which is legitimate for on/off-target in
-        # WGS mode and a silent catastrophe for the primary table. One check
-        # up front distinguishes them.
-        wrote_nothing = not any(ocf_tmp_dir.glob("all.ocf*"))
-        if wrote_nothing:
-            logger.error(
-                f"OCF ran but wrote no readable intermediate into "
-                f"{ocf_tmp_dir.name}; every OCF table will be missing from "
-                f"this sample. Found: {sorted(p.name for p in ocf_tmp_dir.glob('*')) or 'nothing'}. "
-                "The mover expects plain TSV -- see rust/src/pipeline.rs."
-            )
+        from .ocf_processor import (
+            apply_ocf_python_pon,
+            convert_ocf_output,
+            process_ocf_with_pon,
+        )
 
-        # Primary output (ALL fragments - WGS-comparable)
-        rust_ocf = ocf_tmp_dir / "all.ocf.tsv"
-        rust_sync = ocf_tmp_dir / "all.sync.tsv"
+        # (stage, file suffix): on-target only in panel mode.
+        ocf_populations = [("ocf", "")]
+        if is_panel_mode:
+            ocf_populations.append(("ocf_ontarget", ".ontarget"))
+        for stage, suffix in ocf_populations:
+            stems = [f"OCF{suffix}", f"OCF{suffix}.sync"]
+            intermediates = [f"all.ocf{suffix}.tsv", f"all.sync{suffix}.tsv"]
+            if ocf_tmp_dir is None or intermediates[0] not in ocf_written:
+                # No OCF regions for this genome, or no fragment of this population at one.
+                no_table(stage, stems, split=bool(suffix))
+                continue
+            absent = [n for n in intermediates if not (ocf_tmp_dir / n).exists()]
+            if absent:
+                logger.error(
+                    f"OCF reported writing {', '.join(absent)}, but {ocf_tmp_dir.name} holds "
+                    f"no such file: {', '.join(stems)} missing for {sample_name}"
+                )
+                if suffix:  # a target split: this run's or absent (#143)
+                    drop_tables(
+                        output_dir,
+                        sample_name,
+                        stems,
+                        "OCF left no intermediate for this run to read",
+                    )
+                stage_outcomes[stage] = Outcome.failed(
+                    FileNotFoundError(f"{absent[0]} not in {ocf_tmp_dir.name}")
+                )
+                continue
 
-        if rust_ocf.exists():
-            shutil.move(str(rust_ocf), str(outputs.ocf))
-            # outputs.ocf is always set before this block (assigned during output path setup)
-            assert (
-                outputs.ocf is not None
-            ), "outputs.ocf must be set before OCF processing"
-            logger.info(f"✓ OCF: {outputs.ocf.name}")
-
-            # Apply OCF PON normalization (z-scores) if PON is available and not skipped
-            if pon_parquet and not skip_pon_zscore:
-                from .ocf_processor import process_ocf_with_pon
-
+            summary, sync = (output_dir / f"{sample_name}.{stem}.tsv" for stem in stems)
+            for intermediate, table in zip(intermediates, (summary, sync)):
+                shutil.move(str(ocf_tmp_dir / intermediate), str(table))
+            if not suffix and pon_parquet and not skip_pon_zscore:
                 process_ocf_with_pon(
-                    outputs.ocf,
+                    summary,
                     pon_parquet,
                     output_format=resolved_output_format,
                     compress=resolved_compress,
                 )
-                logger.info(f"  OCF PON z-scores applied ({outputs.ocf.name})")
-            else:
-                # No PON or --skip-pon: still convert output format
-                from .ocf_processor import convert_ocf_output
-
-                convert_ocf_output(
-                    outputs.ocf,
-                    output_format=resolved_output_format,
-                    compress=resolved_compress,
-                )
-                if skip_pon_zscore and pon_parquet:
-                    logger.info(
-                        "  OCF: --skip-pon active, outputting raw values (no z-scores)"
-                    )
-
-        # Convert OCF sync file to requested output format
-        if rust_sync.exists():
-            assert outputs.ocf_sync is not None, "ocf_sync path must be set"
-            shutil.move(str(rust_sync), str(outputs.ocf_sync))
-            from .ocf_processor import convert_ocf_output as _convert_sync
-
-            _convert_sync(
-                outputs.ocf_sync,
-                output_format=resolved_output_format,
-                compress=resolved_compress,
-            )
-
-        # On-target output (panel mode only)
-        rust_ocf_ontarget = ocf_tmp_dir / "all.ocf.ontarget.tsv"
-        rust_sync_ontarget = ocf_tmp_dir / "all.sync.ontarget.tsv"
-
-        if rust_ocf_ontarget.exists():
-            outputs.ocf_ontarget = output_dir / f"{sample_name}.OCF.ontarget.tsv"
-            shutil.move(str(rust_ocf_ontarget), str(outputs.ocf_ontarget))
-            logger.info(f"✓ OCF on-target: {outputs.ocf_ontarget.name}")
-
-            # OCF on-target: apply PON z-scores if on-target baseline exists,
-            # otherwise format conversion only
-            if (
-                pon_for_zscore
+                logger.info(f"  OCF PON z-scores applied ({summary.name})")
+            elif (
+                suffix
+                and pon_for_zscore
                 and hasattr(pon_for_zscore, "ocf_baseline_ontarget")
                 and pon_for_zscore.ocf_baseline_ontarget
             ):
-                from .ocf_processor import apply_ocf_python_pon
-
                 apply_ocf_python_pon(
-                    outputs.ocf_ontarget,
+                    summary,
                     pon_for_zscore,
                     baseline_attr="ocf_baseline_ontarget",
                     output_format=resolved_output_format,
                     compress=resolved_compress,
                 )
             else:
-                from .ocf_processor import convert_ocf_output
-
+                # No PON (or no baseline for this population), or --skip-pon: still convert
                 convert_ocf_output(
-                    outputs.ocf_ontarget,
+                    summary,
                     output_format=resolved_output_format,
                     compress=resolved_compress,
                 )
-
-        # Convert on-target sync to requested format
-        if rust_sync_ontarget.exists():
-            outputs.ocf_ontarget_sync = (
-                output_dir / f"{sample_name}.OCF.ontarget.sync.tsv"
+                if not suffix and skip_pon_zscore and pon_parquet:
+                    logger.info(
+                        "  OCF: --skip-pon active, outputting raw values (no z-scores)"
+                    )
+            convert_ocf_output(
+                sync, output_format=resolved_output_format, compress=resolved_compress
             )
-            shutil.move(str(rust_sync_ontarget), str(outputs.ocf_ontarget_sync))
-            from .ocf_processor import convert_ocf_output as _convert_sync_on
-
-            _convert_sync_on(
-                outputs.ocf_ontarget_sync,
-                output_format=resolved_output_format,
-                compress=resolved_compress,
-            )
-
-        # Off-target output (panel mode only)
-        rust_ocf_offtarget = ocf_tmp_dir / "all.ocf.offtarget.tsv"
-        rust_sync_offtarget = ocf_tmp_dir / "all.sync.offtarget.tsv"
-
-        if rust_ocf_offtarget.exists():
-            outputs.ocf_offtarget = output_dir / f"{sample_name}.OCF.offtarget.tsv"
-            shutil.move(str(rust_ocf_offtarget), str(outputs.ocf_offtarget))
-            logger.info(f"✓ OCF off-target: {outputs.ocf_offtarget.name}")
-
-            # OCF off-target: apply PON z-scores if off-target baseline exists,
-            # otherwise format conversion only
-            if (
-                pon_for_zscore
-                and hasattr(pon_for_zscore, "ocf_baseline_offtarget")
-                and pon_for_zscore.ocf_baseline_offtarget
-            ):
-                from .ocf_processor import apply_ocf_python_pon as _apply_off
-
-                _apply_off(
-                    outputs.ocf_offtarget,
-                    pon_for_zscore,
-                    baseline_attr="ocf_baseline_offtarget",
-                    output_format=resolved_output_format,
-                    compress=resolved_compress,
-                )
+            if suffix:
+                outputs.ocf_ontarget, outputs.ocf_ontarget_sync = summary, sync
             else:
-                from .ocf_processor import convert_ocf_output as _convert_off
+                outputs.ocf, outputs.ocf_sync = summary, sync
+            stage_outcomes[stage] = Outcome("ran")
+            logger.info(f"✓ OCF{suffix}: {summary.name}")
 
-                _convert_off(
-                    outputs.ocf_offtarget,
-                    output_format=resolved_output_format,
-                    compress=resolved_compress,
-                )
-
-        # Convert off-target sync to requested format
-        if rust_sync_offtarget.exists():
-            outputs.ocf_sync_offtarget = (
-                output_dir / f"{sample_name}.OCF.offtarget.sync.tsv"
-            )
-            shutil.move(str(rust_sync_offtarget), str(outputs.ocf_sync_offtarget))
-            from .ocf_processor import convert_ocf_output as _convert_sync_off
-
-            _convert_sync_off(
-                outputs.ocf_sync_offtarget,
-                output_format=resolved_output_format,
-                compress=resolved_compress,
-            )
-
-        # Each split is this run's or absent (#143): the Rust pass removed the intermediates of
-        # a side it wrote nothing for (for OCF, no fragment on it overlapped an OCF region), so
-        # a side with no summary moved here wrote nothing. When the pass left no intermediate at
-        # all (the ERROR above), that is a failure, not a side no fragment reached: both splits
-        # are recorded `failed`, and an earlier run's copies are removed all the same.
-        if is_panel_mode:
-            for stage, moved, stems in (
-                (
-                    "ocf_ontarget",
-                    outputs.ocf_ontarget,
-                    ["OCF.ontarget", "OCF.ontarget.sync"],
-                ),
-                (
-                    "ocf_offtarget",
-                    outputs.ocf_offtarget,
-                    ["OCF.offtarget", "OCF.offtarget.sync"],
-                ),
-            ):
-                if moved is not None:
-                    stage_outcomes[stage] = Outcome("ran")
-                elif wrote_nothing:
-                    drop_tables(
-                        output_dir,
-                        sample_name,
-                        stems,
-                        "OCF wrote no intermediate for this run to read",
-                    )
-                    stage_outcomes[stage] = Outcome.failed(
-                        FileNotFoundError(f"no all.ocf* in {ocf_tmp_dir.name}")
-                    )
-                else:
-                    no_split_table([stage], stems)
-
-        # Cleanup temp dir
+    if ocf_tmp_dir is not None:
         try:
             for f in ocf_tmp_dir.glob("*"):
                 f.unlink()
             ocf_tmp_dir.rmdir()
-        except OSError:
-            pass
-
-        # Note: The panel OCF run with filtered regions is no longer needed
-        # because the Rust triple-output now handles on/off-target splitting
-        # automatically when target_regions is provided
+        except OSError as e:
+            logger.warning(f"Could not remove {ocf_tmp_dir.name}: {type(e).__name__}")
 
     # =========================================================================
     # 6. TFBS/ATAC REGION ENTROPY
     # =========================================================================
 
-    if enable_tfbs or enable_atac:
+    def region_entropy(stage: str, sites: Path, labels: str) -> None:
+        """One label set's tables, from one Rust pass that reads ``sites`` once and counts each
+        fragment in one table: the main table every fragment (a panel's off-target ones) at
+        every site, ``.ontarget`` a panel's on-target ones at the sites a target overlaps, each
+        corrected with its own population's GC model. A table no fragment reached is not
+        written, and its stage records why (`not_written`)."""
         from .region_entropy_processor import process_region_entropy
 
-        # Note: gc_str and gc_ontarget_str are resolved above (section 2)
+        name = stage.upper()
+        # (stage, file suffix, PON baseline, sync field): on-target only in panel mode.
+        populations = [(stage, "", f"{stage}_baseline", f"{stage}_sync")]
+        if is_panel_mode:
+            populations.append(
+                (
+                    f"{stage}_ontarget",
+                    ".ontarget",
+                    f"{stage}_baseline_ontarget",
+                    f"{stage}_sync_ontarget",
+                )
+            )
 
+        def not_written(population: str, suffix: str) -> None:
+            stems = [f"{name}{suffix}", f"{name}{suffix}.sync"]
+            no_table(population, stems, split=bool(suffix))
+
+        if not sites.exists():
+            logger.warning(f"{name} entropy skipped: {sites.name} not found")
+            for population, suffix, _, _ in populations:
+                not_written(population, suffix)
+            return
+        if skip_pon_zscore and pon_parquet:
+            logger.info(
+                f"  {name}: --skip-pon active, outputting raw values (no z-scores)"
+            )
+        # What Rust writes, as plain TSV: each is read once and removed, whatever happens.
+        raw = {
+            stem: output_dir / f"{sample_name}.{stem}.raw.tsv"
+            for _, suffix, _, _ in populations
+            for stem in (f"{name}{suffix}", f"{name}{suffix}.sync")
+        }
+        logger.info(f"Computing {name} entropy over {sites.name}...")
+        try:
+            counts = _core.region_entropy.run_region_entropy(
+                str(bed_path),
+                str(sites),
+                str(raw[name]),
+                gc_str,
+                gc_ontarget_str,  # none: on-target fragments uncorrected, never off-target's
+                str(resolved_target_regions) if is_panel_mode else None,
+                True,  # silent
+            )
+            for (population, suffix, baseline, sync_field), n in zip(
+                populations, counts
+            ):
+                if n == 0:
+                    not_written(population, suffix)
+                    continue
+                table = output_dir / f"{sample_name}.{name}{suffix}.tsv"
+                process_region_entropy(
+                    raw[f"{name}{suffix}"],
+                    table,
+                    entropy_pon_parquet,
+                    baseline,
+                    output_format=resolved_output_format,
+                    compress=resolved_compress,
+                )
+                sync = output_dir / f"{sample_name}.{name}{suffix}.sync.tsv"
+                raw[f"{name}{suffix}.sync"].rename(
+                    sync
+                )  # none written: the stage failed
+                convert_rust_tsv(
+                    sync,
+                    output_format=resolved_output_format,
+                    compress=resolved_compress,
+                )
+                setattr(outputs, population, table)
+                setattr(outputs, sync_field, sync)
+                stage_outcomes[population] = Outcome("ran")
+                logger.info(f"✓ {name}{suffix}: {n} {labels}")
+        except Exception as e:
+            logger.warning(f"{name} entropy failed: {e}")
+            # A population written before the failure keeps its `ran`.
+            for population, _, _, _ in populations:
+                stage_outcomes.setdefault(population, Outcome.failed(e))
+        finally:
+            for path in raw.values():
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as e:
+                    logger.warning(f"Could not remove {path.name}: {type(e).__name__}")
+
+    if enable_tfbs or enable_atac:
         # Use pon_parquet directly for Z-score normalization (Rust implementation)
         entropy_pon_parquet = (
             pon_parquet if (pon_parquet and not skip_pon_zscore) else None
         )
-
-        if skip_pon_zscore and pon_parquet:
-            if enable_tfbs:
-                logger.info(
-                    "  TFBS: --skip-pon active, outputting raw values (no z-scores)"
-                )
-            if enable_atac:
-                logger.info(
-                    "  ATAC: --skip-pon active, outputting raw values (no z-scores)"
-                )
-
-        # TFBS Entropy - Dual output architecture:
-        # 1. Genome-wide: Uses all TFBS regions for WGS-comparable output
-        # 2. Panel-specific: Uses pre-intersected TFBS regions that overlap with capture
-        if enable_tfbs and assets.tfbs_available:
-            try:
-                # =========================================================
-                # GENOME-WIDE TFBS (primary output - WGS-comparable)
-                # =========================================================
-                tfbs_regions_gw = str(assets.tfbs_regions)
-                out_tfbs_raw = output_dir / f"{sample_name}.TFBS.raw.tsv"
-
-                logger.info("Computing TFBS entropy (genome-wide)...")
-
-                # Call Rust with genome-wide regions (no target filtering)
-                n_all, _ = _core.region_entropy.run_region_entropy(
-                    str(bed_path),  # Fragment BED.gz
-                    tfbs_regions_gw,  # TFBS region BED (genome-wide)
-                    str(out_tfbs_raw),  # Output path
-                    gc_str,  # GC factors
-                    None,  # No on-target GC (not splitting)
-                    None,  # No target regions (no split)
-                    True,  # Silent mode
-                )
-
-                # Process output with z-score normalization
-                # Path base: write_table() will append .tsv/.parquet depending on format
-                outputs.tfbs = output_dir / f"{sample_name}.TFBS.tsv"
-                process_region_entropy(
-                    out_tfbs_raw,
-                    outputs.tfbs,
-                    entropy_pon_parquet,
-                    "tfbs_baseline",
-                    output_format=resolved_output_format,
-                    compress=resolved_compress,
-                )
-                out_tfbs_raw.unlink(missing_ok=True)
-                logger.info(f"✓ TFBS entropy: {outputs.tfbs.name} ({n_all} TFs)")
-
-                # Convert sync file to requested output format
-                out_tfbs_sync_raw = output_dir / f"{sample_name}.TFBS.sync.raw.tsv"
-                if out_tfbs_sync_raw.exists():
-                    outputs.tfbs_sync = output_dir / f"{sample_name}.TFBS.sync.tsv"
-                    out_tfbs_sync_raw.rename(outputs.tfbs_sync)
-                    _df_sync = read_exact_table(outputs.tfbs_sync)
-                    if _df_sync is not None:
-                        write_table(
-                            _df_sync,
-                            outputs.tfbs_sync,
-                            output_format=resolved_output_format,
-                            compress=resolved_compress,
-                        )
-                        cleanup_intermediate_tsv(
-                            outputs.tfbs_sync, resolved_output_format, resolved_compress
-                        )
-                    logger.debug(
-                        f"TFBS sync format conversion: {outputs.tfbs_sync.name}"
-                    )
-
-                # =========================================================
-                # PANEL-SPECIFIC TFBS (uses pre-intersected regions)
-                # Only generated when assay is specified and panel regions exist
-                # =========================================================
-                if is_panel_mode and resolved_assay:
-                    tfbs_regions_panel = assets.get_tfbs_regions(resolved_assay)
-                    if (
-                        tfbs_regions_panel
-                        and tfbs_regions_panel.exists()
-                        and tfbs_regions_panel != assets.tfbs_regions
-                    ):
-                        logger.info(
-                            f"Computing TFBS entropy (panel-specific: {resolved_assay})..."
-                        )
-                        out_tfbs_ont_raw = (
-                            output_dir / f"{sample_name}.TFBS.ontarget.raw.tsv"
-                        )
-
-                        # Call Rust with panel-specific regions
-                        n_ont, _ = _core.region_entropy.run_region_entropy(
-                            str(bed_path),  # Fragment BED.gz
-                            str(tfbs_regions_panel),  # TFBS regions (panel-specific)
-                            str(out_tfbs_ont_raw),  # Output path
-                            gc_ontarget_str,  # on-target model; none: uncorrected
-                            None,  # No split
-                            None,  # No target filtering
-                            True,  # Silent mode
-                        )
-
-                        # Process output with ontarget baseline
-                        outputs.tfbs_ontarget = (
-                            output_dir / f"{sample_name}.TFBS.ontarget.tsv"
-                        )
-                        process_region_entropy(
-                            out_tfbs_ont_raw,
-                            outputs.tfbs_ontarget,
-                            entropy_pon_parquet,
-                            "tfbs_baseline_ontarget",
-                            output_format=resolved_output_format,
-                            compress=resolved_compress,
-                        )
-                        out_tfbs_ont_raw.unlink(missing_ok=True)
-                        logger.info(
-                            f"✓ TFBS on-target: {outputs.tfbs_ontarget.name} ({n_ont} TFs)"
-                        )
-
-                        # Convert sync file for panel-specific to requested format
-                        out_tfbs_ont_sync_raw = (
-                            output_dir / f"{sample_name}.TFBS.ontarget.sync.raw.tsv"
-                        )
-                        if out_tfbs_ont_sync_raw.exists():
-                            outputs.tfbs_sync_ontarget = (
-                                output_dir / f"{sample_name}.TFBS.ontarget.sync.tsv"
-                            )
-                            out_tfbs_ont_sync_raw.rename(outputs.tfbs_sync_ontarget)
-                            _df_sync = read_exact_table(outputs.tfbs_sync_ontarget)
-                            if _df_sync is not None:
-                                write_table(
-                                    _df_sync,
-                                    outputs.tfbs_sync_ontarget,
-                                    output_format=resolved_output_format,
-                                    compress=resolved_compress,
-                                )
-                                cleanup_intermediate_tsv(
-                                    outputs.tfbs_sync_ontarget,
-                                    resolved_output_format,
-                                    resolved_compress,
-                                )
-                            logger.debug(
-                                f"TFBS ontarget sync format conversion: "
-                                f"{outputs.tfbs_sync_ontarget.name}"
-                            )
-
-                stage_outcomes["tfbs"] = Outcome("ran")
-            except Exception as e:
-                logger.warning(f"TFBS entropy failed: {e}")
-                stage_outcomes["tfbs"] = Outcome.failed(e)
-        elif enable_tfbs:
-            logger.warning(f"TFBS entropy skipped: no TFBS regions for {genome}")
-            stage_outcomes["tfbs"] = Outcome("unavailable")
-
-        # ATAC Entropy - Dual output architecture:
-        # 1. Genome-wide: Uses all ATAC regions for WGS-comparable output
-        # 2. Panel-specific: Uses pre-intersected ATAC regions that overlap with capture
-        if enable_atac and assets.atac_available:
-            try:
-                # =========================================================
-                # GENOME-WIDE ATAC (primary output - WGS-comparable)
-                # =========================================================
-                atac_regions_gw = str(assets.atac_regions)
-                out_atac_raw = output_dir / f"{sample_name}.ATAC.raw.tsv"
-
-                logger.info("Computing ATAC entropy (genome-wide)...")
-
-                # Call Rust with genome-wide regions (no target filtering)
-                n_all, _ = _core.region_entropy.run_region_entropy(
-                    str(bed_path),  # Fragment BED.gz
-                    atac_regions_gw,  # ATAC region BED (genome-wide)
-                    str(out_atac_raw),  # Output path
-                    gc_str,  # GC factors
-                    None,  # No on-target GC (not splitting)
-                    None,  # No target regions (no split)
-                    True,  # Silent mode
-                )
-
-                # Process output with z-score normalization
-                # Path base: write_table() will append .tsv/.parquet depending on format
-                outputs.atac = output_dir / f"{sample_name}.ATAC.tsv"
-                process_region_entropy(
-                    out_atac_raw,
-                    outputs.atac,
-                    entropy_pon_parquet,
-                    "atac_baseline",
-                    output_format=resolved_output_format,
-                    compress=resolved_compress,
-                )
-                out_atac_raw.unlink(missing_ok=True)
-                logger.info(
-                    f"✓ ATAC entropy: {outputs.atac.name} ({n_all} cancer types)"
-                )
-
-                # Convert sync file to requested output format
-                out_atac_sync_raw = output_dir / f"{sample_name}.ATAC.sync.raw.tsv"
-                if out_atac_sync_raw.exists():
-                    outputs.atac_sync = output_dir / f"{sample_name}.ATAC.sync.tsv"
-                    out_atac_sync_raw.rename(outputs.atac_sync)
-                    _df_sync = read_exact_table(outputs.atac_sync)
-                    if _df_sync is not None:
-                        write_table(
-                            _df_sync,
-                            outputs.atac_sync,
-                            output_format=resolved_output_format,
-                            compress=resolved_compress,
-                        )
-                        cleanup_intermediate_tsv(
-                            outputs.atac_sync, resolved_output_format, resolved_compress
-                        )
-                    logger.debug(
-                        f"ATAC sync format conversion: {outputs.atac_sync.name}"
-                    )
-
-                # =========================================================
-                # PANEL-SPECIFIC ATAC (uses pre-intersected regions)
-                # Only generated when assay is specified and panel regions exist
-                # =========================================================
-                if is_panel_mode and resolved_assay:
-                    atac_regions_panel = assets.get_atac_regions(resolved_assay)
-                    if (
-                        atac_regions_panel
-                        and atac_regions_panel.exists()
-                        and atac_regions_panel != assets.atac_regions
-                    ):
-                        logger.info(
-                            f"Computing ATAC entropy (panel-specific: {resolved_assay})..."
-                        )
-                        out_atac_ont_raw = (
-                            output_dir / f"{sample_name}.ATAC.ontarget.raw.tsv"
-                        )
-
-                        # Call Rust with panel-specific regions
-                        n_ont, _ = _core.region_entropy.run_region_entropy(
-                            str(bed_path),  # Fragment BED.gz
-                            str(atac_regions_panel),  # ATAC regions (panel-specific)
-                            str(out_atac_ont_raw),  # Output path
-                            gc_ontarget_str,  # on-target model; none: uncorrected
-                            None,  # No split
-                            None,  # No target filtering
-                            True,  # Silent mode
-                        )
-
-                        # Process output with ontarget baseline
-                        outputs.atac_ontarget = (
-                            output_dir / f"{sample_name}.ATAC.ontarget.tsv"
-                        )
-                        process_region_entropy(
-                            out_atac_ont_raw,
-                            outputs.atac_ontarget,
-                            entropy_pon_parquet,
-                            "atac_baseline_ontarget",
-                            output_format=resolved_output_format,
-                            compress=resolved_compress,
-                        )
-                        out_atac_ont_raw.unlink(missing_ok=True)
-                        logger.info(
-                            f"✓ ATAC on-target: {outputs.atac_ontarget.name} ({n_ont} cancer types)"
-                        )
-
-                        # Convert sync file for panel-specific to requested format
-                        out_atac_ont_sync_raw = (
-                            output_dir / f"{sample_name}.ATAC.ontarget.sync.raw.tsv"
-                        )
-                        if out_atac_ont_sync_raw.exists():
-                            outputs.atac_sync_ontarget = (
-                                output_dir / f"{sample_name}.ATAC.ontarget.sync.tsv"
-                            )
-                            out_atac_ont_sync_raw.rename(outputs.atac_sync_ontarget)
-                            _df_sync = read_exact_table(outputs.atac_sync_ontarget)
-                            if _df_sync is not None:
-                                write_table(
-                                    _df_sync,
-                                    outputs.atac_sync_ontarget,
-                                    output_format=resolved_output_format,
-                                    compress=resolved_compress,
-                                )
-                                cleanup_intermediate_tsv(
-                                    outputs.atac_sync_ontarget,
-                                    resolved_output_format,
-                                    resolved_compress,
-                                )
-                            logger.debug(
-                                f"ATAC ontarget sync format conversion: "
-                                f"{outputs.atac_sync_ontarget.name}"
-                            )
-
-                stage_outcomes["atac"] = Outcome("ran")
-            except Exception as e:
-                logger.warning(f"ATAC entropy failed: {e}")
-                stage_outcomes["atac"] = Outcome.failed(e)
-        elif enable_atac:
-            logger.warning(f"ATAC entropy skipped: no ATAC regions for {genome}")
-            stage_outcomes["atac"] = Outcome("unavailable")
+        if enable_tfbs:
+            region_entropy("tfbs", resolved_tfbs_regions or assets.tfbs_regions, "TFs")
+        if enable_atac:
+            region_entropy(
+                "atac", resolved_atac_regions or assets.atac_regions, "cancer types"
+            )
 
     # =========================================================================
     # 7. SUMMARY
@@ -1614,10 +1334,18 @@ def run_features(
     )
     # A separate call: the stamp returns early for a single tool that keeps the record, and a
     # single tool's own stages must still be recorded. Only what this run attempted: gene FSC
-    # needs an assay, panel WPS one other than wgs, TFBS and ATAC need enabling. run-all,
-    # owning the record, also says which were not requested; a single tool never does.
+    # needs an assay, panel WPS one other than wgs, TFBS and ATAC need enabling, and their
+    # on-target tables targets too. run-all, owning the record, also says which were not
+    # requested; a single tool never does.
     if owns_sample_record:
-        for stage in ("gene_fsc", "panel_wps", "tfbs", "atac"):
+        for stage in (
+            "gene_fsc",
+            "panel_wps",
+            "tfbs",
+            "tfbs_ontarget",
+            "atac",
+            "atac_ontarget",
+        ):
             stage_outcomes.setdefault(stage, Outcome("not_requested"))
         if (
             not is_panel_mode
@@ -1627,7 +1355,6 @@ def run_features(
                 ("fsr_ontarget", enable_fsr),
                 ("fsd_ontarget", enable_fsd),
                 ("ocf_ontarget", enable_ocf),
-                ("ocf_offtarget", enable_ocf),
             ):
                 if enabled:
                     stage_outcomes.setdefault(stage, Outcome("not_requested"))
@@ -1639,6 +1366,15 @@ def run_features(
         compress=resolved_compress,
         owns_record=owns_sample_record,
     )
+    # A single tool asked for its stages alone, so one that failed is the tool's failure, raised
+    # once the record says so: it was a WARNING and exit 0, with the table missing. run-all and
+    # the PON build carry on past a failed stage; the record and validate-output say which.
+    failed = sorted(s for s, o in stage_outcomes.items() if o.status == "failed")
+    if failed and not owns_sample_record:
+        raise RuntimeError(
+            ", ".join(f"{s} failed ({stage_outcomes[s].error_class})" for s in failed)
+            + f" for {sample_name}; the WARNING above says why"
+        )
 
     logger.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     logger.info(f"Complete: {output_count} files generated in {total_duration:.2f}s")

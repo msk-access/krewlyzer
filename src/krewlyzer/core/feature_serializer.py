@@ -550,18 +550,9 @@ class FeatureSerializer:
                 ocf_data["on_target"] = _rt(ocf_on_path).to_dict(orient="records")
             serializer.features["ocf"] = ocf_data
 
-        # OCF off-target (panel-specific off-target scores)
-        ocf_off_path = _resolve_output_path(output_dir, sample_id, "OCF.offtarget")
-        if ocf_off_path is not None:
-            serializer.features.setdefault("ocf", {})["offtarget"] = _rt(
-                ocf_off_path
-            ).to_dict(orient="records")
-            logger.debug(f"  Loaded ocf.offtarget from {ocf_off_path.name}")
-
         # OCF sync files (positional strand-specific profiles)
         for suffix, key in [
             (".OCF.sync.tsv", "sync"),
-            (".OCF.offtarget.sync.tsv", "sync_offtarget"),
             (".OCF.ontarget.sync.tsv", "sync_ontarget"),
         ]:
             sync_path = _resolve_output_path(

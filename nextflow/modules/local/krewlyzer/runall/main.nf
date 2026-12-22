@@ -104,12 +104,6 @@ process KREWLYZER_RUNALL {
     tuple val(meta), path("*.OCF.ontarget.sync.tsv"), emit: ocf_ontarget_sync, optional: true
     tuple val(meta), path("*.OCF.ontarget.sync.tsv.gz"), emit: ocf_ontarget_sync_gz, optional: true
     tuple val(meta), path("*.OCF.ontarget.sync.parquet"), emit: ocf_ontarget_sync_parquet, optional: true
-    tuple val(meta), path("*.OCF.offtarget.tsv"),    emit: ocf_offtarget, optional: true
-    tuple val(meta), path("*.OCF.offtarget.tsv.gz"), emit: ocf_offtarget_gz, optional: true
-    tuple val(meta), path("*.OCF.offtarget.parquet"), emit: ocf_offtarget_parquet, optional: true
-    tuple val(meta), path("*.OCF.offtarget.sync.tsv"), emit: ocf_offtarget_sync, optional: true
-    tuple val(meta), path("*.OCF.offtarget.sync.tsv.gz"), emit: ocf_offtarget_sync_gz, optional: true
-    tuple val(meta), path("*.OCF.offtarget.sync.parquet"), emit: ocf_offtarget_sync_parquet, optional: true
     
     // Motif outputs — TSV/TSV.gz/Parquet
     tuple val(meta), path("*.EndMotif.tsv"),         emit: end_motif, optional: true

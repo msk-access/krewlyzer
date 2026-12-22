@@ -22,6 +22,7 @@ from conftest import OWN_COMMIT, clean_commit
 from typer.testing import CliRunner
 
 from krewlyzer import _core, identity
+from krewlyzer.assets import AssetManager
 from krewlyzer.cli import app
 from krewlyzer.core.output_utils import TABLE_EXTENSIONS
 
@@ -32,12 +33,36 @@ pytestmark = pytest.mark.invariant
 
 EARLIER = "EARLIER_RUN"
 NO_TARGET = "no on-target fragment of this run was counted"
-#: OCF counts a fragment only where it overlaps an OCF region, so its split needs more than a
+#: OCF counts a fragment only at an OCF region it starts or ends in, so its split needs more than a
 #: target: fragments can reach targets and still leave OCF's on-target table empty.
-NO_OCF_ON_TARGET = "no on-target fragment of this run overlapped an OCF region"
-NO_OCF_OFF_TARGET = "no off-target fragment of this run overlapped an OCF region"
-#: OCF's off-target split: the one table a panel run writes for the fragments off its targets.
-OCF_OFF_TARGET = ("OCF.offtarget", "OCF.offtarget.sync")
+NO_OCF_ON_TARGET = (
+    "its OCF regions file is missing, or no on-target fragment of this run started or ended "
+    "in an OCF region"
+)
+#: TFBS and ATAC count a fragment only at a site, and an on-target one only at a site a target
+#: overlaps: here the sites are the OCF regions (`sites_are_the_ocf_regions`), so their tables
+#: are written or not as OCF's are.
+NO_ENTROPY_ON_TARGET = {
+    "tfbs_ontarget": (
+        "its TFBS sites file is missing, or no on-target fragment of this run was at a site a "
+        "target overlaps"
+    ),
+    "atac_ontarget": (
+        "its ATAC peaks file is missing, or no on-target fragment of this run was at a peak a "
+        "target overlaps"
+    ),
+}
+#: The stages of the main tables, which a panel run writes for the fragments off its targets, and
+#: why each wrote none: OCF counts a fragment only at an OCF region, TFBS and ATAC only at a site.
+NO_MAIN = {
+    "ocf": (
+        "its OCF regions file is missing, or no fragment of this run was counted at an OCF region"
+    ),
+    "tfbs": "its TFBS sites file is missing, or no fragment of this run was counted at a site",
+    "atac": "its ATAC peaks file is missing, or no fragment of this run was counted at a peak",
+}
+#: Their tables.
+MAIN_TABLES = ("OCF", "OCF.sync", "TFBS", "TFBS.sync", "ATAC", "ATAC.sync")
 
 #: The split tables `run_features` writes, by the stage that records them.
 FEATURE_SPLITS = {
@@ -45,6 +70,8 @@ FEATURE_SPLITS = {
     "fsr_ontarget": ("FSR.ontarget",),
     "fsd_ontarget": ("FSD.ontarget",),
     "ocf_ontarget": ("OCF.ontarget", "OCF.ontarget.sync"),
+    "tfbs_ontarget": ("TFBS.ontarget", "TFBS.ontarget.sync"),
+    "atac_ontarget": ("ATAC.ontarget", "ATAC.ontarget.sync"),
 }
 #: Planted beside them: the counts FSC and FSR are made from.
 PLANTED = (
@@ -56,6 +83,15 @@ PLANTED = (
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
     return make_sample(tmp_path_factory.mktemp("split_in"), BASELINE)
+
+
+@pytest.fixture(autouse=True)
+def sites_are_the_ocf_regions(sample, monkeypatch):
+    """TFBS and ATAC read the sample's OCF regions as their sites: a target overlaps them or not
+    as it does OCF's, and a run reads 18 sites rather than the bundled four million."""
+    regions = property(lambda self: sample.assets.regions)
+    monkeypatch.setattr(AssetManager, "tfbs_regions", regions)
+    monkeypatch.setattr(AssetManager, "atac_regions", regions)
 
 
 @pytest.fixture(scope="module")
@@ -77,6 +113,8 @@ def _run_all(sample, out, targets, fmt="parquet"):
         output_format=fmt,
         skip_target_regions=False,
         target_regions=targets,
+        no_tfbs=False,
+        no_atac=False,
     )
     assert code is None, f"run-all exited {code}"
 
@@ -119,8 +157,8 @@ def _statuses(out: Path) -> dict:
 
 
 def _tools(sample, out, targets, fmt):
-    """`fsc`, `fsr`, `fsd` and `ocf` on the folder's BED, as Nextflow's tool-level mode runs
-    them: with ``targets``, or without any."""
+    """`fsc`, `fsr`, `fsd`, `ocf` and `region-entropy` on the folder's BED, as Nextflow's
+    tool-level mode runs them: with ``targets``, or without any."""
     bed = out / f"{SAMPLE}.bed.gz"
     where = ("-T", targets) if targets else ("--skip-target-regions",)
     common = ("-o", out, "-s", SAMPLE, *where, "--skip-pon", "-F", fmt)
@@ -130,6 +168,7 @@ def _tools(sample, out, targets, fmt):
         ("fsr", ("-b", sample.assets.bins)),
         ("fsd", ("-a", arms)),
         ("ocf", ("-r", sample.assets.regions)),
+        ("region-entropy", ()),
     ):
         result = _cli(tool, "-i", bed, *common, *extra)
         assert result.exit_code == 0, f"{tool}: {result.output}"
@@ -156,11 +195,12 @@ def test_no_fragment_on_target_leaves_no_earlier_split_table(
     assert {stage: statuses.get(stage) for stage in FEATURE_SPLITS} == {
         stage: "unavailable" for stage in FEATURE_SPLITS
     }
-    assert statuses.get("ocf_offtarget") == "ran"
+    assert {s: statuses.get(s) for s in NO_MAIN} == dict.fromkeys(NO_MAIN, "ran")
     ext = ".tsv" if fmt == "tsv" else ".parquet"
-    for stem in ("OCF.offtarget", "OCF.offtarget.sync"):
+    for stem in MAIN_TABLES:
         assert (out / f"{SAMPLE}.{stem}{ext}").exists(), stem
-    assert f"not written for {SAMPLE}: {NO_TARGET}" in caplog.text
+    for reason in (NO_TARGET, *NO_ENTROPY_ON_TARGET.values()):
+        assert f"not written for {SAMPLE}: {reason}" in caplog.text, reason
     # Each removal reaches the WARNING a user reads, whichever writer made it: Rust removes the
     # copy in this run's format before Python removes the rest.
     warned = " ".join(
@@ -203,8 +243,10 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
     the split they leave empty, and the run says so in OCF's terms, not as "no fragment reached a
     target". With the first OCF region of each contig among the targets (five fragments reach
     them, deterministically), it is written too. With targets covering whole contigs no fragment
-    is off target, so OCF's off-target split is the one left empty, and an earlier run's copy of
-    it is removed. The motif tables are not planted: run-all reuses whatever completes its cached
+    is off target, so OCF's main table, of the off-target fragments, is the one left empty: the
+    record and the log say why, no empty table is written, and run-all removes an earlier run's
+    copy (Review Focus 3). TFBS and ATAC, whose sites are the OCF regions here, split as OCF
+    does. The motif tables are not planted: run-all reuses whatever completes its cached
     set, by design, and keeps them, unchanged since before the run, as the tables of a stage that
     ran.
     """
@@ -215,7 +257,7 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
     }[targets]()
     out = tmp_path / "out"
     _run_all(sample, out, bed)
-    for stem in (*PLANTED, *OCF_OFF_TARGET):
+    for stem in (*PLANTED, *MAIN_TABLES):
         _plant(out, stem)
     with caplog.at_level(logging.WARNING):
         _run_all(sample, out, bed)
@@ -229,8 +271,9 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
     ]
     if targets != "own":
         written += ["OCF.ontarget", "OCF.ontarget.sync"]
+        written += [s for st in NO_ENTROPY_ON_TARGET for s in FEATURE_SPLITS[st]]
     if targets != "whole_contigs":
-        written += list(OCF_OFF_TARGET)
+        written += MAIN_TABLES
     for stem in written:
         # This run's format only: a planted copy in another one stays beside it (#110).
         table = pd.read_parquet(out / f"{SAMPLE}.{stem}.parquet")
@@ -238,25 +281,29 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
     statuses = _statuses(out)
     for stage in ("fsc_ontarget", "fsr_ontarget", "fsd_ontarget", "motif_ontarget"):
         assert statuses.get(stage) == "ran", stage
-    ocf, empty_side = {
-        "own": (("unavailable", "ran"), NO_OCF_ON_TARGET),
-        "own_and_ocf": (("ran", "ran"), None),
-        "whole_contigs": (("ran", "unavailable"), NO_OCF_OFF_TARGET),
+    # (on-target, main) for OCF, and for TFBS and ATAC, whose sites are OCF's regions here.
+    sides, reasons = {
+        "own": (
+            ("unavailable", "ran"),
+            (NO_OCF_ON_TARGET, *NO_ENTROPY_ON_TARGET.values()),
+        ),
+        "own_and_ocf": (("ran", "ran"), ()),
+        "whole_contigs": (("ran", "unavailable"), tuple(NO_MAIN.values())),
     }[targets]
-    assert (statuses.get("ocf_ontarget"), statuses.get("ocf_offtarget")) == ocf
+    for main in NO_MAIN:
+        assert (statuses.get(f"{main}_ontarget"), statuses.get(main)) == sides, main
     assert NO_TARGET not in caplog.text, "a reason that is false for this run"
-    if empty_side is None:
+    if not reasons:
         assert "not written" not in caplog.text, caplog.text
-    else:
-        assert f"not written for {SAMPLE}: {empty_side}" in caplog.text
+    for reason in reasons:
+        assert f"not written for {SAMPLE}: {reason}" in caplog.text, reason
     if targets == "whole_contigs":
-        assert _left(out, OCF_OFF_TARGET) == []
+        assert _left(out, MAIN_TABLES) == []
 
 
 #: What a run without targets asks nothing of: the target splits, and the on-target MDS z-score.
 WGS_UNASKED = (
     *FEATURE_SPLITS,
-    "ocf_offtarget",
     "motif_ontarget",
     "mds_z_ontarget",
 )
@@ -532,18 +579,19 @@ def test_runall_twice_with_no_fragment_on_target(sample, far_targets, tmp_path, 
     assert _statuses(out).get("motif_ontarget") == "unavailable"
 
 
-def test_ocf_that_wrote_nothing_records_its_splits_failed(
+def test_ocf_tables_the_pass_reports_but_did_not_leave_are_recorded_failed(
     sample, tmp_path, caplog, monkeypatch
 ):
-    """OCF's pass returning with no intermediate for the mover to read is a failure, not a side no
-    fragment reached: both splits are recorded `failed`, not `unavailable` with OCF's reason,
-    and an earlier run's copies are removed. Only a change to the pass's intermediate format can
-    cause it, so the fault is injected where the pass returns."""
+    """OCF's pass reporting tables it did not leave for the mover is a failure, not a population
+    no fragment reached: both OCF stages are recorded `failed`, not `unavailable` with OCF's
+    reasons, each loss is logged as an ERROR, and an earlier run's copies are removed. Only a
+    change to the pass's intermediate names or format can cause it, so the fault is injected
+    where the pass returns."""
     targets = _targets_and_first_ocf_regions(sample, tmp_path)
     out = tmp_path / "out"
     _run_all(sample, out, targets)
-    splits = ("OCF.ontarget", "OCF.ontarget.sync", *OCF_OFF_TARGET)
-    for stem in splits:
+    tables = ("OCF.ontarget", "OCF.ontarget.sync", "OCF", "OCF.sync")
+    for stem in tables:
         _plant(out, stem)
 
     real = _core.run_unified_pipeline
@@ -561,10 +609,18 @@ def test_ocf_that_wrote_nothing_records_its_splits_failed(
         _run_all(sample, out, targets)
 
     record = pd.read_parquet(out / f"{SAMPLE}.metadata.parquet").iloc[0]
-    for stage in ("ocf_ontarget", "ocf_offtarget"):
+    for stage in ("ocf_ontarget", "ocf"):
         assert (record[f"{stage}_status"], record[f"{stage}_error"]) == (
             "failed",
             "FileNotFoundError",
         ), stage
-    assert _left(out, splits) == []
-    assert "overlapped an OCF region" not in caplog.text, "a reason that is false"
+    errors = "\n".join(
+        r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
+    )
+    for stems in ("OCF.ontarget, OCF.ontarget.sync", "OCF, OCF.sync"):
+        assert (
+            f"{stems} missing for {SAMPLE}" in errors
+        ), "a lost table is an error, not silence"
+    assert _left(out, tables) == []
+    for reason in (NO_OCF_ON_TARGET, NO_MAIN["ocf"]):
+        assert reason not in caplog.text, "a reason that is false"

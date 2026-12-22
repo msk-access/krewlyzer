@@ -699,7 +699,8 @@ git lfs pull
 
 ### 1. Target Regions
 
-Place in `src/krewlyzer/data/targets/GRCh37/`:
+Place in `src/krewlyzer/data/targets/GRCh37/`. The on-target TFBS and ATAC tables
+read the genome-wide sites these targets overlap, so a panel needs no site files of its own:
 
 ```bash
 # File: {assay}.targets.bed.gz
@@ -708,33 +709,7 @@ chr1  11166102  11166202  MTOR_exon1
 chr1  27022522  27022622  ARID1A_exon1
 ```
 
-### 2. TFBS Regions (Pre-intersected)
-
-Place in `src/krewlyzer/data/TFBS/GRCh37/`:
-
-```bash
-# Create panel-specific TFBS by intersecting with targets
-bedtools intersect -u \
-    -a Homo_sapiens_meta_clusters_hg19.bed.gz \
-    -b ../targets/GRCh37/{assay}.targets.bed.gz \
-    | bgzip > {assay}.meta_clusters_hg19.bed.gz
-tabix -p bed {assay}.meta_clusters_hg19.bed.gz
-```
-
-### 3. ATAC Regions (Pre-intersected)
-
-Place in `src/krewlyzer/data/ATAC/GRCh37/`:
-
-```bash
-# Create panel-specific ATAC by intersecting with targets
-bedtools intersect -u \
-    -a TCGA_ATAC_peak.hg19.bed.gz \
-    -b ../targets/GRCh37/{assay}.targets.bed.gz \
-    | bgzip > {assay}.TCGA_ATAC_peak.hg19.bed.gz
-tabix -p bed {assay}.TCGA_ATAC_peak.hg19.bed.gz
-```
-
-### 4. WPS Anchors
+### 2. WPS Anchors
 
 Place in `src/krewlyzer/data/WpsAnchors/GRCh37/`:
 
@@ -2705,6 +2680,12 @@ $$
 
 This enables cross-sample depth comparisons independent of library size and region size.
 
+**Which fragments count.** In panel mode, gene and region FSC count only on-target fragments:
+those that share at least one base with a target. `total_fragments` is the number of on-target
+fragments counted, so a gene's depth is relative to the sample's on-target library. An off-target
+fragment whose midpoint falls inside a gene counts in neither table. Without targets (WGS, or
+`--skip-target-regions`), every fragment counts.
+
 ### Supported Assays
 
 | Assay | Flag | Genes |
@@ -2717,7 +2698,7 @@ This enables cross-sample depth comparisons independent of library size and regi
 
 ### GC Correction for Gene FSC
 
-In panel mode, gene-level FSC uses **on-target GC correction factors** (`.correction_factors.ontarget.*`, any format) for accurate copy number estimates.
+In panel mode, gene-level FSC counts on-target fragments only (see *Which fragments count* above) and corrects them with the **on-target GC correction factors** (`.correction_factors.ontarget.*`, any format), the model fitted on that population.
 
 **Why this matters:**
 - Different genes have different GC content
@@ -4124,9 +4105,14 @@ so the file parses with any strict JSON parser.
 
 ## Feature Schemas
 
+Where a feature is split, `off_target` holds its main table: a panel's off-target fragments, every
+fragment for WGS. `on_target` holds its `.ontarget` table, a panel's on-target fragments, and is
+absent for WGS. `sync` and `sync_ontarget` follow the same rule, and so do the motif keys (`edm` and
+`edm_on_target`, and the rest).
+
 ### FSC (Fragment Size Coverage)
 
-Window-based fragment size counts. Split into `off_target` (genome-wide) and `on_target` (panel capture regions).
+Window-based fragment size counts. Split into `off_target` and `on_target`.
 
 ```json
 "fsc": {
@@ -4452,27 +4438,23 @@ End motif (EDM) and breakpoint motif (BPM) 4-mer frequencies, plus MDS scores fo
 
 ### OCF (Orientation-aware cfDNA Fragmentation)
 
-Open chromatin footprint scores by tissue type. Includes off-target, on-target, and positional sync profiles.
+Open chromatin footprint scores by tissue type, one population per table, with their positional sync profiles.
 
 ```json
 "ocf": {
   "off_target": [ { "tissue": "Liver", "score": 0.42, "n_fragments": 12345 } ],
   "on_target":  [ { "tissue": "Liver", "score": 0.51, "n_fragments": 3421 } ],
-  "offtarget":  [ { "tissue": "Liver", "score": 0.39, "..." } ],
-  "sync":           [ { "pos": -150, "strand_ratio": 0.61, "..." } ],
-  "sync_offtarget": [ { ... } ],
-  "sync_ontarget":  [ { ... } ]
+  "sync":          [ { "pos": -150, "strand_ratio": 0.61, "..." } ],
+  "sync_ontarget": [ { ... } ]
 }
 ```
 
 | Sub-key | When present | Description |
 |---------|-------------|-------------|
-| `off_target` | Always | Genome-wide OCF scores |
-| `on_target` | Panel mode | On-target capture region OCF |
-| `offtarget` | Panel mode | Panel-specific off-target scores |
-| `sync` | Always | Positional strand-specific profiles |
-| `sync_offtarget` | Panel mode | Sync profiles for off-target |
-| `sync_ontarget` | Panel mode | Sync profiles for on-target |
+| `off_target` | `OCF.tsv` written | The main table: a panel's off-target fragments, every fragment for WGS |
+| `on_target` | `OCF.ontarget.tsv` written (panel mode) | On-target fragments |
+| `sync` | `OCF.sync.tsv` written | Positional strand-specific profiles of the main table |
+| `sync_ontarget` | `OCF.ontarget.sync.tsv` written (panel mode) | Sync profiles for on-target |
 
 ---
 
@@ -4742,9 +4724,8 @@ out/
 ├── sample.MDS.ontarget.tsv          # Motif Diversity Score (on-target)
 ├── sample.MDS.exon.tsv              # Per-exon MDS (region-mds command)
 ├── sample.MDS.gene.tsv              # Per-gene aggregated MDS (region-mds command)
-├── sample.OCF.tsv                   # Orientation-aware fragmentation
+├── sample.OCF.tsv                   # Orientation-aware fragmentation (panel: off-target)
 ├── sample.OCF.ontarget.tsv          # Panel mode: on-target OCF
-├── sample.OCF.offtarget.tsv         # Panel mode: off-target OCF
 └── sample.OCF.sync.tsv              # Positional strand-specific profiles
 ```
 
@@ -5223,89 +5204,39 @@ krewlyzer ocf -i sample.bed.gz -o output/ \
 
 ### How Panel OCF Works
 
-In panel mode, OCF produces two complementary outputs using a sophisticated two-pass approach:
-
-```mermaid
-flowchart TB
-    subgraph "Pass 1: Genome-Wide"
-        OCR1["All 50K OCR regions"] --> RUN1["OCF analysis"]
-        FRAGS1["All fragments"] --> RUN1
-        RUN1 --> OCF["OCF.tsv"]
-        RUN1 --> SYNC["OCF.sync.tsv"]
-    end
-    
-    subgraph "Pass 2: Panel-Focused"
-        OCR2["Panel OCRs (~500)"] --> RUN2["OCF analysis"]
-        TARGET["Target regions"] --> FILTER["Filter OCRs"]
-        OCR1 --> FILTER
-        FILTER --> OCR2
-        FRAGS2["On-target frags"] --> RUN2
-        RUN2 --> OCFON["OCF.ontarget.tsv"]
-    end
-```
-
-### Panel OCF Regions
-
-Before the ontarget OCF run, the genome-wide OCR atlas (~50,000 regions) is filtered to keep only regions that overlap with panel targets (+2kb promoter extension). For a typical panel like MSK-ACCESS:
-
-| | Genome-Wide | Panel-Filtered |
-|--|------------|----------------|
-| **OCR regions** | ~50,000 | ~500 |
-| **Noise reduction** | - | ~99% |
-
-### Output Files
-
-| File | Fragment Source | OCR Regions | Use Case |
-|------|-----------------|-------------|----------|
-| `{sample}.OCF.tsv` | All fragments | All ~50K | Unbiased genome-wide tissue signal |
-| `{sample}.OCF.ontarget.tsv` | **On-target only** | **Panel ~500** | Panel-focused tissue signal |
-| `{sample}.OCF.sync.tsv` | All fragments | All ~50K | Debugging/visualization |
-| `{sample}.OCF.ontarget.sync.tsv` | On-target only | Panel ~500 | Panel OCF detail |
-| `{sample}.OCF.offtarget.tsv` | Off-target only | All ~50K | Off-target baseline |
-| `{sample}.OCF.offtarget.sync.tsv` | Off-target only | All ~50K | Off-target detail |
-
-Each split is absent when no fragment of the run on that side of the targets overlapped an OCF
-region, which can happen although fragments reached the targets: the run says so and removes an
-earlier run's copies ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
-
-!!! note
-    The `ontarget` naming is consistent with other features (FSD.ontarget, FSC.ontarget).
-    For OCF, ontarget means **both** on-target fragments **AND** panel-filtered OCR regions.
-
-### Why Both Filters?
+In panel mode OCF splits the fragments, not the regions. One pass reads every fragment once, and
+each fragment that overlaps an OCF region is counted in exactly one table: the main table when it
+overlaps no target, the on-target table when it does. Both tables score the same OCF regions, and
+each population is GC-corrected with its own model.
 
 ```mermaid
 flowchart LR
-    subgraph "On-Target Fragments"
-        CAP["Captured near panel genes"]
-    end
-    
-    subgraph "Panel OCR Regions"
-        POCR["OCRs near panel genes"]
-    end
-    
-    CAP --> BOTH["Same genomic space"]
-    POCR --> BOTH
-    BOTH --> SIGNAL["Maximum signal-to-noise"]
+    FRAGS["Fragments at an OCF region"] --> SPLIT{"Overlaps a target?"}
+    SPLIT -- no --> OCF["OCF.tsv (off-target)"]
+    SPLIT -- yes --> OCFON["OCF.ontarget.tsv"]
 ```
 
-On-target fragments and panel OCR regions both focus on the same genomic space (near panel target genes), so combining both filters maximizes the signal-to-noise ratio for tissue-of-origin detection.
+A whole-genome run has no targets, so its `OCF.tsv` counts every fragment.
 
-### Example: MSK-ACCESS Panel
+### Output Files
 
-| Tissue | OCF.tsv (Genome-Wide) | OCF.ontarget.tsv (Panel) |
-|--------|----------------------|--------------------------|
-| Liver | 265.3 | 52.8 |
-| Intestine | 224.4 | -20.9 |
-| Lung | 173.0 | -9.6 |
-| Breast | 108.5 | 19.0 |
-| Ovary | 123.1 | 88.9 |
-| Placenta | -25.1 | -51.6 |
-| T-cell | 8.9 | 86.7 |
+| File | Fragments | Use |
+|------|-----------|-----|
+| `{sample}.OCF.tsv` | A panel's off-target fragments; every fragment for WGS | Tissue-of-origin signal free of capture bias |
+| `{sample}.OCF.sync.tsv` | As `OCF.tsv` | Per-position detail |
+| `{sample}.OCF.ontarget.tsv` | On-target fragments (panel mode only) | A separate, capture-biased population |
+| `{sample}.OCF.ontarget.sync.tsv` | As `OCF.ontarget.tsv` | Per-position detail |
+
+Each table is absent when no fragment of its population started or ended in an OCF region, which
+can happen although fragments reached the targets, and both are absent when the genome has no OCF
+regions (they ship for GRCh37 only): the run says why in its log and in the sample's record
+(`ocf_status`, `ocf_ontarget_status`), and an earlier run's copies are removed
+([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
 
 !!! tip
-    **Genome-wide OCF** provides the unbiased baseline for tissue-of-origin analysis.
-    **Panel OCF** provides a focused view specific to your assay's target regions.
+    Model `OCF.tsv`. In panel mode it holds the off-target fragments, which capture does not
+    bias; `OCF.ontarget.tsv` is a separate population with its own PON baseline. Never mix the
+    two in one model.
 
 ---
 
@@ -5533,33 +5464,30 @@ chr1  15000  15200  LUAD
 
 ## Panel Mode (Dual Output)
 
-For targeted sequencing panels (like MSK-ACCESS), krewlyzer generates **dual output**:
+For targeted sequencing panels (like MSK-ACCESS), krewlyzer counts each fragment in one table,
+by which side of the targets it lies on:
 
-1. **Genome-wide (`.tsv`)**: All fragments across all TFBS/ATAC regions → WGS-comparable baseline
-2. **Panel-specific (`.ontarget.tsv`)**: Uses pre-intersected panel regions → panel-specific signal
+1. **Main (`.tsv`)**: off-target fragments at every TFBS/ATAC site of the genome-wide set
+2. **On-target (`.ontarget.tsv`)**: on-target fragments at the sites the run's own targets
+   overlap (a site sharing at least one base with a target)
 
 ```mermaid
 flowchart LR
-    subgraph "Genome-wide Output"
-        GW_TFBS["All TFBS regions"]
-        GW_ATAC["All ATAC regions"]
-    end
-    
-    subgraph "Panel-specific Output"
-        PS_TFBS["xs1/xs2 TFBS regions"]
-        PS_ATAC["xs1/xs2 ATAC regions"]
-    end
-    
-    GW_TFBS --> TSV1["sample.TFBS.tsv"]
-    GW_ATAC --> TSV2["sample.ATAC.tsv"]
-    PS_TFBS --> TSV3["sample.TFBS.ontarget.tsv"]
-    PS_ATAC --> TSV4["sample.ATAC.ontarget.tsv"]
+    SITES["Genome-wide TFBS / ATAC sites"]
+    OFF["Off-target fragments"] --> MAIN["sample.TFBS.tsv / sample.ATAC.tsv"]
+    ON["On-target fragments"] --> ONT["sample.TFBS.ontarget.tsv / sample.ATAC.ontarget.tsv"]
+    SITES --> MAIN
+    SITES -->|"sites a target overlaps"| ONT
 ```
+
+One pass reads the sites once for both tables. A table no fragment reached is not written, and
+the sample's record says why (`tfbs_ontarget_status`, `atac_ontarget_status`, and `tfbs_status`,
+`atac_status` for the main tables). A WGS run writes the main tables only, from every fragment.
 
 ### Usage
 
 ```bash
-# With --assay → auto-loads panel-specific region files
+# With --assay → loads the assay's bundled targets
 krewlyzer run-all -i sample.bam -r hg19.fa -o out/ --assay xs2
 
 # Or with target regions → enables panel mode
@@ -5571,12 +5499,12 @@ krewlyzer run-all -i sample.bam -r hg19.fa -o out/ \
 
 | File | Description | GC Correction |
 |------|-------------|---------------|
-| `{sample}.TFBS.tsv` | All 808 TFs (genome-wide) | Off-target GC model |
-| `{sample}.TFBS.ontarget.tsv` | TFs overlapping panel | **On-target GC model** |
-| `{sample}.TFBS.sync.tsv` | Detailed size distributions | - |
-| `{sample}.TFBS.ontarget.sync.tsv` | Panel size distributions | - |
-| `{sample}.ATAC.tsv` | All 23 cancer types | Off-target GC model |
-| `{sample}.ATAC.ontarget.tsv` | Cancer types in panel | **On-target GC model** |
+| `{sample}.TFBS.tsv` | Off-target fragments, all 808 TFs | Off-target GC model |
+| `{sample}.TFBS.ontarget.tsv` | On-target fragments, TFs with a site a target overlaps | **On-target GC model** |
+| `{sample}.TFBS.sync.tsv` | Detailed size distributions (off-target) | - |
+| `{sample}.TFBS.ontarget.sync.tsv` | Detailed size distributions (on-target) | - |
+| `{sample}.ATAC.tsv` | Off-target fragments, all 23 cancer types | Off-target GC model |
+| `{sample}.ATAC.ontarget.tsv` | On-target fragments, cancer types with a peak a target overlaps | **On-target GC model** |
 
 !!! note
     On-target outputs use on-target GC correction factors, for capture-biased data.
@@ -5801,8 +5729,8 @@ krewlyzer region-mds sample.bam ref.fa output/ --gene-bed custom.bed
 | `--gene-bed` | `-g` | PATH | | Custom gene/exon BED file |
 | `--genome` | `-G` | TEXT | hg19 | Genome build (hg19/hg38) |
 | `--assay` | `-a` | TEXT | | Assay code (xs1, xs2, wgs) for bundled gene BED |
-| `--target-regions` | `-T` | PATH | | Targets BED the PON is compared with (default: the assay's bundled targets). Selects no fragments |
-| `--skip-target-regions` | | FLAG | | Compare the PON with no targets (WGS), even when `--assay` has bundled targets |
+| `--target-regions` | `-T` | PATH | | Targets BED: only fragments that share a base with one are counted, and the PON is compared with them (default: the assay's bundled targets) |
+| `--skip-target-regions` | | FLAG | | No targets (WGS): count every fragment, even when `--assay` has bundled targets |
 | `--e1-only` | | FLAG | | Only output E1 (first exon) results |
 | `--mapq` | | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
@@ -5996,10 +5924,13 @@ krewlyzer region-mds sample.bam ref.fa output/ --assay xs2 \
 
 The PON is compared with the run's targets before any work, as every tool compares them: `-T`,
 else none under `--skip-target-regions`, else the assay's bundled targets. A PON built on other
-targets is refused, as a usage error (exit 2). Scored, the targets must also be those the sample
-folder's record names, as every tool's must; unscored (`--skip-pon`, or no PON for the assay),
-they are not compared, since no table it writes depends on them. The targets select no
-fragments: Region MDS counts every fragment in the gene BED's regions.
+targets is refused, as a usage error (exit 2). The targets must also be those the sample folder's
+record names, as every tool's must, scored or not: they select the fragments Region MDS counts.
+
+**Which fragments count.** With targets, Region MDS counts only on-target fragments: those whose
+span (the outer bases of the read pair, not the read alone) shares at least one base with a
+target. An off-target fragment inside an exon counts nowhere. Without targets (WGS, or
+`--skip-target-regions`), every fragment in the gene BED's regions counts.
 
 ### Z-Score Formula
 
@@ -8305,29 +8236,36 @@ In panel mode, `krewlyzer extract` generates TWO correction factor files:
 
 ### Feature Splitting
 
-In panel mode, each feature outputs two files:
+In panel mode each table holds one population. Each feature writes its main table from the
+off-target fragments and its `.ontarget` table from the on-target ones; a WGS run writes the main
+table only, from every fragment:
 
-| Feature | Primary File | On-Target File |
-|---------|--------------|----------------|
+| Feature | Main table (off-target fragments) | On-target table |
+|---------|-----------------------------------|-----------------|
 | FSC | `.FSC.tsv` | `.FSC.ontarget.tsv` |
 | FSR | `.FSR.tsv` | `.FSR.ontarget.tsv` |
 | FSD | `.FSD.tsv` | `.FSD.ontarget.tsv` |
 | OCF | `.OCF.tsv` | `.OCF.ontarget.tsv` |
-| TFBS | `.TFBS.tsv` (genome-wide) | `.TFBS.ontarget.tsv` (panel regions) |
-| ATAC | `.ATAC.tsv` (genome-wide) | `.ATAC.ontarget.tsv` (panel regions) |
+| TFBS | `.TFBS.tsv` (every site) | `.TFBS.ontarget.tsv` (sites a target overlaps) |
+| ATAC | `.ATAC.tsv` (every peak) | `.ATAC.ontarget.tsv` (peaks a target overlaps) |
 | Motif | `.EndMotif.tsv` | `.EndMotif.ontarget.tsv` |
 | MDS | `.MDS.tsv` | `.MDS.ontarget.tsv` |
+
+The panel's own regions are read from its on-target fragments: gene FSC (`.FSC.gene.tsv`,
+`.FSC.regions.tsv`) and region MDS (`.MDS.gene.tsv`, `.MDS.exon.tsv`). The WPS tables read every
+fragment at their anchors.
 
 !!! note
     Each fragment is corrected with its own population's GC table: on-target fragments with
     `.correction_factors.ontarget.*` (any format), every other fragment with
     `.correction_factors.*`. See [GC correction](gc-correction.md#panel-data-target-regions).
 
-**Note on OCF ontarget**: OCF.ontarget uses **both** on-target fragments **AND** panel-filtered OCR regions. This dual-filter approach maximizes signal-to-noise for panel-specific tissue-of-origin detection. See [OCF Feature](../features/regulatory/ocf.md#panel-mode) for details.
+**Note on OCF**: `.OCF.tsv` holds the off-target fragments and `.OCF.ontarget.tsv` the on-target ones, over the same OCF regions. See [OCF Feature](../features/regulatory/ocf.md#panel-mode) for details.
 
 **Note on TFBS/ATAC**: 
-- Primary files (`.TFBS.tsv`, `.ATAC.tsv`) use **all fragments** across all ~808 TFs / 23 cancer types → WGS-comparable baseline
-- On-target files use **pre-intersected panel regions** → panel-specific signal enrichment
+- Primary files (`.TFBS.tsv`, `.ATAC.tsv`) use the **off-target fragments** at every site of
+  the ~808 TFs / 23 cancer types
+- On-target files use the **on-target fragments** at the sites the run's own targets overlap
 
 See [Region Entropy](../features/regulatory/region-entropy.md#panel-mode-dual-output) for details.
 
@@ -8367,7 +8305,8 @@ Every route reads the file with one reader (`rust/src/targets.rs`), before any w
 - Plain and gzipped (bgzip included) files are read alike.
 
 **A fragment is on-target when it shares at least one base with a target**, by this one rule in
-every table: FSD, FSC, OCF, region entropy, the GC models and the WPS edge mask.
+every table: FSD, FSC, gene FSC, OCF, region entropy, region MDS, the GC models and the WPS edge
+mask.
 
 The run records the targets by name and by a digest of their parsed intervals
 (`target_regions_sha256`): the same targets gzipped, `chr`-named or in another order give one
@@ -8388,7 +8327,7 @@ krewlyzer fsc -i sample.bed.gz -o out/ --assay xs2
 | File | Description |
 |------|-------------|
 | `{sample}.FSC.tsv` | Standard window-based FSC |
-| `{sample}.FSC.gene.tsv` | Gene-level FSC (146 genes for xs2) |
+| `{sample}.FSC.gene.tsv` | Gene-level FSC (146 genes for xs2), from the on-target fragments only |
 
 ### Gene FSC Output Format
 
@@ -8913,7 +8852,7 @@ results/
 ├── {sample}.EndMotif1mer.tsv               # 1-mer end motif + Jagged Index
 ├── {sample}.BreakPointMotif.tsv            # Breakpoint motif frequencies
 ├── {sample}.MDS.tsv                        # Motif Diversity Score
-├── {sample}.FSC.tsv                        # Fragment size coverage (off-target)
+├── {sample}.FSC.tsv                        # Fragment size coverage
 ├── {sample}.FSR.tsv                        # Fragment size ratio
 ├── {sample}.FSD.tsv                        # Fragment size distribution (per arm)
 ├── {sample}.WPS.parquet                    # WPS nucleosome profiles (foreground)
@@ -8927,7 +8866,10 @@ results/
 
 ## Panel Mode Outputs (with `--assay` or `--targets`)
 
-When assay or targets are provided, additional on-target and panel-specific files are generated:
+When assay or targets are provided, additional on-target and panel-specific files are generated.
+Each table holds one population: every main table above holds the off-target fragments, each
+`.ontarget` table the on-target ones, and the gene FSC, region FSC and region MDS tables the
+on-target fragments in their regions. The WPS tables read every fragment at their anchors.
 
 ```
 results/
@@ -8953,11 +8895,9 @@ results/
 │── # WPS (panel-specific anchors)
 ├── {sample}.WPS.panel.parquet                  # Panel gene WPS profiles
 │
-│── # OCF (on/off-target + panel-filtered OCRs)
+│── # OCF on-target (the main OCF tables hold the off-target fragments)
 ├── {sample}.OCF.ontarget.tsv
 ├── {sample}.OCF.ontarget.sync.tsv
-├── {sample}.OCF.offtarget.tsv
-├── {sample}.OCF.offtarget.sync.tsv
 │
 │── # TFBS/ATAC (on-target + sync)
 ├── {sample}.TFBS.ontarget.tsv
@@ -9055,13 +8995,10 @@ into.
     it could not fit, stay; nor is run-all over a tool-level folder, where tool-level tables
     run-all does not write stay beside its new record.
 
-Not published: `fsr`'s copy of `fsc_counts` (`fsc` publishes the same table), and the Rust
-intermediates `region-entropy` leaves (`*.raw.tsv`).
+Left out of `--outdir`: `fsr`'s copy of `fsc_counts` (`fsc` copies the same table there).
 
 Still different from run-all:
 
-- `region-entropy` run on its own writes no `TFBS/ATAC.sync` tables
-  ([#100](https://github.com/msk-access/krewlyzer/issues/100)).
 - mFSD is GC-corrected only for a sample the run extracts: it reads the BAM and is given
   extraction's tables, so for a samplesheet BED's sample (the BED tools read the tables beside
   that BED) and an `mfsd_bam`-only row it runs uncorrected. Run-all always extracts.
@@ -9069,9 +9006,9 @@ Still different from run-all:
 - A sample with no variants in the MAF gets a 0-row `mFSD` table. Run-all writes none and records
   `mfsd_status = no_variants`. Tool-level mode drops only filtered MAFs of 100 bytes or less, and a
   real MAF's header alone is longer.
-- On a genome with no bundled OCF regions (hg38), `krewlyzer ocf` writes nothing and exits 0, so
-  the `ocf` task fails for want of its tables and, under a retry-then-ignore error strategy, is
-  dropped. Run-all skips OCF on that genome.
+- On a genome with no bundled OCF regions (hg38), the `ocf` task succeeds and writes no table; only
+  a WARNING in its log says why. Run-all writes none either, and records it in the sample's
+  metadata (`ocf_status = unavailable`).
 
 ---
 
@@ -10653,11 +10590,12 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 | Task | Use | Reason |
 |------|-----|--------|
 | Pan-cancer ML features (FSR, FSC, FSD, MDS, OCF) | **Off-target** (`.tsv`) | Unbiased, genome-wide, GC-corrected with unbiased model |
-| Gene-level copy number (FSC.gene.tsv) | **On-target** internally | Gene FSC already uses on-target correction factors |
+| Gene-level copy number (FSC.gene.tsv) | **On-target** internally | Gene FSC counts the on-target fragments only, corrected with the on-target model |
 | Gene fragmentation composition (FSC.regions, E1) | On-target reads, but captured in gene/region TSVs | Not the raw `.ontarget.tsv` — use FSC.gene / FSC.regions |
 | Motif features for tissue-of-origin (MDS, EDM, BPM) | **Off-target** (`.tsv`) | On-target motifs are biased by probe sequence |
 | MDS on-target (when off-target too sparse) | `.ontarget.tsv` | Lower depth but gene-anchored signal |
-| OCF tissue-of-origin | **`OCF.tsv`** (WGS) or **`OCF.offtarget.tsv`** (panel) | `OCF.tsv` = all reads (WGS has no target split); in panel mode `OCF.offtarget.tsv` is the unbiased off-target score — use that instead of `OCF.tsv` to avoid contamination from capture-biased on-target reads |
+| Gene and exon motif diversity (MDS.gene, MDS.exon) | **On-target** internally | Region MDS counts the on-target fragments only |
+| OCF tissue-of-origin | **`OCF.tsv`** | A panel's off-target fragments (every fragment for WGS), never mixed with the capture-biased on-target ones in `OCF.ontarget.tsv` |
 | Building a PON | **Off-target** only | Must match what the sample uses |
 
 !!! warning "Do not mix off-target and on-target in the same model"
@@ -10673,36 +10611,29 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 | `{s}.EndMotif.tsv` | `{s}.EndMotif.ontarget.tsv` | — |
 | `{s}.BreakPointMotif.tsv` | `{s}.BreakPointMotif.ontarget.tsv` | — |
 | `{s}.MDS.tsv` | `{s}.MDS.ontarget.tsv` | — |
-| `{s}.OCF.tsv` | `{s}.OCF.ontarget.tsv` | `{s}.OCF.offtarget.tsv` ⚠️ |
-| `{s}.OCF.sync.tsv` | `{s}.OCF.ontarget.sync.tsv` | `{s}.OCF.offtarget.sync.tsv` |
+| `{s}.OCF.tsv` | `{s}.OCF.ontarget.tsv` | — |
+| `{s}.OCF.sync.tsv` | `{s}.OCF.ontarget.sync.tsv` | — |
 | `{s}.TFBS.tsv` | `{s}.TFBS.ontarget.tsv` | — |
 | `{s}.TFBS.sync.tsv` | `{s}.TFBS.ontarget.sync.tsv` | — |
 | `{s}.ATAC.tsv` | `{s}.ATAC.ontarget.tsv` | — |
 | `{s}.ATAC.sync.tsv` | `{s}.ATAC.ontarget.sync.tsv` | — |
 | `{s}.correction_factors.tsv` | `{s}.correction_factors.ontarget.tsv` | — |
 
-> ⚠️ **OCF is a special case** — it always computes **three** output variants:
->
-> | File | Contains | When generated |
-> |------|----------|----------------|
-> | `{s}.OCF.tsv` | **All reads** (on + off combined) | Always |
-> | `{s}.OCF.ontarget.tsv` | On-target reads only | Panel mode |
-> | `{s}.OCF.offtarget.tsv` | Off-target reads only | Panel mode |
->
-> In WGS mode, `OCF.tsv` = all reads ≈ off-target (no target split exists). In panel mode,
-> `OCF.tsv` mixes on-target (capture-biased) and off-target reads — for unbiased tissue-of-origin
-> signal, use `OCF.offtarget.tsv` instead.
+The tables of the panel's own regions have no variant: `FSC.gene`, `FSC.regions`,
+`FSC.regions.e1only`, `MDS.gene` and `MDS.exon` read the on-target fragments only. The WPS tables
+read every fragment at their anchors.
 
 **When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
 FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when it counted some on-target fragment:
 each counts only its own fragments (FSC and FSR in their bins, FSD within an arm and in
 `[65, 400)` bp), so fragments can reach a target and still count for none. OCF
-counts a fragment only where it overlaps an OCF region, so it writes each of its on-target and
-off-target variants only when some fragment on that side of the targets overlapped one: fragments
-can reach the targets and still leave `OCF.ontarget` empty. When none did, the run writes none,
+counts a fragment only at an OCF region it starts or ends in, so it writes `OCF.ontarget` only
+when some on-target fragment did: fragments can reach the targets and still leave it
+empty. When none did, the run writes none,
 logs a WARNING saying why (`FSD.ontarget not written for S: no on-target fragment of this run
-was counted`; `OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragment of
-this run overlapped an OCF region`) and naming each file it removed, removes the copy an
+was counted`; `OCF.ontarget, OCF.ontarget.sync not written for S: its OCF regions file is
+missing, or no on-target fragment of this run started or ended in an OCF region`) and naming each file it
+removed, removes the copy an
 earlier run left in the folder, in every format, and records the stage as `unavailable`
 ([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
 that cannot be removed stops the run with exit status 1, naming it. This is what run-all and the
@@ -11414,18 +11345,13 @@ X_z  = df["mds_e1_z"].fillna(0).values  # PON-normalized — zero-centered in he
 
 ### OCF (Orientation-aware cfDNA Fragmentation)
 
-**File:** `{sample}.OCF.tsv` / `{sample}.OCF.ontarget.tsv` / `{sample}.OCF.offtarget.tsv`
+**File:** `{sample}.OCF.tsv` / `{sample}.OCF.ontarget.tsv`
 
-!!! note "Three OCF variants"
-    OCF always produces three output files:
-
-    - **`OCF.tsv`** — **All reads** (on + off combined). In WGS mode this is the only file and
-      equals the off-target signal. In panel mode it mixes capture-biased on-target reads with
-      off-target reads — use `OCF.offtarget.tsv` for unbiased tissue-of-origin in panel mode.
-    - **`OCF.ontarget.tsv`** — On-target reads only (panel mode). Useful for gene-anchored OCF
-      but biased by capture efficiency at tissue-specific loci.
-    - **`OCF.offtarget.tsv`** — Off-target reads only (panel mode). Preferred for ML features
-      as it is unbiased by capture probe GC content.
+!!! note "One population per table"
+    - **`OCF.tsv`** — A panel's off-target fragments; every fragment for WGS. Preferred for ML
+      features: capture does not bias it.
+    - **`OCF.ontarget.tsv`** — On-target fragments (panel mode only). Useful for gene-anchored
+      OCF but biased by capture efficiency at tissue-specific loci.
 
 Tissue-of-origin scores based on strand asymmetry of fragment ends at tissue-specific open chromatin regions.
 
@@ -11827,6 +11753,9 @@ configuration to a different `--outdir`.
 **Optional stages.** run-all carries on when an optional stage fails, so that one
 stage cannot cost a sample its other features. What each one did is recorded
 here, so "not requested" and "requested and failed" no longer look the same.
+A single tool (`fsc`, `wps`, `region-entropy` and the rest) asked for its stages alone, so a
+stage of its that fails is its failure: it records the stage `failed` and exits 1, naming the
+stage and the error's class (`gene_fsc failed (BadGzipFile) for S`).
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -11842,14 +11771,17 @@ and by downstream for a table it reads. What a stage wrote in this run before it
 and `validate-output` reports it (`STAGE.STALE_TABLE`). A table that cannot be removed stops the
 run, naming it.
 
-`{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps`, `tfbs`,
-`atac` (each writes its own tables); `motif` (the genome-wide motif tables `EndMotif`,
+`{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps` (each writes its
+own tables); `ocf`, `tfbs` and `atac` (the main OCF, TFBS and ATAC tables: `unavailable` when no
+fragment was counted at an OCF region or site, or the regions or sites file is missing); `motif` (the genome-wide motif tables `EndMotif`,
 `EndMotif1mer`, `BreakPointMotif` and `MDS`: `ran` when they are written, `unavailable` for a
 `build-pon` donor given as a fragment BED, whose reads are gone, so no motif can be counted,
 and `failed` for a `build-pon` donor whose motif tables could not be written);
 `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
-`ocf_ontarget`, `ocf_offtarget` and `motif_ontarget` (a panel run's target-split tables: `ran` when some fragment
-on that side of the targets was counted -- for OCF, one that overlapped an OCF region there --
+`ocf_ontarget`, `tfbs_ontarget`, `atac_ontarget` and `motif_ontarget` (a panel
+run's target-split tables: `ran` when some fragment on that side of the targets was counted --
+for OCF, one that started or ended in an OCF region; for TFBS and ATAC, one at a site a target
+overlaps --
 `unavailable` when none did, and, from run-all, `not_requested` with no targets);
 and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
 `MDS.gene`). run-all writes every
@@ -12114,7 +12046,11 @@ krewlyzer build-pon samples.txt -a msk-access-v2 -r hg19.fa -T targets.bed -o po
 This enables:
 
 - **Each donor corrected per population** — on- and off-target fragments with their own GC models, as every sample is
-- **Separate on/off-target baselines** — FSD, MDS, OCF each get on-target variants
+- **Separate on/off-target baselines** — each main baseline except WPS's is built from the donors'
+  off-target fragments (their main tables), and its `_ontarget` twin from their on-target tables.
+  The gene FSC, region FSC and region MDS baselines read the donors' on-target fragments in their
+  regions. The WPS baselines still read every fragment at their anchors, on- and off-target
+  together, as each sample's WPS tables do.
 - **A targets check** — Scoring refuses a PON built on other targets than the run's ([Targets compatibility](#targets-compatibility))
 
 Panel mode generates these additional baselines:
@@ -12127,7 +12063,6 @@ Panel mode generates these additional baselines:
 | `breakpoint_motif_baseline_ontarget` | Breakpoint motifs from on-target fragments |
 | `wps_baseline_panel` | WPS profiles over the assay's panel anchors |
 | `ocf_baseline_ontarget` | OCF scores from on-target reads |
-| `ocf_baseline_offtarget` | OCF scores from off-target reads |
 | `tfbs_baseline_ontarget` | TFBS entropy from on-target reads |
 | `atac_baseline_ontarget` | ATAC entropy from on-target reads |
 
@@ -12379,13 +12314,13 @@ Per-region nucleosome positioning metrics.
 
 See [WPS Features](../features/core/wps.md) for output column details.
 
-### OCF Baseline (`ocf_baseline` / `ocf_baseline_ontarget` / `ocf_baseline_offtarget`)
+### OCF Baseline (`ocf_baseline` / `ocf_baseline_ontarget`)
 
 Per-region open chromatin footprint:
 - `ocf_mean/std`: OCF score baseline
 - `sync_mean/std`: Synchronization score baseline
 
-In panel mode, separate `ocf_baseline_ontarget` and `ocf_baseline_offtarget` baselines are built, enabling z-score normalization for `{s}.OCF.ontarget.tsv` and `{s}.OCF.offtarget.tsv` independently.
+`ocf_baseline` is built from the donors' main tables (a panel's off-target fragments) and, in panel mode, `ocf_baseline_ontarget` from their on-target tables, so `{s}.OCF.tsv` and `{s}.OCF.ontarget.tsv` are each scored against the population they hold.
 
 ### MDS Baseline (`mds_baseline` / `mds_baseline_ontarget`)
 

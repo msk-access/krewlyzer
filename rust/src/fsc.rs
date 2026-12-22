@@ -616,8 +616,12 @@ pub struct GeneFscConsumer {
     factors: Option<Arc<CorrectionFactors>>,
     // Per-region counts (thread-local, merged after)
     region_counts: Vec<GeneResult>,
-    // Total fragments for normalization
+    // The fragments counted, for normalization: only this table's population (on-target ones
+    // in panel mode)
     total_fragments: u64,
+    // A panel run's targets: a gene table counts its on-target fragments only. None counts
+    // every fragment (WGS).
+    targets: Option<Arc<TargetsById>>,
 }
 
 impl GeneFscConsumer {
@@ -626,6 +630,7 @@ impl GeneFscConsumer {
         regions: Vec<GeneRegion>,
         chrom_map: &mut ChromosomeMap,
         factors: Option<Arc<CorrectionFactors>>,
+        targets: Option<Arc<TargetsById>>,
     ) -> Self {
         let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
         let mut region_counts = Vec::with_capacity(regions.len());
@@ -661,6 +666,7 @@ impl GeneFscConsumer {
             factors,
             region_counts,
             total_fragments: 0,
+            targets,
         }
     }
     
@@ -811,7 +817,12 @@ impl FragmentConsumer for GeneFscConsumer {
         if fragment.length < MIN_FRAGMENT_LEN || fragment.length > MAX_FRAGMENT_LEN {
             return;
         }
-        
+        // One population per table: a panel's gene regions are read from its on-target
+        // fragments, so an off-target one inside a gene counts nowhere, normalization included.
+        if self.targets.as_ref().is_some_and(|t| !t.covers(fragment)) {
+            return;
+        }
+
         self.total_fragments += 1;
         
         if let Some(tree) = self.trees.get(&fragment.chrom_id) {
@@ -852,17 +863,20 @@ impl FragmentConsumer for GeneFscConsumer {
 /// * `output_path` - Path to output TSV
 /// * `gc_factors_path` - Optional path to GC correction factors TSV
 /// * `aggregate_by` - "gene" for gene-level aggregation, "region" for per-exon output
+/// * `target_regions_path` - A panel run's targets: only fragments that share a base with one
+///   are counted, normalization included. None counts every fragment.
 /// 
 /// # Returns
 /// Number of rows in output (genes or regions)
 #[pyfunction]
-#[pyo3(signature = (bed_path, gene_bed_path, output_path, gc_factors_path=None, aggregate_by="gene"))]
+#[pyo3(signature = (bed_path, gene_bed_path, output_path, gc_factors_path=None, aggregate_by="gene", target_regions_path=None))]
 pub fn aggregate_by_gene(
     bed_path: PathBuf,
     gene_bed_path: PathBuf,
     output_path: PathBuf,
     gc_factors_path: Option<PathBuf>,
     aggregate_by: &str,
+    target_regions_path: Option<PathBuf>,
 ) -> PyResult<usize> {
     log::info!("GeneFSC: Starting {} aggregation - {:?}", aggregate_by, bed_path);
     
@@ -899,7 +913,16 @@ pub fn aggregate_by_gene(
     
     // 3. Create consumer and process
     let mut chrom_map = ChromosomeMap::new();
-    let consumer = GeneFscConsumer::new(gene_regions, &mut chrom_map, factors);
+    let targets = target_regions_path
+        .as_deref()
+        .map(crate::targets::Targets::read)
+        .transpose()
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    if let Some(t) = &targets {
+        log::info!("GeneFSC: on-target fragments only ({} target intervals)", t.len());
+    }
+    let targets = targets.map(|t| Arc::new(t.by_id(&mut chrom_map)));
+    let consumer = GeneFscConsumer::new(gene_regions, &mut chrom_map, factors, targets);
     
     let engine = FragmentAnalyzer::new(consumer, 100_000);
     let final_consumer = engine.process_file(&bed_path, &mut chrom_map, false)
@@ -947,6 +970,41 @@ mod tests {
         FscConsumer::new(&[], &mut chrom_map, PopulationModels::default(), targets).write_output(&path).unwrap();
         assert!(path.exists());
         assert!(!on.exists(), "the earlier run's on-target counts survived a pass that wrote none");
+    }
+
+    /// A panel's gene table counts its on-target fragments only, its normalization included: an
+    /// off-target fragment inside a gene counts nowhere. Without targets every fragment counts.
+    #[test]
+    fn gene_fsc_counts_only_on_target_fragments_in_panel_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let bed = dir.path().join("targets.bed");
+        std::fs::write(&bed, "chr1\t0\t100\n").unwrap();
+        for panel in [true, false] {
+            let mut chrom_map = ChromosomeMap::new();
+            let targets = panel.then(|| {
+                Arc::new(crate::targets::Targets::read(&bed).unwrap().by_id(&mut chrom_map))
+            });
+            let gene = GeneRegion {
+                chrom: "chr1".into(),
+                start: 0,
+                end: 1000,
+                gene: "G".into(),
+                name: "G_1".into(),
+                strand: "+".into(),
+                is_e1: None,
+                is_alt_e1: None,
+            };
+            let mut consumer = GeneFscConsumer::new(vec![gene], &mut chrom_map, None, targets);
+            let chrom_id = chrom_map.get_id(norm_chrom("chr1"));
+            // One fragment over the target, one inside the gene and off target.
+            for start in [10, 500] {
+                let fragment = Fragment { chrom_id, start, end: start + 167, length: 167, gc: 0.5, weight: 1.0 };
+                consumer.consume(&fragment);
+            }
+            let expected = if panel { 1 } else { 2 };
+            assert_eq!(consumer.region_counts[0].total, expected as f64, "panel={panel}");
+            assert_eq!(consumer.total_fragments, expected, "panel={panel}");
+        }
     }
 
     /// Without targets the writer has no on-target name to own.

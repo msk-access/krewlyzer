@@ -293,16 +293,12 @@ MEANINGS: Dict[str, Meaning] = {
         ),
     ),
     ".OCF.ontarget.sync.parquet": Meaning(
-        "As OCF.sync, over captured regions.", "as OCF.sync"
+        "As OCF.sync, for a panel's on-target fragments.", "as OCF.sync"
     ),
-    ".OCF.offtarget.sync.parquet": Meaning(
-        "As OCF.sync, over off-target fragments — the unbiased view where "
-        "capture applies.",
-        "as OCF.sync",
-    ),
-    ".OCF.ontarget.parquet": Meaning(
-        "Orientation-aware fragmentation at tissue-specific open chromatin. "
-        "Fragments ending upstream versus downstream of a region are counted "
+    ".OCF.parquet": Meaning(
+        "Orientation-aware fragmentation at tissue-specific open chromatin "
+        "(a panel's off-target fragments; every fragment for WGS). Fragments "
+        "ending upstream versus downstream of a region are counted "
         "separately; a tissue actively shedding DNA produces a phased excess.",
         "the shedding tissue rises; a **fall** in T-cell OCF is equally "
         "informative, since it reflects dilution of normal haematopoietic "
@@ -318,14 +314,16 @@ MEANINGS: Dict[str, Meaning] = {
         ),
         pon_columns=("ocf_z",),
     ),
-    ".OCF.offtarget.parquet": Meaning(
-        "As OCF, outside captured regions — the unbiased view for panel data.",
+    ".OCF.ontarget.parquet": Meaning(
+        "As OCF, for a panel's on-target fragments.",
         "as OCF",
+        pon_columns=("ocf_z",),
     ),
     ".TFBS.parquet": Meaning(
         "Shannon entropy of the fragment-size distribution at the binding sites "
-        "of 808 transcription factors. A proxy for occupancy and local "
-        "accessibility, and the highest-dimensional single feature emitted.",
+        "of 808 transcription factors (a panel's off-target fragments; every "
+        "fragment for WGS). A proxy for occupancy and local accessibility, and "
+        "the highest-dimensional single feature emitted.",
         "shifts either way depending on the factor — interpret per TF, and "
         "prefer z-scores",
         "Absolute entropy bands are refuted: a healthy-like N(167,30) sample "
@@ -342,7 +340,8 @@ MEANINGS: Dict[str, Meaning] = {
         pon_columns=("z_score",),
     ),
     ".TFBS.ontarget.parquet": Meaning(
-        "As TFBS, over captured regions.", "per-factor; z-scores only"
+        "As TFBS, for the on-target fragments at the sites a target overlaps.",
+        "per-factor; z-scores only",
     ),
     ".TFBS.sync.parquet": Meaning(
         "The fragment-size distribution at each factor's binding sites that "
@@ -355,12 +354,14 @@ MEANINGS: Dict[str, Meaning] = {
         ),
     ),
     ".TFBS.ontarget.sync.parquet": Meaning(
-        "As TFBS.sync, over captured regions.", "as TFBS.sync"
+        "As TFBS.sync, for the on-target fragments at the sites a target overlaps.",
+        "as TFBS.sync",
     ),
     ".ATAC.parquet": Meaning(
         "The same size-entropy computation over each of 23 TCGA cancer types' "
-        "accessible peaks — a panel-compatible accessibility readout, orthogonal "
-        "to OCF's orientation signal.",
+        "accessible peaks (a panel's off-target fragments; every fragment for "
+        "WGS) — a panel-compatible accessibility readout, orthogonal to OCF's "
+        "orientation signal.",
         "shifts at the peaks of the matching cancer type; z-scores only",
         "Absolute entropy bands are refuted — see TFBS.",
         why=(
@@ -375,7 +376,8 @@ MEANINGS: Dict[str, Meaning] = {
         pon_columns=("z_score",),
     ),
     ".ATAC.ontarget.parquet": Meaning(
-        "As ATAC, over captured regions.", "z-scores only"
+        "As ATAC, for the on-target fragments at the peaks a target overlaps.",
+        "z-scores only",
     ),
     ".ATAC.sync.parquet": Meaning(
         "As TFBS.sync, at each cancer type's accessible peaks: the "
@@ -383,7 +385,8 @@ MEANINGS: Dict[str, Meaning] = {
         "as TFBS.sync",
     ),
     ".ATAC.ontarget.sync.parquet": Meaning(
-        "As ATAC.sync, over captured regions.", "as ATAC.sync"
+        "As ATAC.sync, for the on-target fragments at the peaks a target overlaps.",
+        "as ATAC.sync",
     ),
     # -- nucleosome positioning ---------------------------------------------
     ".WPS.parquet": Meaning(
@@ -483,11 +486,6 @@ MEANINGS: Dict[str, Meaning] = {
         what=(
             "Where `total` is above 0, `U + X + M` sums to 1, so only two of the three are independent; where it is 0 they are `NaN`, no measurement. Compare the U fraction at markers for a candidate tissue against the same markers in a normal."
         ),
-    ),
-    ".OCF.parquet": Meaning(
-        "As OCF, for a whole-genome run -- no capture, so no on/off-target " "split.",
-        "as OCF",
-        pon_columns=("ocf_z",),
     ),
     ".FSC.regions.e1only.parquet": Meaning(
         "As FSC by region, restricted to first exons.",

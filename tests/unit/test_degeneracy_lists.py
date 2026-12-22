@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from krewlyzer.validate.contract import Kind
 from krewlyzer.validate.degeneracy import _nunique, column_signature
@@ -61,7 +62,7 @@ def _empty_rows() -> pd.Series:
 
 
 def _observations(columns):
-    return [observe(f"S{i}", s, Kind.LIST) for i, s in enumerate(columns)]
+    return [observe(f"S{i}", s, Kind.LIST, scored=False) for i, s in enumerate(columns)]
 
 
 _SPARSE = ColumnRule(
@@ -104,13 +105,26 @@ def test_a_sparse_column_is_judged_on_the_samples_that_have_values():
     assert any(f.severity is Severity.ERROR for f in found), found
 
 
-def test_the_wps_contract_declares_prot_frac_tf_sparse():
-    rules = {
-        c.name: c for t in CONTRACT if t.suffix == ".WPS.parquet" for c in t.columns
-    }
-    assert rules[
-        "prot_frac_tf"
-    ].sparse_reason, "prot_frac_tf needs a written sparse_reason"
+#: (table, a column empty in most samples by design, a column beside it that is not)
+_SPARSE_BY_DESIGN = [
+    (".WPS.parquet", "prot_frac_tf", "prot_frac_nuc"),
+    # NaN without a PON: every sample of an unscored cohort alike.
+    *(
+        (table, "z_score", "entropy")
+        for table in (
+            ".TFBS.parquet",
+            ".TFBS.ontarget.parquet",
+            ".ATAC.parquet",
+            ".ATAC.ontarget.parquet",
+        )
+    ),
+]
+
+
+@pytest.mark.parametrize("table, sparse, strict", _SPARSE_BY_DESIGN)
+def test_the_contract_declares_columns_empty_by_design_sparse(table, sparse, strict):
+    rules = {c.name: c for t in CONTRACT if t.suffix == table for c in t.columns}
+    assert rules[sparse].sparse_reason, f"{sparse} needs a written sparse_reason"
     assert not rules[
-        "prot_frac_nuc"
-    ].sparse_reason, "prot_frac_nuc is not mostly empty; keep it strict"
+        strict
+    ].sparse_reason, f"{strict} is not mostly empty; keep it strict"

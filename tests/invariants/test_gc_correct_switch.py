@@ -12,13 +12,11 @@ corrected tables are uncorrected either way, and this test would pass for nothin
 
 from __future__ import annotations
 
-import dataclasses
 import fnmatch
 import logging
 import shutil
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Iterator, Optional, Tuple
+from typing import Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -26,13 +24,19 @@ import pytest
 
 import nextflow_modules as nf
 from conftest import clean_commit, requires_data
-from krewlyzer.assets import AssetManager
 from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
-from krewlyzer.core import gene_bed as gene_bed_module
 from krewlyzer.core.gc_assets import POPULATIONS
 
 from .pon_donor import factor_tables
-from .runall import SAMPLE, record, synth_run_all, write_arms, write_vcf
+from .runall import (
+    SAMPLE,
+    SPARSE,
+    panel_layout,
+    record,
+    synth_run_all,
+    write_arms,
+    write_vcf,
+)
 from .synth import GC_FIT, make_sample
 from .tool_level import mode_options, run_bed_tools, run_extract, run_tools
 
@@ -59,8 +63,6 @@ CORRECTED_FROM_BED = (
     "*.OCF.sync.parquet",
     "*.OCF.ontarget.parquet",
     "*.OCF.ontarget.sync.parquet",
-    "*.OCF.offtarget.parquet",
-    "*.OCF.offtarget.sync.parquet",
     "*.TFBS.parquet",
     "*.TFBS.sync.parquet",
     "*.TFBS.ontarget.parquet",
@@ -114,24 +116,10 @@ NOT_WRITTEN = {
     "wgs": dict.fromkeys(
         PANEL_ONLY, "a panel table, and the WGS layout has no targets"
     ),
-    "tool-level": dict.fromkeys(
-        (
-            "*.TFBS.sync.parquet",
-            "*.TFBS.ontarget.sync.parquet",
-            "*.ATAC.sync.parquet",
-            "*.ATAC.ontarget.sync.parquet",
-        ),
-        "`region-entropy` run on its own writes no sync tables (#100, docs/nextflow/outputs.md)",
-    ),
 }
 
 MODES = ("run-all", "tool-level")
 LAYOUTS = ("panel", "wgs")
-
-#: A panel whose targets are one 2 kb region of each contig: too few on-target fragments to fit
-#: a table, so extraction fits the off-target one only and records why there is no other. The
-#: regions are OCF's and TFBS/ATAC's, so every on-target table holds rows.
-SPARSE = "sparse-panel"
 
 
 def _tables(folder_of: Dict[str, Path]) -> Dict[str, pd.DataFrame]:
@@ -144,68 +132,8 @@ def _tables(folder_of: Dict[str, Path]) -> Dict[str, pd.DataFrame]:
     }
 
 
-#: The panel's gene BED in the bundled layout (`data/genes/GRCh37/xs1.genes.bed.gz`): the
-#: synthetic `genes.bed` is the WGS layout, in which the panel parser finds no gene.
-PANEL_GENE_HEADER = (
-    "#chrom\tstart\tend\tgene\tname\ttranscript_id\texon_number\tstrand"
-    "\tis_e1\tis_alt_e1\tis_first_captured"
-)
-
-
-@contextmanager
-def _layout(s, layout: str) -> Iterator[Tuple[object, dict]]:
-    """``(the sample, run-all's layout options)``, with a panel's assets on the synthetic contigs.
-
-    The bundled xs1 gene BED, panel WPS anchors and panel TFBS/ATAC regions are hg19 coordinates
-    outside the synthetic contigs: gene FSC counted zeros, and WPS.panel, TFBS.ontarget and
-    ATAC.ontarget held no rows, all equal on and off for nothing. They are pointed at synthetic
-    files here. The panel's targets are the whole of chr1: the 8 x 2 kb ones hold too few
-    fragments for an on-target factor table, the one gene FSC corrects with, so it ran
-    uncorrected both ways. `SPARSE` is a panel with too few for that, on purpose.
-    """
-    if layout not in ("panel", SPARSE):
-        yield s, {}
-        return
-    folder = s.directory / "panel"
-    folder.mkdir(exist_ok=True)
-    targets = folder / f"{layout}.targets.bed"
-    if layout == SPARSE:
-        first = {}
-        for line in s.assets.regions.read_text().splitlines():
-            chrom, start, end = line.split("\t")[:3]
-            first.setdefault(chrom, f"{chrom}\t{start}\t{end}\n")
-        targets.write_text("".join(first.values()))
-    else:
-        targets.write_text("chr1\t0\t300000\n")
-    genes = folder / "genes.bed"
-    rows = [PANEL_GENE_HEADER]
-    for exon, line in enumerate(s.assets.targets.read_text().splitlines()):
-        chrom, start, end = line.split("\t")[:3]
-        first = int(exon % 4 == 0)  # four exons a contig, one gene a contig
-        rows.append(
-            f"{chrom}\t{start}\t{end}\tGENE_{chrom}\texon_{exon}\tENST_{chrom}"
-            f"\t{exon % 4 + 1}\t+\t{first}\t0\t{first}"
-        )
-    genes.write_text("\n".join(rows) + "\n")
-    anchors, regions = s.assets.anchors, s.assets.regions
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(gene_bed_module, "get_bundled_gene_bed", lambda *a, **k: genes)
-        mp.setattr(
-            AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes
-        )
-        mp.setattr(AssetManager, "get_wps_anchors", lambda self, assay=None: anchors)
-        mp.setattr(AssetManager, "get_tfbs_regions", lambda self, assay=None: regions)
-        mp.setattr(AssetManager, "get_atac_regions", lambda self, assay=None: regions)
-        panel = dataclasses.replace(
-            s, assets=dataclasses.replace(s.assets, targets=targets)
-        )
-        yield panel, dict(
-            skip_target_regions=False, target_regions=targets, assay="xs1"
-        )
-
-
 def _run_all(s, out: Path, layout: str = "wgs", **options) -> None:
-    with _layout(s, layout) as (s, layout_options):
+    with panel_layout(s, layout) as (s, layout_options):
         code = synth_run_all(s, out, **layout_options, **options)
     assert code in (None, 0), f"run-all exited {code}"
 
@@ -223,10 +151,11 @@ def _run(
             no_tfbs=False,
             no_atac=False,
             variants=vcf,
+            bisulfite_bam=s.bisulfite_bam,  # as tool-level's `uxm` task reads it
             gc_correct=gc_correct,
         )
         return {f.name: out for f in out.iterdir() if f.is_file()}
-    with _layout(s, layout) as (s, _):
+    with panel_layout(s, layout) as (s, _):
         folders = run_tools(
             s,
             root,
@@ -331,22 +260,17 @@ def test_the_switch_moves_nothing_else(on_and_off):
 #: each with its own population's model, so both models move them. Checked, so an entry goes
 #: stale when its table holds one population.
 POOLED = {
-    "*.OCF.parquet": "every fragment at a genome-wide region, until the main OCF is off-target",
-    "*.OCF.sync.parquet": "as the main OCF",
     "*.WPS.parquet": "every fragment near an anchor, until the main WPS is off-target by reach",
     "*.WPS.panel.parquet": "every fragment near a panel anchor, until it is on-target",
 }
 
 #: Name parts of the tables of on-target fragments, chosen by their regions (panel genes, panel
 #: anchors, sites a target overlaps): every other table, each main one included, is off-target.
-#: Gene FSC and the panel TFBS/ATAC sites also count off-target fragments still, and the main
-#: TFBS/ATAC on-target ones, each with its table's model, until each table holds its own
-#: population only.
 ON_TARGET_TABLES = (".ontarget.", ".gene.", ".regions.", ".panel.")
 
 #: The corrected tables tool-level mode writes from the BED. mFSD's, from the BAM, is
 #: `test_mfsd_weights_each_fragment_by_its_populations_model_at_its_gc`.
-BY_MODEL = tuple(g for g in CORRECTED_FROM_BED if g not in NOT_WRITTEN["tool-level"])
+BY_MODEL = CORRECTED_FROM_BED
 
 
 def _models(name: str) -> set:
@@ -376,7 +300,7 @@ def by_model(sample, tmp_path_factory):
     root = tmp_path_factory.mktemp("by_model")
     fmt = ["--output-format", "parquet"]
     runs = ("fitted",) + POPULATIONS
-    with _layout(s, "panel") as (s, _):
+    with panel_layout(s, "panel") as (s, _):
         extracted = run_extract(s, root / "fitted" / "extract", fmt, panel=True)
         fitted = factor_tables(extracted, *POPULATIONS)
         assert len(fitted) == 2, f"both populations' tables, not {fitted}: void"
@@ -414,7 +338,7 @@ def without_on_target_model(sample, tmp_path_factory):
     root = tmp_path_factory.mktemp("without_on_target_model")
     fmt = ["--output-format", "parquet"]
     runs = {}
-    with _layout(s, SPARSE) as (s, _):
+    with panel_layout(s, SPARSE) as (s, _):
         for gc_correct in (True, False):
             run = root / ("on" if gc_correct else "off")
             extracted = run_extract(s, run / "extract", fmt, True, gc_correct)
@@ -433,8 +357,8 @@ def test_a_panel_without_an_on_target_model_leaves_on_target_tables_uncorrected(
 ):
     """No model stands in for another. With no on-target model, a table whose fragments only the
     on-target model would correct is the table GC correction off writes, and a table with
-    off-target fragments is still corrected. The panel TFBS and ATAC sites were corrected with
-    the off-target model instead."""
+    off-target fragments is still corrected. The panel TFBS and ATAC sites were once corrected
+    with the off-target model instead."""
     on, off = (without_on_target_model[gc] for gc in (True, False))
     (name,) = fnmatch.filter(on, table)
     assert not on[name].empty, f"{name} holds no rows: void"
@@ -452,14 +376,19 @@ def test_tool_level_equals_run_all(sample, tmp_path, layout, gc_correct):
     """Invariant #6 under both settings, on a sample that fits both GC models: each population's
     table corrects its own fragments on both routes. `test_tool_level_matches_runall.py` holds it
     on BASELINE, which fits no GC model, so there it holds whatever the routes correct with.
+    A table one route writes and the other does not differs too: comparing only the tables both
+    wrote passed while `region-entropy` wrote no sync table and run-all did.
     """
     s, vcf = sample
     runall = _tables(_run("run-all", layout, gc_correct, tmp_path / "r", s, vcf))
     tools = _tables(_run("tool-level", layout, gc_correct, tmp_path / "t", s, vcf))
+    only = {
+        "run-all": sorted(set(runall) - set(tools)),
+        "tool-level": sorted(set(tools) - set(runall)),
+    }
+    assert only == {"run-all": [], "tool-level": []}, f"one route only: {only}"
     differ = []
     for name, frame in sorted(tools.items()):
-        if name not in runall:
-            continue
         try:
             pd.testing.assert_frame_equal(
                 frame, runall[name], check_dtype=False, rtol=1e-9
@@ -736,7 +665,7 @@ def test_a_missing_population_model_refuses_scoring(sample, tmp_path, capsys, ro
 
     s, _ = sample
     refused = tmp_path / "refused"
-    with _layout(s, SPARSE) as (s, panel):
+    with panel_layout(s, SPARSE) as (s, panel):
         pon = _pon(tmp_path / "p.pon.parquet", targets=s.assets.targets)
         if route == "run-all":
             code = synth_run_all(s, refused, pon_model=pon, skip_pon=False, **panel)

@@ -1042,9 +1042,9 @@ def run_all(
                 enable_fsr=True,
                 enable_fsd=True,
                 enable_wps=True,
-                enable_ocf=assets.ocf_available,  # Skip OCF if not available for genome
-                # Asked for unless disabled; run_features checks the assets, so a missing
-                # one is recorded as unavailable rather than as not requested.
+                # Asked for (TFBS and ATAC unless disabled); run_features checks the assets, so
+                # a missing one is recorded as unavailable rather than as not requested.
+                enable_ocf=True,  # OCF regions ship for GRCh37 only
                 enable_tfbs=not no_tfbs,  # TFBS size entropy (--no-tfbs to disable)
                 enable_atac=not no_atac,  # ATAC size entropy (--no-atac to disable)
                 target_regions=resolved_target_path,

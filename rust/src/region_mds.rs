@@ -378,12 +378,14 @@ impl ChunkResult {
 /// * `min_len` - Minimum fragment length
 /// * `max_len` - Maximum fragment length
 /// * `silent` - Suppress progress bar
+/// * `target_regions_path` - A panel run's targets: only fragments that share a base with one
+///   are counted. None counts every fragment (WGS).
 ///
 /// # Returns
 /// Tuple of (n_regions, n_genes) processed
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (bam_path, _fasta_path, gene_bed_path, output_exon_path, output_gene_path, e1_only=false, mapq=20, min_len=65, max_len=400, silent=false))]
+#[pyo3(signature = (bam_path, _fasta_path, gene_bed_path, output_exon_path, output_gene_path, e1_only=false, mapq=20, min_len=65, max_len=400, silent=false, target_regions_path=None))]
 pub fn run_region_mds(
     py: Python,
     bam_path: String,
@@ -396,11 +398,21 @@ pub fn run_region_mds(
     min_len: u32,
     max_len: u32,
     silent: bool,
+    target_regions_path: Option<String>,
 ) -> PyResult<(usize, usize)> {
     info!("Starting region-MDS analysis");
     info!("  BAM: {}", bam_path);
     info!("  Gene BED: {}", gene_bed_path);
     info!("  E1 only: {}", e1_only);
+    // One population per table: a panel's regions are read from its on-target fragments only.
+    let targets = target_regions_path
+        .as_deref()
+        .map(|p| crate::targets::Targets::read(Path::new(p)))
+        .transpose()
+        .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?;
+    if let Some(t) = &targets {
+        info!("  Targets: {} intervals; on-target fragments only", t.len());
+    }
 
     // Parse gene BED
     let mut chrom_map: HashMap<String, u32> = HashMap::new();
@@ -556,6 +568,12 @@ pub fn run_region_mds(
                 let e = record.cigar().end_pos() as i32;
                 (e - tlen as i32, e)
             };
+            // On target means the fragment, not the read, shares a base with a target.
+            if targets.as_ref().is_some_and(|t| {
+                !t.overlaps(&chunk.chrom, frag_start.max(0) as u64, frag_end.max(0) as u64)
+            }) {
+                continue;
+            }
 
             // Get sequence and extract motif
             let seq = record.seq().as_bytes();

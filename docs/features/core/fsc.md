@@ -493,6 +493,12 @@ $$
 
 This enables cross-sample depth comparisons independent of library size and region size.
 
+**Which fragments count.** In panel mode, gene and region FSC count only on-target fragments:
+those that share at least one base with a target. `total_fragments` is the number of on-target
+fragments counted, so a gene's depth is relative to the sample's on-target library. An off-target
+fragment whose midpoint falls inside a gene counts in neither table. Without targets (WGS, or
+`--skip-target-regions`), every fragment counts.
+
 ### Supported Assays
 
 | Assay | Flag | Genes |
@@ -505,7 +511,7 @@ This enables cross-sample depth comparisons independent of library size and regi
 
 ### GC Correction for Gene FSC
 
-In panel mode, gene-level FSC uses **on-target GC correction factors** (`.correction_factors.ontarget.*`, any format) for accurate copy number estimates.
+In panel mode, gene-level FSC counts on-target fragments only (see *Which fragments count* above) and corrects them with the **on-target GC correction factors** (`.correction_factors.ontarget.*`, any format), the model fitted on that population.
 
 **Why this matters:**
 - Different genes have different GC content

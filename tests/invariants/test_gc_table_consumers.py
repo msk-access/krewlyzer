@@ -13,6 +13,9 @@ each missed part of what the feature pass does:
   holding one choice, cannot describe; it is removed.
 - run-all's mFSD looked the tables up a second time, unchecked, and repeated the feature pass's
   warnings without their remedy.
+
+The panel tables chosen by their regions, gene FSC and region MDS, count their own population
+only: the on-target fragments, the population their GC table is fitted on.
 """
 
 from __future__ import annotations
@@ -25,11 +28,20 @@ import pytest
 from typer.testing import CliRunner
 
 from conftest import clean_commit, requires_data
+from krewlyzer.assets import AssetManager
 from krewlyzer.cli import app
+from krewlyzer.core import gene_bed as gene_bed_module
 
 from .pon_donor import dense_panel, extract, factor_tables
 from .runall import SAMPLE, outcomes, synth_run_all, write_vcf
-from .synth import Contig, FragmentSpec, write_bam, write_factor_table
+from .synth import (
+    PANEL_GENE_HEADER,
+    Contig,
+    FragmentSpec,
+    make_reference,
+    write_bam,
+    write_factor_table,
+)
 
 pytestmark = [pytest.mark.invariant, requires_data]
 
@@ -167,7 +179,7 @@ def test_region_entropy_keeps_the_tables_extraction_recorded(
 
 
 def test_an_unreadable_table_is_refused_before_any_table_is_written(
-    dense, chr1, tmp_path
+    dense, chr1, tmp_path, caplog
 ):
     """A table beside the BED that cannot be read stops the run with a message, before any work,
     as run-all's feature pass does, rather than in a traceback from Rust's loader."""
@@ -176,10 +188,11 @@ def test_an_unreadable_table_is_refused_before_any_table_is_written(
     bed = _extracted(sample, out, chr1)
     (name,) = factor_tables(out, "off_target")
     (out / name).write_bytes(b"not a factor table")
-    result = _region_entropy(sample, bed, out, chr1)
+    with caplog.at_level(logging.ERROR):
+        result = _region_entropy(sample, bed, out, chr1)
     assert result.exit_code == 1, result.output
     assert isinstance(result.exception, SystemExit), repr(result.exception)
-    assert "cannot be read" in result.output
+    assert "cannot be read" in caplog.text, caplog.text
     assert _tfbs_tables(out) == []
 
 
@@ -230,6 +243,69 @@ def test_run_all_mfsd_takes_both_models_and_repeats_no_gc_warning(
     assert len(about_on_target) == 1, about_on_target
     assert _mfsd_models(caplog) == [f"off-target {off}, on-target none (uncorrected)"]
     assert outcomes(out)["mfsd"] == ("ran", "")
+
+
+@clean_commit
+def test_gene_fsc_counts_only_on_target_fragments(dense, chr1, tmp_path, monkeypatch):
+    """A panel's gene tables hold its on-target fragments only. Gene FSC counted every fragment
+    whose midpoint fell in a gene, so a gene no target covers held off-target fragments, and
+    every gene's depth was normalized by all of the run's fragments.
+
+    One gene is the targets (all of chr1), the other is chr2, which no target covers. GC
+    correction is off, so a total is a fragment count: the on-target gene holds every fragment
+    the table counts, and its depth (per base, per billion counted fragments) is 1e9 / bp.
+    """
+    sample, _ = dense
+    genes = tmp_path / "genes.bed"
+    rows = [
+        f"{chrom}\t0\t300000\t{gene}\t{gene}_1\tENST_{gene}\t1\t+\t1\t0\t1"
+        for chrom, gene in (("chr1", "ON_TARGET"), ("chr2", "OFF_TARGET"))
+    ]
+    genes.write_text("\n".join([PANEL_GENE_HEADER, *rows]) + "\n")
+    monkeypatch.setattr(gene_bed_module, "get_bundled_gene_bed", lambda *a, **k: genes)
+    monkeypatch.setattr(
+        AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes
+    )
+    out = tmp_path / "out"
+    options = dict(skip_target_regions=False, target_regions=chr1, assay="xs1")
+    assert synth_run_all(sample, out, gc_correct=False, **options) is None
+
+    table = pd.read_parquet(out / f"{SAMPLE}.FSC.gene.parquet").set_index("gene")
+    assert table.loc["ON_TARGET", "total"] > 0, "no on-target fragment counted: void"
+    assert (
+        table.loc["OFF_TARGET", "total"] == 0
+    ), "off-target fragments counted in a gene"
+    assert table.loc["ON_TARGET", "normalized_depth"] == pytest.approx(1e9 / 300_000)
+
+
+@pytest.mark.parametrize("r1_reverse", [False, True], ids=["r1-left", "r1-right"])
+@pytest.mark.parametrize("targets", [None, "chr1\t1150\t1160\n"], ids=["wgs", "panel"])
+def test_region_mds_counts_only_on_target_fragments(tmp_path, targets, r1_reverse):
+    """A panel's region MDS counts its on-target fragments only; it counted every fragment in
+    an exon. On target means the fragment, not the read, shares a base with a target.
+
+    One exon holds two fragments: [1000, 1167), whose right-hand mate alone covers the target
+    [1150, 1160), and [5000, 5167), off target. R1 is the left mate or the right one."""
+    contig = Contig("chr1", 10_000)
+    fasta = make_reference(tmp_path / "ref.fa", [contig])
+    fragments = [
+        FragmentSpec("chr1", 1000, 167, r1_reverse=r1_reverse),
+        FragmentSpec("chr1", 5000, 167, r1_reverse=r1_reverse),
+    ]
+    bam = write_bam(tmp_path / "s.bam", fragments, [contig], fasta)
+    genes = tmp_path / "genes.bed"
+    genes.write_text("chr1\t0\t10000\tENST1\tNM_1_1\tG\t1\t+\n")
+    options = ["-g", str(genes), "-s", "s", "--skip-pon"]
+    if targets:
+        (tmp_path / "targets.bed").write_text(targets)
+        options += ["-T", str(tmp_path / "targets.bed")]
+    out = tmp_path / "out"
+    result = CliRunner().invoke(
+        app, ["region-mds", str(bam), str(fasta), str(out), *options]
+    )
+    assert result.exit_code == 0, result.output
+    exon = pd.read_csv(out / "s.MDS.exon.tsv", sep="\t").iloc[0]
+    assert int(exon["n_fragments"]) == (1 if targets else 2)
 
 
 def _mfsd_models(caplog):

@@ -64,7 +64,7 @@ Z_COLUMNS = [
     (".MDS.gene.parquet", "mds_z"),
     (".TFBS.parquet", "z_score"),
     (".ATAC.parquet", "z_score"),
-    (".OCF.offtarget.parquet", "ocf_z"),
+    (".OCF.parquet", "ocf_z"),
 ]
 
 

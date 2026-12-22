@@ -25,6 +25,7 @@ from conftest import pin_own_commit
 from .runall import SAMPLE
 from .synth import (
     DEFAULT_CONTIGS,
+    PANEL_GENE_HEADER,
     AssetBundle,
     Contig,
     SynthProfile,
@@ -205,10 +206,7 @@ def _write_data_dir(data: Path, assets: AssetBundle, panel: bool) -> None:
     # Region-MDS genes: one exon per target block, two blocks per gene.
     _write_gz(
         folder("genes") / "xs2.genes.bed.gz",
-        [
-            "#chrom\tstart\tend\tgene\tname\ttranscript_id\texon_number\tstrand\t"
-            "is_e1\tis_alt_e1\tis_first_captured\n"
-        ]
+        [PANEL_GENE_HEADER + "\n"]
         + [
             f"{chrom}\t{start}\t{end}\tGENE{i // 2:02d}\tGENE{i // 2:02d}_target_{i % 2 + 1:02d}\t"
             f"ENST{i // 2:05d}.1\t{i % 2 + 1}\t+\t{int(i % 2 == 0)}\t0\t{int(i % 2 == 0)}\n"
@@ -270,22 +268,6 @@ def _write_data_dir(data: Path, assets: AssetBundle, panel: bool) -> None:
                     for o in (2_500, 7_500)
                 ],
             )
-        ],
-    )
-    _write_gz(
-        folder("TFBS") / f"xs2.meta_clusters_{GENOME}.bed.gz",
-        [
-            f"{chrom}\t{p}\t{p + 1}\t{factors[k % 3]}\n"
-            for chrom, start, end in TARGET_BLOCKS
-            for k, p in enumerate(range(start + 500, end, 1_000))
-        ],
-    )
-    _write_gz(
-        folder("ATAC") / f"xs2.TCGA_ATAC_peak.{GENOME}.bed.gz",
-        [
-            f"{chrom}\t{p}\t{p + 500}\t{cancers[k % 3]}\t{cancers[k % 3]}_p{k}\n"
-            for chrom, start, end in TARGET_BLOCKS
-            for k, p in enumerate(range(start + 500, end - 500, 1_500))
         ],
     )
 

@@ -1,9 +1,9 @@
 """
 Integration tests for region-entropy (TFBS/ATAC) feature.
 
-Tests the dual-output architecture:
-- Genome-wide output (all regions)
-- Panel-specific output (.ontarget.tsv)
+Each table holds one fragment population (`run_features`): the main table every fragment, or
+in panel mode the off-target ones, at every site; `.ontarget` the on-target ones at the sites a
+target overlaps, from the genome-wide sites and the run's targets.
 
 NOTE: Asset existence tests require bundled data files which are NOT included
 in PyPI installs. They will be skipped in CI. Run locally with: git clone + pip install -e .
@@ -34,8 +34,9 @@ class TestRegionEntropyAssets:
     the rest of that tier -- and ``requires_data`` was the wrong guard for them
     anyway: ``conftest._check_data_available`` tests only that ``data/genes``
     is present, so a checkout carrying genes but not TFBS reported "available"
-    and these four failed rather than skipping. Measured, hiding the four large
-    asset directories: 4 failed, all of them here.
+    and these failed rather than skipping. Measured, hiding the four large
+    asset directories, when the class also checked the panel subsets: 4 failed,
+    all of them here.
     """
 
     def test_tfbs_regions_available_grch37(self):
@@ -57,26 +58,6 @@ class TestRegionEntropyAssets:
 
         assert atac_path is not None, "ATAC regions should be available"
         assert atac_path.exists(), f"ATAC file should exist: {atac_path}"
-
-    def test_panel_tfbs_available_xs1(self):
-        """Panel-specific TFBS should be available for xs1."""
-        from krewlyzer.assets import AssetManager
-
-        assets = AssetManager("hg19")
-        panel_tfbs = assets.get_tfbs_regions("xs1")
-
-        if panel_tfbs:
-            assert panel_tfbs.exists(), f"Panel TFBS should exist: {panel_tfbs}"
-
-    def test_panel_atac_available_xs2(self):
-        """Panel-specific ATAC should be available for xs2."""
-        from krewlyzer.assets import AssetManager
-
-        assets = AssetManager("hg19")
-        panel_atac = assets.get_atac_regions("xs2")
-
-        if panel_atac:
-            assert panel_atac.exists(), f"Panel ATAC should exist: {panel_atac}"
 
 
 class TestRegionEntropyCli:

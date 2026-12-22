@@ -246,8 +246,8 @@ def compute_verdict(
     )
 
     # -- 3. tissue of origin ------------------------------------------------
-    # The first table on disk decides, read or not: an unreadable off-target table leaves the
-    # axis not assessable rather than letting the on-target one stand in under the same label.
+    # The first table on disk decides, read or not: an unreadable main table leaves the axis not
+    # assessable rather than letting the on-target one stand in under the same label.
     ocf: Optional[pd.DataFrame] = None
     for sfx in OCF_PREFERENCE:
         ocf = table(sfx)

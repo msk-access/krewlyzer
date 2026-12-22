@@ -177,7 +177,6 @@ SCREENED_SUFFIXES = (
     ".fsc_counts.ontarget",
     ".OCF",
     ".OCF.ontarget",
-    ".OCF.offtarget",
     # Motifs, and the MDS score recomputed from them when its table is absent: the `motif`
     # stage's, which a BED donor's record says were unavailable.
     ".EndMotif",
@@ -196,11 +195,10 @@ SCREENED_SUFFIXES = (
 )
 
 #: Tables a run may leave unwritten though their stage ran, so their absence refuses no donor:
-#: `.MDS` and `.MDS.ontarget`, which `_motif_record` recomputes exactly from the motif table, and
-#: the on-target TFBS and ATAC tables, which those stages write only for an assay with entropy
-#: regions of its own. Every other table above is required of a donor whose run wrote it
-#: (`_written`): a table of the core pass always, and a stage's table when the record says it ran.
-OPTIONAL_SUFFIXES = (".MDS", ".MDS.ontarget", ".TFBS.ontarget", ".ATAC.ontarget")
+#: `.MDS` and `.MDS.ontarget`, which `_motif_record` recomputes exactly from the motif table.
+#: Every other table above is required of a donor whose run wrote it (`_written`): a table of the
+#: core pass always, and a stage's table when the record says it ran.
+OPTIONAL_SUFFIXES = (".MDS", ".MDS.ontarget")
 
 #: The stages a donor given as a fragment BED cannot run: each reads alignment records. Its record
 #: says each is ``unavailable``, which is the input it was given, not a failure, so its gaps there
@@ -245,7 +243,6 @@ class CollectedInputs:
     fsd_ontarget: List[pd.DataFrame] = field(default_factory=list)
     ocf: List[pd.DataFrame] = field(default_factory=list)
     ocf_ontarget: List[pd.DataFrame] = field(default_factory=list)
-    ocf_offtarget: List[pd.DataFrame] = field(default_factory=list)
     mds: List[dict] = field(default_factory=list)
     mds_ontarget: List[dict] = field(default_factory=list)
     #: Breakpoint 4-mers, which are a different distribution from end 4-mers
@@ -291,7 +288,6 @@ INPUT_TABLES: Dict[str, str] = {
     "gc_ontarget": ".fsc_counts.ontarget",
     "ocf": ".OCF",
     "ocf_ontarget": ".OCF.ontarget",
-    "ocf_offtarget": ".OCF.offtarget",
     "mds": ".EndMotif",
     "mds_ontarget": ".EndMotif.ontarget",
     "breakpoint_motif": ".BreakPointMotif",
@@ -323,7 +319,6 @@ BLOCK_INPUTS: Dict[str, str] = {
     "fsd_baseline_ontarget": "fsd_ontarget_paths",
     "wps_baseline_panel": "wps_panel_paths",
     "ocf_baseline_ontarget": "ocf_ontarget",
-    "ocf_baseline_offtarget": "ocf_offtarget",
     "fsc_gene_baseline": "fsc_gene",
     "fsc_region_baseline": "fsc_region",
     "tfbs_baseline_ontarget": "tfbs_ontarget",
@@ -356,14 +351,6 @@ def stage_exclusions(outcomes: Mapping[str, Tuple[str, str]]) -> Dict[str, str]:
             failed = status == "failed" and error
             reasons[name] = f"{stage} {status}" + (f" ({error})" if failed else "")
     return reasons
-
-
-def unwritten_reason(name: str) -> str:
-    """Why a donor whose record says the stage ran gives no ``name`` input (a field of
-    `CollectedInputs`): the stage wrote no table for it. An on-target entropy table is written
-    only for an assay with regions of its own (`OPTIONAL_SUFFIXES`)."""
-    suffix = INPUT_TABLES[name]
-    return f"{stage_of(f'{suffix}.parquet')} wrote no {suffix[1:]} table"
 
 
 def donors_text(tally: Mapping[str, Any], n_admitted: int) -> str:
@@ -831,10 +818,9 @@ def _motif_record(
 NO_ENTROPY = "has no label and entropy to take"
 
 
-def _entropy_record(base: Path) -> Optional[dict]:
-    """``{label: entropy}``, via the same two functions ``run-all`` uses, or None when the table is
-    absent: an on-target entropy table is written only for an assay with regions of its own
-    (`OPTIONAL_SUFFIXES`).
+def _entropy_record(base: Path) -> dict:
+    """``{label: entropy}``, via the same two functions ``run-all`` uses, from a table the donor's
+    run wrote (`_written`).
 
     ``process_sample`` builds ``tfbs_data`` by reading the file it just wrote,
     so calling the same pair here is not a reimplementation -- it is the same
@@ -847,8 +833,8 @@ def _entropy_record(base: Path) -> Optional[dict]:
     )
 
     path = _table_path(base)
-    if path is None:
-        return None
+    if path is None:  # refused before this is read (`incomplete_reason`)
+        raise UnusableTableError(base, "absent")
     try:
         # `load_entropy_tsv` reads exactly this file, as `_read` does; going
         # through it rather than `_read` keeps this identical to what
@@ -901,7 +887,6 @@ SHAPES: Dict[str, Callable[[pd.DataFrame], Any]] = {
     "gc_ontarget": _gc_record,
     "ocf": _ocf_record,
     "ocf_ontarget": _ocf_record,
-    "ocf_offtarget": _ocf_record,
     "fsc_gene": lambda frame: _depth_record(frame, "gene"),
     "fsc_region": lambda frame: _depth_record(frame, "region"),
 }
@@ -1120,15 +1105,7 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     for name in ("tfbs", "tfbs_ontarget", "atac", "atac_ontarget"):
         if not wrote(name):
             continue
-        entropy = _entropy_record(path(name))
-        if entropy is not None:
-            getattr(donor, name).append(entropy)
-        else:
-            # An on-target table, which its stage writes only for an assay with entropy regions
-            # of its own (`OPTIONAL_SUFFIXES`): the assay's, not the donor's, so not a warning.
-            reason = unwritten_reason(name)
-            leave_out(reason, name)
-            logger.debug(f"  {stem}: left out of {name}: {reason}")
+        getattr(donor, name).append(_entropy_record(path(name)))
 
     return donor
 

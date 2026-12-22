@@ -47,7 +47,7 @@ def sample_dir(tmp_path: Path) -> Path:
     )
     _write(
         d,
-        ".OCF.offtarget.parquet",
+        ".OCF.parquet",
         pd.DataFrame(
             {"tissue": ["Liver", "Tcell"], "OCF": [1.1, 0.4], "ocf_z": [2.9, -1.0]}
         ),
@@ -221,7 +221,7 @@ def _ontarget_ocf(sample_dir: Path) -> None:
 
 
 def test_an_unreadable_preferred_ocf_table_leaves_tissue_not_assessable(sample_dir):
-    """The verdict took the first OCF table it could read, so with the off-target table on disk
+    """The verdict took the first OCF table it could read, so with the main table on disk
     but unreadable, Tissue shedding came from the on-target table under the same label and with
     no reason: a substitute reported as the measurement. A table never written still falls
     through to the next."""
@@ -230,30 +230,28 @@ def test_an_unreadable_preferred_ocf_table_leaves_tissue_not_assessable(sample_d
     def tissue():
         return {a.name: a for a in compute_verdict(sample_dir).axes}["Tissue shedding"]
 
-    assert tissue().value == 2.9  # the off-target table, which is preferred
+    assert tissue().value == 2.9  # the main table, which is preferred
 
-    offtarget = sample_dir / f"{SAMPLE}.OCF.offtarget.parquet"
-    offtarget.write_bytes(b"")
+    main = sample_dir / f"{SAMPLE}.OCF.parquet"
+    main.write_bytes(b"")
     axis = tissue()
     assert axis.support is Support.NOT_ASSESSABLE
-    assert f"{offtarget.name}: cannot be read" in (axis.reason or "")
+    assert f"{main.name}: cannot be read" in (axis.reason or "")
 
-    offtarget.unlink()
+    main.unlink()
     assert tissue().value == 5.5  # the control: never written, so on-target is read
 
 
 def test_the_report_draws_no_tissue_chart_from_a_substitute_table(sample_dir, tmp_path):
     """The tissue chart made the same swap as the verdict, and was filed under the on-target
-    table while the off-target one was listed as absent."""
+    table while the main one was listed as absent."""
     _ontarget_ocf(sample_dir)
-    (sample_dir / f"{SAMPLE}.OCF.offtarget.parquet").write_bytes(b"")
+    (sample_dir / f"{SAMPLE}.OCF.parquet").write_bytes(b"")
     html = _report_html(sample_dir, tmp_path / "report.html")
     assert '<h3 class="figtitle">Tissue shedding</h3>' not in _section(
         html, "t-ocf-ontarget"
     )
-    assert f"{SAMPLE}.OCF.offtarget.parquet: cannot be read" in _section(
-        html, "t-missing"
-    )
+    assert f"{SAMPLE}.OCF.parquet: cannot be read" in _section(html, "t-missing")
 
 
 def test_the_gc_curve_is_not_drawn_as_applied_when_the_record_cannot_be_read(
@@ -424,9 +422,7 @@ def test_a_record_saying_no_pon_owes_no_pon_column(tmp_path):
     no PON: validate-output requires no z-score here, and the page names no disagreement.
     """
     d = tmp_path / SAMPLE
-    _write(
-        d, ".OCF.offtarget.parquet", pd.DataFrame({"tissue": ["Liver"], "OCF": [1.1]})
-    )
+    _write(d, ".OCF.parquet", pd.DataFrame({"tissue": ["Liver"], "OCF": [1.1]}))
     _record(d, False)
     html = _report_html(d, tmp_path / "report.html")
     assert "<dt>Panel of normals</dt><dd>none</dd>" in html
@@ -735,11 +731,10 @@ def test_a_pon_run_is_detected_from_its_output(sample_dir):
 # Whole-genome runs
 # ---------------------------------------------------------------------------
 #
-# A panel run splits OCF into on- and off-target; a whole-genome run writes
-# neither and emits a plain `.OCF.parquet`. Every reader here originally looked
-# only for the panel pair, so a WGS sample reported OCF absent with the file
-# sitting in the directory -- and losing an axis makes the verdict *look*
-# stronger, because the denominator shrinks with it.
+# A whole-genome run writes no on-target OCF table. Every reader here once
+# looked only for a panel's split tables, so a WGS sample reported OCF absent
+# with the file sitting in the directory -- and losing an axis makes the
+# verdict *look* stronger, because the denominator shrinks with it.
 
 
 def _wgs_ocf(tmp_path: Path) -> Path:
@@ -772,21 +767,6 @@ def test_a_whole_genome_run_keeps_the_tissue_axis_in_the_denominator(tmp_path):
     """The failure mode is silent: fewer axes, so a higher fraction agreeing."""
     verdict = compute_verdict(_wgs_ocf(tmp_path))
     assert "Tissue shedding" in {a.name for a in verdict.assessable}
-
-
-def test_the_panel_split_still_wins_when_both_exist(tmp_path):
-    """Off-target is the unbiased view where capture applies, so it ranks first."""
-    directory = _wgs_ocf(tmp_path)
-    _write(
-        directory,
-        ".OCF.offtarget.parquet",
-        pd.DataFrame({"tissue": ["Colon"], "OCF": [9.0], "ocf_z": [5.5]}),
-    )
-    axis = next(
-        a for a in compute_verdict(directory).axes if a.name == "Tissue shedding"
-    )
-    assert axis.value == pytest.approx(5.5)
-    assert "Colon" in (axis.detail or "")
 
 
 def test_the_ocf_chart_reads_the_whole_genome_table(tmp_path):

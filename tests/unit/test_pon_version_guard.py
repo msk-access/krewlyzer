@@ -652,16 +652,6 @@ def test_a_refused_pon_does_not_reach_the_rust_scorers():
         )
 
 
-def test_region_entropy_goes_through_the_guarded_loader_too():
-    """It handed the PON path straight to Rust, which never checks the version, so a refused
-    model still z-scored TFBS and ATAC (review of #88 PR A)."""
-    import inspect
-
-    from krewlyzer import region_entropy
-
-    assert "load_requested_pon(" in inspect.getsource(region_entropy)
-
-
 def test_an_unusable_pon_stops_a_single_tool_before_it_writes_anything(tmp_path):
     """Loading after the pass left unscored tables under their final names, beside whatever
     marker the directory already had."""
@@ -943,10 +933,9 @@ def test_a_digit_only_cohort_digest_survives_a_tsv_round_trip(tmp_path):
 def test_the_standalone_scorers_record_only_what_they_scored():
     import inspect
 
-    from krewlyzer import motif, region_entropy, region_mds
+    from krewlyzer import motif, region_mds
 
     assert 'motif_outcomes["mds_z"].status == "ran"' in inspect.getsource(motif)
-    assert "n_scored" in inspect.getsource(region_entropy)
     src = inspect.getsource(region_mds)
     assert "if scored" in src or "requested_pon if scored" in src
 

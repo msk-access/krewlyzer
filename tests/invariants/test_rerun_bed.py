@@ -1581,9 +1581,7 @@ def test_target_digests_follow_the_intervals(sample, tmp_path, variant, same):
 
 
 #: The target-split stages, which a record from before #143's fix does not hold.
-_SPLIT_STAGES = tuple(
-    s for s in STAGE_TABLES if s.endswith("_ontarget") or s == "ocf_offtarget"
-)
+_SPLIT_STAGES = tuple(s for s in STAGE_TABLES if s.endswith("_ontarget"))
 
 
 def _same_file(before, after) -> bool:

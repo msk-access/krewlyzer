@@ -7,13 +7,11 @@ This CLI is a thin wrapper around the unified processor.
 OCF measures tissue-of-origin based on end-motif orientation at regulatory elements.
 OCF Score = (Upstream - Downstream) / (Upstream + Downstream)
 
-Output Files (WGS mode: 2 files, Panel mode: 6 files):
-    - {sample}.OCF.tsv: Summary scores (all fragments)
-    - {sample}.OCF.sync.tsv: Detailed sync data (all fragments)
+Output Files (WGS mode: 2 files, Panel mode: 4 files), one population per table:
+    - {sample}.OCF.tsv: Summary scores (a panel's off-target fragments; every fragment for WGS)
+    - {sample}.OCF.sync.tsv: Detailed sync data (as OCF.tsv)
     - {sample}.OCF.ontarget.tsv: Summary scores (on-target only)
     - {sample}.OCF.ontarget.sync.tsv: Detailed sync (on-target)
-    - {sample}.OCF.offtarget.tsv: Summary scores (off-target only)
-    - {sample}.OCF.offtarget.sync.tsv: Detailed sync (off-target)
 """
 
 import typer
@@ -206,8 +204,6 @@ def ocf(
             logger.info(f"  OCF sync: {outputs.ocf_sync}")
         if outputs.ocf_ontarget and outputs.ocf_ontarget.exists():
             logger.info(f"  OCF on-target: {outputs.ocf_ontarget}")
-        if outputs.ocf_offtarget and outputs.ocf_offtarget.exists():
-            logger.info(f"  OCF off-target: {outputs.ocf_offtarget}")
 
     except (
         ConfigurationMismatch

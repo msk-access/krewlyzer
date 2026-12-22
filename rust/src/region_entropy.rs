@@ -3,18 +3,18 @@
 //! Calculates Shannon entropy of fragment size distributions aggregated by genomic regions.
 //! Used for TFBS (transcription factor binding site) and ATAC (cancer peak) analysis.
 //!
-//! ## Triple-Output (Panel Mode)
-//! - ALL fragments (primary, WGS-comparable)
-//! - On-target fragments only
-//! - Off-target fragments only
+//! ## One fragment population per table
+//! - WGS: every fragment, at every site, in the main table.
+//! - Panel: off-target fragments at every site in the main table; on-target fragments at the
+//!   sites a target overlaps in the `.ontarget` table, the panel's sites derived from its own
+//!   targets file.
 //!
-//! ## Output Files (6 per type in panel mode)
+//! ## Output Files
 //! - `{sample}.{TFBS|ATAC}.tsv`: Summary entropy scores (label, count, mean_size, entropy)
 //! - `{sample}.{TFBS|ATAC}.sync.tsv`: Detailed size distributions (label, size, count, proportion)
-//! - `{sample}.{TFBS|ATAC}.ontarget.tsv`: On-target summary
-//! - `{sample}.{TFBS|ATAC}.sync.ontarget.tsv`: On-target detailed
-//! - `{sample}.{TFBS|ATAC}.offtarget.tsv`: Off-target summary
-//! - `{sample}.{TFBS|ATAC}.sync.offtarget.tsv`: Off-target detailed
+//! - Panel only: `{sample}.{TFBS|ATAC}.ontarget.tsv` and `{sample}.{TFBS|ATAC}.ontarget.sync.tsv`
+//!
+//! A table with no fragment at any of its sites is not written.
 
 use pyo3::prelude::*;
 use std::path::Path;
@@ -31,6 +31,7 @@ use crate::engine::{FragmentConsumer, FragmentAnalyzer};
 use crate::gc_correction::CorrectionFactors;
 use crate::targets::{Targets, TargetsById};
 use crate::contigs::norm_chrom;
+use crate::output_utils::remove_if_present;
 
 // Maximum fragment length to track for entropy (covers cfDNA signal 65-400bp, extended to 1000bp)
 const MAX_LEN: usize = 1000;
@@ -118,69 +119,81 @@ pub struct RegionEntropyConsumer {
     stats: Vec<EntropyStats>,
 }
 
+/// A region BED's sites as interval trees by contig id; each site's value is its label's id.
+type Trees = Arc<HashMap<u32, COITree<usize, u32>>>;
+
+/// The sites of a region BED (chrom, start, end, label), read once for every table: all of them,
+/// and in panel mode the sites a target overlaps, with the targets that route each fragment.
+struct Sites {
+    labels: Arc<Vec<String>>,
+    every: Trees,
+    panel: Option<(Trees, Arc<TargetsById>)>,
+}
+
+/// The number of sites in `trees`.
+fn n_sites(trees: &Trees) -> usize {
+    trees.values().map(|t| t.len()).sum()
+}
+
+/// Reads `region_path`'s sites. With `targets`, a site is also a panel site when it shares at
+/// least one base with a target ([`Targets::overlaps`]), the rule the bundled panel subsets were
+/// cut with, so the panel's sites follow its own targets file rather than its assay's name.
+fn read_sites(
+    region_path: &Path,
+    chrom_map: &mut ChromosomeMap,
+    targets: Option<&Targets>,
+) -> Result<Sites> {
+    let reader = crate::bed::get_reader(region_path)?;
+    let mut label_map: HashMap<String, usize> = HashMap::new();
+    let mut labels: Vec<String> = Vec::new();
+    let mut every: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
+    let mut panel: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
+
+    for line in reader.lines() {
+        let line = line.with_context(|| format!("Failed to read region BED: {}", crate::bed::shown(region_path)))?;
+        if line.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() < 4 {
+            continue;
+        }
+
+        let chrom = norm_chrom(cols[0]);
+        let start: i32 = cols[1].parse().unwrap_or(0);
+        let end: i32 = cols[2].parse().unwrap_or(0);
+        let label = cols[3].to_string();
+
+        // Get or create label ID
+        let label_id = *label_map.entry(label.clone()).or_insert_with(|| {
+            labels.push(label);
+            labels.len() - 1
+        });
+
+        let chrom_id = chrom_map.get_id(chrom);
+        let node = IntervalNode::new(start, end - 1, label_id); // closed interval
+        if targets.is_some_and(|t| t.overlaps(chrom, start as u64, end as u64)) {
+            panel.entry(chrom_id).or_default().push(node.clone());
+        }
+        every.entry(chrom_id).or_default().push(node);
+    }
+
+    let build = |nodes: HashMap<u32, Vec<IntervalNode<usize, u32>>>| -> Trees {
+        Arc::new(nodes.into_iter().map(|(k, v)| (k, COITree::new(&v))).collect())
+    };
+    let every = build(every);
+    log::info!("RegionEntropy: Loaded {} labels from {} regions", labels.len(), n_sites(&every));
+    Ok(Sites {
+        labels: Arc::new(labels),
+        every,
+        panel: targets.map(|t| (build(panel), Arc::new(t.by_id(chrom_map)))),
+    })
+}
+
 impl RegionEntropyConsumer {
-    /// Create a new RegionEntropyConsumer
-    ///
-    /// # Arguments
-    /// * `region_path` - Path to BED file with regions (chrom, start, end, label)
-    /// * `chrom_map` - Chromosome ID mapping
-    /// * `factors` - Optional GC correction factors
-    pub fn new(
-        region_path: &Path,
-        chrom_map: &mut ChromosomeMap,
-        factors: Option<Arc<CorrectionFactors>>,
-    ) -> Result<Self> {
-        let reader = crate::bed::get_reader(region_path)?;
-        let mut label_map: HashMap<String, usize> = HashMap::new();
-        let mut labels: Vec<String> = Vec::new();
-        let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
-
-        for line in reader.lines() {
-            let line = line.with_context(|| format!("Failed to read region BED: {:?}", region_path))?;
-            if line.starts_with('#') {
-                continue;
-            }
-            let cols: Vec<&str> = line.split('\t').collect();
-            if cols.len() < 4 {
-                continue;
-            }
-
-            let chrom = norm_chrom(cols[0]);
-            let start: i32 = cols[1].parse().unwrap_or(0);
-            let end: i32 = cols[2].parse().unwrap_or(0);
-            let label = cols[3].to_string();
-
-            // Get or create label ID
-            let label_id = *label_map.entry(label.clone()).or_insert_with(|| {
-                labels.push(label);
-                labels.len() - 1
-            });
-
-            let chrom_id = chrom_map.get_id(chrom);
-            nodes_by_chrom
-                .entry(chrom_id)
-                .or_default()
-                .push(IntervalNode::new(start, end - 1, label_id)); // closed interval
-        }
-
-        // Build interval trees
-        let mut trees = HashMap::new();
-        for (k, v) in nodes_by_chrom {
-            trees.insert(k, COITree::new(&v));
-        }
-
-        log::info!(
-            "RegionEntropy: Loaded {} labels from {} regions",
-            labels.len(),
-            trees.values().map(|t| t.len()).sum::<usize>()
-        );
-
-        Ok(Self {
-            trees: Arc::new(trees),
-            stats: vec![EntropyStats::new(); labels.len()],
-            labels: Arc::new(labels),
-            factors,
-        })
+    /// A table over `trees`' sites, each fragment weighted by `factors` (none: uncorrected).
+    fn new(trees: Trees, labels: Arc<Vec<String>>, factors: Option<Arc<CorrectionFactors>>) -> Self {
+        Self { trees, stats: vec![EntropyStats::new(); labels.len()], labels, factors }
     }
 
     /// Write entropy output to TSV file
@@ -385,285 +398,171 @@ impl FragmentConsumer for RegionEntropyConsumer {
 /// # Arguments
 /// * `bed_path` - Path to input fragment BED.gz file
 /// * `region_path` - Path to region BED file (chrom, start, end, label)
-/// * `output_path` - Path to output TSV file (off-target/WGS-style)
-/// * `gc_correction_path` - Optional path to GC correction factors TSV
-/// * `target_regions_path` - Optional path to target regions BED (panel mode)
+/// * `output_path` - Path of the main table; the others are named after it
+/// * `gc_offtarget_path` - GC correction factors for the main table's fragments: off-target ones
+///   in a panel, every one in WGS
+/// * `gc_ontarget_path` - GC correction factors for on-target fragments (panel mode)
+/// * `target_regions_path` - Target regions BED: a panel run
 /// * `silent` - Suppress progress bar
 ///
-/// # Panel Mode Behavior
-/// When `target_regions_path` is provided:
-/// - Writes off-target entropy to `output_path` (WGS-like, uses all off-target reads)
-/// - Writes on-target entropy to `output_path.ontarget` suffix
-/// - This matches the dual-output pattern used by FSD, FSC, OCF
-///
-/// # GC Correction (Panel Mode)
-/// When both `gc_correction_path` and `gc_correction_ontarget_path` are provided:
-/// - Off-target fragments use `gc_correction_path` (WGS-like bias model)
-/// - On-target fragments use `gc_correction_ontarget_path` (capture-specific bias model)
-/// This is critical for accurate entropy calculation as on-target and off-target
-/// regions have fundamentally different GC bias profiles due to capture efficiency.
+/// Returns the labels written to the main table and to the `.ontarget` table, 0 for a table not
+/// written. A population whose factors are not given runs uncorrected, never with the other
+/// population's: its GC bias is not theirs, and the caller, which chose it, says why.
 #[pyfunction]
-#[pyo3(signature = (bed_path, region_path, output_path, gc_correction_path=None, gc_correction_ontarget_path=None, target_regions_path=None, silent=false))]
+#[pyo3(signature = (bed_path, region_path, output_path, gc_offtarget_path=None, gc_ontarget_path=None, target_regions_path=None, silent=false))]
 pub fn run_region_entropy(
     _py: Python,
     bed_path: String,
     region_path: String,
     output_path: String,
-    gc_correction_path: Option<String>,           // GC factors for off-target/WGS fragments
-    gc_correction_ontarget_path: Option<String>,  // GC factors for on-target fragments (panel mode)
+    gc_offtarget_path: Option<String>,
+    gc_ontarget_path: Option<String>,
     target_regions_path: Option<String>,
     silent: bool,
 ) -> PyResult<(usize, usize)> {
+    // CorrectionFactors::load() reads exactly the table the caller resolved. A table that exists
+    // but cannot be read is an error, never "uncorrected".
+    let load = |path: &Option<String>, population: &str| -> PyResult<Option<Arc<CorrectionFactors>>> {
+        let Some(p) = path else {
+            log::debug!("RegionEntropy: No {} GC correction factors provided", population);
+            return Ok(None);
+        };
+        let factors = CorrectionFactors::load(p.as_str()).map_err(|e| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "RegionEntropy: cannot load {} GC correction factors: {:#}", population, e))
+        })?;
+        log::info!("RegionEntropy: Loaded {} GC factors: {} ({} bins)", population, p, factors.data.len());
+        Ok(Some(Arc::new(factors)))
+    };
+    let factors_offtarget = load(&gc_offtarget_path, "off-target")?;
+    let factors_ontarget = load(&gc_ontarget_path, "on-target")?;
+
     let mut chrom_map = ChromosomeMap::new();
-
-    // -------------------------------------------------------------------------
-    // Load GC correction factors for off-target fragments (WGS-like)
-    // These factors correct for GC bias in off-target/genome-wide regions
-    // -------------------------------------------------------------------------
-    let factors_offtarget = if let Some(ref p) = gc_correction_path {
-        // CorrectionFactors::load() reads exactly the table the caller resolved
-        match CorrectionFactors::load(p.as_str()) {
-            Ok(f) => {
-                log::info!("RegionEntropy: Loaded OFF-TARGET GC factors: {} ({} bins)", 
-                          p, f.data.len());
-                Some(Arc::new(f))
-            }
-            Err(e) => {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "RegionEntropy: cannot load off-target GC correction factors: {:#}", e)));
-            }
-        }
-    } else {
-        log::debug!("RegionEntropy: No off-target GC correction factors provided");
-        None
-    };
-
-    // -------------------------------------------------------------------------
-    // Load GC correction factors for on-target fragments (panel mode)
-    // These factors correct for capture-specific GC bias in targeted regions. Without them the
-    // on-target fragments run uncorrected: the off-target model's GC bias is not theirs.
-    // -------------------------------------------------------------------------
-    let factors_ontarget = if let Some(ref p) = gc_correction_ontarget_path {
-        // CorrectionFactors::load() reads exactly the table the caller resolved
-        match CorrectionFactors::load(p.as_str()) {
-            Ok(f) => {
-                log::info!("RegionEntropy: Loaded ON-TARGET GC factors: {} ({} bins)", 
-                          p, f.data.len());
-                Some(Arc::new(f))
-            }
-            Err(e) => {
-                // A table that exists but cannot be read is an error, never "uncorrected".
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "RegionEntropy: cannot load on-target GC correction factors: {:#}", e)));
-            }
-        }
-    } else {
-        // WGS: no on-target fragments. A panel: the caller has warned why there is no table.
-        if target_regions_path.is_some() {
-            log::info!("RegionEntropy: no on-target GC model; on-target fragments run uncorrected");
-        }
-        None
-    };
-
-    // -------------------------------------------------------------------------
-    // Load target regions for panel mode (on/off-target split)
-    // -------------------------------------------------------------------------
-    let is_panel_mode = target_regions_path.is_some();
-    let targets: Option<Arc<TargetsById>> = if let Some(ref p) = target_regions_path {
-        let targets = Targets::read(Path::new(p))
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-        log::info!("RegionEntropy: panel mode, {} target intervals", targets.len());
-        Some(Arc::new(targets.by_id(&mut chrom_map)))
-    } else {
-        None
-    };
-
-    // -------------------------------------------------------------------------
-    // Create consumers with appropriate GC factors
-    // - all: uses off-target GC factors (WGS-like, for primary output)
-    // - on_target: uses on-target GC factors (capture-specific)
-    // - off_target: uses off-target GC factors
-    // -------------------------------------------------------------------------
-    
-    // "all" consumer - receives ALL fragments (primary output, WGS-comparable)
-    let consumer_all = RegionEntropyConsumer::new(
-        std::path::Path::new(&region_path),
-        &mut chrom_map,
-        factors_offtarget.clone(),  // Use off-target/WGS GC factors for primary
-    )
-    .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{:#}", e)))?;
-    
-    log::debug!("RegionEntropy: Created 'all' consumer (GC factors: {})", 
-               factors_offtarget.is_some());
-
-    // Panel mode consumers (on_target and off_target)
-    let (consumer_on, consumer_off) = if is_panel_mode {
-        // On-target consumer
-        let on = RegionEntropyConsumer::new(
-            std::path::Path::new(&region_path),
-            &mut chrom_map,
-            factors_ontarget.clone(),  // ON-TARGET uses capture-specific GC factors
-        ).map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{:#}", e)))?;
-        
-        // Off-target consumer
-        let off = RegionEntropyConsumer::new(
-            std::path::Path::new(&region_path),
-            &mut chrom_map,
-            factors_offtarget.clone(),  // OFF-TARGET uses WGS-like GC factors
-        ).map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{:#}", e)))?;
-        
-        log::debug!("RegionEntropy: Created on-target consumer (GC factors: {})", 
-                   factors_ontarget.is_some());
-        log::debug!("RegionEntropy: Created off-target consumer (GC factors: {})", 
-                   factors_offtarget.is_some());
-        
-        (Some(on), Some(off))
-    } else {
-        (None, None)
-    };
-
-    // Create a triple consumer wrapper for processing
-    let triple_consumer = TripleRegionEntropyConsumer {
-        all: consumer_all,
-        on_target: consumer_on,
-        off_target: consumer_off,
-        targets,
-    };
-
-    // Process fragments
-    let analyzer = FragmentAnalyzer::new(triple_consumer, 100_000);
-    let final_consumer = analyzer
-        .process_file(std::path::Path::new(&bed_path), &mut chrom_map, silent)
+    let targets = target_regions_path
+        .as_ref()
+        .map(|p| Targets::read(Path::new(p)))
+        .transpose()
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+    if targets.is_some() && factors_ontarget.is_none() {
+        // A panel run without an on-target model: the caller has warned why there is none.
+        log::info!("RegionEntropy: no on-target GC model; on-target fragments run uncorrected");
+    }
+    let sites = read_sites(Path::new(&region_path), &mut chrom_map, targets.as_ref())
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{:#}", e)))?;
+    if let (Some((panel, _)), Some(p)) = (&sites.panel, &target_regions_path) {
+        log::info!(
+            "panel {}: {} of {} sites, from targets {}",
+            crate::bed::shown(Path::new(&region_path)), n_sites(panel), n_sites(&sites.every),
+            crate::bed::shown(Path::new(p))
+        );
+    }
 
-    // -------------------------------------------------------------------------
-    // Write outputs - 6 files in panel mode, 2 files in WGS mode
-    // Summary files: .tsv (label, count, mean_size, entropy)
-    // Sync files: .sync.tsv (label, size, count, proportion)
-    // -------------------------------------------------------------------------
-    
-    // Helper function to construct output paths
-    fn make_output_path(base: &str, suffix: &str, is_sync: bool) -> String {
-        let sync_suffix = if is_sync { ".sync" } else { "" };
-        if base.contains(".raw.tsv") {
-            base.replace(".raw.tsv", &format!("{}{}.raw.tsv", suffix, sync_suffix))
-        } else {
-            base.replace(".tsv", &format!("{}{}.tsv", suffix, sync_suffix))
+    let tables = FragmentAnalyzer::new(
+        PopulationEntropy::new(sites, factors_offtarget, factors_ontarget),
+        100_000,
+    )
+    .process_file(Path::new(&bed_path), &mut chrom_map, silent)
+    .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+
+    let (n_main, n_on) = tables
+        .write_tables(&output_path)
+        .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("{:#}", e)))?;
+    if tables.ontarget.is_some() {
+        log::info!("RegionEntropy: panel mode - {} off-target, {} on-target labels", n_main, n_on);
+    } else {
+        log::info!("RegionEntropy: WGS mode - {} labels", n_main);
+    }
+    Ok((n_main, n_on))
+}
+
+/// Each fragment to its population's table. WGS: every fragment to `main`. A panel: off-target
+/// fragments to `main`, over every site; on-target fragments to `ontarget`, over the sites a
+/// target overlaps. No fragment is in two tables, so neither moves with the other population.
+#[derive(Clone)]
+struct PopulationEntropy {
+    main: RegionEntropyConsumer,
+    ontarget: Option<(RegionEntropyConsumer, Arc<TargetsById>)>,
+}
+
+impl PopulationEntropy {
+    /// `main_factors` weights the main table's fragments, `ontarget_factors` the on-target ones;
+    /// a population without factors runs uncorrected.
+    fn new(
+        sites: Sites,
+        main_factors: Option<Arc<CorrectionFactors>>,
+        ontarget_factors: Option<Arc<CorrectionFactors>>,
+    ) -> Self {
+        let Sites { labels, every, panel } = sites;
+        Self {
+            main: RegionEntropyConsumer::new(every, labels.clone(), main_factors),
+            ontarget: panel.map(|(trees, targets)| {
+                (RegionEntropyConsumer::new(trees, labels, ontarget_factors), targets)
+            }),
         }
     }
 
-    // 1. Write "all" output (primary - WGS-comparable)
-    let n_all = final_consumer.all.stats.iter().filter(|s| s.total_count > 0.0).count();
-    final_consumer.all
-        .write_output(std::path::Path::new(&output_path))
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-    
-    // Write "all" sync output
-    let sync_path = make_output_path(&output_path, "", true);
-    final_consumer.all
-        .write_sync_output(std::path::Path::new(&sync_path))
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-
-    // 2. Write on-target output (panel mode only)
-    let n_on = if let Some(ref on_target) = final_consumer.on_target {
-        let ontarget_path = make_output_path(&output_path, ".ontarget", false);
-        let ontarget_sync_path = make_output_path(&output_path, ".ontarget", true);
-        
-        let n = on_target.stats.iter().filter(|s| s.total_count > 0.0).count();
-        on_target
-            .write_output(std::path::Path::new(&ontarget_path))
-            .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-        on_target
-            .write_sync_output(std::path::Path::new(&ontarget_sync_path))
-            .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-        n
-    } else {
-        0
-    };
-
-    // 3. Write off-target output (panel mode only)
-    let n_off = if let Some(ref off_target) = final_consumer.off_target {
-        let offtarget_path = make_output_path(&output_path, ".offtarget", false);
-        let offtarget_sync_path = make_output_path(&output_path, ".offtarget", true);
-        
-        let n = off_target.stats.iter().filter(|s| s.total_count > 0.0).count();
-        off_target
-            .write_output(std::path::Path::new(&offtarget_path))
-            .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-        off_target
-            .write_sync_output(std::path::Path::new(&offtarget_sync_path))
-            .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-        n
-    } else {
-        0
-    };
-
-    if is_panel_mode {
-        log::info!("RegionEntropy: Panel mode - {} all, {} on-target, {} off-target labels", 
-                  n_all, n_on, n_off);
-    } else {
-        log::info!("RegionEntropy: WGS mode - {} labels", n_all);
+    /// Writes each table, named after `output_path`, and returns the labels in the main table and
+    /// in the `.ontarget` table.
+    fn write_tables(&self, output_path: &str) -> Result<(usize, usize)> {
+        let n_main = write_population(&self.main, output_path, "")?;
+        let n_on = match &self.ontarget {
+            Some((ontarget, _)) => write_population(ontarget, output_path, ".ontarget")?,
+            None => 0,
+        };
+        Ok((n_main, n_on))
     }
-
-    // Return (n_all, n_on) for backward compatibility
-    // Note: n_off is logged but not returned (could extend return type if needed)
-    Ok((n_all, n_on))
 }
 
-/// Triple consumer wrapper for all/on/off-target output (panel mode)
-/// 
-/// When in panel mode:
-/// - `all`: Receives ALL fragments (WGS-comparable, for primary PON baseline)
-/// - `on_target`: Receives only on-target fragments (capture-specific)
-/// - `off_target`: Receives only off-target fragments (background)
-/// 
-/// When NOT in panel mode:
-/// - `all`: Receives all fragments (same as WGS)
-/// - `on_target`: None
-/// - `off_target`: None
-#[derive(Clone)]
-struct TripleRegionEntropyConsumer {
-    /// ALL fragments (primary output, WGS-comparable)
-    all: RegionEntropyConsumer,
-    /// On-target fragments only (panel mode)
-    on_target: Option<RegionEntropyConsumer>,
-    /// Off-target fragments only (panel mode)
-    off_target: Option<RegionEntropyConsumer>,
-    /// The targets, for on/off-target routing
-    targets: Option<Arc<TargetsById>>,
-}
-
-impl FragmentConsumer for TripleRegionEntropyConsumer {
+impl FragmentConsumer for PopulationEntropy {
     fn name(&self) -> &str {
-        "TripleRegionEntropy"
+        "RegionEntropy"
     }
 
     fn consume(&mut self, frag: &Fragment) {
-        // ALL fragments go to the 'all' consumer (WGS-comparable)
-        self.all.consume(frag);
-        
-        // Determine if fragment overlaps target regions (panel mode)
-        let is_on_target = self.targets.as_ref().is_some_and(|t| t.covers(frag));
-
-        // Route to on_target or off_target based on overlap
-        if is_on_target {
-            if let Some(ref mut on_target) = self.on_target {
-                on_target.consume(frag);
-            }
-        } else if let Some(ref mut off_target) = self.off_target {
-            off_target.consume(frag);
+        match &mut self.ontarget {
+            Some((ontarget, targets)) if targets.covers(frag) => ontarget.consume(frag),
+            _ => self.main.consume(frag),
         }
     }
 
     fn merge(&mut self, other: Self) {
-        self.all.merge(other.all);
-        if let (Some(ref mut on), Some(other_on)) = (&mut self.on_target, other.on_target) {
-            on.merge(other_on);
-        }
-        if let (Some(ref mut off), Some(other_off)) = (&mut self.off_target, other.off_target) {
-            off.merge(other_off);
+        self.main.merge(other.main);
+        if let (Some((ontarget, _)), Some((other_on, _))) = (&mut self.ontarget, other.ontarget) {
+            ontarget.merge(other_on);
         }
     }
+}
+
+/// `output_path` with `suffix` (`""` or `".ontarget"`), and `.sync` for the sync table, before
+/// its `.raw.tsv` or `.tsv`.
+fn output_name(output_path: &str, suffix: &str, is_sync: bool) -> String {
+    let sync_suffix = if is_sync { ".sync" } else { "" };
+    if output_path.contains(".raw.tsv") {
+        output_path.replace(".raw.tsv", &format!("{}{}.raw.tsv", suffix, sync_suffix))
+    } else {
+        output_path.replace(".tsv", &format!("{}{}.tsv", suffix, sync_suffix))
+    }
+}
+
+/// One population's summary and sync tables, and the number of labels they hold. With no fragment
+/// at any of its sites neither is written, and a file an earlier run left at either name is
+/// removed, so what is there afterwards is this run's or nothing (#143).
+fn write_population(table: &RegionEntropyConsumer, output_path: &str, suffix: &str) -> Result<usize> {
+    let summary = output_name(output_path, suffix, false);
+    let sync = output_name(output_path, suffix, true);
+    let n_labels = table.stats.iter().filter(|s| s.total_count > 0.0).count();
+    if n_labels == 0 {
+        remove_if_present(Path::new(&summary))?;
+        remove_if_present(Path::new(&sync))?;
+        log::info!(
+            "RegionEntropy: no fragment at any site, so {} is not written",
+            crate::bed::shown(Path::new(&summary))
+        );
+        return Ok(0);
+    }
+    table.write_output(Path::new(&summary))?;
+    table.write_sync_output(Path::new(&sync))?;
+    Ok(n_labels)
 }
 
 // =============================================================================
@@ -898,9 +797,9 @@ mod region_bed_tests {
         let dir = tempfile::tempdir().unwrap();
         let wrong: Vec<String> = test_beds::damaged(dir.path()).iter().filter_map(|path| {
             let name = test_beds::name(path);
-            match RegionEntropyConsumer::new(path, &mut ChromosomeMap::new(), None) {
-                Ok(c) => Some(format!("{}: read as {} of {} labels, without an error",
-                                      name, c.labels.len(), N_REGIONS)),
+            match read_sites(path, &mut ChromosomeMap::new(), None) {
+                Ok(s) => Some(format!("{}: read as {} of {} labels, without an error",
+                                      name, s.labels.len(), N_REGIONS)),
                 Err(e) if !format!("{:#}", e).contains(name) =>
                     Some(format!("{}: the error does not name the file: {:#}", name, e)),
                 Err(_) => None,
@@ -958,5 +857,116 @@ mod writer_tests {
              TFBS_A\t4.0\t100.00\t0.0000\n\
              TFBS_B\t3.0\t161.33\t0.9183\n"
         );
+    }
+}
+
+#[cfg(test)]
+mod population_tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// - A, chr1:100-200, holds a target (chr1:150-160): a panel site.
+    /// - B, chr1:300-400, beside a target that ends at 300: shares no base, not a panel site.
+    /// - C, `2`:500-600 here and `chr2`:590-700 in the targets: a panel site, whatever the
+    ///   contig is called.
+    /// - D, chr1:160-170, beside A's target: not a panel site.
+    /// - E, chr3:100-200, on a contig no target names: not a panel site.
+    const SITES: &str = "chr1\t100\t200\tA\nchr1\t300\t400\tB\n2\t500\t600\tC\n\
+                         chr1\t160\t170\tD\nchr3\t100\t200\tE\n";
+    const TARGETS: &str = "chr1\t150\t160\nchr1\t290\t300\nchr2\t590\t700\n";
+
+    fn sites(dir: &Path, panel: bool, chrom_map: &mut ChromosomeMap) -> Sites {
+        let path = dir.join("sites.bed");
+        std::fs::write(&path, SITES).unwrap();
+        let targets = panel.then(|| {
+            let bed = dir.join("targets.bed");
+            std::fs::write(&bed, TARGETS).unwrap();
+            Targets::read(&bed).unwrap()
+        });
+        read_sites(&path, chrom_map, targets.as_ref()).unwrap()
+    }
+
+    fn labels(sites: &Sites, trees: &Trees) -> BTreeSet<String> {
+        trees.values().flat_map(|t| t.iter().map(|n| sites.labels[*n.metadata].clone())).collect()
+    }
+
+    /// Off target: chr1:110-140, length 30, at A only.
+    /// On target: chr1:140-175, length 35, over A's target, at A and at D.
+    fn tables(panel: bool) -> PopulationEntropy {
+        let dir = tempfile::tempdir().unwrap();
+        let mut chrom_map = ChromosomeMap::new();
+        let mut p = PopulationEntropy::new(sites(dir.path(), panel, &mut chrom_map), None, None);
+        let chrom_id = chrom_map.get_id("1");
+        for (start, end) in [(110, 140), (140, 175)] {
+            p.consume(&Fragment { chrom_id, start, end, length: end - start, gc: 0.5, weight: 1.0 });
+        }
+        p
+    }
+
+    /// Each label with a fragment, and the lengths counted there.
+    fn rows(table: &RegionEntropyConsumer) -> BTreeMap<String, Vec<usize>> {
+        table.labels.iter().zip(&table.stats)
+            .filter(|(_, s)| s.total_count > 0.0)
+            .map(|(label, s)| {
+                let lengths = (0..=MAX_LEN).filter(|&i| s.len_counts[i] > 0.0).collect();
+                (label.clone(), lengths)
+            })
+            .collect()
+    }
+
+    fn expect(pairs: &[(&str, &[usize])]) -> BTreeMap<String, Vec<usize>> {
+        pairs.iter().map(|(label, lengths)| (label.to_string(), lengths.to_vec())).collect()
+    }
+
+    /// Spec done check 8: the panel's sites are derived from its targets by the rule the
+    /// bundled subsets were cut with, a site sharing at least one base with a target.
+    #[test]
+    fn panel_sites_are_the_sites_a_target_overlaps() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = sites(dir.path(), true, &mut ChromosomeMap::new());
+        let (panel, _) = s.panel.as_ref().expect("a panel run has panel sites");
+        assert_eq!(labels(&s, panel), BTreeSet::from(["A".into(), "C".into()]));
+        assert_eq!(labels(&s, &s.every).len(), 5, "the main table keeps every site");
+    }
+
+    #[test]
+    fn main_counts_only_off_target_fragments() {
+        assert_eq!(rows(&tables(true).main), expect(&[("A", &[30])]));
+    }
+
+    /// At the panel's sites only: not at D, which the on-target fragment also covers.
+    #[test]
+    fn ontarget_counts_only_on_target_fragments() {
+        let p = tables(true);
+        let (ontarget, _) = p.ontarget.as_ref().expect("a panel run has an on-target table");
+        assert_eq!(rows(ontarget), expect(&[("A", &[35])]));
+    }
+
+    #[test]
+    fn wgs_counts_every_fragment_in_main() {
+        let p = tables(false);
+        assert_eq!(rows(&p.main), expect(&[("A", &[30, 35]), ("D", &[35])]));
+        assert!(p.ontarget.is_none(), "WGS has no on-target table");
+    }
+
+    /// A population with no fragment at any of its sites writes no table: the run says so
+    /// rather than ship a header. A file an earlier run left at that name goes, or it would be
+    /// read as this run's (#143).
+    #[test]
+    fn a_table_with_no_row_is_not_written_and_an_earlier_one_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut chrom_map = ChromosomeMap::new();
+        let mut p = PopulationEntropy::new(sites(dir.path(), true, &mut chrom_map), None, None);
+        let chrom_id = chrom_map.get_id("1");
+        p.consume(&Fragment { chrom_id, start: 110, end: 140, length: 30, gc: 0.5, weight: 1.0 });
+        let names = ["s.TFBS.tsv", "s.TFBS.sync.tsv", "s.TFBS.ontarget.tsv", "s.TFBS.ontarget.sync.tsv"];
+        for name in names {
+            std::fs::write(dir.path().join(name), "earlier run\n").unwrap();
+        }
+        let output = dir.path().join("s.TFBS.tsv");
+        assert_eq!(p.write_tables(output.to_str().unwrap()).unwrap(), (1, 0));
+        let present: Vec<&str> = names.into_iter().filter(|n| dir.path().join(n).exists()).collect();
+        assert_eq!(present, ["s.TFBS.tsv", "s.TFBS.sync.tsv"]);
+        assert_ne!(std::fs::read_to_string(&output).unwrap(), "earlier run\n");
     }
 }

@@ -488,12 +488,10 @@ _NAMED = {
 def test_a_tool_is_held_to_the_folder_s_targets_where_they_change_what_it_writes(
     sample, tmp_path, tool, case
 ):
-    """fsc, motif and region-entropy split their tables by the targets, and region-mds compares
-    its PON with them: scored on other targets than the folder's, it would score the sample
-    against donors on other targets. Each compares them with the folder's record, the file and
-    its intervals. Unscored, region-mds writes nothing that depends on them (they select no
-    fragments), and is not held to them, as fsc is not held to an E1 setting where it writes no
-    gene FSC.
+    """fsc, motif and region-entropy split their tables by the targets, and region-mds counts
+    only the fragments on them and, scored, compares its PON with them. Each compares them with
+    the folder's record, the file and its intervals. region-mds was held to them only when it
+    scored: unscored on other targets, it would now write tables from other fragments.
     """
     out = tmp_path / "out"
     assert (
@@ -511,10 +509,12 @@ def test_a_tool_is_held_to_the_folder_s_targets_where_they_change_what_it_writes
         args = [a for a in args if a != "--skip-pon"] + ["-P", pon]
     result = _cli(*args, "-T", targets)
 
-    if case == "same" or tool == "region-mds-unscored":
+    if case == "same":
         assert result.exit_code == 0, result.output
         return
-    assert result.exit_code == EXIT.get(tool, 1), result.output
+    assert result.exit_code == EXIT.get(
+        tool.removesuffix("-unscored"), 1
+    ), result.output
     said = plain(result.output)
     assert _NAMED[case] in said, said
     assert "Traceback" not in result.output

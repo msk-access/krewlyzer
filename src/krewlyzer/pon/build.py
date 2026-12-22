@@ -117,7 +117,7 @@ from krewlyzer.core.output_provenance import (
     record_stage_outcomes,
     target_regions_digest,
 )
-from krewlyzer.core.output_utils import convert_rust_tsv, drop_tables
+from krewlyzer.core.output_utils import drop_tables
 
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
@@ -299,9 +299,15 @@ def _region_mds_for_donor(
     output_dir: Path,
     sample_name: str,
     params: SampleParams,
+    target_regions: Optional[Path],
 ) -> None:
     """Region-MDS for one donor, into its folder, and what it did into the donor's record
     (`region_mds`), as run-all records it.
+
+    It runs run-all's own stage (`region_mds_stage`) on the build's targets (None for WGS) and
+    read filters, unscored: a donor's tables are what a sample's are, on target only in a panel.
+    The build had its own call into Rust, which took no targets, so a panel donor counted every
+    fragment in an exon.
 
     Its tables are the only source of the region_mds and region_mds_exon baselines, and both
     routes take them only from a donor whose record says the stage ran: the aggregation here and
@@ -310,6 +316,8 @@ def _region_mds_for_donor(
     donor is left out of those two baselines with the reason, and counted there
     (`baseline_donors`).
     """
+    from krewlyzer.region_mds import region_mds_stage
+
     if not str(sample_path).endswith((".bam", ".cram")):
         outcome = Outcome("unavailable")
         why = "the input is a fragment BED, and region-mds reads alignment records"
@@ -317,38 +325,28 @@ def _region_mds_for_donor(
         outcome = Outcome("unavailable")
         why = f"no gene BED resolved for assay {assay!r}"
     else:
-        exon, gene = (
-            output_dir / f"{sample_name}.MDS.{t}.tsv" for t in ("exon", "gene")
-        )
         try:
-            _core.region_mds.run_region_mds(
-                str(sample_path),  # BAM/CRAM path
-                str(reference),  # Reference FASTA
-                str(gene_bed),  # Gene BED file
-                str(exon),  # Per-exon output
-                str(gene),  # Per-gene output
-                e1_only=False,
+            region_mds_stage(
+                sample_path,
+                reference,
+                output_dir,
+                gene_bed=gene_bed,
+                genome=params.genome,
+                assay=assay,
+                sample_name=sample_name,
                 mapq=params.mapq,
-                min_len=params.minlen,
-                # The sample's own cap, not a hardcoded 400.
-                #
-                # `run-all` runs region-mds at maxlen=1000, and `run-all` is
-                # how every sample is measured at scoring time. A baseline
-                # fitted over 65-400bp and a sample measured over 65-1000bp
-                # are not the same quantity: MDS is normalised entropy, so the
-                # wider window sees more fragments and reads higher.
-                #
-                # Measured on the xs2 duplex cohort, same 21 donors both ways:
-                # every one of 146 genes shifted up, +0.0043 +/- 0.0016, which
-                # against the baseline's own sigma of 0.0043 is a median z bias
-                # of +1.15 -- 86 genes past 1 sigma and 11 past 2 -- in every
-                # healthy sample, from the cap alone. Invariant #6.
-                max_len=params.maxlen,
+                minlen=params.minlen,
+                # The build's cap, which is the sample's: a baseline fitted over 65-400bp
+                # against samples measured over 65-1000bp read +1.15 sigma high in every
+                # healthy sample (xs2 duplex cohort, 146 genes). Invariant #6.
+                maxlen=params.maxlen,
+                skip_pon=True,
                 silent=True,
+                target_regions=target_regions,
+                output_format=CACHE_FORMAT,
+                compress=False,
+                owns_sample_record=True,
             )
-            # Rust writes TSV; the cache holds each table in the build's format.
-            for table in (exon, gene):
-                convert_rust_tsv(table, output_format=CACHE_FORMAT, compress=False)
             outcome, why = Outcome("ran"), ""
         except Exception as exc:
             outcome = Outcome.failed(exc)
@@ -465,7 +463,14 @@ def _process_sample_subprocess(
     )
 
     _region_mds_for_donor(
-        sample_path, reference, gene_bed, assay, output_dir, sample_name, sample_params
+        sample_path,
+        reference,
+        gene_bed,
+        assay,
+        output_dir,
+        sample_name,
+        sample_params,
+        target_regions,
     )
 
     return outputs
@@ -1245,6 +1250,7 @@ def build_pon(
                         Path(temp_output_dir) / sample_name,
                         sample_name,
                         sample_params,
+                        resolved_target_path if is_panel_mode else None,
                     )
                     _check_made_donor(Path(temp_output_dir) / sample_name)
                     # Last, as in the subprocess path, where region-MDS runs in the worker: a
@@ -1324,10 +1330,10 @@ def build_pon(
         all_gc_data_ontarget = collected.gc_ontarget
         all_fsd_data = collected.fsd
         all_fsd_data_ontarget = collected.fsd_ontarget
-        # OCF splits fragments by target overlap; each part needs a separate baseline.
+        # OCF: one population per table (a panel's off-target fragments in the main one, its
+        # on-target ones in `.ontarget`); each needs a baseline of its own.
         all_ocf_data = collected.ocf
         all_ocf_data_ontarget = collected.ocf_ontarget
-        all_ocf_data_offtarget = collected.ocf_offtarget
         all_mds_data = collected.mds
         all_mds_data_ontarget = collected.mds_ontarget
         # Breakpoint 4-mers need their own baseline: they span the cut site and
@@ -1401,14 +1407,6 @@ def build_pon(
                 f"  Computing on-target OCF baseline ({len(all_ocf_data_ontarget)} samples)..."
             )
             ocf_baseline_ontarget = _compute_ocf_baseline(all_ocf_data_ontarget)
-
-        # Build off-target OCF baseline (panel mode only)
-        ocf_baseline_offtarget = None
-        if is_panel_mode and all_ocf_data_offtarget:
-            logger.info(
-                f"  Computing off-target OCF baseline ({len(all_ocf_data_offtarget)} samples)..."
-            )
-            ocf_baseline_offtarget = _compute_ocf_baseline(all_ocf_data_offtarget)
 
         # Build MDS baseline
         mds_baseline = None
@@ -1576,7 +1574,6 @@ def build_pon(
             wps_baseline_panel=wps_baseline_panel,
             ocf_baseline=ocf_baseline,
             ocf_baseline_ontarget=ocf_baseline_ontarget,
-            ocf_baseline_offtarget=ocf_baseline_offtarget,
             mds_baseline=mds_baseline,
             mds_baseline_ontarget=mds_baseline_ontarget,
             breakpoint_motif_baseline=breakpoint_motif_baseline,
@@ -1750,15 +1747,6 @@ def build_pon(
                 _baseline_status(
                     "ocf_baseline_ontarget",
                     ocf_baseline_ontarget,
-                    lambda b: (
-                        f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
-                    ),
-                )
-            )
-            logger.info(
-                _baseline_status(
-                    "ocf_baseline_offtarget",
-                    ocf_baseline_offtarget,
                     lambda b: (
                         f"{len(b.regions)} regions" if hasattr(b, "regions") else "OK"
                     ),
@@ -2832,15 +2820,6 @@ def _save_pon_model(
         ocf_ontarget_df = model.ocf_baseline_ontarget.regions.copy()
         ocf_ontarget_df["table"] = "ocf_baseline_ontarget"
 
-    # Build off-target OCF baseline DataFrame (panel mode)
-    ocf_offtarget_df = pd.DataFrame()
-    if (
-        model.ocf_baseline_offtarget
-        and model.ocf_baseline_offtarget.regions is not None
-    ):
-        ocf_offtarget_df = model.ocf_baseline_offtarget.regions.copy()
-        ocf_offtarget_df["table"] = "ocf_baseline_offtarget"
-
     # Build MDS baseline DataFrame
     mds_df = pd.DataFrame()
     if model.mds_baseline:
@@ -3105,8 +3084,6 @@ def _save_pon_model(
         all_dfs.append(ocf_df)
     if not ocf_ontarget_df.empty:
         all_dfs.append(ocf_ontarget_df)
-    if not ocf_offtarget_df.empty:
-        all_dfs.append(ocf_offtarget_df)
     if not mds_df.empty:
         all_dfs.append(mds_df)
     if not mds_ontarget_df.empty:

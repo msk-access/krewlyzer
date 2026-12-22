@@ -38,6 +38,13 @@ DEFAULT_READ_LEN = 50
 CPG_BLOCK_START = 100_000
 CPG_BLOCK_LEN = 20_000
 
+#: The header of a panel's gene BED in the bundled layout (`data/genes/GRCh37/xs1.genes.bed.gz`):
+#: a file without it is the WGS layout, in which the panel parser finds no gene.
+PANEL_GENE_HEADER = (
+    "#chrom\tstart\tend\tgene\tname\ttranscript_id\texon_number\tstrand"
+    "\tis_e1\tis_alt_e1\tis_first_captured"
+)
+
 
 @dataclass(frozen=True)
 class FragmentSpec:

@@ -69,20 +69,25 @@ def run_unified_pipeline(
     output_format: str,
     compress: bool,
     silent: bool,
-) -> None:
+) -> list[str]:
     """Single-pass Rust engine: FSC, WPS, FSD and OCF over the fragment BED, each fragment
     weighted by its own population's GC table (the on-target one when the targets cover it, else
-    the off-target one); a population without a table runs uncorrected."""
+    the off-target one); a population without a table runs uncorrected. Returns the name of
+    every OCF intermediate written into ``ocf_output``: the main pair, then in panel mode the
+    on-target pair, and none for a population no fragment reached or without OCF."""
     ...
 
 def aggregate_by_gene(
     bed_path: str,
     gene_bed_path: str,
     output_path: str,
-    gc_factors_path: str | None,
-    aggregate_by: str,
+    gc_factors_path: str | None = None,
+    aggregate_by: str = "gene",
+    target_regions_path: str | None = None,
 ) -> int:
-    """Aggregate fragment counts by gene region from FSC BED output.
+    """Aggregate fragment counts by gene region from FSC BED output. With
+    ``target_regions_path`` (a panel run), only fragments that share a base with a target are
+    counted, normalization included.
 
     Returns:
         Number of gene regions written.
@@ -326,15 +331,19 @@ class region_entropy:
         bed_path: str,
         region_path: str,
         output_path: str,
-        gc_correction_path: str | None,
-        gc_correction_ontarget_path: str | None,
+        gc_offtarget_path: str | None = None,
+        gc_ontarget_path: str | None = None,
         target_regions_path: str | None = None,
         silent: bool = False,
     ) -> tuple[int, int]:
-        """Compute per-region entropy from fragment BED file.
+        """Compute per-label entropy from a fragment BED file, one population per table.
+
+        WGS: every fragment in the main table. Panel (``target_regions_path``): off-target
+        fragments at every site in the main table, on-target fragments at the sites a target
+        overlaps in the ``.ontarget`` table. A table with no row is not written.
 
         Returns:
-            (n_off_target_regions, n_on_target_regions)
+            (labels in the main table, labels in the .ontarget table); 0 for a table not written
         """
         ...
 
@@ -369,8 +378,10 @@ class region_mds:
         min_len: int,
         max_len: int,
         silent: bool,
+        target_regions_path: str | None = None,
     ) -> tuple[int, int]:
-        """Compute per-region Motif Diversity Score.
+        """Compute per-region Motif Diversity Score. With ``target_regions_path`` (a panel
+        run), only fragments that share a base with a target are counted.
 
         Returns:
             (n_exon_regions, n_gene_regions)

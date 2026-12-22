@@ -261,12 +261,15 @@ def aggregate_by_gene(
     gene_bed_path: Optional[Path] = None,
     output_format: str = "tsv",
     compress: bool = False,
+    target_regions: Optional[Path] = None,
 ) -> Path:
     """
     Aggregate fragment counts for panel-specific FSC using Rust implementation.
 
     This function counts fragments per gene using the high-performance Rust engine,
-    applying GC correction if factors are available.
+    applying GC correction if factors are available. Given a panel run's targets, it counts
+    only the fragments that share a base with one, normalization included: one population per
+    table.
 
     Args:
         fragments_bed: Path to fragment BED file from extract step
@@ -279,6 +282,7 @@ def aggregate_by_gene(
         gene_bed_path: Path to gene BED file (if provided, used directly by Rust)
         output_format: "tsv", "parquet", or "both" (default: "tsv")
         compress: Gzip TSV output (only when output_format is tsv or both)
+        target_regions: A panel run's targets BED; None counts every fragment (WGS)
 
     Returns:
         Path to output file
@@ -339,6 +343,7 @@ def aggregate_by_gene(
         str(tsv_path),
         gc_factors_path,
         aggregate_by,
+        str(target_regions) if target_regions else None,
     )
 
     # Cleanup temp files if we created them

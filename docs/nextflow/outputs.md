@@ -14,7 +14,7 @@ results/
 ├── {sample}.EndMotif1mer.tsv               # 1-mer end motif + Jagged Index
 ├── {sample}.BreakPointMotif.tsv            # Breakpoint motif frequencies
 ├── {sample}.MDS.tsv                        # Motif Diversity Score
-├── {sample}.FSC.tsv                        # Fragment size coverage (off-target)
+├── {sample}.FSC.tsv                        # Fragment size coverage
 ├── {sample}.FSR.tsv                        # Fragment size ratio
 ├── {sample}.FSD.tsv                        # Fragment size distribution (per arm)
 ├── {sample}.WPS.parquet                    # WPS nucleosome profiles (foreground)
@@ -28,7 +28,10 @@ results/
 
 ## Panel Mode Outputs (with `--assay` or `--targets`)
 
-When assay or targets are provided, additional on-target and panel-specific files are generated:
+When assay or targets are provided, additional on-target and panel-specific files are generated.
+Each table holds one population: every main table above holds the off-target fragments, each
+`.ontarget` table the on-target ones, and the gene FSC, region FSC and region MDS tables the
+on-target fragments in their regions. The WPS tables read every fragment at their anchors.
 
 ```
 results/
@@ -54,11 +57,9 @@ results/
 │── # WPS (panel-specific anchors)
 ├── {sample}.WPS.panel.parquet                  # Panel gene WPS profiles
 │
-│── # OCF (on/off-target + panel-filtered OCRs)
+│── # OCF on-target (the main OCF tables hold the off-target fragments)
 ├── {sample}.OCF.ontarget.tsv
 ├── {sample}.OCF.ontarget.sync.tsv
-├── {sample}.OCF.offtarget.tsv
-├── {sample}.OCF.offtarget.sync.tsv
 │
 │── # TFBS/ATAC (on-target + sync)
 ├── {sample}.TFBS.ontarget.tsv
@@ -156,13 +157,10 @@ into.
     it could not fit, stay; nor is run-all over a tool-level folder, where tool-level tables
     run-all does not write stay beside its new record.
 
-Not published: `fsr`'s copy of `fsc_counts` (`fsc` publishes the same table), and the Rust
-intermediates `region-entropy` leaves (`*.raw.tsv`).
+Left out of `--outdir`: `fsr`'s copy of `fsc_counts` (`fsc` copies the same table there).
 
 Still different from run-all:
 
-- `region-entropy` run on its own writes no `TFBS/ATAC.sync` tables
-  ([#100](https://github.com/msk-access/krewlyzer/issues/100)).
 - mFSD is GC-corrected only for a sample the run extracts: it reads the BAM and is given
   extraction's tables, so for a samplesheet BED's sample (the BED tools read the tables beside
   that BED) and an `mfsd_bam`-only row it runs uncorrected. Run-all always extracts.
@@ -170,9 +168,9 @@ Still different from run-all:
 - A sample with no variants in the MAF gets a 0-row `mFSD` table. Run-all writes none and records
   `mfsd_status = no_variants`. Tool-level mode drops only filtered MAFs of 100 bytes or less, and a
   real MAF's header alone is longer.
-- On a genome with no bundled OCF regions (hg38), `krewlyzer ocf` writes nothing and exits 0, so
-  the `ocf` task fails for want of its tables and, under a retry-then-ignore error strategy, is
-  dropped. Run-all skips OCF on that genome.
+- On a genome with no bundled OCF regions (hg38), the `ocf` task succeeds and writes no table; only
+  a WARNING in its log says why. Run-all writes none either, and records it in the sample's
+  metadata (`ocf_status = unavailable`).
 
 ---
 

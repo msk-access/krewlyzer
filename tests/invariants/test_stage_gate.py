@@ -252,20 +252,21 @@ _SPLIT_STAGES = (
     "fsr_ontarget",
     "fsd_ontarget",
     "ocf_ontarget",
-    "ocf_offtarget",
     "motif_ontarget",
 )
 
 
-#: Why a split stage wrote nothing, as the gate tells a user: OCF counts a fragment only where it
-#: overlaps an OCF region, so its reason is its own.
+#: Why a split stage wrote nothing, as the gate tells a user: OCF counts a fragment only at an
+#: OCF region it starts or ends in, so its reason is its own.
 _NO_FRAGMENT = "no on-target fragment of this run was counted"
 _ABSENT_BECAUSE = {
     "fsc_ontarget": _NO_FRAGMENT,
     "fsr_ontarget": _NO_FRAGMENT,
     "fsd_ontarget": _NO_FRAGMENT,
-    "ocf_ontarget": "no on-target fragment of this run overlapped an OCF region",
-    "ocf_offtarget": "no off-target fragment of this run overlapped an OCF region",
+    "ocf_ontarget": (
+        "its OCF regions file is missing, or no on-target fragment of this run started or ended "
+        "in an OCF region"
+    ),
     "motif_ontarget": _NO_FRAGMENT,
 }
 

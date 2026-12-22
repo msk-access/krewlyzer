@@ -147,10 +147,10 @@ def region_mds_stage(
     its place. Named `region_mds_stage` because `run_region_mds` is the Rust entry point.
     ``owns_sample_record`` is set by run-all, which owns the sample's record and has checked it:
     it skips the checks of the folder's settings and of a second PON. ``target_regions`` are the
-    targets the PON is checked against (`refuse_other_targets`), resolved by the caller as every
-    tool resolves them: run-all's, or the command's. When it scores, they are also compared with
-    the folder's record. They select no fragments: Region MDS counts every fragment in the gene
-    BED's regions.
+    run's targets, resolved by the caller as every tool resolves them: run-all's, or the
+    command's. Region MDS counts only the fragments that share a base with one (every fragment
+    without targets), the PON is checked against them (`refuse_other_targets`), and they are
+    compared with the folder's record.
     """
     from krewlyzer import _core
     from krewlyzer.assets import AssetManager
@@ -259,19 +259,14 @@ def region_mds_stage(
         try:
             # The filters it takes: it reads the BAM, so with other ones its tables would come
             # from fragments the sample's BED does not hold.
+            # The targets too: they select the fragments it counts.
             settings = {
                 "genome": genome,
                 "assay": assay,
+                "target_regions": target_regions,
+                "target_regions_sha256": target_regions_digest(target_regions),
                 **filter_settings(mapq=mapq, minlen=minlen, maxlen=maxlen),
             }
-            if resolved_pon_path is not None:
-                # The targets only when it scores: they select no fragments, and are what its
-                # PON is compared with, so on other ones it would score against donors on other
-                # targets.
-                settings["target_regions"] = target_regions
-                settings["target_regions_sha256"] = target_regions_digest(
-                    target_regions
-                )
             refuse_a_different_configuration(
                 output,
                 sample_name,
@@ -356,6 +351,7 @@ def region_mds_stage(
         minlen,
         maxlen,
         silent,
+        target_regions_path=str(target_regions) if target_regions else None,
     )
 
     logger.info(f"Region-MDS complete: {n_regions} regions, {n_genes} genes")
@@ -538,13 +534,13 @@ def region_mds(
         None,
         "--target-regions",
         "-T",
-        help="Targets BED the PON is compared with (default: the --assay's bundled targets). "
-        "Selects no fragments",
+        help="Targets BED: only fragments that share a base with one are counted, and the PON "
+        "is compared with them (default: the --assay's bundled targets)",
     ),
     skip_target_regions: bool = typer.Option(
         False,
         "--skip-target-regions",
-        help="Compare the PON with no targets (WGS), even when --assay has bundled targets",
+        help="No targets (WGS): count every fragment, even when --assay has bundled targets",
     ),
     sample_name: Optional[str] = typer.Option(
         None,

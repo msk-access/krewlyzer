@@ -52,7 +52,7 @@ impl MultiConsumer {
         _empty: bool,     // for WPS (unused with Parquet)
         output_format: &str,
         compress: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<String>> {
         if let Some(c) = &self.fsc {
             if let Some(p) = fsc_path {
                 // FSC counts are an internal intermediate; keep as TSV for now.
@@ -86,6 +86,9 @@ impl MultiConsumer {
             }
         }
         
+        // The OCF intermediates this pass wrote, by name: the caller records each OCF table from
+        // these, not from what it finds on disk. Empty without OCF.
+        let mut ocf_written = Vec::new();
         if let Some(c) = &self.ocf {
             if let Some(p) = ocf_dir {
                 // OCF writes into a *temp* directory that Python then moves and
@@ -102,12 +105,12 @@ impl MultiConsumer {
                 // temp directory. Six tables gone, no warning -- an absent file
                 // is indistinguishable from "OCF was not requested". Under
                 // `both` it wrote a Parquet that was discarded unread.
-                c.write_output_format(&p, "tsv", false)
+                ocf_written = c.write_output_format(&p, "tsv", false)
                     .context("Writing OCF intermediate output")?;
             }
         }
         
-        Ok(())
+        Ok(ocf_written)
     }
 }
 
@@ -133,6 +136,9 @@ impl FragmentConsumer for MultiConsumer {
     }
 }
 
+/// One pass over the fragment BED for FSC, WPS, FSD and OCF. Returns the name of every OCF
+/// intermediate written into `ocf_output` (`OcfConsumer::write_output_format`): empty without
+/// OCF, and without the table of a population no fragment reached.
 #[pyfunction]
 #[pyo3(signature = (
     bed_path,
@@ -190,7 +196,7 @@ pub fn run_unified_pipeline(
     compress: bool,
     // Progress control
     silent: bool,
-) -> PyResult<()> {
+) -> PyResult<Vec<String>> {
     use crate::gc_correction::PopulationModels;
     use std::sync::Arc;
     
@@ -294,7 +300,7 @@ pub fn run_unified_pipeline(
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
         
     // 5. Write Outputs (format-aware: TSV / Parquet / both, with optional gzip)
-    final_consumer.write_outputs(
+    let ocf_written = final_consumer.write_outputs(
         fsc_output,
         wps_output,
         wps_background_output,
@@ -308,5 +314,5 @@ pub fn run_unified_pipeline(
     // FSD output") and dropped the path a writer named in its own error.
     .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("{e:#}")))?;
     
-    Ok(())
+    Ok(ocf_written)
 }

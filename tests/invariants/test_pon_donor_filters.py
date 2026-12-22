@@ -791,6 +791,61 @@ def test_a_kept_cache_rebuilds_the_same_pon(
 
 
 @pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
+def test_a_bam_donors_region_mds_is_what_region_mds_writes_for_it(
+    cohort_env, tmp_path, monkeypatch
+):
+    """A BAM donor's region-MDS tables are what `region-mds` writes for that BAM on the build's
+    targets, so the region_mds baselines hold the population a sample's tables hold. The build
+    ran its own region-MDS pass, which took no targets: a panel donor counted every fragment in
+    an exon, and a sample only its on-target ones. Each exon here is its target block and 10 kb
+    either side, so it holds off-target fragments too."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.assets import AssetManager
+    from krewlyzer.cli import app
+
+    from .pon_donor import TARGET_BLOCKS
+    from .synth import PANEL_GENE_HEADER
+
+    genes = tmp_path / "genes.bed"
+    exons = [
+        f"{chrom}\t{start - 10_000}\t{end + 10_000}\tGENE{i:02d}\tGENE{i:02d}_1\t"
+        f"ENST{i:05d}.1\t1\t+\t1\t0\t1"
+        for i, (chrom, start, end) in enumerate(TARGET_BLOCKS)
+    ]
+    genes.write_text("\n".join([PANEL_GENE_HEADER, *exons]) + "\n")
+    monkeypatch.setattr(
+        AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes
+    )
+    # In-process, so the gene BED above is the build's.
+    built = cohort_build_pon(cohort_env, tmp_path / "build", "--parallel-samples", 1)
+    assert built.exit_code == 0, built.output
+
+    for donor in cohort_env.bams:
+        name, out = donor.bam.stem, tmp_path / "region-mds" / donor.bam.stem
+        result = CliRunner().invoke(
+            app,
+            [
+                "region-mds",
+                *(str(p) for p in (donor.bam, cohort_env.reference, out)),
+                *("-g", str(genes), "-T", str(cohort_env.targets), "-s", name),
+                *("--skip-pon", "--output-format", "parquet"),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        for table in ("MDS.exon", "MDS.gene"):
+            own = pd.read_parquet(out / f"{name}.{table}.parquet")
+            assert own["n_fragments"].sum() > 0, f"{name}.{table}: void"
+            pd.testing.assert_frame_equal(
+                pd.read_parquet(
+                    tmp_path / "build" / "kept" / name / f"{name}.{table}.parquet"
+                ),
+                own,
+                obj=f"{name}.{table}",
+            )
+
+
+@pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
 @pytest.mark.parametrize("sparse_at", ["last", "first", "alone"])
 def test_a_failed_build_prints_a_rebuild_only_for_the_whole_cohort(
     cohort_env, tmp_path, caplog, sparse_at
