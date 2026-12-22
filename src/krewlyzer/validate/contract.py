@@ -194,7 +194,15 @@ _ENTROPY_COLS = (
     metric("count"),
     metric("mean_size"),
     metric("entropy"),
-    metric("z_score"),
+    ColumnRule(
+        "z_score",
+        Kind.NUMERIC,
+        Vary.CROSS,
+        sparse_reason=(
+            "NaN without a PON, and for a label its baseline lacks (`region_entropy_processor`): "
+            "an unscored cohort has no value to compare"
+        ),
+    ),
 )
 
 _MOTIF_COLS = (

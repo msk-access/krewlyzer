@@ -134,10 +134,11 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 | Task | Use | Reason |
 |------|-----|--------|
 | Pan-cancer ML features (FSR, FSC, FSD, MDS, OCF) | **Off-target** (`.tsv`) | Unbiased, genome-wide, GC-corrected with unbiased model |
-| Gene-level copy number (FSC.gene.tsv) | **On-target** internally | Gene FSC already uses on-target correction factors |
+| Gene-level copy number (FSC.gene.tsv) | **On-target** internally | Gene FSC counts the on-target fragments only, corrected with the on-target model |
 | Gene fragmentation composition (FSC.regions, E1) | On-target reads, but captured in gene/region TSVs | Not the raw `.ontarget.tsv` — use FSC.gene / FSC.regions |
 | Motif features for tissue-of-origin (MDS, EDM, BPM) | **Off-target** (`.tsv`) | On-target motifs are biased by probe sequence |
 | MDS on-target (when off-target too sparse) | `.ontarget.tsv` | Lower depth but gene-anchored signal |
+| Gene and exon motif diversity (MDS.gene, MDS.exon) | **On-target** internally | Region MDS counts the on-target fragments only |
 | OCF tissue-of-origin | **`OCF.tsv`** | A panel's off-target fragments (every fragment for WGS), never mixed with the capture-biased on-target ones in `OCF.ontarget.tsv` |
 | Building a PON | **Off-target** only | Must match what the sample uses |
 
@@ -161,6 +162,10 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 | `{s}.ATAC.tsv` | `{s}.ATAC.ontarget.tsv` | — |
 | `{s}.ATAC.sync.tsv` | `{s}.ATAC.ontarget.sync.tsv` | — |
 | `{s}.correction_factors.tsv` | `{s}.correction_factors.ontarget.tsv` | — |
+
+The tables of the panel's own regions have no variant: `FSC.gene`, `FSC.regions`,
+`FSC.regions.e1only`, `MDS.gene` and `MDS.exon` read the on-target fragments only. The WPS tables
+read every fragment at their anchors.
 
 **When a variant is absent.** A panel run writes the on-target variant of `fsc_counts`, FSC,
 FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when it counted some on-target fragment:

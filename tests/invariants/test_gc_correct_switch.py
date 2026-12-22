@@ -12,13 +12,11 @@ corrected tables are uncorrected either way, and this test would pass for nothin
 
 from __future__ import annotations
 
-import dataclasses
 import fnmatch
 import logging
 import shutil
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Iterator, Optional, Tuple
+from typing import Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -26,14 +24,20 @@ import pytest
 
 import nextflow_modules as nf
 from conftest import clean_commit, requires_data
-from krewlyzer.assets import AssetManager
 from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
-from krewlyzer.core import gene_bed as gene_bed_module
 from krewlyzer.core.gc_assets import POPULATIONS
 
 from .pon_donor import factor_tables
-from .runall import SAMPLE, record, synth_run_all, write_arms, write_vcf
-from .synth import GC_FIT, PANEL_GENE_HEADER, make_sample
+from .runall import (
+    SAMPLE,
+    SPARSE,
+    panel_layout,
+    record,
+    synth_run_all,
+    write_arms,
+    write_vcf,
+)
+from .synth import GC_FIT, make_sample
 from .tool_level import mode_options, run_bed_tools, run_extract, run_tools
 
 pytestmark = [pytest.mark.invariant, pytest.mark.slow, requires_data]
@@ -117,11 +121,6 @@ NOT_WRITTEN = {
 MODES = ("run-all", "tool-level")
 LAYOUTS = ("panel", "wgs")
 
-#: A panel whose targets are one 2 kb region of each contig: too few on-target fragments to fit
-#: a table, so extraction fits the off-target one only and records why there is no other. The
-#: regions are OCF's and TFBS/ATAC's, so every on-target table holds rows.
-SPARSE = "sparse-panel"
-
 
 def _tables(folder_of: Dict[str, Path]) -> Dict[str, pd.DataFrame]:
     return {
@@ -133,62 +132,8 @@ def _tables(folder_of: Dict[str, Path]) -> Dict[str, pd.DataFrame]:
     }
 
 
-@contextmanager
-def _layout(s, layout: str) -> Iterator[Tuple[object, dict]]:
-    """``(the sample, run-all's layout options)``, with a panel's assets on the synthetic contigs.
-
-    The bundled xs1 gene BED and panel WPS anchors are hg19 coordinates outside the synthetic
-    contigs: gene FSC counted zeros and WPS.panel held no rows, equal on and off for nothing. They
-    are pointed at synthetic files here, and so are the TFBS and ATAC sites, at the OCF regions:
-    a panel's on-target tables hold the sites its targets overlap, and the targets overlap some
-    of these and not others, so both tables of each hold rows. The panel's targets are the whole
-    of chr1: the 8 x 2 kb ones hold too few fragments for an on-target factor table, the one gene
-    FSC corrects with, so it ran uncorrected both ways. `SPARSE` is a panel with too few for
-    that, on purpose.
-    """
-    if layout not in ("panel", SPARSE):
-        yield s, {}
-        return
-    folder = s.directory / "panel"
-    folder.mkdir(exist_ok=True)
-    targets = folder / f"{layout}.targets.bed"
-    if layout == SPARSE:
-        first = {}
-        for line in s.assets.regions.read_text().splitlines():
-            chrom, start, end = line.split("\t")[:3]
-            first.setdefault(chrom, f"{chrom}\t{start}\t{end}\n")
-        targets.write_text("".join(first.values()))
-    else:
-        targets.write_text("chr1\t0\t300000\n")
-    genes = folder / "genes.bed"
-    rows = [PANEL_GENE_HEADER]
-    for exon, line in enumerate(s.assets.targets.read_text().splitlines()):
-        chrom, start, end = line.split("\t")[:3]
-        first = int(exon % 4 == 0)  # four exons a contig, one gene a contig
-        rows.append(
-            f"{chrom}\t{start}\t{end}\tGENE_{chrom}\texon_{exon}\tENST_{chrom}"
-            f"\t{exon % 4 + 1}\t+\t{first}\t0\t{first}"
-        )
-    genes.write_text("\n".join(rows) + "\n")
-    anchors, regions = s.assets.anchors, s.assets.regions
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(gene_bed_module, "get_bundled_gene_bed", lambda *a, **k: genes)
-        mp.setattr(
-            AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes
-        )
-        mp.setattr(AssetManager, "get_wps_anchors", lambda self, assay=None: anchors)
-        mp.setattr(AssetManager, "tfbs_regions", property(lambda self: regions))
-        mp.setattr(AssetManager, "atac_regions", property(lambda self: regions))
-        panel = dataclasses.replace(
-            s, assets=dataclasses.replace(s.assets, targets=targets)
-        )
-        yield panel, dict(
-            skip_target_regions=False, target_regions=targets, assay="xs1"
-        )
-
-
 def _run_all(s, out: Path, layout: str = "wgs", **options) -> None:
-    with _layout(s, layout) as (s, layout_options):
+    with panel_layout(s, layout) as (s, layout_options):
         code = synth_run_all(s, out, **layout_options, **options)
     assert code in (None, 0), f"run-all exited {code}"
 
@@ -210,7 +155,7 @@ def _run(
             gc_correct=gc_correct,
         )
         return {f.name: out for f in out.iterdir() if f.is_file()}
-    with _layout(s, layout) as (s, _):
+    with panel_layout(s, layout) as (s, _):
         folders = run_tools(
             s,
             root,
@@ -355,7 +300,7 @@ def by_model(sample, tmp_path_factory):
     root = tmp_path_factory.mktemp("by_model")
     fmt = ["--output-format", "parquet"]
     runs = ("fitted",) + POPULATIONS
-    with _layout(s, "panel") as (s, _):
+    with panel_layout(s, "panel") as (s, _):
         extracted = run_extract(s, root / "fitted" / "extract", fmt, panel=True)
         fitted = factor_tables(extracted, *POPULATIONS)
         assert len(fitted) == 2, f"both populations' tables, not {fitted}: void"
@@ -393,7 +338,7 @@ def without_on_target_model(sample, tmp_path_factory):
     root = tmp_path_factory.mktemp("without_on_target_model")
     fmt = ["--output-format", "parquet"]
     runs = {}
-    with _layout(s, SPARSE) as (s, _):
+    with panel_layout(s, SPARSE) as (s, _):
         for gc_correct in (True, False):
             run = root / ("on" if gc_correct else "off")
             extracted = run_extract(s, run / "extract", fmt, True, gc_correct)
@@ -720,7 +665,7 @@ def test_a_missing_population_model_refuses_scoring(sample, tmp_path, capsys, ro
 
     s, _ = sample
     refused = tmp_path / "refused"
-    with _layout(s, SPARSE) as (s, panel):
+    with panel_layout(s, SPARSE) as (s, panel):
         pon = _pon(tmp_path / "p.pon.parquet", targets=s.assets.targets)
         if route == "run-all":
             code = synth_run_all(s, refused, pon_model=pon, skip_pon=False, **panel)

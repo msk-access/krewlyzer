@@ -154,18 +154,24 @@ In panel mode, `krewlyzer extract` generates TWO correction factor files:
 
 ### Feature Splitting
 
-In panel mode, each feature outputs two files:
+In panel mode each table holds one population. Each feature writes its main table from the
+off-target fragments and its `.ontarget` table from the on-target ones; a WGS run writes the main
+table only, from every fragment:
 
-| Feature | Primary File | On-Target File |
-|---------|--------------|----------------|
+| Feature | Main table (off-target fragments) | On-target table |
+|---------|-----------------------------------|-----------------|
 | FSC | `.FSC.tsv` | `.FSC.ontarget.tsv` |
 | FSR | `.FSR.tsv` | `.FSR.ontarget.tsv` |
 | FSD | `.FSD.tsv` | `.FSD.ontarget.tsv` |
-| OCF | `.OCF.tsv` (off-target) | `.OCF.ontarget.tsv` |
-| TFBS | `.TFBS.tsv` (off-target, every site) | `.TFBS.ontarget.tsv` (sites a target overlaps) |
-| ATAC | `.ATAC.tsv` (off-target, every peak) | `.ATAC.ontarget.tsv` (peaks a target overlaps) |
+| OCF | `.OCF.tsv` | `.OCF.ontarget.tsv` |
+| TFBS | `.TFBS.tsv` (every site) | `.TFBS.ontarget.tsv` (sites a target overlaps) |
+| ATAC | `.ATAC.tsv` (every peak) | `.ATAC.ontarget.tsv` (peaks a target overlaps) |
 | Motif | `.EndMotif.tsv` | `.EndMotif.ontarget.tsv` |
 | MDS | `.MDS.tsv` | `.MDS.ontarget.tsv` |
+
+The panel's own regions are read from its on-target fragments: gene FSC (`.FSC.gene.tsv`,
+`.FSC.regions.tsv`) and region MDS (`.MDS.gene.tsv`, `.MDS.exon.tsv`). The WPS tables read every
+fragment at their anchors.
 
 !!! note
     Each fragment is corrected with its own population's GC table: on-target fragments with
@@ -217,7 +223,8 @@ Every route reads the file with one reader (`rust/src/targets.rs`), before any w
 - Plain and gzipped (bgzip included) files are read alike.
 
 **A fragment is on-target when it shares at least one base with a target**, by this one rule in
-every table: FSD, FSC, OCF, region entropy, the GC models and the WPS edge mask.
+every table: FSD, FSC, gene FSC, OCF, region entropy, region MDS, the GC models and the WPS edge
+mask.
 
 The run records the targets by name and by a digest of their parsed intervals
 (`target_regions_sha256`): the same targets gzipped, `chr`-named or in another order give one
@@ -238,7 +245,7 @@ krewlyzer fsc -i sample.bed.gz -o out/ --assay xs2
 | File | Description |
 |------|-------------|
 | `{sample}.FSC.tsv` | Standard window-based FSC |
-| `{sample}.FSC.gene.tsv` | Gene-level FSC (146 genes for xs2) |
+| `{sample}.FSC.gene.tsv` | Gene-level FSC (146 genes for xs2), from the on-target fragments only |
 
 ### Gene FSC Output Format
 

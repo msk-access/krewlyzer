@@ -209,3 +209,53 @@ def test_strip_table_extension_handles_compound_suffixes():
     assert strip_table_extension("s.FSC.regions.tsv.gz") == "s.FSC.regions"
     assert strip_table_extension("s.FSC.regions.parquet") == "s.FSC.regions"
     assert strip_table_extension("s.FSC.regions") == "s.FSC.regions"
+
+
+#: (feature, main table, its key, on-target table, its key): in panel mode a main table holds
+#: the off-target fragments, a `.ontarget` table the on-target ones.
+POPULATION_KEYS = [
+    ("fsd", "FSD", "off_target", "FSD.ontarget", "on_target"),
+    ("fsr", "FSR", "off_target", "FSR.ontarget", "on_target"),
+    ("fsc", "FSC", "off_target", "FSC.ontarget", "on_target"),
+    ("ocf", "OCF", "off_target", "OCF.ontarget", "on_target"),
+    ("ocf", "OCF.sync", "sync", "OCF.ontarget.sync", "sync_ontarget"),
+    ("tfbs", "TFBS", "off_target", "TFBS.ontarget", "on_target"),
+    ("tfbs", "TFBS.sync", "sync", "TFBS.ontarget.sync", "sync_ontarget"),
+    ("atac", "ATAC", "off_target", "ATAC.ontarget", "on_target"),
+    ("atac", "ATAC.sync", "sync", "ATAC.ontarget.sync", "sync_ontarget"),
+    ("motif", "EndMotif", "edm", "EndMotif.ontarget", "edm_on_target"),
+    ("motif", "BreakPointMotif", "bpm", "BreakPointMotif.ontarget", "bpm_on_target"),
+    ("motif", "MDS", "mds", "MDS.ontarget", "mds_on_target"),
+    (
+        "gc_factors",
+        "correction_factors",
+        "off_target",
+        "correction_factors.ontarget",
+        "on_target",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "feature, main, main_key, on, on_key", POPULATION_KEYS, ids=lambda v: str(v)
+)
+def test_every_json_key_names_a_table_of_that_population(
+    tmp_path, feature, main, main_key, on, on_key
+):
+    """Each population's key holds its own table: the off-target (main) one under the main key,
+    the on-target one under the on-target key. The serializer also read the `.OCF.offtarget`
+    table, which no longer exists: the main table is the off-target one."""
+    import json
+
+    marks = {main: 111.5, on: 222.5}
+    for stem, mark in marks.items():
+        pd.DataFrame(
+            [{"region": "chr1:0-1", "65-69": mark, "MDS": mark, "total": mark}]
+        ).to_parquet(tmp_path / f"{SID}.{stem}.parquet", index=False)
+
+    got = FeatureSerializer.from_outputs(SID, tmp_path).features[feature]
+
+    for key, own, other in ((main_key, main, on), (on_key, on, main)):
+        held = json.dumps(got[key])
+        assert str(marks[own]) in held, f"{feature}.{key} lacks {own}'s values: {held}"
+        assert str(marks[other]) not in held, f"{feature}.{key} holds {other}'s values"

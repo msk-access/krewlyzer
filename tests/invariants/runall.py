@@ -9,16 +9,21 @@ defaults, and a test overrides only what it is about.
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Iterator, Optional, Tuple
 
 import pandas as pd
+import pytest
 from typer.models import OptionInfo
 
+from krewlyzer.assets import AssetManager
+from krewlyzer.core import gene_bed as gene_bed_module
 from krewlyzer.wrapper import run_all
 
-from .synth import SynthSample
+from .synth import PANEL_GENE_HEADER, SynthSample
 
 SAMPLE = "S"
 
@@ -48,6 +53,66 @@ def write_vcf(path: Path, n_variants: int = 1) -> Path:
         lines.append(f"chr1\t{1100 + 997 * i}\t.\tA\tT\t.\t.\t.")
     path.write_text("\n".join(lines) + "\n")
     return path
+
+
+#: A panel whose targets are one 2 kb region of each contig: too few on-target fragments to fit
+#: a table, so extraction fits the off-target one only and records why there is no other. The
+#: regions are OCF's and TFBS/ATAC's, so every on-target table holds rows.
+SPARSE = "sparse-panel"
+
+
+@contextmanager
+def panel_layout(s, layout: str) -> Iterator[Tuple[object, dict]]:
+    """``(the sample, run-all's layout options)``, with a panel's assets on the synthetic contigs.
+
+    The bundled xs1 gene BED and panel WPS anchors are hg19 coordinates outside the synthetic
+    contigs: gene FSC counted zeros and WPS.panel held no rows, so a test compared empty tables.
+    They are pointed at synthetic files here, and so are the TFBS and ATAC sites, at the OCF regions:
+    a panel's on-target tables hold the sites its targets overlap, and the targets overlap some
+    of these and not others, so both tables of each hold rows. The panel's targets are the whole
+    of chr1: the 8 x 2 kb ones hold too few fragments for an on-target factor table, the one gene
+    FSC corrects with, so it ran uncorrected. `SPARSE` is a panel with too few for that, on
+    purpose.
+    """
+    if layout not in ("panel", SPARSE):
+        yield s, {}
+        return
+    folder = s.directory / "panel"
+    folder.mkdir(exist_ok=True)
+    targets = folder / f"{layout}.targets.bed"
+    if layout == SPARSE:
+        first = {}
+        for line in s.assets.regions.read_text().splitlines():
+            chrom, start, end = line.split("\t")[:3]
+            first.setdefault(chrom, f"{chrom}\t{start}\t{end}\n")
+        targets.write_text("".join(first.values()))
+    else:
+        targets.write_text("chr1\t0\t300000\n")
+    genes = folder / "genes.bed"
+    rows = [PANEL_GENE_HEADER]
+    for exon, line in enumerate(s.assets.targets.read_text().splitlines()):
+        chrom, start, end = line.split("\t")[:3]
+        first = int(exon % 4 == 0)  # four exons a contig, one gene a contig
+        rows.append(
+            f"{chrom}\t{start}\t{end}\tGENE_{chrom}\texon_{exon}\tENST_{chrom}"
+            f"\t{exon % 4 + 1}\t+\t{first}\t0\t{first}"
+        )
+    genes.write_text("\n".join(rows) + "\n")
+    anchors, regions = s.assets.anchors, s.assets.regions
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(gene_bed_module, "get_bundled_gene_bed", lambda *a, **k: genes)
+        mp.setattr(
+            AssetManager, "get_gene_bed_for_mode", lambda self, assay=None: genes
+        )
+        mp.setattr(AssetManager, "get_wps_anchors", lambda self, assay=None: anchors)
+        mp.setattr(AssetManager, "tfbs_regions", property(lambda self: regions))
+        mp.setattr(AssetManager, "atac_regions", property(lambda self: regions))
+        panel = dataclasses.replace(
+            s, assets=dataclasses.replace(s.assets, targets=targets)
+        )
+        yield panel, dict(
+            skip_target_regions=False, target_regions=targets, assay="xs1"
+        )
 
 
 def synth_run_all(sample: SynthSample, output: Path, **overrides) -> Optional[int]:

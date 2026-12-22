@@ -655,6 +655,12 @@ All notable changes to this project will be documented in this file.
   > **Output change:** a panel's `MDS.exon` and `MDS.gene` values and `n_fragments` change.
   > Rebuild the PON: its `region_mds` and `region_mds_exon` baselines were built from the old
   > counts.
+- **`validate-output` no longer fails an unscored cohort on TFBS's and ATAC's `z_score`.** The
+  column is NaN without a PON, so in a cohort run with `--skip-pon`, or with no PON, it was alike
+  in every sample and reported as an ERROR (`'z_score' is identical in all N samples`), four times.
+  It is now declared empty by design, as WPS `prot_frac_tf` is: the gate judges it on the samples
+  that have values, and reports a SKIP citing why when none do. A scored cohort is checked as
+  before.
 - **No GC model stands in for the other population's.** A panel with no on-target table (too few
   on-target fragments to fit one) corrected the panel TFBS and ATAC sites, and the on-target half
   of region-entropy's target split, with the off-target table, whose GC bias is not theirs. They

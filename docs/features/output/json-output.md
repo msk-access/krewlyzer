@@ -56,9 +56,14 @@ so the file parses with any strict JSON parser.
 
 ## Feature Schemas
 
+Where a feature is split, `off_target` holds its main table: a panel's off-target fragments, every
+fragment for WGS. `on_target` holds its `.ontarget` table, a panel's on-target fragments, and is
+absent for WGS. `sync` and `sync_ontarget` follow the same rule, and so do the motif keys (`edm` and
+`edm_on_target`, and the rest).
+
 ### FSC (Fragment Size Coverage)
 
-Window-based fragment size counts. Split into `off_target` (genome-wide) and `on_target` (panel capture regions).
+Window-based fragment size counts. Split into `off_target` and `on_target`.
 
 ```json
 "fsc": {

@@ -190,7 +190,9 @@ krewlyzer build-pon samples.txt -a msk-access-v2 -r hg19.fa -T targets.bed -o po
 This enables:
 
 - **Each donor corrected per population** — on- and off-target fragments with their own GC models, as every sample is
-- **Separate on/off-target baselines** — FSD, MDS, OCF each get on-target variants
+- **Separate on/off-target baselines** — each main baseline is built from the donors' main tables
+  (their off-target fragments), and its `_ontarget` twin from their on-target tables. The gene
+  FSC, region FSC and region MDS baselines read the donors' on-target fragments in their regions.
 - **A targets check** — Scoring refuses a PON built on other targets than the run's ([Targets compatibility](#targets-compatibility))
 
 Panel mode generates these additional baselines:

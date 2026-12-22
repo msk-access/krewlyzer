@@ -14,7 +14,7 @@ results/
 ├── {sample}.EndMotif1mer.tsv               # 1-mer end motif + Jagged Index
 ├── {sample}.BreakPointMotif.tsv            # Breakpoint motif frequencies
 ├── {sample}.MDS.tsv                        # Motif Diversity Score
-├── {sample}.FSC.tsv                        # Fragment size coverage (off-target)
+├── {sample}.FSC.tsv                        # Fragment size coverage
 ├── {sample}.FSR.tsv                        # Fragment size ratio
 ├── {sample}.FSD.tsv                        # Fragment size distribution (per arm)
 ├── {sample}.WPS.parquet                    # WPS nucleosome profiles (foreground)
@@ -28,7 +28,10 @@ results/
 
 ## Panel Mode Outputs (with `--assay` or `--targets`)
 
-When assay or targets are provided, additional on-target and panel-specific files are generated:
+When assay or targets are provided, additional on-target and panel-specific files are generated.
+Each table holds one population: every main table above holds the off-target fragments, each
+`.ontarget` table the on-target ones, and the gene FSC, region FSC and region MDS tables the
+on-target fragments in their regions. The WPS tables read every fragment at their anchors.
 
 ```
 results/
