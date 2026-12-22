@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3225,13 +3225,15 @@ The genome's bundled blacklist is required the same way unless
 </tbody>
 </table>
 <h3 id="feature-splitting">Feature Splitting</h3>
-<p>In panel mode, each feature outputs two files:</p>
+<p>In panel mode each table holds one population. Each feature writes its main table from the
+off-target fragments and its <code>.ontarget</code> table from the on-target ones; a WGS run writes the main
+table only, from every fragment:</p>
 <table>
 <thead>
 <tr>
 <th>Feature</th>
-<th>Primary File</th>
-<th>On-Target File</th>
+<th>Main table (off-target fragments)</th>
+<th>On-target table</th>
 </tr>
 </thead>
 <tbody>
@@ -3257,13 +3259,13 @@ The genome's bundled blacklist is required the same way unless
 </tr>
 <tr>
 <td><abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr></td>
-<td><code>.TFBS.tsv</code> (genome-wide)</td>
-<td><code>.TFBS.ontarget.tsv</code> (panel regions)</td>
+<td><code>.TFBS.tsv</code> (every site)</td>
+<td><code>.TFBS.ontarget.tsv</code> (sites a target overlaps)</td>
 </tr>
 <tr>
 <td><abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr></td>
-<td><code>.ATAC.tsv</code> (genome-wide)</td>
-<td><code>.ATAC.ontarget.tsv</code> (panel regions)</td>
+<td><code>.ATAC.tsv</code> (every peak)</td>
+<td><code>.ATAC.ontarget.tsv</code> (peaks a target overlaps)</td>
 </tr>
 <tr>
 <td>Motif</td>
@@ -3277,16 +3279,20 @@ The genome's bundled blacklist is required the same way unless
 </tr>
 </tbody>
 </table>
+<p>The panel's own regions are read from its on-target fragments: gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> (<code>.FSC.gene.tsv</code>,
+<code>.FSC.regions.tsv</code>) and region <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> (<code>.MDS.gene.tsv</code>, <code>.MDS.exon.tsv</code>). The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> tables read every
+fragment at their anchors.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>Each fragment is corrected with its own population's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> table: on-target fragments with
 <code>.correction_factors.ontarget.*</code> (any format), every other fragment with
 <code>.correction_factors.*</code>. See <a href="../gc-correction/#panel-data-target-regions"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction</a>.</p>
 </div>
-<p><strong>Note on <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> ontarget</strong>: <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>.ontarget uses <strong>both</strong> on-target fragments <strong>AND</strong> panel-filtered OCR regions. This dual-filter approach maximizes signal-to-noise for panel-specific tissue-of-origin detection. See <a href="../../features/regulatory/ocf/#panel-mode"><abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> Feature</a> for details.</p>
+<p><strong>Note on <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr></strong>: <code>.OCF.tsv</code> holds the off-target fragments and <code>.OCF.ontarget.tsv</code> the on-target ones, over the same <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> regions. See <a href="../../features/regulatory/ocf/#panel-mode"><abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> Feature</a> for details.</p>
 <p><strong>Note on <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>/<abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr></strong>: 
-- Primary files (<code>.TFBS.tsv</code>, <code>.ATAC.tsv</code>) use <strong>all fragments</strong> across all ~808 TFs / 23 cancer types → WGS-comparable baseline
-- On-target files use <strong>pre-intersected panel regions</strong> → panel-specific signal enrichment</p>
+- Primary files (<code>.TFBS.tsv</code>, <code>.ATAC.tsv</code>) use the <strong>off-target fragments</strong> at every site of
+  the ~808 TFs / 23 cancer types
+- On-target files use the <strong>on-target fragments</strong> at the sites the run's own targets overlap</p>
 <p>See <a href="../../features/regulatory/region-entropy/#panel-mode-dual-output">Region Entropy</a> for details.</p>
 <p><strong>Primary files</strong> are used for:
 - Fragment-based biomarkers
@@ -3319,7 +3325,8 @@ The genome's bundled blacklist is required the same way unless
 <li>Plain and gzipped (bgzip included) files are read alike.</li>
 </ul>
 <p><strong>A fragment is on-target when it shares at least one base with a target</strong>, by this one rule in
-every table: <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, region entropy, the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models and the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> edge mask.</p>
+every table: <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, region entropy, region <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>, the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models and the <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> edge
+mask.</p>
 <p>The run records the targets by name and by a digest of their parsed intervals
 (<code>target_regions_sha256</code>): the same targets gzipped, <code>chr</code>-named or in another order give one
 digest.</p>
@@ -3343,7 +3350,7 @@ digest.</p>
 </tr>
 <tr>
 <td><code>{sample}.FSC.gene.tsv</code></td>
-<td>Gene-level <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> (146 genes for xs2)</td>
+<td>Gene-level <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> (146 genes for xs2), from the on-target fragments only</td>
 </tr>
 </tbody>
 </table>
@@ -3451,7 +3458,7 @@ features unscored. See <a href="../../reference/pon-models/#targets-compatibilit
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 20:21:10 UTC"><span class="timeago" datetime="2026-12-21T20:21:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 20:21:10 UTC">2026-12-21</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 15:46:42 UTC"><span class="timeago" datetime="2026-12-22T15:46:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 15:46:42 UTC">2026-12-22</span>
   </span>
 
     

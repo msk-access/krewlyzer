@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -5487,7 +5487,7 @@ JSON generation is independent of <code>--output-format</code> — you can use b
 <tr>
 <td>Gene-level copy number (<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>.gene.tsv)</td>
 <td><strong>On-target</strong> internally</td>
-<td>Gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> already uses on-target correction factors</td>
+<td>Gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> counts the on-target fragments only, corrected with the on-target model</td>
 </tr>
 <tr>
 <td>Gene fragmentation composition (<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>.regions, E1)</td>
@@ -5505,9 +5505,14 @@ JSON generation is independent of <code>--output-format</code> — you can use b
 <td>Lower depth but gene-anchored signal</td>
 </tr>
 <tr>
+<td>Gene and exon motif diversity (<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>.gene, <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>.exon)</td>
+<td><strong>On-target</strong> internally</td>
+<td>Region <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> counts the on-target fragments only</td>
+</tr>
+<tr>
 <td><abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> tissue-of-origin</td>
-<td><strong><code>OCF.tsv</code></strong> (WGS) or <strong><code>OCF.offtarget.tsv</code></strong> (panel)</td>
-<td><code>OCF.tsv</code> = all reads (WGS has no target split); in panel mode <code>OCF.offtarget.tsv</code> is the unbiased off-target score — use that instead of <code>OCF.tsv</code> to avoid contamination from capture-biased on-target reads</td>
+<td><strong><code>OCF.tsv</code></strong></td>
+<td>A panel's off-target fragments (every fragment for WGS), never mixed with the capture-biased on-target ones in <code>OCF.ontarget.tsv</code></td>
 </tr>
 <tr>
 <td>Building a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr></td>
@@ -5563,12 +5568,12 @@ JSON generation is independent of <code>--output-format</code> — you can use b
 <tr>
 <td><code>{s}.OCF.tsv</code></td>
 <td><code>{s}.OCF.ontarget.tsv</code></td>
-<td><code>{s}.OCF.offtarget.tsv</code> ⚠️</td>
+<td>—</td>
 </tr>
 <tr>
 <td><code>{s}.OCF.sync.tsv</code></td>
 <td><code>{s}.OCF.ontarget.sync.tsv</code></td>
-<td><code>{s}.OCF.offtarget.sync.tsv</code></td>
+<td>—</td>
 </tr>
 <tr>
 <td><code>{s}.TFBS.tsv</code></td>
@@ -5597,48 +5602,20 @@ JSON generation is independent of <code>--output-format</code> — you can use b
 </tr>
 </tbody>
 </table>
-<blockquote>
-<p>⚠️ <strong><abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> is a special case</strong> — it always computes <strong>three</strong> output variants:</p>
-<table>
-<thead>
-<tr>
-<th>File</th>
-<th>Contains</th>
-<th>When generated</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>{s}.OCF.tsv</code></td>
-<td><strong>All reads</strong> (on + off combined)</td>
-<td>Always</td>
-</tr>
-<tr>
-<td><code>{s}.OCF.ontarget.tsv</code></td>
-<td>On-target reads only</td>
-<td>Panel mode</td>
-</tr>
-<tr>
-<td><code>{s}.OCF.offtarget.tsv</code></td>
-<td>Off-target reads only</td>
-<td>Panel mode</td>
-</tr>
-</tbody>
-</table>
-<p>In WGS mode, <code>OCF.tsv</code> = all reads ≈ off-target (no target split exists). In panel mode,
-<code>OCF.tsv</code> mixes on-target (capture-biased) and off-target reads — for unbiased tissue-of-origin
-signal, use <code>OCF.offtarget.tsv</code> instead.</p>
-</blockquote>
+<p>The tables of the panel's own regions have no variant: <code>FSC.gene</code>, <code>FSC.regions</code>,
+<code>FSC.regions.e1only</code>, <code>MDS.gene</code> and <code>MDS.exon</code> read the on-target fragments only. The <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> tables
+read every fragment at their anchors.</p>
 <p><strong>When a variant is absent.</strong> A panel run writes the on-target variant of <code>fsc_counts</code>, <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>,
 <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <code>EndMotif</code>, <code>BreakPointMotif</code> and <code>MDS</code> only when it counted some on-target fragment:
 each counts only its own fragments (<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr> in their bins, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> within an arm and in
 <code>[65, 400)</code> bp), so fragments can reach a target and still count for none. <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>
-counts a fragment only where it overlaps an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region, so it writes each of its on-target and
-off-target variants only when some fragment on that side of the targets overlapped one: fragments
-can reach the targets and still leave <code>OCF.ontarget</code> empty. When none did, the run writes none,
+counts a fragment only at an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region it starts or ends in, so it writes <code>OCF.ontarget</code> only
+when some on-target fragment did: fragments can reach the targets and still leave it
+empty. When none did, the run writes none,
 logs a WARNING saying why (<code>FSD.ontarget not written for S: no on-target fragment of this run
-was counted</code>; <code>OCF.ontarget, OCF.ontarget.sync not written for S: no on-target fragment of
-this run overlapped an OCF region</code>) and naming each file it removed, removes the copy an
+was counted</code>; <code>OCF.ontarget, OCF.ontarget.sync not written for S: its OCF regions file is
+missing, or no on-target fragment of this run started or ended in an OCF region</code>) and naming each file it
+removed, removes the copy an
 earlier run left in the folder, in every format, and records the stage as <code>unavailable</code>
 (<a href="#metadata-tsv">Optional stages</a>). Before, that copy stayed and was read as this run's. A table
 that cannot be removed stops the run with exit status 1, naming it. This is what run-all and the
@@ -6686,18 +6663,14 @@ anchors), so <code>run-all --strict-validation</code> exits 1.</p>
 <p><strong>Best for</strong>: Gene-level cancer classifiers, promoter aberration detection, combining with <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>-E1.</p>
 <hr>
 <h3 id="ocf-orientation-aware-cfdna-fragmentation"><abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> (Orientation-aware <abbr title="Cell-free DNA - Circulating DNA fragments in blood plasma">cfDNA</abbr> Fragmentation)</h3>
-<p><strong>File:</strong> <code>{sample}.OCF.tsv</code> / <code>{sample}.OCF.ontarget.tsv</code> / <code>{sample}.OCF.offtarget.tsv</code></p>
+<p><strong>File:</strong> <code>{sample}.OCF.tsv</code> / <code>{sample}.OCF.ontarget.tsv</code></p>
 <div class="admonition note">
-<p class="admonition-title">Three <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> variants</p>
-<p><abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> always produces three output files:</p>
+<p class="admonition-title">One population per table</p>
 <ul>
-<li><strong><code>OCF.tsv</code></strong> — <strong>All reads</strong> (on + off combined). In WGS mode this is the only file and
-  equals the off-target signal. In panel mode it mixes capture-biased on-target reads with
-  off-target reads — use <code>OCF.offtarget.tsv</code> for unbiased tissue-of-origin in panel mode.</li>
-<li><strong><code>OCF.ontarget.tsv</code></strong> — On-target reads only (panel mode). Useful for gene-anchored <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>
-  but biased by capture efficiency at tissue-specific loci.</li>
-<li><strong><code>OCF.offtarget.tsv</code></strong> — Off-target reads only (panel mode). Preferred for ML features
-  as it is unbiased by capture probe <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> content.</li>
+<li><strong><code>OCF.tsv</code></strong> — A panel's off-target fragments; every fragment for WGS. Preferred for ML
+  features: capture does not bias it.</li>
+<li><strong><code>OCF.ontarget.tsv</code></strong> — On-target fragments (panel mode only). Useful for gene-anchored
+  <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> but biased by capture efficiency at tissue-specific loci.</li>
 </ul>
 </div>
 <p>Tissue-of-origin scores based on strand asymmetry of fragment ends at tissue-specific open chromatin regions.</p>
@@ -7279,7 +7252,10 @@ this way, since each task starts in an empty work folder; there, publish a diffe
 configuration to a different <code>--outdir</code>.</p>
 <p><strong>Optional stages.</strong> run-all carries on when an optional stage fails, so that one
 stage cannot cost a sample its other features. What each one did is recorded
-here, so "not requested" and "requested and failed" no longer look the same.</p>
+here, so "not requested" and "requested and failed" no longer look the same.
+A single tool (<code>fsc</code>, <code>wps</code>, <code>region-entropy</code> and the rest) asked for its stages alone, so a
+stage of its that fails is its failure: it records the stage <code>failed</code> and exits 1, naming the
+stage and the error's class (<code>gene_fsc failed (BadGzipFile) for S</code>).</p>
 <table>
 <thead>
 <tr>
@@ -7309,14 +7285,17 @@ which an earlier run left</code>). Before, they stayed and were read as this run
 and by downstream for a table it reads. What a stage wrote in this run before it failed stays,
 and <code>validate-output</code> reports it (<code>STAGE.STALE_TABLE</code>). A table that cannot be removed stops the
 run, naming it.</p>
-<p><code>{stage}</code> is one of <code>uxm</code>, <code>mfsd</code>, <code>region_mds</code>, <code>gene_fsc</code>, <code>panel_wps</code>, <code>tfbs</code>,
-<code>atac</code> (each writes its own tables); <code>motif</code> (the genome-wide motif tables <code>EndMotif</code>,
+<p><code>{stage}</code> is one of <code>uxm</code>, <code>mfsd</code>, <code>region_mds</code>, <code>gene_fsc</code>, <code>panel_wps</code> (each writes its
+own tables); <code>ocf</code>, <code>tfbs</code> and <code>atac</code> (the main <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> tables: <code>unavailable</code> when no
+fragment was counted at an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region or site, or the regions or sites file is missing); <code>motif</code> (the genome-wide motif tables <code>EndMotif</code>,
 <code>EndMotif1mer</code>, <code>BreakPointMotif</code> and <code>MDS</code>: <code>ran</code> when they are written, <code>unavailable</code> for a
 <code>build-pon</code> donor given as a fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, whose reads are gone, so no motif can be counted,
 and <code>failed</code> for a <code>build-pon</code> donor whose motif tables could not be written);
 <code>fsc_ontarget</code>, <code>fsr_ontarget</code>, <code>fsd_ontarget</code>,
-<code>ocf_ontarget</code>, <code>ocf_offtarget</code> and <code>motif_ontarget</code> (a panel run's target-split tables: <code>ran</code> when some fragment
-on that side of the targets was counted -- for <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, one that overlapped an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region there --
+<code>ocf_ontarget</code>, <code>tfbs_ontarget</code>, <code>atac_ontarget</code> and <code>motif_ontarget</code> (a panel
+run's target-split tables: <code>ran</code> when some fragment on that side of the targets was counted --
+for <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, one that started or ended in an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region; for <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr>, one at a site a target
+overlaps --
 <code>unavailable</code> when none did, and, from run-all, <code>not_requested</code> with no targets);
 and <code>mds_z</code>, <code>mds_z_ontarget</code> and <code>region_mds_z</code> (the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> z-scores of <code>MDS</code>, <code>MDS.ontarget</code> and
 <code>MDS.gene</code>). run-all writes every
@@ -7438,7 +7417,7 @@ produced by one build against one baseline.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 20:21:10 UTC"><span class="timeago" datetime="2026-12-21T20:21:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 20:21:10 UTC">2026-12-21</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 15:46:42 UTC"><span class="timeago" datetime="2026-12-22T15:46:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 15:46:42 UTC">2026-12-22</span>
   </span>
 
     
