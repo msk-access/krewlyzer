@@ -425,10 +425,12 @@ def test_build_pon_runs_region_mds_at_the_sample_fragment_cap():
     from krewlyzer.pon import build
 
     source = open((build.__file__ or "").replace(".pyc", ".py")).read()
-    assert "max_len=400" not in source, "region-mds cap is hardcoded again"
-    # One call, which the subprocess and the sequential paths share (`_region_mds_for_donor`).
-    assert source.count("run_region_mds(") == 1, "a second call site"
-    assert "max_len=params.maxlen" in source
+    assert "maxlen=400" not in source, "region-mds cap is hardcoded again"
+    # One call, which the subprocess and the sequential paths share (`_region_mds_for_donor`),
+    # and it is run-all's own stage: the build has no region-MDS pass of its own.
+    assert "run_region_mds(" not in source, "a region-MDS pass of the build's own"
+    assert source.count("region_mds_stage(") == 1, "a second call site"
+    assert "maxlen=params.maxlen" in source
 
     # And the default it now inherits is the one run-all uses.
     assert SampleParams().maxlen == 1000

@@ -651,7 +651,9 @@ All notable changes to this project will be documented in this file.
   counted every fragment in an exon, off-target ones included; the targets `region-mds` took
   were compared with the PON and selected nothing. It now counts only the fragments whose span
   shares a base with a target, and is held to the folder's recorded targets whether or not it
-  scores. Without targets every fragment still counts.
+  scores. Without targets every fragment still counts. `build-pon` from BAMs counts its donors
+  the same way: it runs run-all's region MDS on the build's targets, where it had a pass of its
+  own that took none, so a panel PON's region MDS baselines counted every fragment in an exon.
   > **Output change:** a panel's `MDS.exon` and `MDS.gene` values and `n_fragments` change.
   > Rebuild the PON: its `region_mds` and `region_mds_exon` baselines were built from the old
   > counts.

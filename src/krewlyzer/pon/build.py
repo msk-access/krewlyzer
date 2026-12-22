@@ -117,7 +117,7 @@ from krewlyzer.core.output_provenance import (
     record_stage_outcomes,
     target_regions_digest,
 )
-from krewlyzer.core.output_utils import convert_rust_tsv, drop_tables
+from krewlyzer.core.output_utils import drop_tables
 
 # Import startup banner logging
 from krewlyzer.core.logging import log_startup_banner, ResolvedAsset
@@ -299,9 +299,15 @@ def _region_mds_for_donor(
     output_dir: Path,
     sample_name: str,
     params: SampleParams,
+    target_regions: Optional[Path],
 ) -> None:
     """Region-MDS for one donor, into its folder, and what it did into the donor's record
     (`region_mds`), as run-all records it.
+
+    It runs run-all's own stage (`region_mds_stage`) on the build's targets (None for WGS) and
+    read filters, unscored: a donor's tables are what a sample's are, on target only in a panel.
+    The build had its own call into Rust, which took no targets, so a panel donor counted every
+    fragment in an exon.
 
     Its tables are the only source of the region_mds and region_mds_exon baselines, and both
     routes take them only from a donor whose record says the stage ran: the aggregation here and
@@ -310,6 +316,8 @@ def _region_mds_for_donor(
     donor is left out of those two baselines with the reason, and counted there
     (`baseline_donors`).
     """
+    from krewlyzer.region_mds import region_mds_stage
+
     if not str(sample_path).endswith((".bam", ".cram")):
         outcome = Outcome("unavailable")
         why = "the input is a fragment BED, and region-mds reads alignment records"
@@ -317,38 +325,28 @@ def _region_mds_for_donor(
         outcome = Outcome("unavailable")
         why = f"no gene BED resolved for assay {assay!r}"
     else:
-        exon, gene = (
-            output_dir / f"{sample_name}.MDS.{t}.tsv" for t in ("exon", "gene")
-        )
         try:
-            _core.region_mds.run_region_mds(
-                str(sample_path),  # BAM/CRAM path
-                str(reference),  # Reference FASTA
-                str(gene_bed),  # Gene BED file
-                str(exon),  # Per-exon output
-                str(gene),  # Per-gene output
-                e1_only=False,
+            region_mds_stage(
+                sample_path,
+                reference,
+                output_dir,
+                gene_bed=gene_bed,
+                genome=params.genome,
+                assay=assay,
+                sample_name=sample_name,
                 mapq=params.mapq,
-                min_len=params.minlen,
-                # The sample's own cap, not a hardcoded 400.
-                #
-                # `run-all` runs region-mds at maxlen=1000, and `run-all` is
-                # how every sample is measured at scoring time. A baseline
-                # fitted over 65-400bp and a sample measured over 65-1000bp
-                # are not the same quantity: MDS is normalised entropy, so the
-                # wider window sees more fragments and reads higher.
-                #
-                # Measured on the xs2 duplex cohort, same 21 donors both ways:
-                # every one of 146 genes shifted up, +0.0043 +/- 0.0016, which
-                # against the baseline's own sigma of 0.0043 is a median z bias
-                # of +1.15 -- 86 genes past 1 sigma and 11 past 2 -- in every
-                # healthy sample, from the cap alone. Invariant #6.
-                max_len=params.maxlen,
+                minlen=params.minlen,
+                # The build's cap, which is the sample's: a baseline fitted over 65-400bp
+                # against samples measured over 65-1000bp read +1.15 sigma high in every
+                # healthy sample (xs2 duplex cohort, 146 genes). Invariant #6.
+                maxlen=params.maxlen,
+                skip_pon=True,
                 silent=True,
+                target_regions=target_regions,
+                output_format=CACHE_FORMAT,
+                compress=False,
+                owns_sample_record=True,
             )
-            # Rust writes TSV; the cache holds each table in the build's format.
-            for table in (exon, gene):
-                convert_rust_tsv(table, output_format=CACHE_FORMAT, compress=False)
             outcome, why = Outcome("ran"), ""
         except Exception as exc:
             outcome = Outcome.failed(exc)
@@ -465,7 +463,14 @@ def _process_sample_subprocess(
     )
 
     _region_mds_for_donor(
-        sample_path, reference, gene_bed, assay, output_dir, sample_name, sample_params
+        sample_path,
+        reference,
+        gene_bed,
+        assay,
+        output_dir,
+        sample_name,
+        sample_params,
+        target_regions,
     )
 
     return outputs
@@ -1245,6 +1250,7 @@ def build_pon(
                         Path(temp_output_dir) / sample_name,
                         sample_name,
                         sample_params,
+                        resolved_target_path if is_panel_mode else None,
                     )
                     _check_made_donor(Path(temp_output_dir) / sample_name)
                     # Last, as in the subprocess path, where region-MDS runs in the worker: a
