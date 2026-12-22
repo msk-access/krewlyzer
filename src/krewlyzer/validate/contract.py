@@ -74,6 +74,10 @@ class ColumnRule:
     #: judge the column only on samples that have values, and report a SKIP
     #: quoting this reason, never a pass, when none do.
     sparse_reason: Optional[str] = None
+    #: The emptiness `sparse_reason` gives is that no PON scored the sample. One whose record
+    #: says a PON did (`pon_applied`) and is still empty is judged as any other column: its
+    #: scoring is missing, not absent by design.
+    sparse_only_unscored: bool = False
     #: Required only when `{sample}.metadata` records this stage (`COLUMN_STAGES`) as `ran`.
     #:
     #: For a column another stage adds to the table: `mds_z` is written only when the PON has
@@ -202,6 +206,7 @@ _ENTROPY_COLS = (
             "NaN without a PON, and for a label its baseline lacks (`region_entropy_processor`): "
             "an unscored cohort has no value to compare"
         ),
+        sparse_only_unscored=True,
     ),
 )
 
@@ -401,14 +406,14 @@ STAGE_UNAVAILABLE: Dict[str, str] = {
     "fsc_ontarget": _NO_FRAGMENT_ON_TARGET,
     "fsr_ontarget": _NO_FRAGMENT_ON_TARGET,
     "fsd_ontarget": _NO_FRAGMENT_ON_TARGET,
-    # OCF counts a fragment only where it overlaps an OCF region, which ship for GRCh37 only:
-    # fragments can reach the targets and still leave OCF's on-target table empty.
+    # OCF counts a fragment only at an OCF region it starts or ends in, which ship for GRCh37
+    # only: fragments can reach the targets and still leave OCF's on-target table empty.
     "ocf": (
         "its OCF regions file is missing, or no fragment of this run was counted at an OCF region"
     ),
     "ocf_ontarget": (
-        "its OCF regions file is missing, or no on-target fragment of this run overlapped an OCF "
-        "region"
+        "its OCF regions file is missing, or no on-target fragment of this run started or ended "
+        "in an OCF region"
     ),
     "motif_ontarget": _NO_FRAGMENT_ON_TARGET,
     # A donor's record of it is why the PON build reads a BED donor's folder, which has no motif
@@ -575,8 +580,8 @@ CONTRACT: Tuple[TableRule, ...] = (
     # fragment for WGS, `.ontarget` a panel's on-target ones. kreview reads the two summaries,
     # not either `.sync`; both `.sync` are `consumed` all the same (`TableRule.consumed`: a
     # missing one is a fault). Each table is written with its `.sync`, only when some fragment
-    # of its population overlapped an OCF region (`ocf.rs`), and its stage says why when none
-    # did (`STAGE_UNAVAILABLE`); a run without targets is reported missing the on-target pair
+    # of its population was counted at an OCF region (`ocf.rs`), and its stage says why when none
+    # was (`STAGE_UNAVAILABLE`); a run without targets is reported missing the on-target pair
     # (#110).
     TableRule(".OCF.parquet", _OCF_COLS),
     TableRule(".OCF.sync.parquet", _OCF_SYNC_COLS),

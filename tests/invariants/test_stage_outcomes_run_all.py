@@ -775,6 +775,21 @@ def test_a_single_tool_whose_stage_failed_exits_1_naming_it(
     assert outcomes(out)[stage][0] == "failed"
 
 
+def test_a_raw_entropy_file_that_cannot_be_removed_does_not_stop_the_run(
+    sample, tmp_path, caplog
+):
+    """TFBS's raw file is removed whatever its stage did, and an error removing it escaped the
+    stage: run-all stopped before ATAC ran, with no stage recorded. A folder in the raw file's
+    place fails both the stage and the removal."""
+    out = tmp_path / "out"
+    (out / "S.TFBS.raw.tsv").mkdir(parents=True)
+    with caplog.at_level(logging.WARNING):
+        recorded = _run(sample, out, no_tfbs=False, no_atac=False)
+    assert recorded["tfbs"][0] == "failed"
+    assert recorded["atac"][0] == "ran"
+    assert "Could not remove S.TFBS.raw.tsv" in caplog.text
+
+
 @clean_commit
 def test_a_single_tool_in_another_format_after_a_failed_run_all_leaves_no_stale_table(
     sample, tmp_path

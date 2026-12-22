@@ -33,11 +33,11 @@ pytestmark = pytest.mark.invariant
 
 EARLIER = "EARLIER_RUN"
 NO_TARGET = "no on-target fragment of this run was counted"
-#: OCF counts a fragment only where it overlaps an OCF region, so its split needs more than a
+#: OCF counts a fragment only at an OCF region it starts or ends in, so its split needs more than a
 #: target: fragments can reach targets and still leave OCF's on-target table empty.
 NO_OCF_ON_TARGET = (
-    "its OCF regions file is missing, or no on-target fragment of this run overlapped an OCF "
-    "region"
+    "its OCF regions file is missing, or no on-target fragment of this run started or ended "
+    "in an OCF region"
 )
 #: TFBS and ATAC count a fragment only at a site, and an on-target one only at a site a target
 #: overlaps: here the sites are the OCF regions (`sites_are_the_ocf_regions`), so their tables

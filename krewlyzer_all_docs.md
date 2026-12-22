@@ -5227,8 +5227,8 @@ A whole-genome run has no targets, so its `OCF.tsv` counts every fragment.
 | `{sample}.OCF.ontarget.tsv` | On-target fragments (panel mode only) | A separate, capture-biased population |
 | `{sample}.OCF.ontarget.sync.tsv` | As `OCF.ontarget.tsv` | Per-position detail |
 
-Each table is absent when no fragment of its population overlapped an OCF region, which can
-happen although fragments reached the targets, and both are absent when the genome has no OCF
+Each table is absent when no fragment of its population started or ended in an OCF region, which
+can happen although fragments reached the targets, and both are absent when the genome has no OCF
 regions (they ship for GRCh37 only): the run says why in its log and in the sample's record
 (`ocf_status`, `ocf_ontarget_status`), and an earlier run's copies are removed
 ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).
@@ -9006,9 +9006,9 @@ Still different from run-all:
 - A sample with no variants in the MAF gets a 0-row `mFSD` table. Run-all writes none and records
   `mfsd_status = no_variants`. Tool-level mode drops only filtered MAFs of 100 bytes or less, and a
   real MAF's header alone is longer.
-- On a genome with no bundled OCF regions (hg38), `krewlyzer ocf` writes nothing and exits 0, so
-  the `ocf` task fails for want of its tables and, under a retry-then-ignore error strategy, is
-  dropped. Run-all skips OCF on that genome.
+- On a genome with no bundled OCF regions (hg38), the `ocf` task succeeds and writes no table; only
+  a WARNING in its log says why. Run-all writes none either, and records it in the sample's
+  metadata (`ocf_status = unavailable`).
 
 ---
 
@@ -10627,12 +10627,12 @@ read every fragment at their anchors.
 FSR, FSD, `EndMotif`, `BreakPointMotif` and `MDS` only when it counted some on-target fragment:
 each counts only its own fragments (FSC and FSR in their bins, FSD within an arm and in
 `[65, 400)` bp), so fragments can reach a target and still count for none. OCF
-counts a fragment only where it overlaps an OCF region, so it writes `OCF.ontarget` only when
-some on-target fragment overlapped one: fragments can reach the targets and still leave it
+counts a fragment only at an OCF region it starts or ends in, so it writes `OCF.ontarget` only
+when some on-target fragment did: fragments can reach the targets and still leave it
 empty. When none did, the run writes none,
 logs a WARNING saying why (`FSD.ontarget not written for S: no on-target fragment of this run
 was counted`; `OCF.ontarget, OCF.ontarget.sync not written for S: its OCF regions file is
-missing, or no on-target fragment of this run overlapped an OCF region`) and naming each file it
+missing, or no on-target fragment of this run started or ended in an OCF region`) and naming each file it
 removed, removes the copy an
 earlier run left in the folder, in every format, and records the stage as `unavailable`
 ([Optional stages](#metadata-tsv)). Before, that copy stayed and was read as this run's. A table
@@ -11780,7 +11780,7 @@ and `failed` for a `build-pon` donor whose motif tables could not be written);
 `fsc_ontarget`, `fsr_ontarget`, `fsd_ontarget`,
 `ocf_ontarget`, `tfbs_ontarget`, `atac_ontarget` and `motif_ontarget` (a panel
 run's target-split tables: `ran` when some fragment on that side of the targets was counted --
-for OCF, one that overlapped an OCF region there; for TFBS and ATAC, one at a site a target
+for OCF, one that started or ended in an OCF region; for TFBS and ATAC, one at a site a target
 overlaps --
 `unavailable` when none did, and, from run-all, `not_requested` with no targets);
 and `mds_z`, `mds_z_ontarget` and `region_mds_z` (the PON z-scores of `MDS`, `MDS.ontarget` and
@@ -12046,9 +12046,11 @@ krewlyzer build-pon samples.txt -a msk-access-v2 -r hg19.fa -T targets.bed -o po
 This enables:
 
 - **Each donor corrected per population** — on- and off-target fragments with their own GC models, as every sample is
-- **Separate on/off-target baselines** — each main baseline is built from the donors' main tables
-  (their off-target fragments), and its `_ontarget` twin from their on-target tables. The gene
-  FSC, region FSC and region MDS baselines read the donors' on-target fragments in their regions.
+- **Separate on/off-target baselines** — each main baseline except WPS's is built from the donors'
+  off-target fragments (their main tables), and its `_ontarget` twin from their on-target tables.
+  The gene FSC, region FSC and region MDS baselines read the donors' on-target fragments in their
+  regions. The WPS baselines still read every fragment at their anchors, on- and off-target
+  together, as each sample's WPS tables do.
 - **A targets check** — Scoring refuses a PON built on other targets than the run's ([Targets compatibility](#targets-compatibility))
 
 Panel mode generates these additional baselines:

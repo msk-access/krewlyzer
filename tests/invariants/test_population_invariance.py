@@ -26,6 +26,7 @@ from typing import Dict, List
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import requires_data
 
 from krewlyzer.validate.contract import (
     CONTRACT,
@@ -38,7 +39,12 @@ from krewlyzer.validate.contract import (
 from .runall import SAMPLE, panel_layout, synth_run_all, write_vcf
 from .synth import GC_FIT, Contig, FragmentSpec, make_fragments, make_sample, write_bam
 
-pytestmark = [pytest.mark.invariant, pytest.mark.rust, pytest.mark.slow]
+pytestmark = [
+    pytest.mark.invariant,
+    pytest.mark.rust,
+    pytest.mark.slow,
+    requires_data,  # extraction fits its GC models against the bundled GC reference
+]
 
 #: The tables a panel's off-target fragments make: its main tables.
 OFF_TARGET = (

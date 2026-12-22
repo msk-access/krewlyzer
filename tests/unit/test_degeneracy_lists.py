@@ -62,7 +62,7 @@ def _empty_rows() -> pd.Series:
 
 
 def _observations(columns):
-    return [observe(f"S{i}", s, Kind.LIST) for i, s in enumerate(columns)]
+    return [observe(f"S{i}", s, Kind.LIST, scored=False) for i, s in enumerate(columns)]
 
 
 _SPARSE = ColumnRule(

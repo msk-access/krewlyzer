@@ -392,9 +392,12 @@ impl OcfConsumer {
     /// every file written, in order: the main pair, then in panel mode the on-target pair, each
     /// as TSV before Parquet.
     ///
-    /// Each table is written when some fragment of its population overlapped an OCF region (the
-    /// stats count nothing else, so the on-target one can be empty although fragments reached
-    /// the targets, and the main one when every fragment did); otherwise every file this pass
+    /// Each table is written when some fragment of its population was counted at an OCF region:
+    /// it started or ended in one. (The on-target one can be empty although fragments reached the
+    /// targets, and the main one when every fragment did. A fragment that spans a whole region,
+    /// which only a custom region shorter than a fragment allows, has neither end there: a table
+    /// of such fragments alone would report an OCF of 0 that nothing measured.) Otherwise every
+    /// file this pass
     /// would have written for it is removed from this pass's folder, so each is this pass's or
     /// absent (#143). The caller records each table from the names returned, not from what it
     /// finds on disk, and says why one is absent, once, in the stage's own words
@@ -824,8 +827,9 @@ mod split_table_tests {
         assert_ne!(on, "earlier run\n", "the on-target summary is not this pass's");
     }
 
-    /// #143: a panel pass with no fragment at any OCF region writes neither table, removes the
-    /// files of each it would have written in this format, and reports nothing written.
+    /// #143: a panel pass with no fragment counted at any OCF region writes neither table,
+    /// removes the files of each it would have written in this format, and reports nothing
+    /// written. The one fragment here spans the region: neither of its ends is in it.
     #[test]
     fn a_panel_pass_with_no_fragment_writes_neither_table() {
         for (fmt, left) in [
@@ -837,7 +841,8 @@ mod split_table_tests {
         ] {
             let dir = tempfile::tempdir().unwrap();
             plant(dir.path());
-            let (c, _) = consumer(dir.path(), Some("chr1\t1\t2\n"));
+            let (mut c, mut chrom_map) = consumer(dir.path(), Some("chr1\t1\t2\n"));
+            c.consume(&fragment(&mut chrom_map, 90, 220));
             let written = c.write_output_format(dir.path(), fmt, false).unwrap();
             assert!(written.is_empty(), "{fmt}: {written:?}");
             assert_eq!(present(dir.path()), left, "{fmt}");

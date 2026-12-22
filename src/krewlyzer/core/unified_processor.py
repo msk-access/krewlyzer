@@ -1083,7 +1083,7 @@ def run_features(
     # panel's on-target ones. The intermediates are TSV whatever --output-format says: the temp
     # directory is internal and Python owns OCF's conversion (see rust/src/pipeline.rs). The
     # pass reports each one it wrote (`ocf_written`), so a table it wrote nothing for (no
-    # fragment of its population overlapped an OCF region) is told apart from one it reported
+    # fragment of its population counted at an OCF region) is told apart from one it reported
     # and did not leave here, which is a failure: when the names once stopped matching, under
     # `parquet`, every OCF table vanished without a word.
     if enable_ocf:
@@ -1267,7 +1267,10 @@ def run_features(
                 stage_outcomes.setdefault(population, Outcome.failed(e))
         finally:
             for path in raw.values():
-                path.unlink(missing_ok=True)
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as e:
+                    logger.warning(f"Could not remove {path.name}: {type(e).__name__}")
 
     if enable_tfbs or enable_atac:
         # Use pon_parquet directly for Z-score normalization (Rust implementation)

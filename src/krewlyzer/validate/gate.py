@@ -59,7 +59,8 @@ EXIT_VIOLATION = 1
 EXIT_STRUCTURAL = 2
 
 #: "3": a list column reduces to the mean of its non-NaN values, so a version-2 signature of a
-#: list column with any NaN bin -- the NaN sentinel -- differs for the same table. "2": a
+#: list column with any NaN bin -- the NaN sentinel -- differs for the same table, and each
+#: observation says whether a PON scored the sample. "2": a
 #: signature hashes every row the gate read, not the first 2000. Compared across versions,
 #: signatures would hide a degenerate column.
 FINGERPRINT_VERSION = "3"
@@ -343,7 +344,9 @@ def _check_table(
                 )
             )
             continue
-        observations[col.name] = degeneracy.observe(sample, df[col.name], col.kind)
+        observations[col.name] = degeneracy.observe(
+            sample, df[col.name], col.kind, scored=pon_applied is True
+        )
 
     declared = {col.name for col in rule.columns}
     for column in names_as_numbers:

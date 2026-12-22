@@ -194,8 +194,8 @@ A whole-genome run has no targets, so its `OCF.tsv` counts every fragment.
 | `{sample}.OCF.ontarget.tsv` | On-target fragments (panel mode only) | A separate, capture-biased population |
 | `{sample}.OCF.ontarget.sync.tsv` | As `OCF.ontarget.tsv` | Per-position detail |
 
-Each table is absent when no fragment of its population overlapped an OCF region, which can
-happen although fragments reached the targets, and both are absent when the genome has no OCF
+Each table is absent when no fragment of its population started or ended in an OCF region, which
+can happen although fragments reached the targets, and both are absent when the genome has no OCF
 regions (they ship for GRCh37 only): the run says why in its log and in the sample's record
 (`ocf_status`, `ocf_ontarget_status`), and an earlier run's copies are removed
 ([when a variant is absent](../../reference/output-files.md#complete-on-target-off-target-file-inventory)).

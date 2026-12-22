@@ -26,9 +26,9 @@ process KREWLYZER_OCF {
     output:
     // In params.output_format. One population per table: the main one holds a panel's
     // off-target fragments (every fragment for WGS), the on-target one, in panel mode only, the
-    // rest. Each is written only when a fragment of its population falls in an OCR, and neither
-    // without OCF regions for the genome (the synthetic test sample has no on-target one); the
-    // sample's record says why.
+    // rest. Each is written only when a fragment of its population starts or ends in an OCR, and
+    // neither without OCF regions for the genome (the synthetic test sample has no on-target
+    // one); the task's log says why.
     tuple val(meta), path("*.OCF.{parquet,tsv,tsv.gz}")               , emit: table, optional: true
     tuple val(meta), path("*.OCF.sync.{parquet,tsv,tsv.gz}")          , emit: sync, optional: true
     tuple val(meta), path("*.OCF.ontarget.{parquet,tsv,tsv.gz}")      , emit: ontarget, optional: true
