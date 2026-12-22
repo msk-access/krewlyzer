@@ -202,7 +202,7 @@ krewlyzer wps -i sample.bed.gz -o output/ --target-regions panel_targets.bed
 | `--input` | `-i` | PATH | *required* | Input .bed.gz file (output from extract) |
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
-| `--wps-anchors` | | PATH | | WPS anchors BED (TSS+CTCF), in place of the bundled genome-wide one |
+| `--wps-anchors` | | PATH | | WPS anchors BED (TSS+CTCF), in place of the bundled genome-wide one. With targets, a file whose anchors all have one within reach is refused: the main table would be empty |
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for bundled assets |
 | `--target-regions` | `-T` | PATH | | Panel capture BED: splits the anchors and the fragments ([below](#on-a-panel-one-population-per-table)) |
 | `--skip-target-regions` | | FLAG | | Force WGS mode (ignore bundled targets) |
@@ -221,15 +221,17 @@ krewlyzer wps -i sample.bed.gz -o output/ --target-regions panel_targets.bed
 
 ## On a Panel: One Population per Table
 
-With targets (`--target-regions`, or the ones bundled for `--assay`), each anchor is in exactly one
-table, and each table counts one population of fragments:
+With targets (`--target-regions`, or the ones bundled for `--assay`), each anchor belongs to exactly
+one table, and each table counts one population of fragments:
 
 | File | Anchors | Fragments |
 |------|---------|-----------|
 | `{sample}.WPS.parquet` | No target within reach: nearly all of the genome-wide set | Off-target |
 | `{sample}.WPS.panel.parquet` | A target within reach: a few hundred for MSK-ACCESS | On-target (at least one base on a target) |
 
-The run logs how many anchors went to each. Without targets (WGS, or `--skip-target-regions`) every
+The run logs how many anchors went to each. An anchor no fragment of its table covers has no row, as
+in a WGS run: a panel anchor whose window ends 180 to 239 bp from the nearest target never has one,
+since a fragment's protection window reaches it and the fragment itself does not. Without targets (WGS, or `--skip-target-regions`) every
 anchor and every fragment is in `WPS.parquet`, and there is no panel table, whatever the assay.
 
 **Reach** is how far past a target an on-target fragment can change the score: the longest
@@ -292,7 +294,7 @@ columns with their z-scores
 Hierarchical stacking of ~770K Alu elements into 29 groups. On a panel the stack is off-target: an
 element with a target within reach of its window (its body and 850 bp a side) is left out, about
 0.15% of them for MSK-ACCESS, and the run logs how many. The stack weighs every fragment alike, so
-the captured ones at those few elements made up much of it.
+the captured ones at those few elements made up an estimated 59% (`xs1`) and 24% (`xs2`) of it.
 
 | Column | Type | Description |
 |--------|------|-------------|

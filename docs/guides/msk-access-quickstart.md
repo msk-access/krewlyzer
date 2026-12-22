@@ -50,7 +50,7 @@ krewlyzer run-all -i ACCESS_sample.bam \
 | File | Description |
 |------|-------------|
 | `sample.FSC.gene.tsv` | **Gene-level FSC** (146 genes for xs2) |
-| `sample.WPS.panel.parquet` | **Panel-focused WPS** (~2k anchors) |
+| `sample.WPS.panel.parquet` | **On-target WPS** at the anchors near a target (a few hundred) |
 
 ---
 

@@ -1150,7 +1150,8 @@ impl WpsBackgroundConsumer {
     /// The stack over `regions`, less those a target is within reach of (none without targets): the
     /// main anchors' rule, over an element's window of its body and `FLANK_BP` a side. Near a target
     /// that window would lose the fragments that also touch it, by construction, and the stack
-    /// weighs every fragment alike, so the captured ones there made up much of it. No on-target
+    /// weighs every fragment alike, so the captured ones there weigh far more than their few
+    /// elements should. No on-target
     /// fragment WPS counts gets to an element that is left, so none is stacked.
     pub fn new(
         mut regions: Vec<AluRegion>,

@@ -184,6 +184,13 @@ CLAIMS: Tuple[Claim, ...] = (
         RustPattern("wps.rs", r"tf_max: (\d+),", "longest WPS-TF fragment, bp"),
         "with tf_window, the 87 bp TF reach the docs quote",
     ),
+    Claim(
+        "wps.phase_max_lag",
+        "30",
+        RustConst("wps.rs", "PHASE_MAX_LAG"),
+        "the +/-30 search, and twice it the 60 bins in common a shift needs, which "
+        "docs/reference/output-files.md quotes",
+    ),
     # -- WPS profile binning ------------------------------------------------
     # Three numbers that have to stay consistent or every WPS figure silently
     # rescales. The report plotted the bin index and labelled the axis "bp",

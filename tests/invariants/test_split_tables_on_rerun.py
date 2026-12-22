@@ -241,8 +241,28 @@ def _whole_contigs(sample, directory: Path) -> Path:
     return path
 
 
+def _all_but_an_anchor(sample, directory: Path) -> Path:
+    """Targets covering every contig but the 3 kb round its second anchor, which no OCF region is
+    in: the few off-target fragments reach that anchor and no OCF region."""
+    seen, gaps = set(), {}
+    for line in sample.assets.anchors.read_text().splitlines():
+        chrom, start = line.split("\t")[:2]
+        if chrom in seen:
+            gaps.setdefault(chrom, int(start))
+        seen.add(chrom)
+    path = directory / "all_but_an_anchor.bed"
+    path.write_text(
+        "".join(
+            f"{c.name}\t0\t{gaps[c.name] - 1500}\n"
+            f"{c.name}\t{gaps[c.name] + 1500}\t{c.length}\n"
+            for c in sample.contigs
+        )
+    )
+    return path
+
+
 @clean_commit
-@pytest.mark.parametrize("targets", ["own", "at_the_features", "whole_contigs"])
+@pytest.mark.parametrize("targets", ["own", "at_the_features", "all_but_an_anchor"])
 def test_split_tables_are_written_when_fragments_reach_their_side(
     sample, tmp_path, caplog, targets
 ):
@@ -251,8 +271,8 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
     fragment over an OCF region: the sample's own targets miss every one, so OCF on-target is
     the split they leave empty, and the run says so in OCF's terms, not as "no fragment reached a
     target"; panel WPS likewise, whose anchors no target is near. With the first OCF region and
-    anchor of each contig among the targets, both are written too. With targets covering whole contigs no fragment
-    is off target, so OCF's main table, of the off-target fragments, is the one left empty: the
+    anchor of each contig among the targets, both are written too. With targets covering all but an
+    anchor's window, no off-target fragment is at an OCF region, so OCF's main table, of the off-target fragments, is the one left empty: the
     record and the log say why, no empty table is written, and run-all removes an earlier run's
     copy (Review Focus 3). TFBS and ATAC, whose sites are the OCF regions here, split as OCF
     does. The motif tables are not planted: run-all reuses whatever completes its cached
@@ -262,7 +282,7 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
     bed = {
         "own": lambda: sample.assets.targets,
         "at_the_features": lambda: _targets_at_the_features(sample, tmp_path),
-        "whole_contigs": lambda: _whole_contigs(sample, tmp_path),
+        "all_but_an_anchor": lambda: _all_but_an_anchor(sample, tmp_path),
     }[targets]()
     out = tmp_path / "out"
     _run_all(sample, out, bed)
@@ -281,7 +301,7 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
     if targets != "own":
         written += ["OCF.ontarget", "OCF.ontarget.sync", "WPS.panel"]
         written += [s for st in NO_ENTROPY_ON_TARGET for s in FEATURE_SPLITS[st]]
-    if targets != "whole_contigs":
+    if targets != "all_but_an_anchor":
         written += MAIN_TABLES
     for stem in written:
         # This run's format only: a planted copy in another one stays beside it (#110).
@@ -297,7 +317,7 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
             (NO_OCF_ON_TARGET, *NO_ENTROPY_ON_TARGET.values(), NO_PANEL_ANCHOR),
         ),
         "at_the_features": (("ran", "ran"), ()),
-        "whole_contigs": (("ran", "unavailable"), tuple(NO_MAIN.values())),
+        "all_but_an_anchor": (("ran", "unavailable"), tuple(NO_MAIN.values())),
     }[targets]
     for main in NO_MAIN:
         assert (statuses.get(f"{main}_ontarget"), statuses.get(main)) == sides, main
@@ -307,8 +327,46 @@ def test_split_tables_are_written_when_fragments_reach_their_side(
         assert "not written" not in caplog.text, caplog.text
     for reason in reasons:
         assert f"not written for {SAMPLE}: {reason}" in caplog.text, reason
-    if targets == "whole_contigs":
+    if targets == "all_but_an_anchor":
         assert _left(out, MAIN_TABLES) == []
+
+
+@pytest.mark.parametrize("route", ["runall", "wps"])
+def test_anchors_all_near_a_target_stop_the_run(sample, tmp_path, caplog, route):
+    """A panel's own anchors, once the documented `--wps-anchors` for MSK-ACCESS, all go to the
+    panel table: the main one was written with no row, at exit 0 and with no warning, so a cohort
+    lost its genome-wide WPS unseen. The file is refused by name, with the way out."""
+    out, targets = tmp_path / "out", _whole_contigs(sample, tmp_path)
+    anchors = sample.assets.anchors
+    if route == "runall":
+        code = synth_run_all(
+            sample, out, skip_target_regions=False, target_regions=targets
+        )
+    else:
+        bed = tmp_path / "in"
+        assert synth_run_all(sample, bed) is None
+        code = _cli(
+            *("wps", "-i", bed / f"{SAMPLE}.bed.gz", "-o", out, "-s", SAMPLE),
+            *("-T", targets, "--wps-anchors", anchors, "--skip-pon"),
+        ).exit_code
+    assert code == 1
+    said = " ".join(caplog.text.split())
+    n = len(anchors.read_text().splitlines())
+    assert f"{anchors.name}: all {n} WPS anchors have a target within reach" in said
+    assert "leave --wps-anchors out" in said
+    assert not list(out.glob("*.WPS*.parquet"))
+
+
+def test_a_main_wps_table_with_no_row_is_a_warning(sample, tmp_path, caplog):
+    """No fragment covered an anchor: the table was `✓`, and with a PON the advice was to rebuild
+    it. Here the one anchor is past every fragment."""
+    out, anchors = tmp_path / "out", tmp_path / "far.bed"
+    anchors.write_text(f"{sample.contigs[0].name}\t9000000\t9000001\tCTCF|far\t0\t+\n")
+    with caplog.at_level(logging.WARNING):
+        assert synth_run_all(sample, out, wps_anchors=anchors) is None
+    assert (
+        f"{SAMPLE}.WPS.parquet has no row: no fragment covered an anchor" in caplog.text
+    )
 
 
 #: What a run without targets asks nothing of: the target splits, and the on-target MDS z-score.

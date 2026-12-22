@@ -32,6 +32,8 @@ from typing import Any, Dict, Optional
 import logging
 import time
 
+import pyarrow.parquet as pq
+
 from ..assets import AssetManager
 from .asset_resolution import is_wgs_assay
 from .gc_assets import (
@@ -355,7 +357,7 @@ def run_features(
 
     # GC factor tables: the ones extraction fitted beside the BED, or none -- no feature step fits
     # one. One resolver (core.gc_assets.resolve_gc_factors) for the Rust pass and for gene FSC,
-    # panel WPS, TFBS and ATAC. Each Python call site used to build its own
+    # TFBS and ATAC. Each Python call site used to build its own
     # `.correction_factors[.ontarget].tsv` path; production (`--output-format both --compress`)
     # writes only `.tsv.gz` and `.parquet`, so those features ran uncorrected against PON donors
     # that were corrected (TSV is forced for PON builds).
@@ -991,7 +993,12 @@ def run_features(
         if skip_pon_zscore and pon:
             logger.info("  WPS: --skip-pon active, outputting raw values (no z-scores)")
         post_process_wps(outputs.wps, outputs.wps_background, pon=pon_for_zscore)
-        if pon_for_zscore is not None and pon_parquet:
+        n_anchors = pq.read_metadata(outputs.wps).num_rows
+        if not n_anchors:
+            logger.warning(
+                f"{outputs.wps.name} has no row: no fragment covered an anchor of its table"
+            )
+        elif pon_for_zscore is not None and pon_parquet:
             # The largest baseline in the PON, and until 0.9.0 read by nothing.
             from .wps_pon import apply_wps_pon
 
@@ -1006,7 +1013,8 @@ def run_features(
                 pon_parquet,
                 output_base=outputs.wps.with_suffix(""),
             )
-        logger.info(f"✓ WPS: {outputs.wps.name}")
+        if n_anchors:
+            logger.info(f"✓ WPS: {outputs.wps.name} ({n_anchors} anchors)")
 
     # Panel WPS: the on-target fragments over the anchors with a target within reach, which the main
     # table leaves out. The Rust pass wrote it only when some fragment covered one, and otherwise

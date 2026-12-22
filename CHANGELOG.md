@@ -642,7 +642,7 @@ All notable changes to this project will be documented in this file.
 - **A panel's WPS tables hold one population each, split by reach.** `WPS` and `WPS.panel`
   counted every fragment near their anchors, so capture moved both as much as the sample did, and
   the pipeline measured `WPS` over the assay's own anchors when `--asset_dir` was set. Now each
-  genome-wide anchor is in one table: `WPS.panel` holds those with a target within reach, over the
+  genome-wide anchor belongs to one table: `WPS.panel` holds those with a target within reach, over the
   on-target fragments, and `WPS` the rest, over the off-target ones. Reach is how far past a target an
   on-target fragment can change the score, worked out from the fragment lengths and windows WPS
   uses: 239 bp past the anchor's window for the nucleosome stream. The panel table follows the
@@ -655,7 +655,13 @@ All notable changes to this project will be documented in this file.
   - The panel anchors' amplitude and shape have baselines of their own in the PON's
     `wps_shape_baseline`; they were scored by the genome-wide table's rows.
   - `WPS_background` leaves out the Alus with a target within reach, whose captured fragments
-    made up much of the stack, and the run logs how many: about 0.15% of them for MSK-ACCESS.
+    made up an estimated 59% (XS1) and 24% (XS2) of the stack, and the run logs how many: about
+    0.15% of them for MSK-ACCESS.
+  - `--wps-anchors` (Nextflow's `--wps_anchors`) with a panel's own anchors, which the docs
+    recommended for MSK-ACCESS (`xs1.wps_anchors.bed.gz`), is refused, naming the file: all of them have a
+    target within reach, which leaves the main table none. Leave the option out. A main table with
+    no row for another reason is a WARNING, where it was logged as done and, with a PON, blamed
+    on the PON.
 
   > **Output change:** a panel's `WPS`, `WPS.panel` and `WPS_background` change, and `capture_mask`
   > is gone from both WPS tables. A bin of `WPS.panel` out of reach is NaN: reduce its profiles with

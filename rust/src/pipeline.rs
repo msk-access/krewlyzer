@@ -266,6 +266,16 @@ pub fn run_unified_pipeline(
                 main.len(), panel.len(), config.reach_nuc()
             );
         }
+        // A panel's own anchors in place of the genome-wide ones: the main table would be written
+        // with no row, and read downstream as columns the sample lacks.
+        if main.is_empty() && !panel.is_empty() {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "{}: all {} WPS anchors have a target within reach, which leaves the main WPS table \
+                 none; leave --wps-anchors out for the bundled genome-wide ones, which the run splits \
+                 between the two tables, or give a genome-wide file",
+                crate::bed::shown(&regs), panel.len()
+            )));
+        }
         let mut consumer = |regions, on_target| {
             WpsConsumer::new(regions, &mut chrom_map, models.clone(), targets_by_id.clone(), on_target, config.clone())
         };

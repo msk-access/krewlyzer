@@ -355,9 +355,8 @@ def test_every_route_classifies_a_fragment_alike(
 ):
     """Each route read the targets with its own parser: FSD, FSC and OCF made a zero-length entry
     cover one base, and extraction and region entropy counted a fragment spanning one. A fragment
-    was on-target in one table and off-target in the next. (The WPS capture mask reads them through
-    the same reader; WPS writes it in 10 bp bins, which no single base changes, so its test is
-    `wps::bait_mask_tests`.) Any spelling of the targets classifies a BAM of any spelling alike:
+    was on-target in one table and off-target in the next. (WPS splits its fragments by the same
+    reader; its test is `wps.rs`, `population_tests`.) Any spelling of the targets classifies a BAM of any spelling alike:
     `chrchr1`, `chr1` and `1` are one contig.
     """
     reference, bam, bed, targets, named = _classified
