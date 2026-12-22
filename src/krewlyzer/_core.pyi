@@ -57,6 +57,7 @@ def run_unified_pipeline(
     fsc_output: str | None,
     wps_regions: str | None,
     wps_output: str | None,
+    wps_panel_output: str | None,
     wps_background_regions: str | None,
     wps_background_output: str | None,
     wps_empty: bool,
@@ -72,7 +73,10 @@ def run_unified_pipeline(
 ) -> list[str]:
     """Single-pass Rust engine: FSC, WPS, FSD and OCF over the fragment BED, each fragment
     weighted by its own population's GC table (the on-target one when the targets cover it, else
-    the off-target one); a population without a table runs uncorrected. Returns the name of
+    the off-target one); a population without a table runs uncorrected. With targets, WPS is
+    one population per file: ``wps_output`` the off-target fragments over the anchors with no
+    target within reach, ``wps_panel_output`` the on-target ones over the rest, removed when no
+    fragment reached them. Returns the name of
     every OCF intermediate written into ``ocf_output``: the main pair, then in panel mode the
     on-target pair, and none for a population no fragment reached or without OCF."""
     ...

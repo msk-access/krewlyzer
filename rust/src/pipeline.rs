@@ -26,6 +26,7 @@ use crate::ocf::OcfConsumer;
 pub struct MultiConsumer {
     fsc: Option<FscConsumer>,
     wps: Option<WpsConsumer>,
+    wps_panel: Option<WpsConsumer>,
     wps_background: Option<WpsBackgroundConsumer>,
     fsd: Option<FsdConsumer>,
     ocf: Option<OcfConsumer>,
@@ -35,17 +36,19 @@ impl MultiConsumer {
     pub fn new(
         fsc: Option<FscConsumer>,
         wps: Option<WpsConsumer>,
+        wps_panel: Option<WpsConsumer>,
         wps_background: Option<WpsBackgroundConsumer>,
         fsd: Option<FsdConsumer>,
         ocf: Option<OcfConsumer>,
     ) -> Self {
-        Self { fsc, wps, wps_background, fsd, ocf }
+        Self { fsc, wps, wps_panel, wps_background, fsd, ocf }
     }
     
     pub fn write_outputs(
         &self,
         fsc_path: Option<PathBuf>,
         wps_parquet_path: Option<PathBuf>,   // Foreground Parquet (TSS/CTCF) — always Parquet
+        wps_panel_path: Option<PathBuf>,     // The anchors within reach of a target — always Parquet
         wps_background_path: Option<PathBuf>, // Background Parquet (Alu stacking) — always Parquet
         fsd_path: Option<PathBuf>,
         ocf_dir: Option<PathBuf>,
@@ -61,13 +64,10 @@ impl MultiConsumer {
             }
         }
         
-        if let Some(c) = &self.wps {
-            // WPS is always written as Parquet (ML-ready vectors — no TSV variant in pipeline)
-            if let Some(p) = wps_parquet_path {
-                if let Err(e) = c.write_parquet(&p, None) {
-                    let full_error = format!("WPS Parquet write failed: {:#}", e);
-                    return Err(anyhow::anyhow!(full_error));
-                }
+        // WPS is always written as Parquet (ML-ready vectors — no TSV variant in pipeline)
+        for (consumer, path) in [(&self.wps, wps_parquet_path), (&self.wps_panel, wps_panel_path)] {
+            if let (Some(c), Some(p)) = (consumer, path) {
+                c.write_parquet(&p, None).context("WPS Parquet write failed")?;
             }
         }
         
@@ -122,6 +122,7 @@ impl FragmentConsumer for MultiConsumer {
     fn consume(&mut self, fragment: &Fragment) {
         if let Some(c) = &mut self.fsc { c.consume(fragment); }
         if let Some(c) = &mut self.wps { c.consume(fragment); }
+        if let Some(c) = &mut self.wps_panel { c.consume(fragment); }
         if let Some(c) = &mut self.wps_background { c.consume(fragment); }
         if let Some(c) = &mut self.fsd { c.consume(fragment); }
         if let Some(c) = &mut self.ocf { c.consume(fragment); }
@@ -130,6 +131,7 @@ impl FragmentConsumer for MultiConsumer {
     fn merge(&mut self, other: Self) {
         if let (Some(a), Some(b)) = (&mut self.fsc, other.fsc) { a.merge(b); }
         if let (Some(a), Some(b)) = (&mut self.wps, other.wps) { a.merge(b); }
+        if let (Some(a), Some(b)) = (&mut self.wps_panel, other.wps_panel) { a.merge(b); }
         if let (Some(a), Some(b)) = (&mut self.wps_background, other.wps_background) { a.merge(b); }
         if let (Some(a), Some(b)) = (&mut self.fsd, other.fsd) { a.merge(b); }
         if let (Some(a), Some(b)) = (&mut self.ocf, other.ocf) { a.merge(b); }
@@ -149,7 +151,7 @@ impl FragmentConsumer for MultiConsumer {
     // FSC Args
     fsc_bins=None, fsc_output=None,
     // WPS Args (Foreground Parquet)
-    wps_regions=None, wps_output=None,
+    wps_regions=None, wps_output=None, wps_panel_output=None,
     // WPS Background Args (Alu stacking)
     wps_background_regions=None, wps_background_output=None,
     wps_empty=false,
@@ -177,8 +179,11 @@ pub fn run_unified_pipeline(
     correction_ontarget_path: Option<PathBuf>,
     // FSC
     fsc_bins: Option<PathBuf>, fsc_output: Option<PathBuf>,
-    // WPS Foreground (TSS/CTCF Parquet)
-    wps_regions: Option<PathBuf>, wps_output: Option<PathBuf>,
+    // WPS Foreground (TSS/CTCF Parquet). With targets, `wps_output` holds the off-target fragments
+    // over the anchors no target is within reach of, and `wps_panel_output` the on-target ones over
+    // the rest (not written when none reached them); without targets, every fragment over every
+    // anchor goes to `wps_output`.
+    wps_regions: Option<PathBuf>, wps_output: Option<PathBuf>, wps_panel_output: Option<PathBuf>,
     // WPS Background (Alu stacking)
     wps_background_regions: Option<PathBuf>, wps_background_output: Option<PathBuf>,
     wps_empty: bool,
@@ -247,21 +252,32 @@ pub fn run_unified_pipeline(
     }
     
     let mut wps_consumer = None;
+    let mut wps_panel_consumer = None;
     if let Some(regs) = wps_regions {
         // Parse regions using exposed helper
         let regions = crate::wps::parse_regions(&regs)
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to parse WPS regions: {}", e)))?;
         
-        // Create base consumer
-        let mut consumer = WpsConsumer::new(regions, &mut chrom_map, models.clone(), targets_by_id.clone());
-        
-        // The capture-edge mask, from the same targets
-        if let Some(ref targets) = targets {
-            consumer = consumer.with_bait_mask(crate::wps::BaitMask::new(targets, bait_padding));
-            info!("WPS: BaitMask enabled, padding={}bp (adaptive safety applies)", bait_padding);
+        let config = crate::wps::WpsConfig::default();
+        let (main, panel) = crate::wps::partition_anchors(regions, targets.as_ref(), &config);
+        if targets.is_some() {
+            info!(
+                "WPS: {} anchors in the main table, {} with a target within {} bp of their window in the panel table",
+                main.len(), panel.len(), config.reach_nuc()
+            );
         }
-        
-        wps_consumer = Some(consumer);
+        let mut consumer = |regions, on_target| {
+            let c = WpsConsumer::new(regions, &mut chrom_map, models.clone(), targets_by_id.clone(), on_target, config.clone());
+            // The capture-edge mask, from the same targets
+            match &targets {
+                Some(t) => c.with_bait_mask(crate::wps::BaitMask::new(t, bait_padding)),
+                None => c,
+            }
+        };
+        wps_consumer = Some(consumer(main, false));
+        if targets.is_some() {
+            wps_panel_consumer = Some(consumer(panel, true));
+        }
     }
     
     let mut fsd_consumer = None;
@@ -292,7 +308,9 @@ pub fn run_unified_pipeline(
     }
     
     // 3. Create MultiConsumer
-    let consumer = MultiConsumer::new(fsc_consumer, wps_consumer, wps_background_consumer, fsd_consumer, ocf_consumer);
+    let consumer = MultiConsumer::new(
+        fsc_consumer, wps_consumer, wps_panel_consumer, wps_background_consumer, fsd_consumer, ocf_consumer,
+    );
     
     // 4. Run Analysis
     let analyzer = FragmentAnalyzer::new(consumer, 100_000);
@@ -303,6 +321,7 @@ pub fn run_unified_pipeline(
     let ocf_written = final_consumer.write_outputs(
         fsc_output,
         wps_output,
+        wps_panel_output,
         wps_background_output,
         fsd_output,
         ocf_output,

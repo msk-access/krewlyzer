@@ -98,6 +98,17 @@ impl WpsConfig {
             0.0
         }
     }
+
+    /// How far past a target an on-target fragment can change the nucleosome WPS: the longest one
+    /// counted, sharing one base with the target, plus its last base's protection window.
+    pub fn reach_nuc(&self) -> u64 {
+        self.nuc_primary_max.max(self.nuc_secondary_max) - 1 + self.nuc_window as u64
+    }
+
+    /// `reach_nuc` for the TF stream.
+    pub fn reach_tf(&self) -> u64 {
+        self.tf_max - 1 + self.tf_window as u64
+    }
 }
 
 /// Anchor region from BED6 file for WPS computation
@@ -226,6 +237,20 @@ pub fn parse_regions_with_window(bed_path: &Path, window_bp: u64) -> Result<Vec<
     Ok(regions)
 }
 
+/// Split the anchors between the two tables, `(main, panel)`, each in the file's order.
+///
+/// An anchor with a target within reach of its window goes to the panel table. In the main one,
+/// which holds off-target fragments, its bins near the target would lose the fragments that also
+/// touch the target, by construction. Without targets (WGS) every anchor is main.
+pub fn partition_anchors(regions: Vec<Region>, targets: Option<&Targets>, config: &WpsConfig) -> (Vec<Region>, Vec<Region>) {
+    let Some(targets) = targets else { return (regions, Vec::new()) };
+    // A region's bases are [start, end], both inclusive.
+    let (panel, main) = regions
+        .into_iter()
+        .partition(|r| targets.within(&r.chrom, r.start, r.end + 1, config.reach_nuc()));
+    (main, panel)
+}
+
 /// Compute GC content for regions from reference FASTA
 pub fn compute_gc_from_fasta(regions: &mut [Region], fasta_path: &Path) -> Result<()> {
     let faidx = open_reference(fasta_path).map_err(|e| anyhow!(e))?;
@@ -313,7 +338,8 @@ pub fn calculate_wps(
 
     // 3. Setup Engine
     let mut chrom_map = ChromosomeMap::default();
-    let consumer = WpsConsumer::new(regions, &mut chrom_map, PopulationModels::default(), None); // No GC models or targets for the legacy API
+    // No GC models or targets for the legacy API
+    let consumer = WpsConsumer::new(regions, &mut chrom_map, PopulationModels::default(), None, false, WpsConfig::default());
     let analyzer = FragmentAnalyzer::new(consumer, 100_000); // 100k chunk size
     
     // 4. Process
@@ -776,6 +802,8 @@ pub struct WpsConsumer {
     models: PopulationModels,
     // The targets, which decide a fragment's population (none in WGS: every fragment is off-target)
     targets: Option<Arc<TargetsById>>,
+    // The one population this table counts: on-target (the panel table) or off-target (the main)
+    on_target: bool,
     // WPS configuration for dual-stream weighted analysis
     config: Arc<WpsConfig>,
     // Bait mask for panel edge detection (optional)
@@ -789,12 +817,16 @@ pub struct WpsConsumer {
 }
 
 impl WpsConsumer {
-    pub fn new(regions: Vec<Region>, chrom_map: &mut ChromosomeMap, models: PopulationModels, targets: Option<Arc<TargetsById>>) -> Self {
-        Self::with_config(regions, chrom_map, models, targets, WpsConfig::default())
-    }
-    
-    /// Create WpsConsumer with custom configuration
-    pub fn with_config(regions: Vec<Region>, chrom_map: &mut ChromosomeMap, models: PopulationModels, targets: Option<Arc<TargetsById>>, config: WpsConfig) -> Self {
+    /// One population's WPS over `regions`: the on-target fragments (`on_target`) or the off-target
+    /// ones, which without targets is every fragment.
+    pub fn new(
+        regions: Vec<Region>,
+        chrom_map: &mut ChromosomeMap,
+        models: PopulationModels,
+        targets: Option<Arc<TargetsById>>,
+        on_target: bool,
+        config: WpsConfig,
+    ) -> Self {
         let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
         
         info!("WPS: Initializing with {} regions", regions.len());
@@ -830,6 +862,7 @@ impl WpsConsumer {
             accumulators: HashMap::new(),
             models,
             targets,
+            on_target,
             config: Arc::new(config),
             bait_mask: None,
             nuc_fragments: 0,
@@ -1178,6 +1211,12 @@ impl WpsConsumer {
         // =========================================================================
         let valid_results: Vec<&RegionResult> = results.iter().filter_map(|r| r.as_ref()).collect();
         let n_computed = valid_results.len();
+        // As every on-target table: one no fragment reached is not written, and an earlier run's is
+        // removed, so the file is this run's or absent (#143). The caller says why.
+        if self.on_target && valid_results.is_empty() {
+            crate::output_utils::remove_if_present(output_path)?;
+            return Ok(());
+        }
         
         // Validate output ordering (detect any par_iter ordering issues)
         let mut order_valid = true;
@@ -1326,8 +1365,12 @@ impl FragmentConsumer for WpsConsumer {
                 return;
             }
             
-            // The GC weight of the fragment's population's model
+            // One population per table: the other's fragments are not this one's to count
             let on_target = self.targets.as_ref().is_some_and(|t| t.covers(fragment));
+            if on_target != self.on_target {
+                return;
+            }
+            // The GC weight of the fragment's population's model
             let gc_weight = self.models.weight(fragment, on_target);
             
             // Track fragment counts
@@ -3405,6 +3448,127 @@ mod binning_tests {
                 assert!(b.wps_nuc[k] == 0.0, "{strand}: bin {k} = {}", b.wps_nuc[k]);
             }
         }
+    }
+}
+
+/// One population per table: the main table holds the anchors no on-target fragment can reach, over
+/// off-target fragments, and the panel table the rest, over on-target ones.
+#[cfg(test)]
+mod population_tests {
+    use super::*;
+    use crate::bed::Fragment;
+
+    /// One target, `[50000, 50100)` on chr1.
+    fn targets() -> Targets {
+        let dir = tempfile::tempdir().unwrap();
+        let bed = dir.path().join("targets.bed");
+        std::fs::write(&bed, "chr1\t50000\t50100\n").unwrap();
+        Targets::read(&bed).unwrap()
+    }
+
+    /// An anchor as `parse_regions` makes one: its base and the 1000 on either side.
+    fn anchor(chrom: &str, center: u64) -> Region {
+        Region {
+            id: format!("CTCF|{chrom}:{center}"),
+            chrom: chrom.to_string(),
+            start: center - 1000,
+            end: center + 1000,
+            strand: ".".to_string(),
+            gc: 0.0,
+            center,
+            is_minus_strand: false,
+        }
+    }
+
+    fn ids(regions: &[Region]) -> Vec<&str> {
+        regions.iter().map(|r| r.id.as_str()).collect()
+    }
+
+    #[test]
+    fn reach_follows_the_config() {
+        let shipped = WpsConfig::default();
+        let longer = WpsConfig { nuc_secondary_max: shipped.nuc_secondary_max + 20, ..shipped.clone() };
+        assert_eq!(longer.reach_nuc(), shipped.reach_nuc() + 20);
+        assert_eq!(longer.reach_tf(), shipped.reach_tf());
+        let wider = WpsConfig { tf_window: shipped.tf_window + 5, ..shipped.clone() };
+        assert_eq!(wider.reach_tf(), shipped.reach_tf() + 5);
+    }
+
+    #[test]
+    fn every_anchor_is_in_exactly_one_table() {
+        let anchors: Vec<Region> = (0..60).map(|i| anchor("1", 40_000 + 333 * i)).collect();
+        let cfg = WpsConfig::default();
+        let (main, panel) = partition_anchors(anchors.clone(), Some(&targets()), &cfg);
+        assert!(!main.is_empty() && !panel.is_empty(), "{} main, {} panel", main.len(), panel.len());
+        let mut both: Vec<&str> = ids(&main).into_iter().chain(ids(&panel)).collect();
+        both.sort_unstable();
+        assert_eq!(both, ids(&anchors));
+
+        let (main, panel) = partition_anchors(anchors.clone(), None, &cfg);
+        assert_eq!(ids(&main), ids(&anchors), "WGS: every anchor is main");
+        assert!(panel.is_empty());
+    }
+
+    /// The rule and the weighting agree to the base, on both sides of a target: the on-target
+    /// fragment that gets furthest from it (the longest one counted, sharing one base with it)
+    /// changes the window of the nearest panel anchor and leaves the nearest main one alone.
+    #[test]
+    fn no_main_anchor_has_a_target_within_reach() {
+        let cfg = WpsConfig::default();
+        let longest = cfg.nuc_primary_max.max(cfg.nuc_secondary_max);
+        for (gap, is_panel) in [(cfg.reach_nuc(), true), (cfg.reach_nuc() + 1, false)] {
+            for (region, frag_start) in [
+                (anchor("1", 50_099 + gap + 1000), 50_099),           // downstream of the last target base
+                (anchor("1", 50_000 - gap - 1000), 50_001 - longest), // upstream of the first
+            ] {
+                let (main, panel) = partition_anchors(vec![region.clone()], Some(&targets()), &cfg);
+                assert_eq!((main.len(), panel.len()), if is_panel { (0, 1) } else { (1, 0) }, "{} at {gap}", region.id);
+                let mut acc = RegionAccumulator::new((region.end - region.start + 1) as usize);
+                accumulate_fragment(
+                    &mut acc, region.start, frag_start, frag_start + longest, 1.0, 1.0, cfg.nuc_window, cfg.tf_window,
+                );
+                assert_eq!(acc.wps_long.iter().any(|&v| v != 0.0), is_panel, "{} at {gap}", region.id);
+            }
+        }
+    }
+
+    #[test]
+    fn an_anchor_on_an_untargeted_or_nonprimary_contig_is_main() {
+        let anchors = vec![anchor("2", 50_050), anchor("Un_gl000220", 50_050)];
+        let (main, panel) = partition_anchors(anchors.clone(), Some(&targets()), &WpsConfig::default());
+        assert_eq!(ids(&main), ids(&anchors));
+        assert!(panel.is_empty());
+    }
+
+    /// The WPS a consumer of one population accumulates at an anchor beside the target from
+    /// `fragments`, each a nucleosome-length `[start, start + 167)`.
+    fn wps_from(on_target: bool, fragments: &[u64]) -> Option<Vec<f64>> {
+        let mut chrom_map = ChromosomeMap::new();
+        let by_id = Arc::new(targets().by_id(&mut chrom_map));
+        let mut c = WpsConsumer::new(
+            vec![anchor("1", 50_500)], &mut chrom_map, PopulationModels::default(), Some(by_id), on_target, WpsConfig::default(),
+        );
+        for &start in fragments {
+            let chrom_id = chrom_map.get_id("1");
+            c.consume(&Fragment { chrom_id, start, end: start + 167, length: 167, gc: 0.5, weight: 1.0 });
+        }
+        c.accumulators.get(&0).map(|acc| acc.wps_long.clone())
+    }
+
+    /// Shares a base with the target; and one that does not, over the same anchor.
+    const ON: u64 = 50_050;
+    const OFF: u64 = 50_400;
+
+    #[test]
+    fn main_ignores_on_target_fragments() {
+        assert!(wps_from(false, &[OFF]).is_some());
+        assert_eq!(wps_from(false, &[ON, OFF]), wps_from(false, &[OFF]));
+    }
+
+    #[test]
+    fn panel_ignores_off_target_fragments() {
+        assert!(wps_from(true, &[ON]).is_some());
+        assert_eq!(wps_from(true, &[ON, OFF]), wps_from(true, &[ON]));
     }
 }
 

@@ -261,6 +261,7 @@ def _pipeline(bed, targets, out, **features):
         args["wps_output"],
         None,
         None,
+        None,
         True,
         args["fsd_arms"],
         args["fsd_output"],

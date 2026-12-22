@@ -406,6 +406,9 @@ STAGE_UNAVAILABLE: Dict[str, str] = {
     "fsc_ontarget": _NO_FRAGMENT_ON_TARGET,
     "fsr_ontarget": _NO_FRAGMENT_ON_TARGET,
     "fsd_ontarget": _NO_FRAGMENT_ON_TARGET,
+    "panel_wps": (
+        "no on-target fragment of this run covered a WPS anchor with a target within reach"
+    ),
     # OCF counts a fragment only at an OCF region it starts or ends in, which ship for GRCh37
     # only: fragments can reach the targets and still leave OCF's on-target table empty.
     "ocf": (

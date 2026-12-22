@@ -63,10 +63,11 @@ OFF_TARGET = (
     ".TFBS.sync.parquet",
     ".ATAC.parquet",
     ".ATAC.sync.parquet",
+    ".WPS.parquet",
 )
 
 #: The tables its on-target fragments make: the `.ontarget` tables, and those of the panel's own
-#: gene and exon regions (gene FSC, region MDS).
+#: gene and exon regions (gene FSC, region MDS) and its anchors within reach of a target.
 ON_TARGET = (
     ".FSD.ontarget.parquet",
     ".FSR.ontarget.parquet",
@@ -87,12 +88,12 @@ ON_TARGET = (
     ".FSC.regions.e1only.parquet",
     ".MDS.gene.parquet",
     ".MDS.exon.parquet",
+    ".WPS.panel.parquet",
 )
 
-#: WPS still reads every fragment at its anchors. Its tables are split by population in PR 4,
-#: which moves them into the lists above: until then the invariance tests expect them to fail,
-#: strictly, so the move cannot be forgotten.
-POOLED_UNTIL_PR4 = (".WPS.parquet", ".WPS_background.parquet", ".WPS.panel.parquet")
+#: The Alu background still reads every fragment: the invariance tests expect it to fail,
+#: strictly, until it holds the off-target ones and moves into the list above.
+POOLED_UNTIL_PR4 = (".WPS_background.parquet",)
 
 #: Tables that are no one population's, and why.
 NOT_SPLIT = {
