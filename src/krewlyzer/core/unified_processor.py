@@ -1363,6 +1363,15 @@ def run_features(
         compress=resolved_compress,
         owns_record=owns_sample_record,
     )
+    # A single tool asked for its stages alone, so one that failed is the tool's failure, raised
+    # once the record says so: it was a WARNING and exit 0, with the table missing. run-all and
+    # the PON build carry on past a failed stage; the record and validate-output say which.
+    failed = sorted(s for s, o in stage_outcomes.items() if o.status == "failed")
+    if failed and not owns_sample_record:
+        raise RuntimeError(
+            ", ".join(f"{s} failed ({stage_outcomes[s].error_class})" for s in failed)
+            + f" for {sample_name}; the WARNING above says why"
+        )
 
     logger.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     logger.info(f"Complete: {output_count} files generated in {total_duration:.2f}s")

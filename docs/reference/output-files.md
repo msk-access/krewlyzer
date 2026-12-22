@@ -1297,6 +1297,9 @@ configuration to a different `--outdir`.
 **Optional stages.** run-all carries on when an optional stage fails, so that one
 stage cannot cost a sample its other features. What each one did is recorded
 here, so "not requested" and "requested and failed" no longer look the same.
+A single tool (`fsc`, `wps`, `region-entropy` and the rest) asked for its stages alone, so a
+stage of its that fails is its failure: it records the stage `failed` and exits 1, naming the
+stage and the error's class (`gene_fsc failed (BadGzipFile) for S`).
 
 | Column | Type | Description |
 |--------|------|-------------|

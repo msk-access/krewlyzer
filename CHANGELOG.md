@@ -657,6 +657,11 @@ All notable changes to this project will be documented in this file.
   > **Output change:** a panel's `MDS.exon` and `MDS.gene` values and `n_fragments` change.
   > Rebuild the PON: its `region_mds` and `region_mds_exon` baselines were built from the old
   > counts.
+- **A single tool exits 1 when a stage it asked for fails.** `fsc` with an assay whose gene FSC
+  failed, `wps` whose panel WPS failed, and `region-entropy` whose TFBS or ATAC failed each logged
+  a WARNING, recorded the stage `failed` and exited 0, with the table missing; `region-entropy`
+  had exited 1 when it called Rust itself. Each now exits 1 once the record is written, naming
+  the stage and the error's class. run-all and `build-pon` still carry on past a failed stage.
 - **`validate-output` no longer fails an unscored cohort on TFBS's and ATAC's `z_score`.** The
   column is NaN without a PON, so in a cohort run with `--skip-pon`, or with no PON, it was alike
   in every sample and reported as an ERROR (`'z_score' is identical in all N samples`), four times.

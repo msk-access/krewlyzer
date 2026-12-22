@@ -725,6 +725,56 @@ def test_a_single_region_entropy_after_a_failed_run_all_records_ran(sample, tmp_
     assert outcomes(out)["atac"] == ("not_requested", ""), "not touched: it was not run"
 
 
+@pytest.mark.parametrize(
+    "tool, stage, asset, options",
+    [
+        ("region-entropy", "tfbs", "tfbs", ["--no-atac"]),
+        ("region-entropy", "atac", "atac", ["--no-tfbs"]),
+        ("fsc", "gene_fsc", "genes", ["-b", "{bins}"]),
+        ("wps", "panel_wps", "anchors", ["--wps-anchors", "{anchors}"]),
+    ],
+)
+def test_a_single_tool_whose_stage_failed_exits_1_naming_it(
+    sample, tmp_path, caplog, tool, stage, asset, options
+):
+    """A single tool asked for its stages alone, so one that failed is the tool's failure: it
+    exits 1 naming the stage, with the failure recorded. Each exited 0 with its table missing
+    and a WARNING the only trace; region-entropy exited 1 when it called Rust itself. run-all
+    carries on past a failed stage (`failed`)."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    out = tmp_path / "out"
+    _run(sample, out, assay="xs1")
+    pointer = lfs_pointer(tmp_path / "asset.bed.gz")
+    target, name, value = {
+        "tfbs": (AssetManager, "tfbs_regions", property(lambda self: pointer)),
+        "atac": (AssetManager, "atac_regions", property(lambda self: pointer)),
+        "genes": (gene_bed_module, "get_bundled_gene_bed", lambda *a, **k: pointer),
+        "anchors": (AssetManager, "get_wps_anchors", lambda self, assay=None: pointer),
+    }[asset]
+    own = [
+        o.format(bins=sample.assets.bins, anchors=sample.assets.anchors)
+        for o in options
+    ]
+    with pytest.MonkeyPatch.context() as mp, caplog.at_level(logging.ERROR):
+        mp.setattr(target, name, value)
+        result = CliRunner().invoke(
+            app,
+            [
+                tool,
+                *("-i", str(out / "S.bed.gz"), "-o", str(out), "-s", "S"),
+                *("--assay", "xs1", "--skip-target-regions", "--skip-pon"),
+                *("--no-gc-correct", "--output-format", "parquet"),
+                *own,
+            ],
+        )
+    assert result.exit_code == 1, caplog.text
+    assert f"{stage} failed (" in caplog.text, caplog.text
+    assert outcomes(out)[stage][0] == "failed"
+
+
 @clean_commit
 def test_a_single_tool_in_another_format_after_a_failed_run_all_leaves_no_stale_table(
     sample, tmp_path
