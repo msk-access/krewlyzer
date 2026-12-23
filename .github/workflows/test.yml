@@ -85,8 +85,8 @@ jobs:
             *) files="" ;;
           esac
           # No diff context (workflow_dispatch, a new branch) falls through to
-          # "unchanged" deliberately: the image is hash-verified either way, so
-          # the worst case is a loud failure, never silently wrong bytes.
+          # "unchanged" deliberately: the data is hash-verified either way, so
+          # the worst case is a download from LFS, never silently wrong bytes.
           if printf '%s\n' "$files" | grep -q '^src/krewlyzer/data/'; then
             echo "data_changed=true" >> "$GITHUB_OUTPUT"
             echo "::notice::src/krewlyzer/data changed, so the release image is stale by definition. The unit-test job stands down and the full-assets workflow checks this against real LFS."

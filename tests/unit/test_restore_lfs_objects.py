@@ -68,11 +68,13 @@ def checkout(tmp_path: Path) -> Path:
     return tmp_path / "clone"
 
 
-def _run(checkout: Path, script: str, *args: str) -> "subprocess.CompletedProcess[str]":
+def _run(
+    checkout: Path, script: str, *args: str, **settings: str
+) -> "subprocess.CompletedProcess[str]":
     return subprocess.run(
         [sys.executable, str(_REPO / "scripts" / script), *args],
         cwd=checkout,
-        env=_env(),
+        env={**_env(), **settings},
         capture_output=True,
         text=True,
     )
@@ -93,10 +95,32 @@ def test_the_data_is_this_commits_whatever_the_image_holds(checkout: Path) -> No
     assert _run(checkout, "verify_lfs_objects.py").returncode == 0
 
 
-def test_a_file_lfs_cannot_supply_stops_the_run_by_name(checkout: Path) -> None:
-    shutil.rmtree(checkout.parent / "origin/.git/lfs/objects")
+@pytest.mark.parametrize("cause", ["not on the server", "downloads switched off"])
+def test_a_file_lfs_does_not_supply_stops_the_run_by_name(
+    checkout: Path, cause: str
+) -> None:
+    """With downloads switched off, git-lfs writes the pointer back and reports success."""
+    settings = {}
+    if cause == "not on the server":
+        shutil.rmtree(checkout.parent / "origin/.git/lfs/objects")
+    else:
+        settings["GIT_LFS_SKIP_SMUDGE"] = "1"
 
-    result = _run(checkout, "restore_lfs_objects.py", "../image")
+    result = _run(checkout, "restore_lfs_objects.py", "../image", **settings)
 
     assert result.returncode != 0
     assert "could not download src/krewlyzer/data/" in result.stderr
+
+
+@pytest.mark.parametrize("image", ["../nowhere", "../empty"])
+def test_a_folder_with_none_of_the_data_stops_before_any_download(
+    checkout: Path, image: str
+) -> None:
+    """Every file would come from LFS, on every run, and the job would pass."""
+    (checkout.parent / "empty").mkdir()
+
+    result = _run(checkout, "restore_lfs_objects.py", image)
+
+    assert result.returncode != 0
+    assert "none of the 3 data files" in result.stderr
+    assert not (checkout / ".git/lfs/objects").exists()

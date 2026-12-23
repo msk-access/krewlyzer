@@ -115,8 +115,8 @@ requires_data = pytest.mark.skipif(
 # LFS pointers (see test_gene_bed_assets.py). Unset, the tests skip, which is
 # correct for a run that was never going to have the assets in the first place.
 #
-# CI sets it in two places: the tier-1 job once the bundled data has been
-# recovered from the pinned release image and hash-verified against the LFS
+# CI sets it in two places: the tier-1 job once the bundled data is in place,
+# from the pinned release image and LFS, and hash-verified against the LFS
 # pointers, and the tier-2 `full-assets` job, which pulls real LFS and runs on
 # any change to the assets, their build scripts, or these tests.
 FULL_ASSETS = os.environ.get("KREWLYZER_FULL_ASSETS") == "1"

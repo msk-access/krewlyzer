@@ -342,12 +342,13 @@ curl -sI -H "Authorization: Bearer $TOKEN" \
 Put that digest on the last line of `.github/data-image.txt`, update the version
 comment above it, and land it on `develop` with the back-merge.
 
-!!! note "Forgetting this is safe, and it announces itself"
+!!! note "Forgetting this costs LFS budget, and it announces itself"
     The pin only has to move when the *data* moves. CI takes a file from the
     image only when it is byte-identical to the one this commit records, and
     downloads the others from LFS (`scripts/restore_lfs_objects.py`), so a stale
-    pin cannot serve the wrong data. It costs LFS budget: every run downloads
-    the changed files again, and a notice on the run names them and their size.
+    pin cannot serve the wrong data. But every run downloads the changed files
+    again, and a notice on the run names them and their size. The bundled PONs
+    are 570 MB of the 674 MB, so merge a change to them just before the release.
 
 ---
 

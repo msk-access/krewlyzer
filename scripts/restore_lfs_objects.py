@@ -22,17 +22,18 @@ from verify_lfs_objects import sha256_of, tracked_objects
 DATA = Path("src/krewlyzer/data")
 
 
-def download(path: Path) -> None:
+def download(oid: str, path: Path) -> None:
     """Write the object of the pointer committed at ``path``, over whatever is there."""
     pointer = subprocess.run(
-        ["git", "show", f"HEAD:{path.as_posix()}"], capture_output=True, check=True
+        ["git", "show", f"HEAD:{path.as_posix()}"], stdout=subprocess.PIPE, check=True
     ).stdout
     # `smudge` and not `pull`: it needs no git-lfs setup, which a checkout without LFS lacks.
     with path.open("wb") as out:
         done = subprocess.run(
             ["git", "lfs", "smudge", str(path)], input=pointer, stdout=out
         )
-    if done.returncode != 0:
+    # With downloads switched off it writes the pointer back and exits 0.
+    if done.returncode != 0 or sha256_of(path) != oid:
         sys.exit(f"could not download {path} from LFS")
 
 
@@ -42,22 +43,30 @@ def main() -> None:
     image = parser.parse_args().image
 
     objects = tracked_objects()
-    downloaded = []
+    others = []
     for oid, path in objects:
         copy = image / path.relative_to(DATA)
         if copy.is_file() and sha256_of(copy) == oid:
             shutil.copyfile(copy, path)
         else:
-            download(path)
-            downloaded.append(path)
+            others.append((oid, path))
 
-    if downloaded:
-        size = sum(path.stat().st_size for path in downloaded) / 1e3
-        names = ", ".join(path.name for path in downloaded)
+    # Before any download: a wrong folder would cost all of the data, on every run.
+    if len(others) == len(objects):
+        sys.exit(
+            f"none of the {len(objects)} data files is in {image} as this commit has it, "
+            "so it is not the data folder of the image .github/data-image.txt should name"
+        )
+    for oid, path in others:
+        download(oid, path)
+
+    if others:
+        size = sum(path.stat().st_size for _, path in others) / 1e3
+        names = ", ".join(path.name for _, path in others)
         print(
-            f"::notice::{len(downloaded)} of {len(objects)} data files changed since the "
-            f"pinned release image and came from LFS ({size:,.0f} KB, on every run until "
-            f".github/data-image.txt names an image that has them): {names}"
+            f"::notice::{len(others)} of {len(objects)} data files are not in the pinned "
+            f"release image as this commit has them, and came from LFS ({size:,.0f} KB, on "
+            f"every run until .github/data-image.txt names an image that has them): {names}"
         )
     else:
         print(f"all {len(objects)} data files came from the pinned release image")
