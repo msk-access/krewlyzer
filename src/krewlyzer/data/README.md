@@ -30,6 +30,7 @@ data/
 │       ├── xs2.targets.bed.gz          # MSK-ACCESS v2 targets
 │       └── sources/                    # The probe lists both are built from
 ├── pon/                 # Panel of Normals models
+├── DIGEST               # Which krewlyzer version's data this is
 ├── TFBS/                # Transcription factor binding sites for region entropy
 └── ATAC/                # ATAC-seq peaks for region entropy
 ```

@@ -98,6 +98,11 @@ if assay == "new_assay":
     return self.targets_dir / "new_assay.targets.bed.gz"
 ```
 
+Adding, changing or removing a data file changes the digest by which krewlyzer recognises a data
+folder of its own version. `pytest tests/unit/test_external_data_dir.py` then fails and shows the
+new value. Write it to `src/krewlyzer/data/DIGEST` and to `DATA_DIGEST` in
+`src/krewlyzer/assets.py`.
+
 ---
 
 ## Committing LFS Files

@@ -750,6 +750,11 @@ if assay == "new_assay":
     return self.targets_dir / "new_assay.targets.bed.gz"
 ```
 
+Adding, changing or removing a data file changes the digest by which krewlyzer recognises a data
+folder of its own version. `pytest tests/unit/test_external_data_dir.py` then fails and shows the
+new value. Write it to `src/krewlyzer/data/DIGEST` and to `DATA_DIGEST` in
+`src/krewlyzer/assets.py`.
+
 ---
 
 ## Committing LFS Files
@@ -1443,6 +1448,9 @@ them, which is a `develop` checkout still reporting the previous release.
 krewlyzer stamp-pon src/krewlyzer/data/pon/GRCh37/*/*.parquet --version X.Y.Z
 krewlyzer validate-pon src/krewlyzer/data/pon/GRCh37/*/*.parquet
 ```
+
+A stamp changes the file, and so the data folder's digest: update it as
+[Registering Assets](contributing-data.md#registering-assets) says.
 
 `stamp-pon` refuses to stamp a model that fails `validate-pon`, so a broken
 model cannot be blessed by this step. Re-run `validate-pon` afterwards anyway:
@@ -6736,8 +6744,18 @@ pip install krewlyzer
 
 ```bash
 # Shallow clone (faster, code not needed)
-git clone --depth 1 https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
+git clone --depth 1 --branch "$(krewlyzer --version | cut -d' ' -f2)" \
+    https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
 cd ~/.krewlyzer-data && git lfs pull
+```
+
+The clone takes the data of the release you installed. krewlyzer refuses the data of another
+version, so after each upgrade bring the clone along:
+
+```bash
+cd ~/.krewlyzer-data
+VERSION="$(krewlyzer --version | cut -d' ' -f2)"
+git fetch --depth 1 origin tag "$VERSION" && git checkout "$VERSION" && git lfs pull
 ```
 
 ### Step 3: Configure Environment Variable
@@ -6813,10 +6831,18 @@ Krewlyzer includes annotation files in `src/krewlyzer/data/`:
 If you installed via `pip install krewlyzer`, you need to set up the data directory:
 
 ```bash
-git clone --depth 1 https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
+git clone --depth 1 --branch "$(krewlyzer --version | cut -d' ' -f2)" \
+    https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
 cd ~/.krewlyzer-data && git lfs pull
 export KREWLYZER_DATA_DIR=~/.krewlyzer-data/src/krewlyzer/data
 ```
+
+### "KREWLYZER_DATA_DIR holds the data of another krewlyzer version"
+
+The data clone was not brought to the version you upgraded to. Update it as in
+[Step 2](#step-2-clone-data-repository). A data folder of your own making is refused as well,
+unless it holds the `DIGEST` file of this version's `src/krewlyzer/data/`: copy that file only
+if the folder's files are this version's.
 
 ### "ModuleNotFoundError: krewlyzer._core"
 
@@ -6878,7 +6904,8 @@ Get running with Krewlyzer in 5 minutes.
 === "pip + Data Clone"
     ```bash
     pip install krewlyzer
-    git clone --depth 1 https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
+    git clone --depth 1 --branch "$(krewlyzer --version | cut -d' ' -f2)" \
+        https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
     cd ~/.krewlyzer-data && git lfs pull
     export KREWLYZER_DATA_DIR=~/.krewlyzer-data/src/krewlyzer/data
     ```

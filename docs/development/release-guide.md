@@ -203,6 +203,9 @@ krewlyzer stamp-pon src/krewlyzer/data/pon/GRCh37/*/*.parquet --version X.Y.Z
 krewlyzer validate-pon src/krewlyzer/data/pon/GRCh37/*/*.parquet
 ```
 
+A stamp changes the file, and so the data folder's digest: update it as
+[Registering Assets](contributing-data.md#registering-assets) says.
+
 `stamp-pon` refuses to stamp a model that fails `validate-pon`, so a broken
 model cannot be blessed by this step. Re-run `validate-pon` afterwards anyway:
 the file that ships should be the file that was checked.

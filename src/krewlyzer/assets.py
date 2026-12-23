@@ -18,6 +18,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 import logging
 import os
 
+from . import __version__
+
 logger = logging.getLogger("krewlyzer.assets")
 
 
@@ -29,9 +31,20 @@ class Genome(str, Enum):
 
 
 _CLONE_HINT = (
-    "Clone data with: git clone --depth 1 https://github.com/msk-access/krewlyzer.git "
-    "~/.krewlyzer-data && cd ~/.krewlyzer-data && git lfs pull"
+    f"Clone data with: git clone --depth 1 --branch {__version__} "
+    "https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data && "
+    "cd ~/.krewlyzer-data && git lfs pull"
 )
+
+#: Which data this code reads: the sha256 of the bundled files' sha256 list. `data/DIGEST` holds
+#: the same, so a data folder says whose data it is. A test recomputes it and names the new value
+#: after a data file changes.
+DATA_DIGEST = "d84fedc23307704133ee065b86716d9afa9d76a0891f858579e9d3d022cd3086"
+
+
+class DataDirError(ValueError):
+    """`KREWLYZER_DATA_DIR` names something this version cannot read its data from. The CLI
+    reports it, for every command that reads bundled data."""
 
 
 def bundled_data_dir() -> Path:
@@ -59,9 +72,10 @@ def bundled_data_dir() -> Path:
     says so: ``AssetManager.missing_data_reason`` is what the resolvers report.
 
     Raises:
-        ValueError: if KREWLYZER_DATA_DIR is set to something that is not a
-            directory. Set and wrong is a mistake worth reporting; unset is a
-            supported default.
+        DataDirError: if KREWLYZER_DATA_DIR is set to something that is not a
+            directory, or to one that does not hold this version's data. Set and
+            wrong is a mistake worth reporting; unset is a supported default. The
+            package's own folder is not compared: it comes with the code.
     """
     env_data_dir = os.environ.get("KREWLYZER_DATA_DIR")
     if not env_data_dir:
@@ -69,12 +83,22 @@ def bundled_data_dir() -> Path:
 
     base_path = Path(env_data_dir).expanduser()
     if not base_path.exists():
-        raise ValueError(
+        raise DataDirError(
             f"KREWLYZER_DATA_DIR does not exist: {env_data_dir}\n{_CLONE_HINT}"
         )
     if not base_path.is_dir():
-        raise ValueError(
+        raise DataDirError(
             f"KREWLYZER_DATA_DIR is not a directory: {env_data_dir}\n{_CLONE_HINT}"
+        )
+    # The clone is not upgraded with the package. Its earlier targets, PONs or regions would be
+    # used under this version's name.
+    digest = base_path / "DIGEST"
+    if not digest.is_file() or digest.read_text().strip() != DATA_DIGEST:
+        raise DataDirError(
+            f"KREWLYZER_DATA_DIR holds the data of another krewlyzer version: {env_data_dir}\n"
+            f"This is krewlyzer {__version__}. Bring the data clone to the version you installed. "
+            "For a release, run in the clone:\n"
+            f"git fetch --depth 1 origin tag {__version__} && git checkout {__version__} && git lfs pull"
         )
     logger.info(f"Using external data directory: {base_path}")
     return base_path

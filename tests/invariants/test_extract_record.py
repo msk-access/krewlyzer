@@ -19,7 +19,7 @@ import pysam
 import pytest
 from typer.testing import CliRunner
 
-from conftest import requires_data
+from conftest import own_data_dir, requires_data
 from krewlyzer.cli import app
 
 from .runall import SAMPLE, record, synth_run_all, write_vcf
@@ -282,8 +282,7 @@ def test_a_failed_gc_computation_fails_and_writes_no_record(tmp_path, monkeypatc
     marks the sample complete."""
     from krewlyzer.core.sample_processor import write_extraction_outputs
 
-    data = tmp_path / "data"
-    data.mkdir()
+    data = own_data_dir(tmp_path / "data")
     monkeypatch.setenv("KREWLYZER_DATA_DIR", str(data))
     out = tmp_path / "out"
     out.mkdir()

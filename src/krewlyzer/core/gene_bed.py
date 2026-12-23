@@ -465,11 +465,7 @@ def get_bundled_gene_bed(assay: str, genome: str = "GRCh37") -> Optional[Path]:
     # package again. A fallback would demote the override to a suggestion and
     # would mask a misconfigured data clone behind whatever the package shipped.
     if os.environ.get("KREWLYZER_DATA_DIR"):
-        try:
-            external = bundled_data_dir() / "genes" / genome / filename
-        except ValueError as e:  # set, but pointing nowhere
-            logger.warning(str(e))
-            return None
+        external = bundled_data_dir() / "genes" / genome / filename
         if external.is_file():
             logger.debug(f"Found gene BED in KREWLYZER_DATA_DIR: {external}")
             return external

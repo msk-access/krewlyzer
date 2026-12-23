@@ -20,7 +20,7 @@ from typing import Iterable, List, Optional, Tuple
 
 import pytest
 
-from conftest import pin_own_commit
+from conftest import own_data_dir, pin_own_commit
 
 from .runall import SAMPLE
 from .synth import (
@@ -293,7 +293,7 @@ def make_cohort(directory: Path, mode: str) -> Cohort:
         )
     )
 
-    data = directory / "data"
+    data = own_data_dir(directory / "data")
     _write_data_dir(data, assets)
     built = directory / "gc_reference"
     _invoke(

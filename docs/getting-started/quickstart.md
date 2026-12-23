@@ -18,7 +18,8 @@ Get running with Krewlyzer in 5 minutes.
 === "pip + Data Clone"
     ```bash
     pip install krewlyzer
-    git clone --depth 1 https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
+    git clone --depth 1 --branch "$(krewlyzer --version | cut -d' ' -f2)" \
+        https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
     cd ~/.krewlyzer-data && git lfs pull
     export KREWLYZER_DATA_DIR=~/.krewlyzer-data/src/krewlyzer/data
     ```

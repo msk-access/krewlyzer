@@ -147,6 +147,17 @@ def plain(output: str) -> str:
     return " ".join(re.sub(r"\x1b\[[0-9;]*m", "", output).replace("│", " ").split())
 
 
+def own_data_dir(path: Path) -> Path:
+    """``path`` as a data folder of a test's own, which `KREWLYZER_DATA_DIR` may name: it carries
+    this code's digest of the bundled data, without which it is refused as another version's.
+    """
+    from krewlyzer.assets import DATA_DIGEST
+
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "DIGEST").write_text(DATA_DIGEST + "\n")
+    return path
+
+
 #: The commit every donor of a pinned test is made by, and every build of one runs as.
 OWN_COMMIT = "e" * 40
 

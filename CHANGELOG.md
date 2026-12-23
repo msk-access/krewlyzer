@@ -199,6 +199,15 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **A data folder of another krewlyzer version is refused.** `KREWLYZER_DATA_DIR` names a clone
+  that upgrading the package leaves as it was, and the runs went on with its earlier files: another
+  release's targets, for one, with no message. The folder now holds a `DIGEST` of its data files,
+  compared with the code's own before anything is read from it, and the refusal prints the commands
+  that update the clone. The documented clone command takes the data of the installed release. A
+  folder you put together yourself needs this version's `DIGEST` file. Commands that read no
+  bundled data still run. Ten commands let a wrong `KREWLYZER_DATA_DIR` end in a traceback
+  (`motif`, `fsc`, `fsd`, `fsr`, `ocf`, `wps`, `region-entropy`, `build-pon`, `build-gc-reference`
+  and `validate`); they now report it as the others do.
 - **The bundled XS1 and XS2 targets are the capture probes.** `xs2.targets.bed.gz` held the
   regions the panel was designed to cover, so a fragment caught by the part of a probe that reaches
   past them counted as off-target. It now holds the 3,547 probes, 427,925 bases against 308,257:
