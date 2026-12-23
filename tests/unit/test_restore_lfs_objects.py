@@ -53,7 +53,7 @@ def checkout(tmp_path: Path) -> Path:
     _git(origin, "lfs", "install", "--local")
     for name, content in _TRACKED.items():
         (origin / _DATA / name).write_bytes(content)
-    (origin / _DATA / "README.md").write_text("this commit's")
+    (origin / _DATA / "notes.txt").write_text("this commit's")
     _git(origin, "add", ".")
     _git(origin, "commit", "-q", "-m", "data")
 
@@ -64,7 +64,7 @@ def checkout(tmp_path: Path) -> Path:
     (image / "same.bed.gz").write_bytes(b"same")
     (image / "changed.bed.gz").write_bytes(b"old")
     (image / "removed.bed.gz").write_bytes(b"removed since the release")
-    (image / "README.md").write_text("the release's")
+    (image / "notes.txt").write_text("the release's")
     return tmp_path / "clone"
 
 
@@ -86,7 +86,7 @@ def test_the_data_is_this_commits_whatever_the_image_holds(checkout: Path) -> No
 
     assert result.returncode == 0, result.stderr
     data = {p.name: p.read_bytes() for p in (checkout / _DATA).iterdir()}
-    assert data == {**_TRACKED, "README.md": b"this commit's"}
+    assert data == {**_TRACKED, "notes.txt": b"this commit's"}
     assert "2 of 3" in result.stdout
     assert "changed.bed.gz" in result.stdout and "added.parquet" in result.stdout
     assert "same.bed.gz" not in result.stdout
