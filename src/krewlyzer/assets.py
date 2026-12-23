@@ -277,7 +277,7 @@ class AssetManager:
         Returns:
             Path to target BED file (supports .bed.gz and .bed)
         """
-        # Try .bed.gz first (BGZF compressed), then .bed
+        # Try .bed.gz first, then .bed
         path_gz = self._get_path("targets", f"{assay}.targets.bed.gz")
         path = self._get_path("targets", f"{assay}.targets.bed")
         for candidate in (path_gz, path):

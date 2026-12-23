@@ -232,7 +232,7 @@ jobs:
           # nowhere, and their test fixtures are synthetic names written into
           # tempdirs.
           #
-          # It matters because the bundled data is 643 MB across 44 objects and
+          # It matters because the bundled data is 643 MB across 38 objects and
           # three jobs were each pulling it. On 2026-08-17 the download quota ran
           # out and every job failed at Checkout, before running anything:
           #     error: failed to fetch some objects from '.../info/lfs'
@@ -338,7 +338,7 @@ jobs:
           # nowhere, and their test fixtures are synthetic names written into
           # tempdirs.
           #
-          # It matters because the bundled data is 643 MB across 44 objects and
+          # It matters because the bundled data is 643 MB across 38 objects and
           # three jobs were each pulling it. On 2026-08-17 the download quota ran
           # out and every job failed at Checkout, before running anything:
           #     error: failed to fetch some objects from '.../info/lfs'

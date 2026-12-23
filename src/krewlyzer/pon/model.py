@@ -979,8 +979,8 @@ class PonModel:
     )
 
     # On-target baselines (panel mode only)
-    # TFBS/ATAC on-target uses panel-specific regions (pre-intersected with targets)
-    # for higher signal in target-adjacent chromatin. Other features use fragment filtering.
+    # Each is fitted to the donors' on-target fragments. TFBS and ATAC count them over the
+    # genome-wide sites that share a base with a target.
     gc_bias_ontarget: Optional[GcBiasModel] = None
     fsd_baseline_ontarget: Optional[FsdBaseline] = None
     mds_baseline_ontarget: Optional[MdsBaseline] = None  # On-target k-mer MDS
@@ -1002,8 +1002,8 @@ class PonModel:
     #: scalar has no meaning for this block and must not be fabricated.
     breakpoint_motif_baseline: Optional[MdsBaseline] = None
     breakpoint_motif_baseline_ontarget: Optional[MdsBaseline] = None
-    tfbs_baseline_ontarget: Optional[TfbsBaseline] = None  # Panel-specific TFBS regions
-    atac_baseline_ontarget: Optional[AtacBaseline] = None  # Panel-specific ATAC regions
+    tfbs_baseline_ontarget: Optional[TfbsBaseline] = None
+    atac_baseline_ontarget: Optional[AtacBaseline] = None
 
     @classmethod
     def load(cls, path: Path) -> "PonModel":
@@ -1480,7 +1480,7 @@ class PonModel:
             gc_bias_ontarget=gc_bias_ontarget,
             tfbs_baseline=tfbs_baseline,
             atac_baseline=atac_baseline,
-            # On-target entropy baselines (panel mode - panel-specific regions)
+            # On-target entropy baselines (panel mode)
             tfbs_baseline_ontarget=tfbs_baseline_ontarget,
             atac_baseline_ontarget=atac_baseline_ontarget,
             fsc_gene_baseline=fsc_gene_baseline,

@@ -16,8 +16,9 @@ never run as WGS.
 
 ## What they are
 
-The capture probes of each panel, not the regions it was designed to cover: a fragment caught by a
-probe outside a designed region is on-target all the same. Each probe is one row, padded on both
+The capture probes of each panel, not the regions it was designed to cover: a fragment caught by
+the part of a probe that reaches past a designed region is on-target all the same, and a designed
+base that no probe covers is not a target. Each probe is one row, padded on both
 sides by the `PAD` of `scripts/build_targets.py`, and probes may overlap or repeat.
 
 They are built from the probe lists in `GRCh37/sources/`, which are the rows of the panels' Picard

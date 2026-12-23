@@ -49,8 +49,13 @@ git lfs pull
 
 Place in `src/krewlyzer/data/targets/GRCh37/`. Use the panel's capture probes, not its designed
 regions: a fragment is on-target when it overlaps a target. `scripts/build_targets.py` builds the
-file from a probe list. The on-target TFBS and ATAC tables
-read the genome-wide sites these targets overlap, so a panel needs no site files of its own:
+file from probe lists: put them in the `sources/` folder there, add the assay and its lists to
+`SOURCES` in the script, then run it with `--assay`. A list holds the rows of a Picard interval
+list without its `@` header lines: tab-separated contig (`1`-`22`, `X` or `Y`, no `chr`), first
+base and last base (1-based, both included), then any further fields.
+
+The on-target TFBS and ATAC tables read the genome-wide sites these targets overlap, so a panel
+needs no site files of its own. The targets file itself:
 
 ```bash
 # File: {assay}.targets.bed.gz

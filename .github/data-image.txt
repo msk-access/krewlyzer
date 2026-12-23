@@ -1,6 +1,6 @@
 # The release image CI reads src/krewlyzer/data out of, pinned by digest.
 #
-# Why an image at all: the bundled data is 44 LFS objects and 674 MB, and
+# Why an image at all: the bundled data is 38 LFS objects and 674 MB, and
 # `actions/checkout` fetches LFS before any step can cache it, so every push
 # re-downloaded the lot. That exhausted the org's LFS budget on 2026-08-17 and
 # took every CI job down at Checkout. `Dockerfile:53` already copies this same

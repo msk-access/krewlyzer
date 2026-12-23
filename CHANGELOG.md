@@ -200,10 +200,12 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - **The bundled XS1 and XS2 targets are the capture probes.** `xs2.targets.bed.gz` held the
-  regions the panel was designed to cover, so a fragment caught by a probe outside them counted as
-  off-target. It now holds the 3,547 probes, 427,925 bases against 308,257. `xs1.targets.bed.gz`
-  already held its 3,339 probes. Every probe in both is padded by 1 base on each side, which gives
-  XS1's 4 zero-length fingerprint probes a length. The probe lists are bundled beside them, and
+  regions the panel was designed to cover, so a fragment caught by the part of a probe that reaches
+  past them counted as off-target. It now holds the 3,547 probes, 427,925 bases against 308,257:
+  137,935 bases are new, and 18,267 that no probe covers are gone, 5 whole regions among them, so
+  fragments there move from on-target to off-target. `xs1.targets.bed.gz` already held its 3,339
+  probes. Every probe in both is padded by 1 base on each side, which gives XS1's 4 zero-length
+  fingerprint probes a length. The probe lists are bundled beside them, and
   `scripts/build_targets.py` builds both files. They have 3 columns: the region names are gone, and
   nothing read them. On- and off-target tables change, most for XS2, and a PON built on the earlier
   targets is refused: build it again.

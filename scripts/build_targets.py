@@ -39,8 +39,8 @@ _CONTIGS = [*map(str, range(1, 23)), "X", "Y"]
 def build_targets(sources: Sequence[Path], out: Path, pad: int = PAD) -> int:
     """Write the probes of every list as padded BED rows, in genome order; return how many.
 
-    A probe listed twice is written twice. The gzip header carries no time, so the same
-    lists give the same bytes.
+    A probe listed twice is written twice. The gzip header carries no time, so a rebuild
+    from the same lists with the same Python gives the same bytes.
     """
     rows: List[Tuple[int, int, int]] = []
     for source in sources:

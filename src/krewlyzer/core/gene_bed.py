@@ -253,7 +253,7 @@ def parse_gene_bed(bed_path: Path, version: str = "auto") -> Dict[str, List[Regi
         Dictionary mapping gene names to lists of Region objects
 
     Example:
-        >>> genes = parse_gene_bed(Path("xs2.targets.bed"))
+        >>> genes = parse_gene_bed(Path("xs2.genes.bed.gz"))
         >>> genes['MTOR']
         [Region(chrom='1', start=11168235, end=11168345, ...)]
     """
