@@ -62,7 +62,7 @@ def main() -> None:
 
     if others:
         size = sum(path.stat().st_size for _, path in others) / 1e3
-        names = ", ".join(path.name for _, path in others)
+        names = ", ".join(path.relative_to(DATA).as_posix() for _, path in others)
         print(
             f"::notice::{len(others)} of {len(objects)} data files are not in the pinned "
             f"release image as this commit has them, and came from LFS ({size:,.0f} KB, on "

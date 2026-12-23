@@ -19,7 +19,12 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[2]
 _DATA = Path("src/krewlyzer/data")
-_TRACKED = {"same.bed.gz": b"same", "changed.bed.gz": b"new", "added.parquet": b"added"}
+#: Two builds' files share a name, as the genome-wide gene BEDs do.
+_TRACKED = {
+    "GRCh37/genes.bed.gz": b"same",
+    "GRCh38/genes.bed.gz": b"new",
+    "added.parquet": b"added",
+}
 
 pytestmark = pytest.mark.skipif(
     not shutil.which("git-lfs"), reason="needs git-lfs, as CI's runner has"
@@ -52,6 +57,7 @@ def checkout(tmp_path: Path) -> Path:
     _git(origin, "init", "-q")
     _git(origin, "lfs", "install", "--local")
     for name, content in _TRACKED.items():
+        (origin / _DATA / name).parent.mkdir(exist_ok=True)
         (origin / _DATA / name).write_bytes(content)
     (origin / _DATA / "notes.txt").write_text("this commit's")
     _git(origin, "add", ".")
@@ -60,9 +66,9 @@ def checkout(tmp_path: Path) -> Path:
     _git(tmp_path, "clone", "-q", origin.as_uri(), "clone")
 
     image = tmp_path / "image"
-    image.mkdir()
-    (image / "same.bed.gz").write_bytes(b"same")
-    (image / "changed.bed.gz").write_bytes(b"old")
+    for build, content in (("GRCh37", b"same"), ("GRCh38", b"old")):
+        (image / build).mkdir(parents=True)
+        (image / build / "genes.bed.gz").write_bytes(content)
     (image / "removed.bed.gz").write_bytes(b"removed since the release")
     (image / "notes.txt").write_text("the release's")
     return tmp_path / "clone"
@@ -87,11 +93,16 @@ def test_the_data_is_this_commits_whatever_the_image_holds(checkout: Path) -> No
     result = _run(checkout, "restore_lfs_objects.py", "../image")
 
     assert result.returncode == 0, result.stderr
-    data = {p.name: p.read_bytes() for p in (checkout / _DATA).iterdir()}
+    data = {
+        p.relative_to(checkout / _DATA).as_posix(): p.read_bytes()
+        for p in (checkout / _DATA).rglob("*")
+        if p.is_file()
+    }
     assert data == {**_TRACKED, "notes.txt": b"this commit's"}
     assert "2 of 3" in result.stdout
-    assert "changed.bed.gz" in result.stdout and "added.parquet" in result.stdout
-    assert "same.bed.gz" not in result.stdout
+    notice = next(line for line in result.stdout.splitlines() if "::notice::" in line)
+    assert "GRCh38/genes.bed.gz" in notice and "added.parquet" in notice
+    assert "GRCh37/genes.bed.gz" not in notice
     assert _run(checkout, "verify_lfs_objects.py").returncode == 0
 
 
