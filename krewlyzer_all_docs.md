@@ -742,16 +742,13 @@ chr1  27022522  27022622  ARID1A_exon1
 
 ## Registering Assets
 
-After adding files, update `src/krewlyzer/assets.py`:
+`AssetManager` in `src/krewlyzer/assets.py` finds a new assay's targets by name, as
+`targets/{genome}/{assay}.targets.bed.gz`. Its gene BED also needs the assay added to the ones
+`get_bundled_gene_bed` in `src/krewlyzer/core/gene_bed.py` accepts. A new kind of file needs a
+lookup in `AssetManager`.
 
-```python
-# In AssetManager.get_targets()
-if assay == "new_assay":
-    return self.targets_dir / "new_assay.targets.bed.gz"
-```
-
-Adding, changing or removing a data file changes the digest by which krewlyzer recognises a data
-folder of its own version. `pytest tests/unit/test_external_data_dir.py` then fails and shows the
+Adding, changing or removing a file that krewlyzer reads changes the digest by which it recognises
+a data folder of its own version. `pytest tests/unit/test_external_data_dir.py` then fails and shows the
 new value. Write it to `src/krewlyzer/data/DIGEST` and to `DATA_DIGEST` in
 `src/krewlyzer/assets.py`.
 
@@ -1507,6 +1504,8 @@ Docker image go back with the image. A model from outside the image does not:
 one passed by path (`--pon-model`, or the pipeline's `--pon_model` or a
 samplesheet's `pon` column), or one read from the data
 folder `KREWLYZER_DATA_DIR` names, which takes the place of the image's own.
+(A release that checks that folder's `DIGEST` refuses another release's folder;
+one from before the check does not.)
 Point each at the earlier release's models, or skip PON scoring: `--skip-pon`
 on the command line, which refuses `--pon-model` beside it, or `--skip_pon` in
 the pipeline, which ignores every PON source.
@@ -6755,8 +6754,16 @@ version, so after each upgrade bring the clone along:
 ```bash
 cd ~/.krewlyzer-data
 VERSION="$(krewlyzer --version | cut -d' ' -f2)"
-git fetch --depth 1 origin tag "$VERSION" && git checkout "$VERSION" && git lfs pull
+git fetch --depth 1 origin tag "$VERSION" && git lfs fetch origin "$VERSION" \
+    && git checkout "$VERSION" && git lfs pull
 ```
+
+Keep that order. If the data is downloaded after the checkout and a download fails, the clone is
+left with the new version's `DIGEST` beside the earlier files, and krewlyzer cannot tell. A clone
+in that state is best deleted and cloned again.
+
+If you installed from a commit and not a release, check out that commit in the clone: the data of
+the release whose number it reports may differ.
 
 ### Step 3: Configure Environment Variable
 

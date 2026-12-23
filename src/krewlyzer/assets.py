@@ -42,9 +42,10 @@ _CLONE_HINT = (
 DATA_DIGEST = "d84fedc23307704133ee065b86716d9afa9d76a0891f858579e9d3d022cd3086"
 
 
-class DataDirError(ValueError):
+class DataDirError(Exception):
     """`KREWLYZER_DATA_DIR` names something this version cannot read its data from. The CLI
-    reports it, for every command that reads bundled data."""
+    reports it, for every command that reads bundled data. Not a ValueError: the commands catch
+    those from their own inputs, and would report this one each in its own way."""
 
 
 def bundled_data_dir() -> Path:
@@ -92,13 +93,24 @@ def bundled_data_dir() -> Path:
         )
     # The clone is not upgraded with the package. Its earlier targets, PONs or regions would be
     # used under this version's name.
-    digest = base_path / "DIGEST"
-    if not digest.is_file() or digest.read_text().strip() != DATA_DIGEST:
+    try:
+        digest = (base_path / "DIGEST").read_bytes()
+    except FileNotFoundError:
+        digest = b""
+    except OSError as error:
+        raise DataDirError(
+            f"KREWLYZER_DATA_DIR: its DIGEST cannot be read ({type(error).__name__}): "
+            f"{env_data_dir}"
+        ) from error
+    if digest.strip() != DATA_DIGEST.encode():
+        # `lfs fetch` before the checkout: a download that fails after it would leave the new
+        # DIGEST beside the earlier files.
         raise DataDirError(
             f"KREWLYZER_DATA_DIR holds the data of another krewlyzer version: {env_data_dir}\n"
             f"This is krewlyzer {__version__}. Bring the data clone to the version you installed. "
-            "For a release, run in the clone:\n"
-            f"git fetch --depth 1 origin tag {__version__} && git checkout {__version__} && git lfs pull"
+            "A build from a commit needs the data of that commit. For a release, run in the clone:\n"
+            f"git fetch --depth 1 origin tag {__version__} && git lfs fetch origin {__version__} "
+            f"&& git checkout {__version__} && git lfs pull"
         )
     logger.info(f"Using external data directory: {base_path}")
     return base_path

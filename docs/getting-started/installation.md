@@ -123,8 +123,16 @@ version, so after each upgrade bring the clone along:
 ```bash
 cd ~/.krewlyzer-data
 VERSION="$(krewlyzer --version | cut -d' ' -f2)"
-git fetch --depth 1 origin tag "$VERSION" && git checkout "$VERSION" && git lfs pull
+git fetch --depth 1 origin tag "$VERSION" && git lfs fetch origin "$VERSION" \
+    && git checkout "$VERSION" && git lfs pull
 ```
+
+Keep that order. If the data is downloaded after the checkout and a download fails, the clone is
+left with the new version's `DIGEST` beside the earlier files, and krewlyzer cannot tell. A clone
+in that state is best deleted and cloned again.
+
+If you installed from a commit and not a release, check out that commit in the clone: the data of
+the release whose number it reports may differ.
 
 ### Step 3: Configure Environment Variable
 

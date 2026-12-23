@@ -10,12 +10,17 @@ Validates that:
 
 import gzip
 import hashlib
+import os
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 from conftest import own_data_dir, plain
 from typer.testing import CliRunner
 
+from krewlyzer import __version__
 from krewlyzer.assets import DATA_DIGEST, AssetManager, DataDirError
 
 
@@ -51,7 +56,7 @@ class TestKrewlyzerDataDirEnvVar:
         """Test that invalid KREWLYZER_DATA_DIR raises helpful error."""
         monkeypatch.setenv("KREWLYZER_DATA_DIR", "/nonexistent/path/to/data")
 
-        with pytest.raises(ValueError) as exc_info:
+        with pytest.raises(DataDirError) as exc_info:
             AssetManager("hg19")
 
         assert "KREWLYZER_DATA_DIR does not exist" in str(exc_info.value)
@@ -122,7 +127,7 @@ class TestTheDataFolderIsChecked:
         a_file = tmp_path / "data.tar"
         a_file.write_text("")
         monkeypatch.setenv("KREWLYZER_DATA_DIR", str(a_file))
-        with pytest.raises(ValueError, match="KREWLYZER_DATA_DIR"):
+        with pytest.raises(DataDirError, match="KREWLYZER_DATA_DIR"):
             AssetManager("hg19")
 
 
@@ -134,9 +139,17 @@ class TestTheDataFolderIsThisVersions:
         """Changing a data file changes the digest, so the folder and the code must both name the
         new one."""
         data = Path(__file__).resolve().parents[2] / "src" / "krewlyzer" / "data"
+        listed = subprocess.run(
+            ["git", "ls-files", "-z"], cwd=data, capture_output=True, text=True
+        ).stdout.split("\0")
         lines = []
-        for path in sorted(data.rglob("*")):
-            if path.suffix not in (".gz", ".parquet", ".bed"):
+        for path in sorted(data / name for name in listed if name):
+            # What no run reads. Any other kind of file counts, one added later included.
+            if path.name in ("DIGEST", ".gitkeep") or path.suffix in (
+                ".md",
+                ".py",
+                ".tsv",  # the probe lists the targets are built from
+            ):
                 continue
             content = path.read_bytes()
             if content.startswith(b"version https://git-lfs"):  # an unfetched pointer
@@ -149,42 +162,136 @@ class TestTheDataFolderIsThisVersions:
         assert (data / "DIGEST").read_text().strip() == digest
         assert DATA_DIGEST == digest
 
-    @pytest.mark.parametrize("digest", [None, "0" * 64], ids=["none", "another"])
-    def test_another_versions_folder_is_refused(self, tmp_path, monkeypatch, digest):
+    @pytest.mark.parametrize(
+        "digest, words",
+        [
+            (None, "another krewlyzer version"),
+            (b"0" * 64, "another krewlyzer version"),
+            (b"\xff\xfe", "another krewlyzer version"),
+            ("a folder", "cannot be read"),
+        ],
+        ids=["none", "another", "not text", "unreadable"],
+    )
+    def test_another_versions_folder_is_refused(
+        self, tmp_path, monkeypatch, digest, words
+    ):
         from krewlyzer.core.gene_bed import get_bundled_gene_bed
 
-        if digest:
-            (tmp_path / "DIGEST").write_text(digest)
+        if digest == "a folder":
+            (tmp_path / "DIGEST").mkdir()
+        elif digest:
+            (tmp_path / "DIGEST").write_bytes(digest)
         monkeypatch.setenv("KREWLYZER_DATA_DIR", str(tmp_path))
 
         for read in (
             lambda: AssetManager("hg19"),
             lambda: get_bundled_gene_bed("xs2", "GRCh37"),
         ):
-            with pytest.raises(DataDirError, match="another krewlyzer version") as said:
+            with pytest.raises(DataDirError, match=words):
                 read()
-            assert "git lfs pull" in str(said.value)
 
-    def test_a_command_reports_the_folder_without_a_traceback(
+    @pytest.mark.skipif(not shutil.which("git-lfs"), reason="needs git-lfs")
+    def test_an_update_that_fails_partway_is_not_taken_for_the_new_data(
         self, tmp_path, monkeypatch
     ):
-        """Ten commands let the error through as a traceback. A command that reads no bundled
-        data still runs."""
+        """The command the refusal prints. Checked out before its data was downloaded, the new
+        DIGEST stayed beside the earlier targets when a download failed, and the folder passed.
+        """
+        settings = tmp_path / "gitconfig"
+        settings.write_text("[user]\nname = t\nemail = t@example.org\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=str(settings), GIT_CONFIG_NOSYSTEM="1")
+
+        def run(command, cwd, check=True):
+            return subprocess.run(
+                command, shell=True, cwd=cwd, env=env, capture_output=True, check=check
+            )
+
+        origin, clone = tmp_path / "origin", tmp_path / "clone"
+        origin.mkdir()
+        run("git lfs install --skip-repo && git init -q", origin)
+        (origin / ".gitattributes").write_text("*.gz filter=lfs diff=lfs merge=lfs\n")
+        for tag, digest in (("earlier", "0" * 64), (__version__, DATA_DIGEST)):
+            (origin / "targets.gz").write_text(tag)
+            (origin / "DIGEST").write_text(digest)
+            run(f"git add . && git commit -q -m {tag} && git tag {tag}", origin)
+        run(
+            f"git clone -q --depth 1 --branch earlier {origin.as_uri()} clone", tmp_path
+        )
+        monkeypatch.setenv("KREWLYZER_DATA_DIR", str(clone))
+        with pytest.raises(DataDirError) as refused:
+            AssetManager("hg19")
+        (update,) = [
+            line for line in str(refused.value).splitlines() if line.startswith("git ")
+        ]
+
+        objects = origin / ".git" / "lfs" / "objects"
+        objects.rename(tmp_path / "unreachable")
+        assert run(update, clone, check=False).returncode != 0
+        assert (clone / "targets.gz").read_text() == "earlier"
+        with pytest.raises(DataDirError):
+            AssetManager("hg19")
+
+        (tmp_path / "unreachable").rename(objects)
+        run(update, clone)
+        assert (clone / "targets.gz").read_text() == __version__
+        assert AssetManager("hg19").base_path == clone
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "fsd -i {bed} -o {out}",
+            "extract -i {bam} -r {ref} -o {out}",
+            "run-all -i {bam} -r {ref} -o {out}",
+            "uxm -i {bam} -o {out}",
+            "region-mds {bam} {ref} {out}",
+            "mfsd -i {bam} -V {vcf} -o {out}",
+            "check-pon --assay xs2",
+        ],
+        ids=lambda command: command.split()[0],
+    )
+    def test_a_command_reports_the_folder_once_and_whole(
+        self, tmp_path, monkeypatch, temp_bam, temp_reference, temp_vcf, command
+    ):
+        """Ten commands let the error through as a traceback. Others reported it themselves, and
+        broke the command to copy at the width of the terminal."""
+        from krewlyzer.cli import app
+
+        stale = tmp_path / "stale"
+        stale.mkdir()
+        monkeypatch.setenv("KREWLYZER_DATA_DIR", str(stale))
+        bed = tmp_path / "s.bed.gz"
+        bed.write_bytes(gzip.compress(b"1\t100\t267\t0.5\n"))
+        paths = {
+            "bed": bed,
+            "bam": temp_bam,
+            "ref": temp_reference,
+            "vcf": temp_vcf,
+            "out": tmp_path / "out",
+        }
+
+        refused = CliRunner().invoke(
+            app, [word.format(**paths) for word in command.split()]
+        )
+
+        assert refused.exit_code == 1, refused.output
+        assert isinstance(refused.exception, SystemExit), refused.exception
+        assert plain(refused.output).count("another krewlyzer version") == 1
+        # `.` stops at a line break.
+        assert re.search("git fetch .* git lfs pull", refused.output), refused.output
+
+    def test_a_command_that_reads_no_bundled_data_still_runs(
+        self, tmp_path, monkeypatch
+    ):
         from krewlyzer.cli import app
 
         monkeypatch.setenv("KREWLYZER_DATA_DIR", str(tmp_path))
         bed = tmp_path / "s.bed.gz"
         bed.write_bytes(gzip.compress(b"1\t100\t267\t0.5\n"))
 
-        refused = CliRunner().invoke(
-            app, ["fsd", "-i", str(bed), "-o", str(tmp_path / "out")]
-        )
-        assert refused.exit_code == 1
-        assert isinstance(refused.exception, SystemExit), refused.exception
-        assert "another krewlyzer version" in plain(refused.output)
+        ran = CliRunner().invoke(app, ["validate", "--bin-file", str(bed)])
 
-        reads_none = CliRunner().invoke(app, ["validate", "--bin-file", str(bed)])
-        assert reads_none.exit_code == 0, reads_none.output
+        assert ran.exit_code == 0, ran.output
 
 
 class TestLfsPointersAreNotAssets:

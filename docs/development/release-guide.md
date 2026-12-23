@@ -261,6 +261,8 @@ Docker image go back with the image. A model from outside the image does not:
 one passed by path (`--pon-model`, or the pipeline's `--pon_model` or a
 samplesheet's `pon` column), or one read from the data
 folder `KREWLYZER_DATA_DIR` names, which takes the place of the image's own.
+(A release that checks that folder's `DIGEST` refuses another release's folder;
+one from before the check does not.)
 Point each at the earlier release's models, or skip PON scoring: `--skip-pon`
 on the command line, which refuses `--pon-model` beside it, or `--skip_pon` in
 the pipeline, which ignores every PON source.

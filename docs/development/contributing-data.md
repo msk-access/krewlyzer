@@ -90,16 +90,13 @@ chr1  27022522  27022622  ARID1A_exon1
 
 ## Registering Assets
 
-After adding files, update `src/krewlyzer/assets.py`:
+`AssetManager` in `src/krewlyzer/assets.py` finds a new assay's targets by name, as
+`targets/{genome}/{assay}.targets.bed.gz`. Its gene BED also needs the assay added to the ones
+`get_bundled_gene_bed` in `src/krewlyzer/core/gene_bed.py` accepts. A new kind of file needs a
+lookup in `AssetManager`.
 
-```python
-# In AssetManager.get_targets()
-if assay == "new_assay":
-    return self.targets_dir / "new_assay.targets.bed.gz"
-```
-
-Adding, changing or removing a data file changes the digest by which krewlyzer recognises a data
-folder of its own version. `pytest tests/unit/test_external_data_dir.py` then fails and shows the
+Adding, changing or removing a file that krewlyzer reads changes the digest by which it recognises
+a data folder of its own version. `pytest tests/unit/test_external_data_dir.py` then fails and shows the
 new value. Write it to `src/krewlyzer/data/DIGEST` and to `DATA_DIGEST` in
 `src/krewlyzer/assets.py`.
 

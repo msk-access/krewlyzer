@@ -204,10 +204,11 @@ All notable changes to this project will be documented in this file.
   release's targets, for one, with no message. The folder now holds a `DIGEST` of its data files,
   compared with the code's own before anything is read from it, and the refusal prints the commands
   that update the clone. The documented clone command takes the data of the installed release. A
-  folder you put together yourself needs this version's `DIGEST` file. Commands that read no
-  bundled data still run. Ten commands let a wrong `KREWLYZER_DATA_DIR` end in a traceback
+  folder you put together yourself needs this version's `DIGEST` file. A command that looks up
+  bundled data checks the folder first, even when given every input; the others still run. Ten
+  commands let a wrong `KREWLYZER_DATA_DIR` end in a traceback
   (`motif`, `fsc`, `fsd`, `fsr`, `ocf`, `wps`, `region-entropy`, `build-pon`, `build-gc-reference`
-  and `validate`); they now report it as the others do.
+  and `validate`), and the others each reported it their own way. One report now covers them all.
 - **The bundled XS1 and XS2 targets are the capture probes.** `xs2.targets.bed.gz` held the
   regions the panel was designed to cover, so a fragment caught by the part of a probe that reaches
   past them counted as off-target. It now holds the 3,547 probes, 427,925 bases against 308,257:

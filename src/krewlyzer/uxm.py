@@ -21,6 +21,7 @@ from typing import Optional
 import logging
 
 from rich.console import Console
+from .assets import DataDirError
 from .core.logging import configure_logging
 
 from .core.output_utils import (
@@ -243,6 +244,8 @@ def uxm(
             output_format=output_format,
             compress=compress,
         )
+    except DataDirError:
+        raise  # the app reports it
     except Exception as e:
         logger.error(f"UXM calculation failed: {e}")
         if verbose:
