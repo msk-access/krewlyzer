@@ -183,6 +183,11 @@ All notable changes to this project will be documented in this file.
   `repo_url`, Nextflow its own `homePage`, and no test, script or workflow
   mentions either field. `package.repository` stays, and is what cargo says is
   sufficient.
+- **The bundled XS1 and XS2 subsets of the TFBS, ATAC and WPS anchor regions.**
+  `xs1`/`xs2.meta_clusters_hg19.bed.gz`, `.TCGA_ATAC_peak.hg19.bed.gz` and
+  `.wps_anchors.bed.gz` were cut to the earlier targets, and a panel run now splits the
+  genome-wide regions by its own targets, so nothing read them. A command that names one by path
+  has to drop the option: `--wps-anchors` with a panel's own anchors is refused.
 - **`scripts/validate_output.py` (#110).** It ran `krewlyzer validate-output` from a checkout
   through a Typer app of its own, which did not leave local variables out of a crash's
   traceback: under Typer before 0.23.0 a crash printed them, among them the results folder,
@@ -777,26 +782,27 @@ All notable changes to this project will be documented in this file.
   file that failed its check as not available. Every route now resolves its targets through one
   check, by the one targets reader (`rust/src/targets.rs`) that the digest uses: a line with fewer
   than 3 tab-separated fields, a coordinate that is not a non-negative integer or is above
-  2147483647, an end before its start, or a file with no interval is an error naming the file and
-  the line. Blank, `#`, `track` and `browser` lines are skipped; a zero-length entry is counted
-  and covers no base. The startup banners of run-all and build-pon count the targets' intervals by
-  that reader; they counted lines not starting with `#`, and showed no count on an error.
+  2147483647, an end before its start, an end equal to it (a zero-length entry covers no base, so
+  no fragment could be on-target by it), or a file with no interval is an error naming the file and
+  the line. Blank, `#`, `track` and `browser` lines are skipped. The startup banners of run-all
+  and build-pon count the targets' intervals by that reader; they counted lines not starting with
+  `#`, and showed no count on an error.
 
 - **A fragment is on-target by one rule in every table.** FSD, FSC, OCF, region entropy,
   extraction's off-target GC model, the on-target GC regions and the WPS edge mask each read the
   targets file with their own code, and they disagreed on a zero-length entry (`start == end`; the
-  bundled XS1 targets hold four). FSD, FSC, OCF and the edge mask took one as a base; extraction,
+  bundled XS1 targets held four). FSD, FSC, OCF and the edge mask took one as a base; extraction,
   region entropy and the on-target GC regions as a point that a fragment spanning it overlapped. A
   fragment beside one was on-target in some tables and off-target in others. All of them now read
   the targets through the one reader, by one rule: a fragment is on-target when it shares at least
-  one base with a target, and a zero-length entry covers none. Every reader of fragments, regions
-  and targets also names a contig by one rule, without its leading `chr`: some dropped every
-  leading `chr` and some only the first, so a contig named `chrchr1` was `1` to the fragment
-  reader and `chr1` to the targets reader, and no fragment on it was on-target. The on-target GC
-  regions also dropped one when they read a region and another when they matched it, so they
-  kept none on such a contig. No contig of hg19, GRCh37 or hg38 is named so. The
-  edge mask also keeps every contig; it kept only 1-22, X and Y. WPS reads anchors only on those contigs, from any anchors
-  file, so no WPS value changes.
+  one base with a target. A zero-length entry covers none, and is refused (above). Every reader of
+  fragments, regions and targets also names a contig by one rule, without its leading `chr`: some
+  dropped every leading `chr` and some only the first, so a contig named `chrchr1` was `1` to the
+  fragment reader and `chr1` to the targets reader, and no fragment on it was on-target. The
+  on-target GC regions also dropped one when they read a region and another when they matched it,
+  so they kept none on such a contig. No contig of hg19, GRCh37 or hg38 is named so. The edge mask
+  also keeps every contig; it kept only 1-22, X and Y. WPS reads anchors only on those contigs,
+  from any anchors file, so no WPS value changes.
 
 - **Scoring refuses a PON built on other targets than the run's.** A PON records the targets
   its donors were run on, but no route compared them with the run's: a panel sample was z-scored

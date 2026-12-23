@@ -136,8 +136,8 @@ fn n_sites(trees: &Trees) -> usize {
 }
 
 /// Reads `region_path`'s sites. With `targets`, a site is also a panel site when it shares at
-/// least one base with a target ([`Targets::overlaps`]), the rule the bundled panel subsets were
-/// cut with, so the panel's sites follow its own targets file rather than its assay's name.
+/// least one base with a target ([`Targets::overlaps`]), so the panel's sites follow its own
+/// targets file rather than its assay's name.
 fn read_sites(
     region_path: &Path,
     chrom_map: &mut ChromosomeMap,
@@ -918,8 +918,7 @@ mod population_tests {
         pairs.iter().map(|(label, lengths)| (label.to_string(), lengths.to_vec())).collect()
     }
 
-    /// Spec done check 8: the panel's sites are derived from its targets by the rule the
-    /// bundled subsets were cut with, a site sharing at least one base with a target.
+    /// The panel's sites are derived from its targets: a site sharing at least one base with one.
     #[test]
     fn panel_sites_are_the_sites_a_target_overlaps() {
         let dir = tempfile::tempdir().unwrap();

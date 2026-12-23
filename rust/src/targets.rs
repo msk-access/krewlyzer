@@ -6,11 +6,9 @@
 //! [`contigs::norm_chrom`], so `chr1` and `1` are one contig.
 //!
 //! The file is refused, with its name (never its directory) and the line, when a line has fewer
-//! than three fields, a coordinate that is not a non-negative integer, or an end before its start;
-//! and when it holds no interval at all. Blank, `#`, `track` and `browser` lines are skipped.
-//!
-//! A zero-length entry (`start == end`) is counted and digested but covers no base: no fragment
-//! is on-target by it. The bundled XS1 targets hold four.
+//! than three fields, a coordinate that is not a non-negative integer, an end before its start, or
+//! an end equal to it (a zero-length entry covers no base, so no fragment could be on-target by
+//! it); and when it holds no interval at all. Blank, `#`, `track` and `browser` lines are skipped.
 //!
 //! [`Targets::digest`] identifies the intervals, not the file's bytes: the same targets plain or
 //! gzipped, `chr`-prefixed or not, in any order, give one digest.
@@ -39,23 +37,22 @@ pub enum TargetsError {
     Empty { file: String },
 }
 
-/// One contig's intervals that cover a base, sorted by start, and the running maximum of their
-/// ends, so a query finds any overlap with one binary search even when intervals overlap each
-/// other. The one on-target rule, whether a contig is looked up by name or by id.
-#[derive(Debug, Clone, Default)]
-struct Covering {
+/// One contig's intervals, sorted, and the running maximum of their ends, so a query finds any
+/// overlap with one binary search even when intervals overlap each other. The one on-target rule,
+/// whether a contig is looked up by name or by id.
+#[derive(Debug, Clone)]
+struct Contig {
     intervals: Vec<(u64, u64)>,
     /// `max_end[i]` is the largest end among `intervals[..=i]`.
     max_end: Vec<u64>,
 }
 
-impl Covering {
-    /// From every entry of a contig, sorted: the zero-length ones cover no base and are left out.
-    fn new(all: &[(u64, u64)]) -> Covering {
-        let intervals: Vec<(u64, u64)> = all.iter().copied().filter(|&(s, e)| s < e).collect();
+impl Contig {
+    fn new(mut intervals: Vec<(u64, u64)>) -> Contig {
+        intervals.sort_unstable();
         let mut running = 0;
         let max_end = intervals.iter().map(|&(_, e)| { running = running.max(e); running }).collect();
-        Covering { intervals, max_end }
+        Contig { intervals, max_end }
     }
 
     /// Whether `[start, end)` shares at least one base with an interval.
@@ -70,18 +67,10 @@ impl Covering {
     }
 }
 
-#[derive(Debug, Default)]
-struct Contig {
-    /// Every entry, zero-length ones included: the digest and the count read these.
-    all: Vec<(u64, u64)>,
-    covering: Covering,
-}
-
 #[derive(Debug)]
 pub struct Targets {
     /// Keyed by the contig without `chr`; a `BTreeMap`, so the digest reads contigs in order.
     contigs: BTreeMap<String, Contig>,
-    n: usize,
 }
 
 /// The largest coordinate accepted: `COITree` stores `i32`, and a larger value would wrap.
@@ -91,8 +80,7 @@ impl Targets {
     pub fn read(path: &Path) -> Result<Targets, TargetsError> {
         let file = bed::shown(path);
         let reader = bed::get_reader(path).map_err(|e| TargetsError::Open(e.to_string()))?;
-        let mut contigs: BTreeMap<String, Contig> = BTreeMap::new();
-        let mut n = 0;
+        let mut read: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();
         for (i, line) in reader.lines().enumerate() {
             let line_no = i + 1;
             let line = line.map_err(|source| TargetsError::Read { file: file.clone(), line: line_no, source })?;
@@ -111,44 +99,40 @@ impl Targets {
             if end < start {
                 return Err(malformed("the end is before the start"));
             }
+            if end == start {
+                return Err(malformed("the interval is zero-length (its end equals its start), so it covers no base"));
+            }
             if end > MAX_COORD {
                 return Err(malformed("a coordinate is larger than 2147483647"));
             }
-            contigs.entry(norm_chrom(contig).to_string()).or_default().all.push((start, end));
-            n += 1;
+            read.entry(norm_chrom(contig).to_string()).or_default().push((start, end));
         }
-        if n == 0 {
+        if read.is_empty() {
             return Err(TargetsError::Empty { file });
         }
-        for c in contigs.values_mut() {
-            c.all.sort_unstable();
-            c.covering = Covering::new(&c.all);
-        }
-        Ok(Targets { contigs, n })
+        Ok(Targets { contigs: read.into_iter().map(|(contig, all)| (contig, Contig::new(all))).collect() })
     }
 
     /// sha256, in hex, of `"{contig}\t{start}\t{end}\n"` for every interval sorted by
     /// (contig, start, end), duplicates kept, contig without `chr`.
     pub fn digest(&self) -> String {
         let mut hasher = Sha256::new();
-        for (contig, c) in &self.contigs {
-            for (start, end) in &c.all {
-                hasher.update(format!("{contig}\t{start}\t{end}\n").as_bytes());
-            }
+        for (contig, start, end) in self.intervals() {
+            hasher.update(format!("{contig}\t{start}\t{end}\n").as_bytes());
         }
         hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// Every entry read, zero-length and duplicate ones included.
+    /// Every entry read, duplicate ones included.
     #[allow(clippy::len_without_is_empty)] // never empty: `read` refuses a file with no interval
     pub fn len(&self) -> usize {
-        self.n
+        self.contigs.values().map(|c| c.intervals.len()).sum()
     }
 
     /// Whether `[start, end)` on `contig` (with or without `chr`) shares at least one base with a
     /// target.
     pub fn overlaps(&self, contig: &str, start: u64, end: u64) -> bool {
-        self.contigs.get(norm_chrom(contig)).is_some_and(|c| c.covering.overlaps(start, end))
+        self.contigs.get(norm_chrom(contig)).is_some_and(|c| c.overlaps(start, end))
     }
 
     /// Whether a target base lies in `[start, end)` on `contig` or within `reach` bases of it.
@@ -160,27 +144,22 @@ impl Targets {
     /// reader names them, for the consumers that see a fragment's contig only as an id.
     pub fn by_id(&self, chrom_map: &mut ChromosomeMap) -> TargetsById {
         TargetsById(
-            self.contigs
-                .iter()
-                .filter(|(_, c)| !c.covering.intervals.is_empty())
-                .map(|(contig, c)| (chrom_map.get_id(contig), c.covering.clone()))
-                .collect(),
+            self.contigs.iter().map(|(contig, c)| (chrom_map.get_id(contig), c.clone())).collect(),
         )
     }
 
-    /// Every interval that covers a base, as `(contig without chr, start, end)`, by contig and
-    /// then start.
-    pub fn covering(&self) -> impl Iterator<Item = (&str, u64, u64)> + '_ {
+    /// Every interval, duplicates kept, as `(contig without chr, start, end)`, sorted.
+    pub fn intervals(&self) -> impl Iterator<Item = (&str, u64, u64)> + '_ {
         self.contigs
             .iter()
-            .flat_map(|(contig, c)| c.covering.intervals.iter().map(move |&(s, e)| (contig.as_str(), s, e)))
+            .flat_map(|(contig, c)| c.intervals.iter().map(move |&(s, e)| (contig.as_str(), s, e)))
     }
 }
 
 /// [`Targets`] keyed by a `ChromosomeMap`'s contig ids: the same intervals and the same rule as
 /// [`Targets::overlaps`], for FSC, FSD, OCF and region entropy.
 #[derive(Debug)]
-pub struct TargetsById(HashMap<u32, Covering>);
+pub struct TargetsById(HashMap<u32, Contig>);
 
 impl TargetsById {
     /// Whether `fragment` shares at least one base with a target.
@@ -217,7 +196,7 @@ mod tests {
 
     #[test]
     fn refuses_malformed_lines() {
-        for bad in ["chr1\t5", "chr1\tx\t9", "chr1\t9\t5", "chr1\t1\t3000000000"] {
+        for bad in ["chr1\t5", "chr1\tx\t9", "chr1\t9\t5", "chr1\t5\t5", "chr1\t1\t3000000000"] {
             let (dir, path) = file(&format!("chr1\t1\t2\n{bad}\n"));
             let err = Targets::read(&path).unwrap_err();
             assert!(matches!(err, TargetsError::Malformed { line: 2, .. }), "{bad:?}: {err:?}");
@@ -273,20 +252,13 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_length_entry_covers_nothing() {
-        let t = targets("chr1\t5\t5\n");
-        assert!(!t.overlaps("1", 0, 100));
-        assert_eq!(t.len(), 1);
-    }
-
-    #[test]
     fn by_id_is_the_same_rule() {
-        let t = targets("chr1\t10\t20\nchr1\t30\t30\nGL000220.1\t0\t100\n");
+        let t = targets("chr1\t10\t20\nGL000220.1\t0\t100\n");
         let mut chrom_map = ChromosomeMap::new();
         let by_id = t.by_id(&mut chrom_map);
         for (contig, start, end) in [
-            ("1", 19, 30), ("1", 20, 30), ("1", 0, 10), ("1", 25, 35), ("1", 30, 30),
-            ("GL000220.1", 50, 60), ("2", 10, 20),
+            ("1", 19, 30), ("1", 20, 30), ("1", 0, 10), ("1", 15, 15), ("GL000220.1", 50, 60),
+            ("2", 10, 20),
         ] {
             let fragment = Fragment {
                 chrom_id: chrom_map.get_id(contig), start, end, length: end - start, gc: 0.0, weight: 1.0,

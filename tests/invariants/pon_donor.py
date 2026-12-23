@@ -201,7 +201,7 @@ def _anchor_lines(contig: Contig, starts: Iterable[int]) -> List[str]:
     return lines
 
 
-def _write_data_dir(data: Path, assets: AssetBundle, panel: bool) -> None:
+def _write_data_dir(data: Path, assets: AssetBundle) -> None:
     """The files a build of the cohort reads from the bundled data, but its GC reference."""
 
     def folder(category: str) -> Path:
@@ -255,25 +255,6 @@ def _write_data_dir(data: Path, assets: AssetBundle, panel: bool) -> None:
             for k, start in enumerate(range(2_000, c.length - 2_000, 3_000))
         ],
     )
-    if not panel:
-        return
-    # The panel's own: inside the targets.
-    _write_gz(
-        folder("WpsAnchors") / "xs2.wps_anchors.bed.gz",
-        [
-            line
-            for c in DEFAULT_CONTIGS
-            for line in _anchor_lines(
-                c,
-                [
-                    s + o
-                    for chrom, s, _ in TARGET_BLOCKS
-                    if chrom == c.name
-                    for o in (2_500, 7_500)
-                ],
-            )
-        ],
-    )
 
 
 def _invoke(*args) -> None:
@@ -313,7 +294,7 @@ def make_cohort(directory: Path, mode: str) -> Cohort:
     )
 
     data = directory / "data"
-    _write_data_dir(data, assets, panel)
+    _write_data_dir(data, assets)
     built = directory / "gc_reference"
     _invoke(
         "build-gc-reference",

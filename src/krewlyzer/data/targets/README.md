@@ -44,10 +44,10 @@ One reader (`rust/src/targets.rs`) reads every targets file, bundled or given wi
 
 - a line needs at least 3 tab-separated fields: contig, start, end (0-based, half-open); further
   fields, such as a name, are ignored;
-- coordinates are non-negative integers, and an end is no smaller than its start; anything else
-  is an error naming the file and the line, as is a file with no interval;
+- coordinates are non-negative integers, and an end is larger than its start (a zero-length entry
+  covers no base); anything else is an error naming the file and the line, as is a file with no
+  interval;
 - blank lines and `#`, `track` and `browser` lines are skipped;
-- a zero-length entry (`start == end`) is counted, and covers no base;
 - contigs are compared with every leading `chr` removed, and every contig is kept.
 
 A fragment is on-target when it shares at least one base with a target, in every table.

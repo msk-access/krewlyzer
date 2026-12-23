@@ -15,9 +15,7 @@ data/
 ├── OpenChromatinRegion/ # OCF tissue-specific regions
 ├── WpsAnchors/          # WPS anchor regions (TSS + CTCF)
 │   └── GRCh37/
-│       ├── hg19.wps_anchors.bed.gz     # Genome-wide
-│       ├── xs1.wps_anchors.bed.gz      # MSK-ACCESS v1 (1,611 anchors)
-│       └── xs2.wps_anchors.bed.gz      # MSK-ACCESS v2 (1,820 anchors)
+│       └── hg19.wps_anchors.bed.gz     # Genome-wide
 ├── WpsBackground/       # Alu elements for background stacking
 ├── MethMark/            # Methylation markers for UXM
 ├── gc/                  # GC reference files for correction
@@ -54,6 +52,9 @@ Chromosome arm boundary BED files for FSD arm-level analysis.
 Combined TSS + CTCF anchor regions for WPS foreground profiling.
 - `hg19.wps_anchors.bed.gz`
 - `hg38.wps_anchors.bed.gz`
+
+There is no file per panel, here or in `TFBS/` and `ATAC/`: a panel run splits the genome-wide
+regions by its own targets.
 
 ### WpsBackground
 Alu element coordinates for WPS background hierarchical stacking.
