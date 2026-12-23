@@ -31,7 +31,7 @@ def set_log_level(
 class _Commands(TyperGroup):
     """The commands, with one report for a data folder that none of them can read."""
 
-    def invoke(self, ctx: typer.Context):
+    def invoke(self, ctx):
         try:
             return super().invoke(ctx)
         except DataDirError as error:
