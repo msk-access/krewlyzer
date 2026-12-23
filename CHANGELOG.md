@@ -194,6 +194,13 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **CI tests a branch whose bundled data is newer than the last release's.** CI takes
+  `src/krewlyzer/data` from the pinned release image, so once a change to that data was merged, its
+  check would have failed every later pull request until the next release. It now takes from the
+  image only the files that are the same as this commit's (`scripts/restore_lfs_objects.py`), and
+  downloads the others from LFS; a notice on the run names them and their size. A file removed
+  since the release no longer comes back with the image's copy, where a test of code that still
+  read it would have passed.
 - **Every record gains `motif_status` and `motif_error` (#110).** The `motif` stage is the
   genome-wide motif tables (`EndMotif`, `EndMotif1mer`, `BreakPointMotif`, `MDS`): `ran` when they
   are written, `unavailable` for a `build-pon` donor given as a fragment BED, which has no reads to

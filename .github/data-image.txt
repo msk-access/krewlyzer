@@ -16,14 +16,14 @@
 # transport, not a source of truth. An LFS pointer records the sha256 of the
 # object it stands for, and the pointers are in git even when the objects are
 # not, so `scripts/verify_lfs_objects.py` proves the extracted bytes are what
-# git says they must be. If the pin drifts from the assets on the branch, that
-# check fails loudly rather than testing yesterday's data. CI additionally
-# refuses to use the image at all on any change that touches the assets --
-# those go to the `full-assets` workflow, which pulls real LFS.
+# git says they must be. A file the branch changed since the pinned release is
+# downloaded from LFS by `scripts/restore_lfs_objects.py`, and only that file.
+# CI additionally refuses to use the image at all on any change that touches the
+# assets -- those go to the `full-assets` workflow, which pulls real LFS.
 #
 # Updating: bump this after a release that changed src/krewlyzer/data/**, per
-# docs/development/release-guide.md. Forgetting is safe while the data is
-# unchanged, and self-announcing once it is not.
+# docs/development/release-guide.md. Forgetting is safe, but every run then
+# downloads the changed files from LFS, and says so in a notice.
 #
 # Resolve a digest with:
 #   TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:msk-access/krewlyzer:pull" | jq -r .token)
