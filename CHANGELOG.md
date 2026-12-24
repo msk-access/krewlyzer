@@ -202,13 +202,15 @@ All notable changes to this project will be documented in this file.
 - **A data folder of another krewlyzer version is refused.** `KREWLYZER_DATA_DIR` names a clone
   that upgrading the package leaves as it was, and the runs went on with its earlier files: another
   release's targets, for one, with no message. The folder now holds a `DIGEST` of its data files,
-  compared with the code's own before anything is read from it, and the refusal prints the commands
-  that update the clone. The documented clone command takes the data of the installed release. A
-  folder you put together yourself needs this version's `DIGEST` file. A command that looks up
-  bundled data checks the folder first, even when given every input; the others still run. Ten
-  commands let a wrong `KREWLYZER_DATA_DIR` end in a traceback
-  (`motif`, `fsc`, `fsd`, `fsr`, `ocf`, `wps`, `region-entropy`, `build-pon`, `build-gc-reference`
-  and `validate`), and the others each reported it their own way. One report now covers them all.
+  compared with the code's own before anything is read from it, and the refusal prints the command
+  that clones this version's data into a folder of its own. Updating the clone in place is not safe:
+  `git checkout` can keep an earlier file and still report success. The documented clone commands
+  take the data of the installed release, in a folder named for it. A folder you put together
+  yourself needs this version's `DIGEST` file. A command that looks up bundled data checks the
+  folder first, even when given every input; the others still run. Ten commands let a wrong
+  `KREWLYZER_DATA_DIR` end in a traceback (`motif`, `fsc`, `fsd`, `fsr`, `ocf`, `wps`,
+  `region-entropy`, `build-pon`, `build-gc-reference` and `validate`), and the others each reported
+  it their own way. One report now covers them all.
 - **The bundled XS1 and XS2 targets are the capture probes.** `xs2.targets.bed.gz` held the
   regions the panel was designed to cover, so a fragment caught by the part of a probe that reaches
   past them counted as off-target. It now holds the 3,547 probes, 427,925 bases against 308,257:
