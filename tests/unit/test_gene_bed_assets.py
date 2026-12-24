@@ -44,8 +44,8 @@ from conftest import requires_full_assets
 #: was absent, which was honest but forced every CI job to pull 643 MB of LFS
 #: on every push to check four files that change when a genome build or an
 #: assay panel does -- a per-commit cost for a per-change risk. CI now runs
-#: them where the risk actually is: tier 1 once the assets are recovered from
-#: the pinned release image and hash-verified, and the tier-2 ``full-assets``
+#: them where the risk actually is: tier 1 once the assets are in place and
+#: hash-verified, and the tier-2 ``full-assets``
 #: job on any change to these assets, their build scripts, or this file.
 pytestmark = requires_full_assets
 

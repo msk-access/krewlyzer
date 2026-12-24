@@ -85,8 +85,8 @@ jobs:
             *) files="" ;;
           esac
           # No diff context (workflow_dispatch, a new branch) falls through to
-          # "unchanged" deliberately: the image is hash-verified either way, so
-          # the worst case is a loud failure, never silently wrong bytes.
+          # "unchanged" deliberately: the data is hash-verified either way, so
+          # the worst case is a download from LFS, never silently wrong bytes.
           if printf '%s\n' "$files" | grep -q '^src/krewlyzer/data/'; then
             echo "data_changed=true" >> "$GITHUB_OUTPUT"
             echo "::notice::src/krewlyzer/data changed, so the release image is stale by definition. The unit-test job stands down and the full-assets workflow checks this against real LFS."
@@ -113,10 +113,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
         with:
-          # Never LFS here. This job only runs when the data is unchanged
-          # (see the `detect` job), so the pinned release image carries the
-          # same bytes -- and proves it in the verify step below.
-          # .github/data-image.txt explains why an image at all.
+          # Never all of LFS here: the pinned release image carries the data,
+          # and the restore step below downloads only the files changed since
+          # that release. .github/data-image.txt explains why an image at all.
           lfs: false
 
       - name: Fetch the bundled data from the pinned release image
@@ -135,9 +134,14 @@ jobs:
           # Path is fixed by Dockerfile:53. If that COPY ever moves or is
           # dropped, this fails here rather than testing an empty directory.
           docker cp "${cid}:/usr/local/lib/python3.10/site-packages/krewlyzer/data/." \
-                    src/krewlyzer/data/
+                    "${RUNNER_TEMP}/image-data"
 
-      # Proves the extracted bytes are the ones git recorded, by hashing each
+      # The image holds the last release's files. Until the next release is
+      # pinned, a file changed on develop since is not among them.
+      - name: Put the data in place, from the image or else from LFS
+        run: python3 scripts/restore_lfs_objects.py "${RUNNER_TEMP}/image-data"
+
+      # Proves the bytes in place are the ones git recorded, by hashing each
       # tracked file against the oid in its LFS pointer. This is what makes the
       # image a transport rather than a second source of truth.
       - name: Verify the bundled data against the LFS pointers
