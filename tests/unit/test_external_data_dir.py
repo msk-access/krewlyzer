@@ -194,47 +194,64 @@ class TestTheDataFolderIsThisVersions:
     def test_an_update_that_fails_partway_is_not_taken_for_the_new_data(
         self, tmp_path, monkeypatch
     ):
-        """The command the refusal prints. Checked out before its data was downloaded, the new
-        DIGEST stayed beside the earlier targets when a download failed, and the folder passed.
+        """The command the refusal prints, run as printed. An update inside the clone kept the
+        earlier targets beside the new DIGEST when a file could not be replaced, `git checkout`
+        exited 0, and the folder passed.
         """
         settings = tmp_path / "gitconfig"
-        settings.write_text("[user]\nname = t\nemail = t@example.org\n")
+        origin, clone = tmp_path / "origin", tmp_path / ".krewlyzer-data"
+        settings.write_text(
+            "[user]\nname = t\nemail = t@example.org\n"
+            f'[url "{origin.as_uri()}"]\n'
+            "insteadOf = https://github.com/msk-access/krewlyzer.git\n"
+        )
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        env.update(GIT_CONFIG_GLOBAL=str(settings), GIT_CONFIG_NOSYSTEM="1")
+        env.update(
+            HOME=str(tmp_path), GIT_CONFIG_GLOBAL=str(settings), GIT_CONFIG_NOSYSTEM="1"
+        )
 
         def run(command, cwd, check=True):
             return subprocess.run(
                 command, shell=True, cwd=cwd, env=env, capture_output=True, check=check
             )
 
-        origin, clone = tmp_path / "origin", tmp_path / "clone"
         origin.mkdir()
         run("git lfs install --skip-repo && git init -q", origin)
         (origin / ".gitattributes").write_text("*.gz filter=lfs diff=lfs merge=lfs\n")
         for tag, digest in (("earlier", "0" * 64), (__version__, DATA_DIGEST)):
-            (origin / "targets.gz").write_text(tag)
+            (origin / "targets").mkdir(exist_ok=True)
+            (origin / "targets" / "a.gz").write_text(tag)
             (origin / "DIGEST").write_text(digest)
             run(f"git add . && git commit -q -m {tag} && git tag {tag}", origin)
         run(
-            f"git clone -q --depth 1 --branch earlier {origin.as_uri()} clone", tmp_path
+            f"git clone -q --depth 1 --branch earlier {origin.as_uri()} {clone.name}",
+            tmp_path,
         )
+        targets = clone / "targets" / "a.gz"
         monkeypatch.setenv("KREWLYZER_DATA_DIR", str(clone))
         with pytest.raises(DataDirError) as refused:
             AssetManager("hg19")
-        (update,) = [
-            line for line in str(refused.value).splitlines() if line.startswith("git ")
-        ]
+        update = re.search(r"git .+ && git lfs pull", str(refused.value)).group()
 
-        objects = origin / ".git" / "lfs" / "objects"
-        objects.rename(tmp_path / "unreachable")
-        assert run(update, clone, check=False).returncode != 0
-        assert (clone / "targets.gz").read_text() == "earlier"
+        # In a clone nobody deleted, with a file git cannot replace.
+        targets.parent.chmod(0o555)
+        run(update, clone, check=False)
+        targets.parent.chmod(0o755)
+        assert targets.read_text() == "earlier"
         with pytest.raises(DataDirError):
             AssetManager("hg19")
 
+        # Deleted, with data that cannot be downloaded.
+        shutil.rmtree(clone)
+        objects = origin / ".git" / "lfs" / "objects"
+        objects.rename(tmp_path / "unreachable")
+        assert run(update, tmp_path, check=False).returncode != 0
+        assert not targets.exists()
+
+        shutil.rmtree(clone)
         (tmp_path / "unreachable").rename(objects)
-        run(update, clone)
-        assert (clone / "targets.gz").read_text() == __version__
+        run(update, tmp_path)
+        assert targets.read_text() == __version__
         assert AssetManager("hg19").base_path == clone
 
     @pytest.mark.parametrize(
@@ -278,7 +295,7 @@ class TestTheDataFolderIsThisVersions:
         assert isinstance(refused.exception, SystemExit), refused.exception
         assert plain(refused.output).count("another krewlyzer version") == 1
         # `.` stops at a line break.
-        assert re.search("git fetch .* git lfs pull", refused.output), refused.output
+        assert re.search("git clone .* git lfs pull", refused.output), refused.output
 
     def test_a_command_that_reads_no_bundled_data_still_runs(
         self, tmp_path, monkeypatch

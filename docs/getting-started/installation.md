@@ -118,24 +118,22 @@ cd ~/.krewlyzer-data && git lfs pull
 ```
 
 The clone takes the data of the release you installed. krewlyzer refuses the data of another
-version, so after each upgrade bring the clone along, once no run is using it:
+version, so after each upgrade delete the clone, once no run is using it, and run the commands
+above again. Do the same if one of them reports an error.
+
+A run reads the clone's files as it needs them. One that is still going when they change can use
+some of each version, and its record can name the new targets for work done with the earlier ones.
+
+Do not update the clone in place. `git checkout` reports success even when it could not replace a
+file, which leaves the new version's `DIGEST` beside the earlier data, and krewlyzer cannot tell.
+
+If you installed from a commit and not a release, take the data of that commit, as the data of the
+release whose number it reports may differ:
 
 ```bash
-cd ~/.krewlyzer-data
-VERSION="$(krewlyzer --version | cut -d' ' -f2)"
-git fetch --depth 1 origin tag "$VERSION" && git lfs fetch origin "$VERSION" \
-    && git checkout "$VERSION" && git lfs pull
+git clone --no-checkout https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
+cd ~/.krewlyzer-data && git checkout COMMIT && git lfs pull
 ```
-
-A run reads the clone's files as it needs them. One that is still going can use some of each
-version, and its record can name the new targets for work done with the earlier ones.
-
-Keep the order of the commands. If the data is downloaded after the checkout and a download fails,
-the clone is left with the new version's `DIGEST` beside the earlier files, and krewlyzer cannot
-tell. A clone in that state is best deleted and cloned again.
-
-If you installed from a commit and not a release, check out that commit in the clone: the data of
-the release whose number it reports may differ.
 
 ### Step 3: Configure Environment Variable
 
@@ -218,7 +216,7 @@ export KREWLYZER_DATA_DIR=~/.krewlyzer-data/src/krewlyzer/data
 
 ### "KREWLYZER_DATA_DIR holds the data of another krewlyzer version"
 
-The data clone was not brought to the version you upgraded to. Update it as in
+The data clone is not of the version you upgraded to. Delete it and clone again, as in
 [Step 2](#step-2-clone-data-repository). A data folder of your own making is refused as well,
 unless it holds the `DIGEST` file of this version's `src/krewlyzer/data/`: copy that file only
 if the folder's files are this version's.

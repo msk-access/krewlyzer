@@ -103,15 +103,13 @@ def bundled_data_dir() -> Path:
             f"{env_data_dir}"
         ) from error
     if digest.strip() != DATA_DIGEST.encode():
-        # `lfs fetch` before the checkout: a download that fails after it would leave the new
-        # DIGEST beside the earlier files.
+        # Cloned again, never updated in place: `git checkout` exits 0 when it could not replace a
+        # file, and the new DIGEST then stands beside the earlier data.
         raise DataDirError(
             f"KREWLYZER_DATA_DIR holds the data of another krewlyzer version: {env_data_dir}\n"
-            f"This is krewlyzer {__version__}. Bring the data clone to the version you installed. "
-            "A build from a commit needs the data of that commit. For a release, run in the clone, "
-            "once no run is using it:\n"
-            f"git fetch --depth 1 origin tag {__version__} && git lfs fetch origin {__version__} "
-            f"&& git checkout {__version__} && git lfs pull"
+            f"This is krewlyzer {__version__}. A build from a commit needs the data of that commit. "
+            "For a release, delete the data clone, once no run is using it, and clone it again.\n"
+            f"{_CLONE_HINT}"
         )
     logger.info(f"Using external data directory: {base_path}")
     return base_path
