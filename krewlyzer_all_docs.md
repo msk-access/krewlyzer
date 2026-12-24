@@ -699,8 +699,15 @@ git lfs pull
 
 ### 1. Target Regions
 
-Place in `src/krewlyzer/data/targets/GRCh37/`. The on-target TFBS and ATAC tables
-read the genome-wide sites these targets overlap, so a panel needs no site files of its own:
+Place in `src/krewlyzer/data/targets/GRCh37/`. Use the panel's capture probes, not its designed
+regions: a fragment is on-target when it overlaps a target. `scripts/build_targets.py` builds the
+file from probe lists: put them in the `sources/` folder there, add the assay and its lists to
+`SOURCES` in the script, then run it with `--assay`. A list holds the rows of a Picard interval
+list without its `@` header lines: tab-separated contig (`1`-`22`, `X` or `Y`, no `chr`), first
+base and last base (1-based, both included), then any further fields.
+
+The on-target TFBS and ATAC tables read the genome-wide sites these targets overlap, so a panel
+needs no site files of its own. The targets file itself:
 
 ```bash
 # File: {assay}.targets.bed.gz
@@ -735,21 +742,27 @@ chr1  27022522  27022622  ARID1A_exon1
 
 ## Registering Assets
 
-After adding files, update `src/krewlyzer/assets.py`:
+`AssetManager` in `src/krewlyzer/assets.py` finds a new assay's targets by name, as
+`targets/{genome}/{assay}.targets.bed.gz`. Its gene BED also needs the assay added to the ones
+`get_bundled_gene_bed` in `src/krewlyzer/core/gene_bed.py` accepts. A new kind of file needs a
+lookup in `AssetManager`.
 
-```python
-# In AssetManager.get_targets()
-if assay == "new_assay":
-    return self.targets_dir / "new_assay.targets.bed.gz"
-```
+Adding, changing or removing a file that krewlyzer reads changes the digest by which it recognises
+a data folder of its own version:
+
+1. Stage the change with `git add`, a removed file's too. The test reads the files git lists, so it
+   misses a new file that is not staged.
+2. Run `pytest tests/unit/test_external_data_dir.py`. It fails and shows the new value.
+3. Write that value to `src/krewlyzer/data/DIGEST` and to `DATA_DIGEST` in `src/krewlyzer/assets.py`.
 
 ---
 
 ## Committing LFS Files
 
 ```bash
-# Stage new files
-git add src/krewlyzer/data/targets/GRCh37/new_assay.targets.bed.gz
+# Stage new files, and the digest they change
+git add src/krewlyzer/data/targets/GRCh37/new_assay.targets.bed.gz \
+    src/krewlyzer/data/DIGEST src/krewlyzer/assets.py
 
 # Verify LFS tracking
 git lfs status
@@ -1437,6 +1450,9 @@ krewlyzer stamp-pon src/krewlyzer/data/pon/GRCh37/*/*.parquet --version X.Y.Z
 krewlyzer validate-pon src/krewlyzer/data/pon/GRCh37/*/*.parquet
 ```
 
+A stamp changes the file, and so the data folder's digest: update it as
+[Registering Assets](contributing-data.md#registering-assets) says.
+
 `stamp-pon` refuses to stamp a model that fails `validate-pon`, so a broken
 model cannot be blessed by this step. Re-run `validate-pon` afterwards anyway:
 the file that ships should be the file that was checked.
@@ -1492,6 +1508,8 @@ Docker image go back with the image. A model from outside the image does not:
 one passed by path (`--pon-model`, or the pipeline's `--pon_model` or a
 samplesheet's `pon` column), or one read from the data
 folder `KREWLYZER_DATA_DIR` names, which takes the place of the image's own.
+(A release that checks that folder's `DIGEST` refuses another release's folder;
+one from before the check does not.)
 Point each at the earlier release's models, or skip PON scoring: `--skip-pon`
 on the command line, which refuses `--pon-model` beside it, or `--skip_pon` in
 the pipeline, which ignores every PON source.
@@ -6729,9 +6747,30 @@ pip install krewlyzer
 
 ```bash
 # Shallow clone (faster, code not needed)
-git clone --depth 1 https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
+git clone --depth 1 --branch "$(krewlyzer --version | cut -d' ' -f2)" \
+    https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
 cd ~/.krewlyzer-data && git lfs pull
 ```
+
+The clone takes the data of the release you installed. krewlyzer refuses the data of another
+version, so after each upgrade bring the clone along, once no run is using it:
+
+```bash
+cd ~/.krewlyzer-data
+VERSION="$(krewlyzer --version | cut -d' ' -f2)"
+git fetch --depth 1 origin tag "$VERSION" && git lfs fetch origin "$VERSION" \
+    && git checkout "$VERSION" && git lfs pull
+```
+
+A run reads the clone's files as it needs them. One that is still going can use some of each
+version, and its record can name the new targets for work done with the earlier ones.
+
+Keep the order of the commands. If the data is downloaded after the checkout and a download fails,
+the clone is left with the new version's `DIGEST` beside the earlier files, and krewlyzer cannot
+tell. A clone in that state is best deleted and cloned again.
+
+If you installed from a commit and not a release, check out that commit in the clone: the data of
+the release whose number it reports may differ.
 
 ### Step 3: Configure Environment Variable
 
@@ -6806,10 +6845,18 @@ Krewlyzer includes annotation files in `src/krewlyzer/data/`:
 If you installed via `pip install krewlyzer`, you need to set up the data directory:
 
 ```bash
-git clone --depth 1 https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
+git clone --depth 1 --branch "$(krewlyzer --version | cut -d' ' -f2)" \
+    https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
 cd ~/.krewlyzer-data && git lfs pull
 export KREWLYZER_DATA_DIR=~/.krewlyzer-data/src/krewlyzer/data
 ```
+
+### "KREWLYZER_DATA_DIR holds the data of another krewlyzer version"
+
+The data clone was not brought to the version you upgraded to. Update it as in
+[Step 2](#step-2-clone-data-repository). A data folder of your own making is refused as well,
+unless it holds the `DIGEST` file of this version's `src/krewlyzer/data/`: copy that file only
+if the folder's files are this version's.
 
 ### "ModuleNotFoundError: krewlyzer._core"
 
@@ -6871,7 +6918,8 @@ Get running with Krewlyzer in 5 minutes.
 === "pip + Data Clone"
     ```bash
     pip install krewlyzer
-    git clone --depth 1 https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
+    git clone --depth 1 --branch "$(krewlyzer --version | cut -d' ' -f2)" \
+        https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
     cd ~/.krewlyzer-data && git lfs pull
     export KREWLYZER_DATA_DIR=~/.krewlyzer-data/src/krewlyzer/data
     ```
@@ -8223,10 +8271,9 @@ chr1    27022522    27022622    ARID1A_exon1
 Every route reads the file with one reader (`rust/src/targets.rs`), before any work:
 
 - A line needs at least 3 tab-separated fields, with non-negative integer coordinates and an end
-  no smaller than its start. Anything else is an error naming the file and the line, as is a file
-  with no interval at all.
+  larger than its start: a zero-length entry (`start == end`) covers no base. Anything else is an
+  error naming the file and the line, as is a file with no interval at all.
 - Blank lines and `#`, `track` and `browser` lines are skipped.
-- A zero-length entry (`start == end`) is counted, and covers no base.
 - Contigs are compared with every leading `chr` removed, so `chr1` targets match a BAM whose
   contig is `1`, and every contig is kept.
 - Plain and gzipped (bgzip included) files are read alike.

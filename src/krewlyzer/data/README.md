@@ -15,9 +15,7 @@ data/
 ├── OpenChromatinRegion/ # OCF tissue-specific regions
 ├── WpsAnchors/          # WPS anchor regions (TSS + CTCF)
 │   └── GRCh37/
-│       ├── hg19.wps_anchors.bed.gz     # Genome-wide
-│       ├── xs1.wps_anchors.bed.gz      # MSK-ACCESS v1 (1,611 anchors)
-│       └── xs2.wps_anchors.bed.gz      # MSK-ACCESS v2 (1,820 anchors)
+│       └── hg19.wps_anchors.bed.gz     # Genome-wide
 ├── WpsBackground/       # Alu elements for background stacking
 ├── MethMark/            # Methylation markers for UXM
 ├── gc/                  # GC reference files for correction
@@ -29,8 +27,10 @@ data/
 ├── targets/             # Target region BEDs for panels
 │   └── GRCh37/
 │       ├── xs1.targets.bed.gz          # MSK-ACCESS v1 targets (probe-A + probe-B)
-│       └── xs2.targets.bed.gz          # MSK-ACCESS v2 targets
+│       ├── xs2.targets.bed.gz          # MSK-ACCESS v2 targets
+│       └── sources/                    # The probe lists both are built from
 ├── pon/                 # Panel of Normals models
+├── DIGEST               # Which krewlyzer version's data this is
 ├── TFBS/                # Transcription factor binding sites for region entropy
 └── ATAC/                # ATAC-seq peaks for region entropy
 ```
@@ -53,6 +53,9 @@ Chromosome arm boundary BED files for FSD arm-level analysis.
 Combined TSS + CTCF anchor regions for WPS foreground profiling.
 - `hg19.wps_anchors.bed.gz`
 - `hg38.wps_anchors.bed.gz`
+
+There is no file per panel, here or in `TFBS/` and `ATAC/`: a panel run splits the genome-wide
+regions by its own targets.
 
 ### WpsBackground
 Alu element coordinates for WPS background hierarchical stacking.
@@ -89,8 +92,9 @@ Panel of Normals (PON) models for z-score normalization.
 
 ### targets
 Target region BED files for panel sequencing.
-- `xs1.targets.bed.gz` - MSK-ACCESS v1 capture regions (probe-A + probe-B, BGZF compressed)
-- `xs2.targets.bed.gz` - MSK-ACCESS v2 capture regions (BGZF compressed)
+- `xs1.targets.bed.gz` - MSK-ACCESS v1 capture probes (probe-A + probe-B)
+- `xs2.targets.bed.gz` - MSK-ACCESS v2 capture probes
+- `sources/` - the probe lists `scripts/build_targets.py` builds them from (see `targets/README.md`)
 
 ### genes
 Gene-grouped target regions for gene-centric analysis.

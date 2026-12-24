@@ -2,7 +2,9 @@
 
 import typer
 from pathlib import Path
+from typer.core import TyperGroup
 from rich.console import Console
+from krewlyzer.assets import DataDirError
 from krewlyzer.core.logging import configure_logging
 from rich.markup import escape
 import logging
@@ -26,7 +28,22 @@ def set_log_level(
     logging.getLogger().setLevel(level)
 
 
+class _Commands(TyperGroup):
+    """The commands, with one report for a data folder that none of them can read."""
+
+    def invoke(self, ctx):
+        try:
+            return super().invoke(ctx)
+        except DataDirError as error:
+            # Not wrapped: it holds a command to copy.
+            console.print(
+                f"[bold red]❌ ERROR:[/bold red] {escape(str(error))}", soft_wrap=True
+            )
+            raise typer.Exit(1)
+
+
 app = typer.Typer(
+    cls=_Commands,
     help="krewlyzer: A comprehensive toolkit for ctDNA fragmentomics analysis.",
     invoke_without_command=True,
     # A traceback must not print local variables: they can hold the paths of sample folders,

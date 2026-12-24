@@ -183,6 +183,11 @@ All notable changes to this project will be documented in this file.
   `repo_url`, Nextflow its own `homePage`, and no test, script or workflow
   mentions either field. `package.repository` stays, and is what cargo says is
   sufficient.
+- **The bundled XS1 and XS2 subsets of the TFBS, ATAC and WPS anchor regions.**
+  `xs1`/`xs2.meta_clusters_hg19.bed.gz`, `.TCGA_ATAC_peak.hg19.bed.gz` and
+  `.wps_anchors.bed.gz` were cut to the earlier targets, and a panel run now splits the
+  genome-wide regions by its own targets, so nothing read them. A command that names one by path
+  has to drop the option: `--wps-anchors` with a panel's own anchors is refused.
 - **`scripts/validate_output.py` (#110).** It ran `krewlyzer validate-output` from a checkout
   through a Typer app of its own, which did not leave local variables out of a crash's
   traceback: under Typer before 0.23.0 a crash printed them, among them the results folder,
@@ -194,6 +199,26 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **A data folder of another krewlyzer version is refused.** `KREWLYZER_DATA_DIR` names a clone
+  that upgrading the package leaves as it was, and the runs went on with its earlier files: another
+  release's targets, for one, with no message. The folder now holds a `DIGEST` of its data files,
+  compared with the code's own before anything is read from it, and the refusal prints the commands
+  that update the clone. The documented clone command takes the data of the installed release. A
+  folder you put together yourself needs this version's `DIGEST` file. A command that looks up
+  bundled data checks the folder first, even when given every input; the others still run. Ten
+  commands let a wrong `KREWLYZER_DATA_DIR` end in a traceback
+  (`motif`, `fsc`, `fsd`, `fsr`, `ocf`, `wps`, `region-entropy`, `build-pon`, `build-gc-reference`
+  and `validate`), and the others each reported it their own way. One report now covers them all.
+- **The bundled XS1 and XS2 targets are the capture probes.** `xs2.targets.bed.gz` held the
+  regions the panel was designed to cover, so a fragment caught by the part of a probe that reaches
+  past them counted as off-target. It now holds the 3,547 probes, 427,925 bases against 308,257:
+  137,935 bases are new, and 18,267 that no probe covers are gone, 5 whole regions among them, so
+  fragments there move from on-target to off-target. `xs1.targets.bed.gz` already held its 3,339
+  probes. Every probe in both is padded by 1 base on each side, which gives XS1's 4 zero-length
+  fingerprint probes a length. The probe lists are bundled beside them, and
+  `scripts/build_targets.py` builds both files. They have 3 columns: the region names are gone, and
+  nothing read them. On- and off-target tables change, most for XS2, and a PON built on the earlier
+  targets is refused: build it again.
 - **CI tests a branch whose bundled data is newer than the last release's.** CI takes
   `src/krewlyzer/data` from the pinned release image, so once a change to that data was merged, its
   check would have failed every later pull request until the next release. It now takes from the
@@ -776,26 +801,27 @@ All notable changes to this project will be documented in this file.
   file that failed its check as not available. Every route now resolves its targets through one
   check, by the one targets reader (`rust/src/targets.rs`) that the digest uses: a line with fewer
   than 3 tab-separated fields, a coordinate that is not a non-negative integer or is above
-  2147483647, an end before its start, or a file with no interval is an error naming the file and
-  the line. Blank, `#`, `track` and `browser` lines are skipped; a zero-length entry is counted
-  and covers no base. The startup banners of run-all and build-pon count the targets' intervals by
-  that reader; they counted lines not starting with `#`, and showed no count on an error.
+  2147483647, an end before its start, an end equal to it (a zero-length entry covers no base, so
+  no fragment could be on-target by it), or a file with no interval is an error naming the file and
+  the line. Blank, `#`, `track` and `browser` lines are skipped. The startup banners of run-all
+  and build-pon count the targets' intervals by that reader; they counted lines not starting with
+  `#`, and showed no count on an error.
 
 - **A fragment is on-target by one rule in every table.** FSD, FSC, OCF, region entropy,
   extraction's off-target GC model, the on-target GC regions and the WPS edge mask each read the
   targets file with their own code, and they disagreed on a zero-length entry (`start == end`; the
-  bundled XS1 targets hold four). FSD, FSC, OCF and the edge mask took one as a base; extraction,
+  bundled XS1 targets held four). FSD, FSC, OCF and the edge mask took one as a base; extraction,
   region entropy and the on-target GC regions as a point that a fragment spanning it overlapped. A
   fragment beside one was on-target in some tables and off-target in others. All of them now read
   the targets through the one reader, by one rule: a fragment is on-target when it shares at least
-  one base with a target, and a zero-length entry covers none. Every reader of fragments, regions
-  and targets also names a contig by one rule, without its leading `chr`: some dropped every
-  leading `chr` and some only the first, so a contig named `chrchr1` was `1` to the fragment
-  reader and `chr1` to the targets reader, and no fragment on it was on-target. The on-target GC
-  regions also dropped one when they read a region and another when they matched it, so they
-  kept none on such a contig. No contig of hg19, GRCh37 or hg38 is named so. The
-  edge mask also keeps every contig; it kept only 1-22, X and Y. WPS reads anchors only on those contigs, from any anchors
-  file, so no WPS value changes.
+  one base with a target. A zero-length entry covers none, and is refused (above). Every reader of
+  fragments, regions and targets also names a contig by one rule, without its leading `chr`: some
+  dropped every leading `chr` and some only the first, so a contig named `chrchr1` was `1` to the
+  fragment reader and `chr1` to the targets reader, and no fragment on it was on-target. The
+  on-target GC regions also dropped one when they read a region and another when they matched it,
+  so they kept none on such a contig. No contig of hg19, GRCh37 or hg38 is named so. The edge mask
+  also keeps every contig; it kept only 1-22, X and Y. WPS reads anchors only on those contigs,
+  from any anchors file, so no WPS value changes.
 
 - **Scoring refuses a PON built on other targets than the run's.** A PON records the targets
   its donors were run on, but no route compared them with the run's: a panel sample was z-scored

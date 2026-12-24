@@ -176,10 +176,10 @@ pub(crate) fn on_target_expected(
 ) -> Result<HashMap<(u8, u8), u64>, String> {
     let longest = bin_midpoint(GC_LENGTH_BINS - 1);
     // Targets in clusters no fragment can span the gap between (`longest` or more apart), so
-    // each cluster is one fetch and no fragment is counted in two. `covering` runs by contig,
+    // each cluster is one fetch and no fragment is counted in two. `intervals` runs by contig,
     // then start.
     let mut clusters: Vec<(&str, u64, Vec<(u64, u64)>)> = Vec::new();
-    for (contig, start, end) in targets.covering() {
+    for (contig, start, end) in targets.intervals() {
         match clusters.last_mut() {
             Some((c, reach, blocks)) if *c == contig && start < *reach + longest => {
                 blocks.push((start, end));

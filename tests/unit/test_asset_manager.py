@@ -10,7 +10,7 @@ They will be skipped in CI. Run locally with: git clone + pip install -e .
 import pytest
 
 from krewlyzer.assets import AssetManager
-from conftest import requires_data
+from conftest import own_data_dir, requires_data
 
 # =============================================================================
 # Assay-aware asset resolution tests
@@ -92,7 +92,7 @@ def test_validate_refuses_a_malformed_bundled_assay_file(tmp_path, monkeypatch, 
         path.parent.mkdir(parents=True)
         body = b"chr1\t100\n" if name == broken else b"chr1\t100\t200\tTP53\n"
         path.write_bytes(gzip.compress(body))
-    monkeypatch.setenv("KREWLYZER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("KREWLYZER_DATA_DIR", str(own_data_dir(tmp_path)))
 
     with pytest.raises(
         ValueError, match=f"Bundled asset '{broken}_xs2' has invalid format"

@@ -220,7 +220,7 @@ def validate_targets(path: Path) -> int:
 
     Raises `ValueError` naming the file (not its directory) and, for a malformed line, the line:
     fewer than 3 fields, a coordinate that is not a non-negative integer or is above 2147483647,
-    an end before its start, or a file with no interval.
+    an end not past its start, or a file with no interval.
     """
     from krewlyzer import _core
 

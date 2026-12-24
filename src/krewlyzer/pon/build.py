@@ -1583,7 +1583,7 @@ def build_pon(
             region_mds_exon=region_mds_exon_baseline,
             tfbs_baseline=tfbs_baseline,
             atac_baseline=atac_baseline,
-            # On-target baselines (panel mode - uses panel-specific regions)
+            # On-target baselines (panel mode)
             tfbs_baseline_ontarget=tfbs_baseline_ontarget,
             atac_baseline_ontarget=atac_baseline_ontarget,
             fsc_gene_baseline=fsc_gene_baseline,

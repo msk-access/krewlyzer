@@ -14,6 +14,30 @@ from here by `--assay` and `--genome` (`AssetManager.get_target_bed`), or from t
 No targets are bundled for GRCh38: a run with `--assay xs1` or `xs2` on that build is refused,
 never run as WGS.
 
+## What they are
+
+The capture probes of each panel, not the regions it was designed to cover: a fragment caught by
+the part of a probe that reaches past a designed region is on-target all the same, and a designed
+base that no probe covers is not a target. Each probe is one row, padded on both
+sides by the `PAD` of `scripts/build_targets.py`, and probes may overlap or repeat.
+
+They are built from the probe lists in `GRCh37/sources/`, which are the rows of the panels' Picard
+interval lists (1-based, both ends included):
+
+| Assay | Probe lists |
+|-------|-------------|
+| `xs1` | `xs1.probe-A.intervals.tsv`, `xs1.probe-B.intervals.tsv` |
+| `xs2` | `xs2.probes.intervals.tsv` |
+
+To rebuild one after its probe lists or the padding change:
+
+```bash
+python scripts/build_targets.py --assay xs2
+```
+
+A test rebuilds both and compares them with the bundled files. Changing either file changes its
+digest (below), so every PON built on it has to be built again.
+
 ## How a targets file is read
 
 One reader (`rust/src/targets.rs`) reads every targets file, bundled or given with
@@ -21,10 +45,10 @@ One reader (`rust/src/targets.rs`) reads every targets file, bundled or given wi
 
 - a line needs at least 3 tab-separated fields: contig, start, end (0-based, half-open); further
   fields, such as a name, are ignored;
-- coordinates are non-negative integers, and an end is no smaller than its start; anything else
-  is an error naming the file and the line, as is a file with no interval;
+- coordinates are non-negative integers, and an end is larger than its start (a zero-length entry
+  covers no base); anything else is an error naming the file and the line, as is a file with no
+  interval;
 - blank lines and `#`, `track` and `browser` lines are skipped;
-- a zero-length entry (`start == end`) is counted, and covers no base;
 - contigs are compared with every leading `chr` removed, and every contig is kept.
 
 A fragment is on-target when it shares at least one base with a target, in every table.

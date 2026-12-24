@@ -47,8 +47,15 @@ git lfs pull
 
 ### 1. Target Regions
 
-Place in `src/krewlyzer/data/targets/GRCh37/`. The on-target TFBS and ATAC tables
-read the genome-wide sites these targets overlap, so a panel needs no site files of its own:
+Place in `src/krewlyzer/data/targets/GRCh37/`. Use the panel's capture probes, not its designed
+regions: a fragment is on-target when it overlaps a target. `scripts/build_targets.py` builds the
+file from probe lists: put them in the `sources/` folder there, add the assay and its lists to
+`SOURCES` in the script, then run it with `--assay`. A list holds the rows of a Picard interval
+list without its `@` header lines: tab-separated contig (`1`-`22`, `X` or `Y`, no `chr`), first
+base and last base (1-based, both included), then any further fields.
+
+The on-target TFBS and ATAC tables read the genome-wide sites these targets overlap, so a panel
+needs no site files of its own. The targets file itself:
 
 ```bash
 # File: {assay}.targets.bed.gz
@@ -83,21 +90,27 @@ chr1  27022522  27022622  ARID1A_exon1
 
 ## Registering Assets
 
-After adding files, update `src/krewlyzer/assets.py`:
+`AssetManager` in `src/krewlyzer/assets.py` finds a new assay's targets by name, as
+`targets/{genome}/{assay}.targets.bed.gz`. Its gene BED also needs the assay added to the ones
+`get_bundled_gene_bed` in `src/krewlyzer/core/gene_bed.py` accepts. A new kind of file needs a
+lookup in `AssetManager`.
 
-```python
-# In AssetManager.get_targets()
-if assay == "new_assay":
-    return self.targets_dir / "new_assay.targets.bed.gz"
-```
+Adding, changing or removing a file that krewlyzer reads changes the digest by which it recognises
+a data folder of its own version:
+
+1. Stage the change with `git add`, a removed file's too. The test reads the files git lists, so it
+   misses a new file that is not staged.
+2. Run `pytest tests/unit/test_external_data_dir.py`. It fails and shows the new value.
+3. Write that value to `src/krewlyzer/data/DIGEST` and to `DATA_DIGEST` in `src/krewlyzer/assets.py`.
 
 ---
 
 ## Committing LFS Files
 
 ```bash
-# Stage new files
-git add src/krewlyzer/data/targets/GRCh37/new_assay.targets.bed.gz
+# Stage new files, and the digest they change
+git add src/krewlyzer/data/targets/GRCh37/new_assay.targets.bed.gz \
+    src/krewlyzer/data/DIGEST src/krewlyzer/assets.py
 
 # Verify LFS tracking
 git lfs status

@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from conftest import requires_data
+from conftest import own_data_dir, requires_data
 from krewlyzer import _core
 from krewlyzer.cli import app
 from krewlyzer.core import sample_processor
@@ -394,8 +394,7 @@ GC_REFERENCES = pytest.mark.parametrize("reference", GC_REFERENCE_ERRORS)
 def _no_usable_gc_reference(tmp_path, monkeypatch, reference: str) -> None:
     from krewlyzer.assets import AssetManager
 
-    data = tmp_path / "data"
-    data.mkdir()
+    data = own_data_dir(tmp_path / "data")
     monkeypatch.setenv("KREWLYZER_DATA_DIR", str(data))
     if reference == "missing":
         return

@@ -10,8 +10,9 @@ check that the error reaches Python with the file's name in it. Region entropy's
 too, named without their folders, which are named for the sample.
 
 Every route that splits fragments on- and off-target, and the on-target GC regions, reads the
-targets through one reader with one rule: half-open, a zero-length entry covers no base, every
-contig kept. Each route once had its own reader, and they disagreed at exactly those inputs.
+targets through one reader with one rule: half-open, every contig kept. Each route once had its own
+reader, and they disagreed at exactly those inputs, and on a zero-length entry, which the reader
+now refuses.
 """
 
 import dataclasses
@@ -163,12 +164,11 @@ def test_region_entropy_names_a_factor_table_it_cannot_load_by_its_name_alone(
 _CONTIGS = (Contig("1", 12_000), Contig("GL000220.1", 6_000))
 _LENGTH = 167
 
-#: Half-open, as in the BED: an ordinary target, a zero-length entry (it covers no base; the
-#: bundled XS1 targets hold four), and a target on the non-primary contig.
-_TARGETS = (("1", 1_000, 2_000), ("1", 3_000, 3_000), ("GL000220.1", 1_000, 2_000))
+#: Half-open, as in the BED: an ordinary target, and one on the non-primary contig.
+_TARGETS = (("1", 1_000, 2_000), ("GL000220.1", 1_000, 2_000))
 
 #: Inside the target; ending at its start; starting at its end; sharing only its last base;
-#: spanning the zero-length entry; starting at it; inside the non-primary contig's target.
+#: far from every target; inside the non-primary contig's target.
 _FRAGMENTS = tuple(
     FragmentSpec(chrom, start, _LENGTH)
     for chrom, start in (
@@ -176,7 +176,6 @@ _FRAGMENTS = tuple(
         ("1", 1_000 - _LENGTH),
         ("1", 2_000),
         ("1", 1_999),
-        ("1", 2_950),
         ("1", 3_000),
         ("GL000220.1", 1_500),
     )
@@ -184,8 +183,8 @@ _FRAGMENTS = tuple(
 
 
 def _covered(chrom, start, end):
-    """The rule: [start, end) shares a base with a target of nonzero length on the contig."""
-    return any(c == chrom and s < e and start < e and end > s for c, s, e in _TARGETS)
+    """The rule: [start, end) shares a base with a target on the contig."""
+    return any(c == chrom and start < e and end > s for c, s, e in _TARGETS)
 
 
 ON_TARGET_FRAGMENTS = sum(_covered(f.chrom, f.start, f.end) for f in _FRAGMENTS)
@@ -353,11 +352,10 @@ _FRAGMENT_ROUTES = {
 def test_every_route_classifies_a_fragment_alike(
     _classified, tmp_path, route, spelling
 ):
-    """Each route read the targets with its own parser: FSD, FSC and OCF made a zero-length entry
-    cover one base, and extraction and region entropy counted a fragment spanning one. A fragment
-    was on-target in one table and off-target in the next. (WPS splits its fragments by the same
-    reader; its test is `wps.rs`, `population_tests`.) Any spelling of the targets classifies a BAM of any spelling alike:
-    `chrchr1`, `chr1` and `1` are one contig.
+    """Each route read the targets with its own parser, and a fragment could be on-target in one
+    table and off-target in the next. (WPS splits its fragments by the same reader; its test is
+    `wps.rs`, `population_tests`.) Any spelling of the targets classifies a BAM of any spelling
+    alike: `chrchr1`, `chr1` and `1` are one contig.
     """
     reference, bam, bed, targets, named = _classified
     got = _FRAGMENT_ROUTES[route](

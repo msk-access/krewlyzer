@@ -608,7 +608,7 @@ def region_mds(
         # Custom gene BED
         krewlyzer region-mds sample.bam ref.fa out/ --gene-bed custom.bed
     """
-    from krewlyzer.assets import AssetManager
+    from krewlyzer.assets import AssetManager, DataDirError
 
     try:
         # An unsupported genome exits 1, as the stage reports it.
@@ -644,6 +644,8 @@ def region_mds(
             output_format=output_format,
             compress=compress,
         )
+    except DataDirError:
+        raise  # the app reports it
     except Exception as e:
         if getattr(e, "usage_error", False):
             raise typer.BadParameter(str(e))  # exit 2, as before the split

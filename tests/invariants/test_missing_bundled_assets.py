@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from conftest import clean_commit, requires_data
+from conftest import clean_commit, own_data_dir, requires_data
 from krewlyzer.cli import app
 
 from .buildpon import kept_bed, synth_build_pon
@@ -63,7 +63,7 @@ def sample(tmp_path_factory):
 
 @pytest.fixture
 def empty_data_dir(tmp_path, monkeypatch) -> Path:
-    data = tmp_path / "data"
+    data = own_data_dir(tmp_path / "data")
     for category in CATEGORIES:
         for genome in ("GRCh37", "GRCh38"):
             (data / category / genome).mkdir(parents=True)
