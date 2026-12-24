@@ -194,12 +194,13 @@ class TestTheDataFolderIsThisVersions:
     def test_an_update_that_fails_partway_is_not_taken_for_the_new_data(
         self, tmp_path, monkeypatch
     ):
-        """The command the refusal prints, run as printed. An update inside the clone kept the
-        earlier targets beside the new DIGEST when a file could not be replaced, `git checkout`
-        exited 0, and the folder passed.
+        """The command the refusal prints, run as printed, for a clone kept elsewhere than the
+        command names. An update inside the clone kept the earlier targets beside the new DIGEST
+        when a file could not be replaced: `git checkout` exited 0, and the folder passed.
         """
         settings = tmp_path / "gitconfig"
-        origin, clone = tmp_path / "origin", tmp_path / ".krewlyzer-data"
+        origin, data = tmp_path / "origin", Path("src/krewlyzer/data")
+        earlier = tmp_path / "elsewhere" / data
         settings.write_text(
             "[user]\nname = t\nemail = t@example.org\n"
             f'[url "{origin.as_uri()}"]\n'
@@ -207,7 +208,10 @@ class TestTheDataFolderIsThisVersions:
         )
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(
-            HOME=str(tmp_path), GIT_CONFIG_GLOBAL=str(settings), GIT_CONFIG_NOSYSTEM="1"
+            HOME=str(tmp_path),
+            GIT_CONFIG_GLOBAL=str(settings),
+            GIT_CONFIG_NOSYSTEM="1",
+            KREWLYZER_DATA_DIR=str(earlier),
         )
 
         def run(command, cwd, check=True):
@@ -218,41 +222,35 @@ class TestTheDataFolderIsThisVersions:
         origin.mkdir()
         run("git lfs install --skip-repo && git init -q", origin)
         (origin / ".gitattributes").write_text("*.gz filter=lfs diff=lfs merge=lfs\n")
+        (origin / data).mkdir(parents=True)
         for tag, digest in (("earlier", "0" * 64), (__version__, DATA_DIGEST)):
-            (origin / "targets").mkdir(exist_ok=True)
-            (origin / "targets" / "a.gz").write_text(tag)
-            (origin / "DIGEST").write_text(digest)
+            (origin / data / "targets.gz").write_text(tag)
+            (origin / data / "DIGEST").write_text(digest)
             run(f"git add . && git commit -q -m {tag} && git tag {tag}", origin)
         run(
-            f"git clone -q --depth 1 --branch earlier {origin.as_uri()} {clone.name}",
+            f"git clone -q --depth 1 --branch earlier {origin.as_uri()} elsewhere",
             tmp_path,
         )
-        targets = clone / "targets" / "a.gz"
-        monkeypatch.setenv("KREWLYZER_DATA_DIR", str(clone))
+        monkeypatch.setenv("KREWLYZER_DATA_DIR", str(earlier))
         with pytest.raises(DataDirError) as refused:
             AssetManager("hg19")
-        update = re.search(r"git .+ && git lfs pull", str(refused.value)).group()
+        update = re.search(r"git .+ && git lfs pull.*", str(refused.value)).group()
 
-        # In a clone nobody deleted, with a file git cannot replace.
-        targets.parent.chmod(0o555)
-        run(update, clone, check=False)
-        targets.parent.chmod(0o755)
-        assert targets.read_text() == "earlier"
-        with pytest.raises(DataDirError):
-            AssetManager("hg19")
-
-        # Deleted, with data that cannot be downloaded.
-        shutil.rmtree(clone)
+        # Data that cannot be downloaded: no folder holds the earlier files as the new ones.
         objects = origin / ".git" / "lfs" / "objects"
         objects.rename(tmp_path / "unreachable")
         assert run(update, tmp_path, check=False).returncode != 0
-        assert not targets.exists()
-
-        shutil.rmtree(clone)
+        (partial,) = tmp_path.glob(".krewlyzer-data*")
+        assert not (partial / data / "targets.gz").exists()
+        shutil.rmtree(partial)
         (tmp_path / "unreachable").rename(objects)
-        run(update, tmp_path)
-        assert targets.read_text() == __version__
-        assert AssetManager("hg19").base_path == clone
+
+        ran = run(f'{update} && printf %s "$KREWLYZER_DATA_DIR"', tmp_path)
+        updated = Path(ran.stdout.decode().splitlines()[-1])
+        monkeypatch.setenv("KREWLYZER_DATA_DIR", str(updated))
+        assert AssetManager("hg19").base_path == updated
+        assert (updated / "targets.gz").read_text() == __version__
+        assert (earlier / "targets.gz").read_text() == "earlier"
 
     @pytest.mark.parametrize(
         "command",

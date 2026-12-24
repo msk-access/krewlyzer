@@ -112,37 +112,39 @@ pip install krewlyzer
 
 ```bash
 # Shallow clone (faster, code not needed)
-git clone --depth 1 --branch "$(krewlyzer --version | cut -d' ' -f2)" \
-    https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
-cd ~/.krewlyzer-data && git lfs pull
+VERSION="$(krewlyzer --version | cut -d' ' -f2)"
+git clone --depth 1 --branch "$VERSION" \
+    https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data-"$VERSION"
+cd ~/.krewlyzer-data-"$VERSION" && git lfs pull
 ```
 
+If a command reports an error, delete the new folder and run them again.
+
 The clone takes the data of the release you installed. krewlyzer refuses the data of another
-version, so after each upgrade delete the clone, once no run is using it, and run the commands
-above again. Do the same if one of them reports an error.
+version, so after each upgrade take Steps 2 and 3 again. The earlier clone stays as it was, for the
+runs still using it and for going back to that release: delete it once neither needs it.
 
-A run reads the clone's files as it needs them. One that is still going when they change can use
-some of each version, and its record can name the new targets for work done with the earlier ones.
-
-Do not update the clone in place. `git checkout` reports success even when it could not replace a
+Do not update a clone in place. `git checkout` reports success even when it could not replace a
 file, which leaves the new version's `DIGEST` beside the earlier data, and krewlyzer cannot tell.
+A run still going when the files change can also use some of each version, and its record can name
+the new targets for work done with the earlier ones.
 
 If you installed from a commit and not a release, take the data of that commit, as the data of the
 release whose number it reports may differ:
 
 ```bash
-git clone --no-checkout https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
-cd ~/.krewlyzer-data && git checkout COMMIT && git lfs pull
+git clone --no-checkout https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data-COMMIT
+cd ~/.krewlyzer-data-COMMIT && git checkout COMMIT && git lfs pull
 ```
 
 ### Step 3: Configure Environment Variable
 
 ```bash
-# Set for current session
-export KREWLYZER_DATA_DIR=~/.krewlyzer-data/src/krewlyzer/data
+# Set for current session, from the clone's folder
+export KREWLYZER_DATA_DIR="$PWD/src/krewlyzer/data"
 
 # Add to shell profile for persistence
-echo 'export KREWLYZER_DATA_DIR=~/.krewlyzer-data/src/krewlyzer/data' >> ~/.bashrc
+echo "export KREWLYZER_DATA_DIR=\"$KREWLYZER_DATA_DIR\"" >> ~/.bashrc
 ```
 
 !!! warning "Required for pip Install"
@@ -205,19 +207,14 @@ Krewlyzer includes annotation files in `src/krewlyzer/data/`:
 
 ### "Asset not found" or "PON not found"
 
-If you installed via `pip install krewlyzer`, you need to set up the data directory:
-
-```bash
-git clone --depth 1 --branch "$(krewlyzer --version | cut -d' ' -f2)" \
-    https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
-cd ~/.krewlyzer-data && git lfs pull
-export KREWLYZER_DATA_DIR=~/.krewlyzer-data/src/krewlyzer/data
-```
+If you installed via `pip install krewlyzer`, you need to set up the data directory, as in
+[Step 2](#step-2-clone-data-repository) and [Step 3](#step-3-configure-environment-variable).
 
 ### "KREWLYZER_DATA_DIR holds the data of another krewlyzer version"
 
-The data clone is not of the version you upgraded to. Delete it and clone again, as in
-[Step 2](#step-2-clone-data-repository). A data folder of your own making is refused as well,
+`KREWLYZER_DATA_DIR` still names the clone of the version you upgraded from. Clone this version's
+data and point the variable at it, as in [Step 2](#step-2-clone-data-repository) and
+[Step 3](#step-3-configure-environment-variable). A data folder of your own making is refused as well,
 unless it holds the `DIGEST` file of this version's `src/krewlyzer/data/`: copy that file only
 if the folder's files are this version's.
 

@@ -30,10 +30,14 @@ class Genome(str, Enum):
     GRCH38 = "GRCh38"
 
 
+#: Each version has a clone of its own: updated in place, one can keep earlier files with no error,
+#: as `git checkout` exits 0 when it could not replace a file.
+_CLONE_DIR = f"~/.krewlyzer-data-{__version__}"
 _CLONE_HINT = (
     f"Clone data with: git clone --depth 1 --branch {__version__} "
-    "https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data && "
-    "cd ~/.krewlyzer-data && git lfs pull"
+    f"https://github.com/msk-access/krewlyzer.git {_CLONE_DIR} && "
+    f"cd {_CLONE_DIR} && git lfs pull && "
+    'export KREWLYZER_DATA_DIR="$PWD/src/krewlyzer/data"'
 )
 
 #: Which data this code reads: the sha256 of the bundled files' sha256 list. `data/DIGEST` holds
@@ -103,12 +107,11 @@ def bundled_data_dir() -> Path:
             f"{env_data_dir}"
         ) from error
     if digest.strip() != DATA_DIGEST.encode():
-        # Cloned again, never updated in place: `git checkout` exits 0 when it could not replace a
-        # file, and the new DIGEST then stands beside the earlier data.
         raise DataDirError(
             f"KREWLYZER_DATA_DIR holds the data of another krewlyzer version: {env_data_dir}\n"
             f"This is krewlyzer {__version__}. A build from a commit needs the data of that commit. "
-            "For a release, delete the data clone, once no run is using it, and clone it again.\n"
+            "For a release, clone its data beside the earlier clone, and change KREWLYZER_DATA_DIR "
+            "wherever you set it.\n"
             f"{_CLONE_HINT}"
         )
     logger.info(f"Using external data directory: {base_path}")

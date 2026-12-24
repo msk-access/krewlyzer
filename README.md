@@ -59,10 +59,11 @@ git lfs pull && pip install -e .
 
 # pip + Data Clone (custom environments)
 pip install krewlyzer
-git clone --depth 1 --branch "$(krewlyzer --version | cut -d' ' -f2)" \
-    https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data
-cd ~/.krewlyzer-data && git lfs pull
-export KREWLYZER_DATA_DIR=~/.krewlyzer-data/src/krewlyzer/data
+VERSION="$(krewlyzer --version | cut -d' ' -f2)"
+git clone --depth 1 --branch "$VERSION" \
+    https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data-"$VERSION"
+cd ~/.krewlyzer-data-"$VERSION" && git lfs pull
+export KREWLYZER_DATA_DIR="$PWD/src/krewlyzer/data"
 ```
 
 > [!NOTE]
