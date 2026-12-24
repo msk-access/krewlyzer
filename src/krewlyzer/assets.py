@@ -108,7 +108,8 @@ def bundled_data_dir() -> Path:
         raise DataDirError(
             f"KREWLYZER_DATA_DIR holds the data of another krewlyzer version: {env_data_dir}\n"
             f"This is krewlyzer {__version__}. Bring the data clone to the version you installed. "
-            "A build from a commit needs the data of that commit. For a release, run in the clone:\n"
+            "A build from a commit needs the data of that commit. For a release, run in the clone, "
+            "once no run is using it:\n"
             f"git fetch --depth 1 origin tag {__version__} && git lfs fetch origin {__version__} "
             f"&& git checkout {__version__} && git lfs pull"
         )

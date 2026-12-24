@@ -96,17 +96,21 @@ chr1  27022522  27022622  ARID1A_exon1
 lookup in `AssetManager`.
 
 Adding, changing or removing a file that krewlyzer reads changes the digest by which it recognises
-a data folder of its own version. `pytest tests/unit/test_external_data_dir.py` then fails and shows the
-new value. Write it to `src/krewlyzer/data/DIGEST` and to `DATA_DIGEST` in
-`src/krewlyzer/assets.py`.
+a data folder of its own version:
+
+1. Stage the change with `git add`, a removed file's too. The test reads the files git lists, so it
+   misses a new file that is not staged.
+2. Run `pytest tests/unit/test_external_data_dir.py`. It fails and shows the new value.
+3. Write that value to `src/krewlyzer/data/DIGEST` and to `DATA_DIGEST` in `src/krewlyzer/assets.py`.
 
 ---
 
 ## Committing LFS Files
 
 ```bash
-# Stage new files
-git add src/krewlyzer/data/targets/GRCh37/new_assay.targets.bed.gz
+# Stage new files, and the digest they change
+git add src/krewlyzer/data/targets/GRCh37/new_assay.targets.bed.gz \
+    src/krewlyzer/data/DIGEST src/krewlyzer/assets.py
 
 # Verify LFS tracking
 git lfs status

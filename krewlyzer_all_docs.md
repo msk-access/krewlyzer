@@ -748,17 +748,21 @@ chr1  27022522  27022622  ARID1A_exon1
 lookup in `AssetManager`.
 
 Adding, changing or removing a file that krewlyzer reads changes the digest by which it recognises
-a data folder of its own version. `pytest tests/unit/test_external_data_dir.py` then fails and shows the
-new value. Write it to `src/krewlyzer/data/DIGEST` and to `DATA_DIGEST` in
-`src/krewlyzer/assets.py`.
+a data folder of its own version:
+
+1. Stage the change with `git add`, a removed file's too. The test reads the files git lists, so it
+   misses a new file that is not staged.
+2. Run `pytest tests/unit/test_external_data_dir.py`. It fails and shows the new value.
+3. Write that value to `src/krewlyzer/data/DIGEST` and to `DATA_DIGEST` in `src/krewlyzer/assets.py`.
 
 ---
 
 ## Committing LFS Files
 
 ```bash
-# Stage new files
-git add src/krewlyzer/data/targets/GRCh37/new_assay.targets.bed.gz
+# Stage new files, and the digest they change
+git add src/krewlyzer/data/targets/GRCh37/new_assay.targets.bed.gz \
+    src/krewlyzer/data/DIGEST src/krewlyzer/assets.py
 
 # Verify LFS tracking
 git lfs status
@@ -6749,7 +6753,7 @@ cd ~/.krewlyzer-data && git lfs pull
 ```
 
 The clone takes the data of the release you installed. krewlyzer refuses the data of another
-version, so after each upgrade bring the clone along:
+version, so after each upgrade bring the clone along, once no run is using it:
 
 ```bash
 cd ~/.krewlyzer-data
@@ -6758,9 +6762,12 @@ git fetch --depth 1 origin tag "$VERSION" && git lfs fetch origin "$VERSION" \
     && git checkout "$VERSION" && git lfs pull
 ```
 
-Keep that order. If the data is downloaded after the checkout and a download fails, the clone is
-left with the new version's `DIGEST` beside the earlier files, and krewlyzer cannot tell. A clone
-in that state is best deleted and cloned again.
+A run reads the clone's files as it needs them. One that is still going can use some of each
+version, and its record can name the new targets for work done with the earlier ones.
+
+Keep the order of the commands. If the data is downloaded after the checkout and a download fails,
+the clone is left with the new version's `DIGEST` beside the earlier files, and krewlyzer cannot
+tell. A clone in that state is best deleted and cloned again.
 
 If you installed from a commit and not a release, check out that commit in the clone: the data of
 the release whose number it reports may differ.
