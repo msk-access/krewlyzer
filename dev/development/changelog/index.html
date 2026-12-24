@@ -3451,13 +3451,15 @@
 <li><strong>A data folder of another krewlyzer version is refused.</strong> <code>KREWLYZER_DATA_DIR</code> names a clone
   that upgrading the package leaves as it was, and the runs went on with its earlier files: another
   release's targets, for one, with no message. The folder now holds a <code>DIGEST</code> of its data files,
-  compared with the code's own before anything is read from it, and the refusal prints the commands
-  that update the clone. The documented clone command takes the data of the installed release. A
-  folder you put together yourself needs this version's <code>DIGEST</code> file. A command that looks up
-  bundled data checks the folder first, even when given every input; the others still run. Ten
-  commands let a wrong <code>KREWLYZER_DATA_DIR</code> end in a traceback
-  (<code>motif</code>, <code>fsc</code>, <code>fsd</code>, <code>fsr</code>, <code>ocf</code>, <code>wps</code>, <code>region-entropy</code>, <code>build-pon</code>, <code>build-gc-reference</code>
-  and <code>validate</code>), and the others each reported it their own way. One report now covers them all.</li>
+  compared with the code's own before anything is read from it, and the refusal prints the command
+  that clones this version's data into a folder of its own. Updating the clone in place is not safe:
+  <code>git checkout</code> can keep an earlier file and still report success. The documented clone commands
+  take the data of the installed release, in a folder named for it. A folder you put together
+  yourself needs this version's <code>DIGEST</code> file. A command that looks up bundled data checks the
+  folder first, even when given every input; the others still run. Ten commands let a wrong
+  <code>KREWLYZER_DATA_DIR</code> end in a traceback (<code>motif</code>, <code>fsc</code>, <code>fsd</code>, <code>fsr</code>, <code>ocf</code>, <code>wps</code>,
+  <code>region-entropy</code>, <code>build-pon</code>, <code>build-gc-reference</code> and <code>validate</code>), and the others each reported
+  it their own way. One report now covers them all.</li>
 <li><strong>The bundled XS1 and XS2 targets are the capture probes.</strong> <code>xs2.targets.bed.gz</code> held the
   regions the panel was designed to cover, so a fragment caught by the part of a probe that reaches
   past them counted as off-target. It now holds the 3,547 probes, 427,925 bases against 308,257:
