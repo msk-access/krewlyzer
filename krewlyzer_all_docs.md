@@ -6749,11 +6749,12 @@ pip install krewlyzer
 # Shallow clone (faster, code not needed)
 VERSION="$(krewlyzer --version | cut -d' ' -f2)"
 git clone --depth 1 --branch "$VERSION" \
-    https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data-"$VERSION"
-cd ~/.krewlyzer-data-"$VERSION" && git lfs pull
+    https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data-"$VERSION" \
+    && cd ~/.krewlyzer-data-"$VERSION" && git lfs pull
 ```
 
-If a command reports an error, delete the new folder and run them again.
+If git says the folder already exists, that release was cloned before: go to the folder and take
+Step 3. After any other error, delete the folder, which is not complete, and run the commands again.
 
 The clone takes the data of the release you installed. krewlyzer refuses the data of another
 version, so after each upgrade take Steps 2 and 3 again. The earlier clone stays as it was, for the
@@ -6768,18 +6769,16 @@ If you installed from a commit and not a release, take the data of that commit, 
 release whose number it reports may differ:
 
 ```bash
-git clone --no-checkout https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data-COMMIT
-cd ~/.krewlyzer-data-COMMIT && git checkout COMMIT && git lfs pull
+git clone --no-checkout https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data-COMMIT \
+    && cd ~/.krewlyzer-data-COMMIT && git checkout COMMIT && git lfs pull
 ```
 
 ### Step 3: Configure Environment Variable
 
 ```bash
-# Set for current session, from the clone's folder
-export KREWLYZER_DATA_DIR="$PWD/src/krewlyzer/data"
-
-# Add to shell profile for persistence
-echo "export KREWLYZER_DATA_DIR=\"$KREWLYZER_DATA_DIR\"" >> ~/.bashrc
+# From the clone's folder: set it for this session, and in the shell profile for later ones
+cd src/krewlyzer/data && export KREWLYZER_DATA_DIR="$PWD" \
+    && printf 'export KREWLYZER_DATA_DIR=%q\n' "$KREWLYZER_DATA_DIR" >> ~/.bashrc
 ```
 
 !!! warning "Required for pip Install"
@@ -6915,9 +6914,9 @@ Get running with Krewlyzer in 5 minutes.
     pip install krewlyzer
     VERSION="$(krewlyzer --version | cut -d' ' -f2)"
     git clone --depth 1 --branch "$VERSION" \
-        https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data-"$VERSION"
-    cd ~/.krewlyzer-data-"$VERSION" && git lfs pull
-    export KREWLYZER_DATA_DIR="$PWD/src/krewlyzer/data"
+        https://github.com/msk-access/krewlyzer.git ~/.krewlyzer-data-"$VERSION" \
+        && cd ~/.krewlyzer-data-"$VERSION" && git lfs pull \
+        && export KREWLYZER_DATA_DIR="$PWD/src/krewlyzer/data"
     ```
 
 !!! note "pip Users"
