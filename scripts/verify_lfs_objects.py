@@ -12,12 +12,12 @@ not a heuristic. That single property makes this script serve two callers:
      exist as ~130-byte pointer files, so existence checks pass and the failure
      surfaces later as "Corrupt footer" from inside a reader.
 
-  2. After recovering the data from the published container image, it answers
-     "is the image's copy the same data this branch expects?". The image is
-     built at release time, so it can lag a branch that changed the data. Here
-     that is not a risk to reason about: the hashes either match, in which case
-     the bytes are provably identical to what LFS would have supplied, or they
-     do not and this exits non-zero.
+  2. After `scripts/restore_lfs_objects.py`, which takes each file from the
+     pinned release image or, when it changed since that release, from LFS, it
+     answers "is this the data this branch expects?". Where a file came from is
+     not a risk to reason about: the hashes either match, in which case the
+     bytes are provably identical to what LFS would have supplied, or they do
+     not and this exits non-zero.
 
 Exit 0 when every object checks out, 1 otherwise.
 """
@@ -100,10 +100,8 @@ def main() -> int:
         print(
             "\nThe asset-integrity tests read these files directly, so this has to\n"
             "be right before they mean anything.\n"
-            "  tier 1 (test.yml)          the pinned release image in\n"
-            "                             .github/data-image.txt is stale or did not\n"
-            "                             extract; a mismatch means the assets moved\n"
-            "                             since that image was built\n"
+            "  tier 1 (test.yml)          scripts/restore_lfs_objects.py did not put\n"
+            "                             every file in place\n"
             "  tier 2 (full-assets.yml)   `git lfs pull` did not deliver; check the\n"
             "                             org's LFS budget\n"
             "  locally                    run `git lfs pull`",

@@ -1,6 +1,6 @@
 name: Full Assets
 
-# Tier 2. The only job that pulls real Git LFS on a pull request, and it runs
+# Tier 2. The only job that pulls all of Git LFS on a pull request, and it runs
 # only when a change could invalidate the bundled assets.
 #
 # Why a separate tier at all. `tests/unit/test_gene_bed_assets.py` validates
@@ -13,10 +13,9 @@ name: Full Assets
 # down at Checkout on 2026-08-17.
 #
 # Tier 1 (`test.yml`) now takes the same data out of the pinned release image
-# and hash-verifies it, which is sound precisely because the image carries
-# release-time bytes and the paths below have not changed. The moment they do,
-# the image is stale by definition, tier 1 stands down, and this runs instead
-# against the real objects.
+# and hash-verifies it, downloading only the files changed since that release.
+# The moment a pull request changes the data itself, tier 1 stands down, and
+# this runs instead against all of the LFS objects.
 #
 # The filter deliberately covers more than the data:
 #   - the build scripts, because editing a generator without regenerating puts
@@ -65,8 +64,9 @@ jobs:
       - name: Checkout code with the real LFS objects
         uses: actions/checkout@v5
         with:
-          # The one place in CI that still spends LFS download budget. It fires
-          # on asset changes and releases only. If it fails with
+          # What spends most of CI's LFS download budget. It fires on changes
+          # to the assets, their build scripts and tests. The other two are the
+          # release build, and tier 1 for files changed since. If it fails with
           #   batch response: This repository exceeded its LFS budget
           # that is an org billing setting and the fix is to raise it -- there
           # is no way to validate an asset you will not download, and the
