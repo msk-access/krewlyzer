@@ -38,7 +38,8 @@ alwaysApply: true
 | `region_entropy.rs` | TFBS/ATAC entropy + PON z-score |
 | `uxm.rs` | Fragment-level methylation |
 | `gc_correction.rs` | LOESS GC bias correction |
-| `gc_reference.rs` | Pre-computed GC reference generation |
+| `gc_reference.rs` | Pre-computed GC reference generation; expected counts over a territory |
+| `gc_model.rs` | The GC model that will replace the LOESS fit; no feature uses it yet (`memory/decisions/gc-model.md`) |
 | `pon_builder.rs` | PON model construction |
 | `filters.rs` | Fragment filtering logic |
 

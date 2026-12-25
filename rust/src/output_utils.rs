@@ -27,6 +27,7 @@ use flate2::{write::GzEncoder, Compression as GzCompression};
 use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
 use parquet::file::properties::WriterProperties;
+use parquet::format::KeyValue;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
@@ -57,6 +58,16 @@ use log::{debug, info};
 /// write_parquet_batch(Path::new("out.parquet"), Arc::new(schema), arrays).unwrap();
 /// ```
 pub fn write_parquet_batch(output_path: &Path, schema: SchemaRef, arrays: Vec<ArrayRef>) -> Result<()> {
+    write_parquet_with_metadata(output_path, schema, arrays, Vec::new())
+}
+
+/// [`write_parquet_batch`], with key-value `metadata` in the file's footer.
+pub(crate) fn write_parquet_with_metadata(
+    output_path: &Path,
+    schema: SchemaRef,
+    arrays: Vec<ArrayRef>,
+    metadata: Vec<(&str, String)>,
+) -> Result<()> {
     debug!("output_utils: writing Parquet → {:?}", output_path);
 
     let batch = RecordBatch::try_new(schema.clone(), arrays)
@@ -65,8 +76,11 @@ pub fn write_parquet_batch(output_path: &Path, schema: SchemaRef, arrays: Vec<Ar
     let file = std::fs::File::create(output_path)
         .with_context(|| format!("Creating Parquet file: {:?}", output_path))?;
 
+    let metadata: Vec<KeyValue> =
+        metadata.into_iter().map(|(k, v)| KeyValue::new(k.to_string(), Some(v))).collect();
     let props = WriterProperties::builder()
         .set_compression(Compression::SNAPPY)
+        .set_key_value_metadata(Some(metadata))
         .build();
 
     let mut writer = ArrowWriter::try_new(file, batch.schema(), Some(props))

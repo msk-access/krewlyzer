@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **A GC model by exact fragment length and GC count, which no feature uses yet (#92).** No output
+  changes. `gc_model.rs` fits one weight per length and GC count, against every window of the regions
+  the fragments were counted over (`gc_reference.rs`, `ExpectedTable`), smoothed over neighbouring
+  lengths and GC counts. Every length keeps its total weight. Today's factors do not: on one length
+  bin with genome-shaped expected counts, a moderate GC bias (`exp(4 GC)`) raises the bin's total by
+  a third. A fragment the model cannot place has no weight, where today it weighs 1. On a synthetic
+  600 kb reference, an injected bias is recovered within 5% in cells holding 99.2% of 2,000,000
+  fragments; at a tenth of that depth, 97.7%, short of the 98% asked for, which a test pins.
+  `docs/guides/gc-correction.md` describes the model.
 - **build-pon admits only donors made by its own code, and the PON records the commit (#99).**
   A donor folder or a BED whose record names another commit, names none (a package built
   without one, or a source tree git could not name), says its code had uncommitted changes, or
@@ -108,6 +117,9 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+- **GC code nothing called.** `gc_correction::correct_gc_bias` and `correct_gc_bias_wps`, a LOESS
+  correction per region, with their tests, and `gc_reference::GcCorrectionFactors`, a factor table
+  nothing built or read. No output changes.
 - **`--bait-padding` (`wps`, `run-all`), Nextflow's `--bait_padding` and `--asset_dir`, and the
   `capture_mask` column (breaking).** The mask marked the bins inside a bait and away from its
   edges, and nothing scored by it; WPS now says which bins its fragments can reach instead (see

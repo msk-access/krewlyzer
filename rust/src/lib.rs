@@ -17,6 +17,7 @@
 //! - **engine**: Generic fragment analysis engine with parallel processing
 //! - **pipeline**: Unified pipeline orchestration for run-all
 //! - **gc_correction**: LOESS-based GC bias correction
+//! - **gc_model**: the GC model that will replace it (key, fit, provenance); no feature uses it yet
 //! - **filters**: Read filtering (MAPQ, length, proper pair, duplicates)
 //! - **bed**: BED file parsing (gzip-compressed)
 //! - **inputs**: Opening a BAM or reference FASTA, refusing one htslib cannot read
@@ -45,6 +46,7 @@ pub mod pipeline;
 pub mod gc_correction;
 pub mod pon_builder;  // PON aggregation functions
 pub mod gc_reference;
+pub mod gc_model;        // GC key, weights and provenance (no feature uses it yet)
 pub mod region_entropy;  // TFBS/ATAC size entropy
 pub mod motif_utils;     // Shared motif/sequence utilities
 pub mod region_mds;      // Per-region MDS (Helzer et al.)
