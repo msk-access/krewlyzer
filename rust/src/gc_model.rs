@@ -641,14 +641,18 @@ pub const DEFAULT_BANDWIDTH_GC: f64 = 0.02;
 pub const KERNEL_REACH_SD: f64 = 4.0;
 /// Raw weights are capped to `[1 / WEIGHT_CAP, WEIGHT_CAP]` before normalisation.
 pub const WEIGHT_CAP: f64 = 10.0;
+/// The largest cap a config may ask for: with it, a length's summed weights and the weights
+/// normalised by them stay within `f64`, whatever the counts.
+const MAX_WEIGHT_CAP: f64 = 1e100;
 /// Fewer off-target fragments than this in the tally, and the fit refuses.
 pub const MIN_FIT_FRAGMENTS: u64 = 100_000;
 
 impl FitConfig {
     /// Bandwidths finite and positive, that of length no longer than the longest length a grid can
-    /// hold, the cap finite and at least 1, a positive minimum. Anything else cannot define a
-    /// model: a zero bandwidth makes every smoothed ratio NaN, a longer one overflows the kernel's
-    /// reach, and a cap below 1 or NaN has no meaning (and panics in `f64::clamp`).
+    /// hold, the cap from 1 to [`MAX_WEIGHT_CAP`], a positive minimum. Anything else cannot define
+    /// a model: a zero bandwidth makes every smoothed ratio NaN, a longer one overflows the
+    /// kernel's reach, a cap below 1 or NaN has no meaning (and panics in `f64::clamp`), and one
+    /// near `f64::MAX` overflows the normalisation, which then makes every weight 0.
     pub fn validate(&self) -> std::result::Result<(), String> {
         let positive = |v: f64| v.is_finite() && v > 0.0;
         if !positive(self.bandwidth_length_bp) {
@@ -661,8 +665,8 @@ impl FitConfig {
         if !positive(self.bandwidth_gc) {
             return Err(format!("bandwidth_gc {} is not finite and positive", self.bandwidth_gc));
         }
-        if !(self.cap.is_finite() && self.cap >= 1.0) {
-            return Err(format!("cap {} is not finite and at least 1", self.cap));
+        if !(1.0..=MAX_WEIGHT_CAP).contains(&self.cap) {
+            return Err(format!("cap {} is not between 1 and {MAX_WEIGHT_CAP:e}", self.cap));
         }
         if self.min_fragments == 0 {
             return Err("min_fragments is 0: an empty tally would fit".to_string());
@@ -1788,6 +1792,7 @@ pub(crate) mod fit_tests {
             FitConfig { cap: 0.5, ..d.clone() },
             FitConfig { cap: f64::NAN, ..d.clone() },
             FitConfig { cap: f64::INFINITY, ..d.clone() },
+            FitConfig { cap: 1e308, ..d.clone() },
             FitConfig { bandwidth_length_bp: 0.0, ..d.clone() },
             FitConfig { bandwidth_length_bp: f64::NAN, ..d.clone() },
             FitConfig { bandwidth_length_bp: 1e9, ..d.clone() },
