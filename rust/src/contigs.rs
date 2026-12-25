@@ -92,6 +92,16 @@ impl ContigNames {
         Self::new(contigs)
     }
 
+    /// The length of a contig, by the FASTA's own name for it (as [`Resolution::name`] gives it).
+    pub fn length(&self, fasta_name: &str) -> Option<u64> {
+        self.lengths.get(fasta_name).copied()
+    }
+
+    /// The FASTA's other contig of the same name but for `chr` (`chr1` beside `1`), if it has one.
+    pub fn other_spelling(&self, fasta_name: &str) -> Option<&str> {
+        self.lengths.keys().map(String::as_str).find(|n| *n != fasta_name && norm_chrom(n) == norm_chrom(fasta_name))
+    }
+
     /// Resolve one BAM contig. `bam_len` of 0 means unknown and skips the length check.
     pub fn resolve(&self, bam_name: &str, bam_len: u64) -> Resolution {
         let fasta = if self.lengths.contains_key(bam_name) {

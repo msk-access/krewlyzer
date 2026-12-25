@@ -312,6 +312,91 @@ CLAIMS: Tuple[Claim, ...] = (
         RustPattern("gc_correction.rs", r"delta: ([0-9.]+),\s+//", "LOESS delta"),
         "a GC point within this distance of the last one fitted is interpolated (GC guide)",
     ),
+    # -- GC model (no feature uses it yet) ------------------------------------
+    Claim(
+        "gc_model.gc_definition_version",
+        "1",
+        RustConst("gc_model.rs", "GC_DEFINITION_VERSION"),
+        "the GC guide names version 1 as the rule that a base other than A, C, G or T "
+        "voids the key only inside the trimmed window; changing the rule must bump it",
+    ),
+    Claim(
+        "gc_model.min_trimmed_window",
+        "20",
+        RustConst("gc_model.rs", "MIN_TRIMMED_WINDOW"),
+        "a fragment shorter than 2k + 20 bp has no GC key (GC guide)",
+    ),
+    Claim(
+        "gc_model.default_trim_k",
+        "10",
+        RustConst("gc_model.rs", "DEFAULT_TRIM_K"),
+        "bp trimmed from each end of the insert before counting GC (GC guide)",
+    ),
+    Claim(
+        "gc_model.length_min",
+        "20",
+        RustConst("gc_model.rs", "LENGTH_MIN"),
+        "the floor of the model's lengths: at trim k they run from max(20, 2k + 20), "
+        "so from 40 bp at the default trim (GC guide)",
+    ),
+    Claim(
+        "gc_model.length_max",
+        "600",
+        RustConst("gc_model.rs", "LENGTH_MAX"),
+        "the model's longest fragment length (GC guide)",
+    ),
+    Claim(
+        "gc_model.support_share",
+        "0.995",
+        RustConst("gc_model.rs", "SUPPORT_SHARE"),
+        "each length's support holds this share of the territory's expected windows "
+        "(GC guide)",
+    ),
+    Claim(
+        "gc_model.default_bandwidth_length_bp",
+        "5.0",
+        RustConst("gc_model.rs", "DEFAULT_BANDWIDTH_LENGTH_BP"),
+        "the smoother's SD along length (GC guide)",
+    ),
+    Claim(
+        "gc_model.default_bandwidth_gc",
+        "0.02",
+        RustConst("gc_model.rs", "DEFAULT_BANDWIDTH_GC"),
+        "the smoother's SD along GC fraction (GC guide)",
+    ),
+    Claim(
+        "gc_model.fit_version",
+        "1",
+        RustConst("gc_model.rs", "FIT_VERSION"),
+        "in the compatibility hash, so a PON fitted one way never matches a sample "
+        "fitted another (GC guide)",
+    ),
+    Claim(
+        "gc_model.kernel_reach_sd",
+        "4.0",
+        RustConst("gc_model.rs", "KERNEL_REACH_SD"),
+        "the smoother reads nothing beyond this many SDs, so a length with no fragment "
+        "in reach has no weight rather than an extrapolated one (GC guide)",
+    ),
+    Claim(
+        "gc_model.weight_cap",
+        "10.0",
+        RustConst("gc_model.rs", "WEIGHT_CAP"),
+        "raw weights are capped to [1/10, 10] before each length is normalised (GC guide)",
+    ),
+    Claim(
+        "gc_model.min_fit_fragments",
+        "100_000",
+        RustConst("gc_model.rs", "MIN_FIT_FRAGMENTS"),
+        "below this many fragments there is no model, not weights of 1 (GC guide)",
+    ),
+    Claim(
+        "gc_model.truth_share",
+        "0.98",
+        RustConst("gc_model.rs", "TRUTH_SHARE"),
+        "the truth tests' bar: the share of fragments in cells within 5% of the true "
+        "correction (decision record `gc-model.md`)",
+    ),
     # -- PON sigma floor --------------------------------------------------
     Claim(
         "pon.sigma_floor",

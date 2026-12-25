@@ -1,0 +1,104 @@
+# One GC model, by exact length and GC count, fitted against its own territory
+
+**Decided 2026-11-20.** Applies to `rust/src/gc_model.rs` and to the territory counts in
+`rust/src/gc_reference.rs` (#92). No feature uses them yet: every feature that corrects for GC
+still uses the LOESS factors of `gc_correction.rs`.
+
+## The question
+
+Today's correction bins length by 5 bp and GC by whole percent, fits each length bin alone, and
+gives a cell without a factor the weight 1. Repair that fit, or replace it?
+
+## The numbers that drove it
+
+**It does not keep a length bin's total.** A factor is the bin's unweighted mean ratio over the
+smoothed ratio, so the GC bias moves the bin's total. Measured on one bin with genome-shaped
+expected counts (GC 43% ± 8%) and a bias of `exp(slope * GC)`:
+
+| slope | weighted total / fragments, today | the model |
+|---:|---:|---:|
+| 0 | 0.999 | 1 |
+| 4 | 1.33 | 1 |
+| 8 | 2.73 | 1 |
+
+The bin holds 1.4 to 2.0 million fragments. The size of the shift depends on that number: from 100,000 to
+10,000,000 fragments it runs from 1.21 to 1.39 at slope 4 and from 2.10 to 2.87 at slope 8.
+
+A size distribution weighted this way carries the GC bias it was meant to lose. The model divides
+each length's weights by their fragment-weighted mean, so every length keeps its total (to 1e-9 in
+its test).
+
+**It leaves holes.** One midpoint length stands for each 5 bp bin, so some GC percents cannot occur
+at short lengths, and a cell with 50 fragments or fewer weighs 1, as does every fragment of 400 bp or
+more. A weight of 1 reads as "no bias here".
+
+## What was decided
+
+- **One key**, for the observed counts, the expected counts and the lookup: the exact length, and the
+  number of G and C bases once `k` bp are trimmed from each end. A base other than A, C, G or T in
+  the trimmed window means no key. This is GC definition version 1.
+- **Expected counts** are every window of every length that lies inside one interval of the territory
+  the fragments were counted over, not a sample of positions.
+- **The support comes from the reference**, not from donors: at each length, the fewest GC cells that
+  hold 99.5% of the expected windows. It needs no PON and does not move with depth.
+- **Neighbouring lengths share information**: a Gaussian local-linear smoother over length and GC,
+  weighted by the expected counts.
+- **Raw weights are capped at 10-fold** either way, before each length is normalised.
+- **What the model cannot place has no weight.** An unresolved GC, or a cell outside the model, gives
+  no value, never 1. Below 100,000 fragments there is no model. (A length with few fragments does get
+  weights: see "What is open".)
+- **A model names what it was fitted with** (genome, territory, support, trim, definition version, fit
+  version, fit settings), and the loader refuses a table that does not. Two models are comparable when
+  the hash of these is equal; a contig hashes the same with or without `chr`.
+
+## Why not the alternatives
+
+**Repair the scale only.** It fixes the totals and keeps the holes, the weights of 1 and the bins.
+
+**A LOESS per exact length.** Not tried: the per-length cfDNA methods reviewed (Griffin, GCfix,
+GCparagon) all share information between neighbouring lengths.
+
+**A kernel average in place of the local-linear fit.** Biased wherever the expected counts slope and
+at the edge of the support; put in place of the local-linear fit, it fails the tests that recover an
+injected bias.
+
+**Weight 0 outside the support**, as GCfix gives. It removes GC-rich promoters and exons from every
+feature.
+
+## The bar before a feature uses it
+
+Accepted on 2026-11-20, to be measured on donors:
+
+1. Held-out chromosomes: observed over expected within 0.9-1.1 in the cells holding 98% of fragments.
+2. Totals: within 0.5% overall and 1% at each length.
+3. A bias injected into a donor is recovered within 5%, and an untouched donor stays within 5% of 1.
+4. Depth: 10%, 25% and 50% of the fragments give a table correlated above 0.98 with the full one.
+5. Donor spread: at least 75% of regions improve, and no feature family worsens by more than 5%.
+6. Residual GC dependence below 0.1 log2 in 95% of donors, off-target and per bait.
+7. On-target: donor spread does not worsen, and the off-target curve agrees with the on-target one.
+8. Signal: no loss of more than 0.01 AUC on a cancer-into-donor dilution.
+9. A rerun gives a bit-identical table.
+
+The Rust tests check 2, 3, 4 (at 10%) and 9 on synthetic data. That is evidence about the arithmetic,
+not about donors.
+
+## What is open
+
+- **The trim and the bandwidths** (10 bp; 5 bp and 0.02) are defaults until held-out donor data choose
+  them.
+- **Depth.** Over a synthetic 600 kb reference the injected bias is recovered within 5% in cells
+  holding 99.2% of 2,000,000 fragments, but 97.7% of about 200,000, short of the 98% asked for. A test
+  pins the shortfall. A fixed-size subsample would make the table independent of depth, at the cost of
+  noise in every table; it was not decided.
+- **Lengths with few fragments.** The 100,000 is for all lengths together. On a synthetic 40-600 bp
+  reference, with 1,000,000 fragments of which 1,413 are 40-70 bp, the weight is over 20% off the truth
+  for 18% of the expected windows at 40-70 bp, against 0.2% at 131-220 bp. With 150,000 fragments it is
+  46%. The model does not say which lengths are thin. Before a feature uses it, it should report the
+  fragments behind each length, or give no weight below a floor.
+- **On target**, extraction counts a fragment that overlaps a target, and `extract_motif.rs` counts
+  the expected windows the same way. A territory counts only windows inside one interval. One rule and
+  one builder should remain when a feature uses the model.
+
+## What would reopen this
+
+A donor check above that fails, or a correction for panels shown to beat this one on the same donors.

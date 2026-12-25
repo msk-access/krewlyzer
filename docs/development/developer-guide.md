@@ -98,7 +98,8 @@ lib.rs
 | `region_mds.rs` | Per-gene MDS at exon boundaries |
 | `uxm.rs` | Fragment-level methylation (UXM) |
 | `gc_correction.rs` | LOESS GC bias correction |
-| `gc_reference.rs` | Pre-computed GC reference generation |
+| `gc_reference.rs` | Pre-computed GC reference generation; expected counts over a territory |
+| `gc_model.rs` | The GC model by exact length and GC count; no feature uses it yet |
 | `pon_builder.rs` | PON model construction |
 | `filters.rs` | Fragment filtering logic |
 
