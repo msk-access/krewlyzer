@@ -365,6 +365,13 @@ CLAIMS: Tuple[Claim, ...] = (
         "the smoother's SD along GC fraction (GC guide)",
     ),
     Claim(
+        "gc_model.fit_version",
+        "1",
+        RustConst("gc_model.rs", "FIT_VERSION"),
+        "in the compatibility hash, so a PON fitted one way never matches a sample "
+        "fitted another (GC guide)",
+    ),
+    Claim(
         "gc_model.kernel_reach_sd",
         "4.0",
         RustConst("gc_model.rs", "KERNEL_REACH_SD"),

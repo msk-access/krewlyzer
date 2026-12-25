@@ -72,7 +72,9 @@ realfft = "3.5"
 
 # JSON parsing for PON models
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# float_roundtrip: without it a 17-digit float can load one unit off, and a GC model's compatibility
+# hash with it.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 
 # Parquet for PON model storage
 parquet = { version = "53.0", features = ["arrow"] }

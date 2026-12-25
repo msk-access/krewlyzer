@@ -68,12 +68,14 @@ def test_coordinates_spans_and_indels_match_the_alignments(sample, reads):
         dele = sum(n for op, n in left.cigartuples if op == 2)
         assert (ins, dele) == (t["ins_bp_left"], t["del_bp_left"]), t["case"]
         assert left.is_read1 == t["r1_is_left"], t["case"]
+        assert left.is_reverse == t["left_reverse"], t["case"]
+        assert all(r.is_proper_pair == t["proper_pair"] for r in recs), t["case"]
         assert left.get_tag("NM") == t["nm_left"], t["case"]
         if t["mate_seen"]:
             right = recs[1]
             assert right.reference_end == t["end"], t["case"]
             assert right.reference_length == t["right_span"], t["case"]
-            assert right.is_reverse and not left.is_reverse, t["case"]
+            assert right.is_reverse == t["right_reverse"], t["case"]
             ins = sum(n for op, n in right.cigartuples if op == 1)
             dele = sum(n for op, n in right.cigartuples if op == 2)
             assert (ins, dele) == (t["ins_bp_right"], t["del_bp_right"]), t["case"]
@@ -143,10 +145,17 @@ def test_quality_tags_and_families_match(sample, reads):
     for t in sample.truth:
         recs = sorted(primaries[t["qname"]], key=lambda r: r.reference_start)
         assert recs[0].mapping_quality == t["mapq_left"], t["case"]
+        assert set(recs[0].query_qualities) == {t["mean_bq_left"]}, t["case"]
         has_sa = any(r.has_tag("SA") for r in recs) or bool(
             supplementary.get(t["qname"])
         )
         assert has_sa == t["has_supplementary"], t["case"]
+        in_bam = (
+            "fgbio"
+            if recs[0].has_tag("aD")
+            else "marianas" if t["qname"].startswith("Marianas:") else None
+        )
+        assert in_bam == t["family_source"], t["case"]
         if t["family_source"] == "fgbio":
             r = recs[0]
             got = (r.get_tag("aD"), r.get_tag("bD"), r.get_tag("cD"), r.get_tag("cM"))
@@ -156,6 +165,7 @@ def test_quality_tags_and_families_match(sample, reads):
                 t["consensus_depth_max"],
                 t["consensus_depth_min"],
             )
+            assert r.get_tag("cE") == pytest.approx(t["consensus_error"], abs=1e-6)
         elif t["family_source"] == "marianas":
             w = t["qname"].split(":")
             assert (int(w[4]), int(w[5])) == (t["family_pos"], t["family_neg"]), t[
@@ -169,6 +179,7 @@ def test_quality_tags_and_families_match(sample, reads):
             ]
         if t["mate_seen"]:
             assert recs[1].mapping_quality == t["mapq_right"], t["case"]
+            assert set(recs[1].query_qualities) == {t["mean_bq_right"]}, t["case"]
             assert (
                 recs[0].get_tag("MQ") == t["mapq_right"]
                 and recs[1].get_tag("MQ") == t["mapq_left"]

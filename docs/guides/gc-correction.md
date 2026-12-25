@@ -324,11 +324,12 @@ counts holding 99.5% of those windows are fitted: the support.
 4. The length's weights divided by their mean over its fragments, so the weights change no length's
    total.
 
-**What it refuses.** Below 100,000 fragments there is no model, and a fragment without a key, or
+**What it refuses.** Below 100,000 fragments there is no model (over all lengths: one with few
+fragments still gets weights, and rough ones), and a fragment without a key, or
 outside the model, has no weight; it is never 1. The model reports the share of weight taken from the
 support's edge or held at the cap, the lengths it could not fit, and the fragments it could not key
-or place. A saved model names its genome, regions, support, trim, GC definition and fit settings, and
-one without them, or with another GC definition, is not loaded.
+or place. A saved model names its genome, regions, support, trim, GC definition, fit version (1) and
+fit settings, and one without them, or with another GC definition, is not loaded.
 
 ---
 

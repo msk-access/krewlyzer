@@ -1,12 +1,13 @@
 """A BAM whose every fragment is one named case with a known answer (#92).
 
-The cases are the ones that extraction can get wrong: clips, indels, a missing
-mate, a mate across a chunk boundary, low mate MAPQ, N and mismatches in the end
-8-mers, supplementary alignments, fgbio tags and Marianas read names, target
+The cases are the ones that extraction can get wrong: clips, indels, either mate
+missing or of low MAPQ, a mate across a chunk boundary, N and mismatches in the
+end 8-mers, supplementary alignments, fgbio tags and Marianas read names, target
 relations, identical coordinates. Each carries the record a correct extraction
-gives it. Extraction writes only chrom, start, end and gc today, so
-``score_bed`` compares those; the other columns state the answer for the
-per-fragment fields it does not write yet.
+gives it. The fragment BED holds only chrom, start, end and gc today, so
+``score_bed`` compares those, and the end-motif, family and target cases are
+scored on them alone; the other columns state the answer for the per-fragment
+fields that no output holds yet.
 
 The truth is computed from the case, never read back from the BAM:
 ``test_truth_generator.py`` reads the BAM with pysam and checks that the two
@@ -141,6 +142,10 @@ def _cases() -> List[Case]:
         at("marianas_duplex", family=("marianas", "ACG+TTA", 2, 1, 1, 2)),
         at("marianas_simplex", family=("marianas", "CCA+GTT", 3, 0, 3, 0)),
         at("marianas_singleton", family=("marianas", "GAT+CAG", 1, 0, 1, 0)),
+        # mate_missing and mate_low_mapq with the mates' roles exchanged: here R1 is
+        # the one absent or of low MAPQ.
+        at("r1_missing", r1_left=False, right=Mate(present=False)),
+        at("r1_low_mapq", left=Mate(mapq=5)),
     ]
     # Target relation: overlapping, abutting (end == target start), far.
     c += [

@@ -7,19 +7,22 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - **A GC model by exact fragment length and GC count, which no feature uses yet (#92).** No output
-  changes. `gc_model.rs` fits one weight per length and GC count, against every window of the regions
-  the fragments were counted over (`gc_reference.rs`, `ExpectedTable`), smoothed over neighbouring
-  lengths and GC counts. Every length keeps its total weight. Today's factors do not: on one length
-  bin with genome-shaped expected counts, a moderate GC bias (`exp(4 GC)`) raises the bin's total by
-  a third. A fragment the model cannot place has no weight, where today it weighs 1. On a synthetic
-  600 kb reference, an injected bias is recovered within 5% in cells holding 99.2% of 2,000,000
-  fragments; at a tenth of that depth, 97.7%, short of the 98% asked for, which a test pins.
-  `docs/guides/gc-correction.md` describes the model.
-- **Simulated BAMs with known answers, and extraction scored on them (#92).** Each of 29 fragments is
-  one case extraction can get wrong (`tests/invariants/truth.py`): clips, indels, a missing mate,
-  mates across a chunk boundary, end-motif mismatches, family tags, a target's edge, an insert of N
-  only, a contig the FASTA lacks. Extraction places all 29 correctly. For the last two it writes a GC
-  of 0.0, though they have none; both are pinned, so a fix has to say so.
+  changes. `gc_model.rs` fits one weight per length and GC count, against every window of the
+  regions the fragments were counted over (`gc_reference.rs`, `ExpectedTable`), smoothed over
+  neighbouring lengths and GC counts. Every length keeps its total weight. Today's factors do not:
+  on one length bin with genome-shaped expected counts, a moderate GC bias (`exp(4 GC)`) raises the
+  bin's total by 21% at 100,000 fragments and 39% at 10,000,000. A fragment the model cannot place
+  has no weight, where today it weighs 1. On a synthetic 600 kb reference, an injected bias is
+  recovered within 5% in cells holding 99.2% of 2,000,000 fragments; at a tenth of that depth,
+  97.7%, short of the 98% asked for, which a test pins. `docs/guides/gc-correction.md` describes the
+  model.
+- **Simulated BAMs with known answers, and extraction scored on them (#92).** Each of 31 fragments
+  is one case extraction can get wrong (`tests/invariants/truth.py`): clips, indels, either mate
+  missing or of low MAPQ, mates across a chunk boundary, end-motif mismatches, family tags, a
+  target's edge, an insert of N only, a contig the FASTA lacks. Extraction places 29 of them
+  correctly. It loses the two whose R1 is missing or of low MAPQ, because it writes a fragment from
+  its R1 alone; the same fault in R2 loses no fragment. For the insert of N and the absent contig it
+  writes a GC of 0.0, though they have none. All four are pinned, so a fix has to say so.
 - **build-pon admits only donors made by its own code, and the PON records the commit (#99).**
   A donor folder or a BED whose record names another commit, names none (a package built
   without one, or a source tree git could not name), says its code had uncommitted changes, or
@@ -124,7 +127,7 @@ All notable changes to this project will be documented in this file.
 
 - **GC code nothing called.** `gc_correction::correct_gc_bias` and `correct_gc_bias_wps`, a LOESS
   correction per region, with their tests, and `gc_reference::GcCorrectionFactors`, a factor table
-  nothing built or read. No output changes.
+  nothing built or read, with `get_length_bin_index`, which only it called. No output changes.
 - **`--bait-padding` (`wps`, `run-all`), Nextflow's `--bait_padding` and `--asset_dir`, and the
   `capture_mask` column (breaking).** The mask marked the bins inside a bait and away from its
   edges, and nothing scored by it; WPS now says which bins its fragments can reach instead (see

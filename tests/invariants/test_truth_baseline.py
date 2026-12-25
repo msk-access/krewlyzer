@@ -3,8 +3,8 @@
 The set of cases where extraction deviates is asserted, not counted, so a change
 that fixes a case fails here as one that breaks a case does, until
 ``KNOWN_DEVIATIONS`` says so in the same commit. Run as the pipeline runs it
-(``require_proper_pair=False``). Extraction writes chrom, start, end and gc, so
-those are what is scored.
+(``require_proper_pair=False``). The fragment BED holds chrom, start, end and gc,
+so those are what is scored.
 """
 
 from __future__ import annotations
@@ -22,6 +22,10 @@ KNOWN_DEVIATIONS = {
     # that 0.0 from a measured one.
     "all_n_insert": "gc_reported_unresolvable",
     "contig_absent_from_fasta": "gc_reported_unresolvable",
+    # Lost: a fragment is written from its R1 alone. The same fault in R2
+    # (mate_missing, mate_low_mapq) loses no fragment.
+    "r1_missing": "not_at_its_interval",
+    "r1_low_mapq": "not_at_its_interval",
 }
 
 #: The BED stores gc to 4 decimals; anything above this is an error.
@@ -44,7 +48,7 @@ def _deviations(scored):
         if case == "_extra_rows":
             continue
         if r["emitted_at_true_interval"] != r["expected_at_interval"]:
-            out[case] = "coordinates"
+            out[case] = "not_at_its_interval"
         elif r["gc_reported_unresolvable"]:
             out[case] = "gc_reported_unresolvable"
         elif r["gc_error"] is not None and r["gc_error"] > GC_ROUNDING:

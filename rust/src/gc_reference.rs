@@ -7,8 +7,7 @@
 //! These assets are generated once per reference genome and shipped with krewlyzer.
 //!
 //! 3. [`ExpectedTable`] - exhaustive expected counts per exact (length, GC count) over a
-//!    [`Territory`], for the GC model of `gc_model.rs`, which no feature uses yet: every fit still
-//!    reads the two assets above, [`LENGTH_BINS`] and [`get_length_bin_index`].
+//!    [`Territory`], for the GC model of `gc_model.rs`, which no feature uses yet.
 
 use std::path::Path;
 use std::io::BufRead;
@@ -70,16 +69,6 @@ pub const LENGTH_BINS: [(u32, u32); 188] = [
 
 /// Number of length bins (5bp bins from 60-1000bp)
 pub const NUM_LENGTH_BINS: usize = 188;
-
-/// Get the length bin index for a given fragment length (5bp bins)
-/// Returns None if the length is outside the range [60, 1000)
-pub fn get_length_bin_index(length: u32) -> Option<usize> {
-    if !(60..1000).contains(&length) {
-        return None;
-    }
-    // (length - 60) / 5 -> 0..187
-    Some(((length - 60) / 5) as usize)
-}
 
 /// Valid genomic regions for GC correction estimation
 /// Excludes problematic regions, assembly gaps, and low-mappability areas
@@ -587,14 +576,15 @@ impl Territory {
         }
     }
 
-    /// SHA-256 over every interval's FASTA contig name, contig length, start and end, in order.
-    /// The contig length is in it so that the same coordinates on another assembly differ.
+    /// SHA-256 over every interval's contig (without `chr`: the same territory on a FASTA that
+    /// spells it the other way is the same territory), contig length, start and end, sorted. The
+    /// contig length is in it so that the same coordinates on another assembly differ.
     pub fn digest(&self) -> String {
-        let mut text = String::new();
-        for iv in &self.intervals {
-            text.push_str(&format!("{}\t{}\t{}\t{}\n", iv.contig, iv.contig_len, iv.start, iv.end));
-        }
-        sha256_hex(text.as_bytes())
+        let mut lines: Vec<String> = self.intervals.iter()
+            .map(|iv| format!("{}\t{}\t{}\t{}\n", norm_chrom(&iv.contig), iv.contig_len, iv.start, iv.end))
+            .collect();
+        lines.sort();
+        sha256_hex(lines.concat().as_bytes())
     }
 }
 
@@ -911,6 +901,10 @@ mod expected_tests {
         let plain = Territory::resolve(&recs(&[("1", 10, 20)]), &n).unwrap();
         assert_eq!(ucsc.intervals()[0].contig, "1", "fetch under the FASTA's own name");
         assert_eq!(ucsc.digest(), plain.digest(), "the spelling is not part of the territory");
+        let chr_fasta = ContigNames::new([("chr1".to_string(), names().length("1").unwrap())]);
+        let respelled = Territory::resolve(&recs(&[("1", 10, 20)]), &chr_fasta).unwrap();
+        assert_eq!(respelled.intervals()[0].contig, "chr1");
+        assert_eq!(respelled.digest(), plain.digest(), "nor is the FASTA's");
         for bad in [recs(&[("3", 0, 10)]), recs(&[("1", 10, 10)]), recs(&[("1", 4_990, 5_001)]),
                     recs(&[("1", 0, 100), ("chr1", 50, 150)])] {
             assert!(Territory::resolve(&bad, &n).is_err(), "{bad:?} must be refused");
@@ -1042,21 +1036,5 @@ mod tests {
             }
         }).collect();
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
-    }
-    
-    #[test]
-    fn test_length_bin_index() {
-        // 5bp bins spanning 60..999 -> NUM_LENGTH_BINS (188) bins:
-        // 60-64 = bin 0, 65-69 = bin 1, ..., 995-999 = bin 187
-        assert_eq!(get_length_bin_index(60), Some(0));
-        assert_eq!(get_length_bin_index(64), Some(0));  // Still bin 0
-        assert_eq!(get_length_bin_index(65), Some(1));  // Now bin 1
-        assert_eq!(get_length_bin_index(79), Some(3));  // (79-60)/5 = 3
-        assert_eq!(get_length_bin_index(80), Some(4));  // (80-60)/5 = 4
-        assert_eq!(get_length_bin_index(166), Some(21)); // Nucleosome peak ~166bp
-        assert_eq!(get_length_bin_index(400), Some(68)); // Multi-nucleosomal range
-        assert_eq!(get_length_bin_index(999), Some(NUM_LENGTH_BINS - 1)); // Last bin
-        assert_eq!(get_length_bin_index(1000), None);    // Out of range (exclusive)
-        assert_eq!(get_length_bin_index(59), None);      // Out of range
     }
 }

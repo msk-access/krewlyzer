@@ -21,6 +21,9 @@ expected counts (GC 43% ± 8%) and a bias of `exp(slope * GC)`:
 | 4 | 1.33 | 1 |
 | 8 | 2.73 | 1 |
 
+The bin holds 1.4 to 2.0 million fragments. The size of the shift depends on that number: from 100,000 to
+10,000,000 fragments it runs from 1.21 to 1.39 at slope 4 and from 2.10 to 2.87 at slope 8.
+
 A size distribution weighted this way carries the GC bias it was meant to lose. The model divides
 each length's weights by their fragment-weighted mean, so every length keeps its total (to 1e-9 in
 its test).
@@ -41,10 +44,12 @@ more. A weight of 1 reads as "no bias here".
 - **Neighbouring lengths share information**: a Gaussian local-linear smoother over length and GC,
   weighted by the expected counts.
 - **Raw weights are capped at 10-fold** either way, before each length is normalised.
-- **What cannot be corrected has no weight.** An unresolved GC, or a cell outside the model, gives no
-  value, never 1. Below 100,000 fragments there is no model.
+- **What the model cannot place has no weight.** An unresolved GC, or a cell outside the model, gives
+  no value, never 1. Below 100,000 fragments there is no model. (A length with few fragments does get
+  weights: see "What is open".)
 - **A model names what it was fitted with** (genome, territory, support, trim, definition version, fit
-  settings), and the loader refuses a table that does not.
+  version, fit settings), and the loader refuses a table that does not. Two models are comparable when
+  the hash of these is equal; a contig hashes the same with or without `chr`.
 
 ## Why not the alternatives
 
@@ -85,6 +90,11 @@ not about donors.
   holding 99.2% of 2,000,000 fragments, but 97.7% of about 200,000, short of the 98% asked for. A test
   pins the shortfall. A fixed-size subsample would make the table independent of depth, at the cost of
   noise in every table; it was not decided.
+- **Lengths with few fragments.** The 100,000 is for all lengths together. On a synthetic 40-600 bp
+  reference, with 1,000,000 fragments of which 1,413 are 40-70 bp, the weight is over 20% off the truth
+  for 18% of the expected windows at 40-70 bp, against 0.2% at 131-220 bp. With 150,000 fragments it is
+  46%. The model does not say which lengths are thin. Before a feature uses it, it should report the
+  fragments behind each length, or give no weight below a floor.
 - **On target**, extraction counts a fragment that overlaps a target, and `extract_motif.rs` counts
   the expected windows the same way. A territory counts only windows inside one interval. One rule and
   one builder should remain when a feature uses the model.

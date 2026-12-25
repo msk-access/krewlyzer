@@ -325,10 +325,11 @@ pub struct FitQc {
     /// Share of the fitted fragments' total weight in cells whose raw weight hit the cap.
     pub capped_weight_share: f64,
     /// Estimated relative smoothing bias, `(h^2 / 2) |s''| / s` summed over both axes: the
-    /// fragment-weighted mean and 95th percentile over the support (a maximum would be set by the
-    /// support's sparsest cell, where the ratio is near zero).
-    pub smoothing_bias_mean: f64,
-    pub smoothing_bias_p95: f64,
+    /// fragment-weighted mean and 95th percentile over the support cells with fitted neighbours to
+    /// take the difference from (a maximum would be set by the support's sparsest cell, where the
+    /// ratio is near zero). `None` when no observed cell has them: unknown, not zero.
+    pub smoothing_bias_mean: Option<f64>,
+    pub smoothing_bias_p95: Option<f64>,
     /// Lengths with no fragment in the tally: their weights are smoothed from neighbours but not
     /// normalised (there is nothing to normalise against).
     pub lengths_unobserved: u32,
@@ -343,27 +344,30 @@ pub struct FitQc {
 pub struct Provenance {
     /// The reference assembly's label (for example `hg19`).
     pub genome: String,
-    /// SHA-256 of the territory: every interval's FASTA contig name, contig length, start, end.
+    /// SHA-256 of the territory ([`crate::gc_reference::Territory::digest`]).
     pub territory_sha256: String,
     /// SHA-256 of the support ([`CellSet::digest`]).
     pub support_sha256: String,
     pub trim_k: u16,
     pub gc_definition_version: u32,
+    /// The [`FIT_VERSION`] the weights were fitted under.
+    pub fit_version: u32,
     pub fit_config: FitConfig,
     /// Recorded, **not** in the digest: every patch release would otherwise invalidate every PON.
     pub krewlyzer_version: String,
 }
 
 impl Provenance {
-    /// The compatibility hash: genome, territory, support, trim, GC definition version and fit
-    /// configuration. Not the krewlyzer version.
+    /// The compatibility hash: genome, territory, support, trim, GC definition version, fit version
+    /// and fit configuration. Not the krewlyzer version.
     pub fn digest(&self) -> String {
         let c = &self.fit_config;
         let canonical = format!(
             "genome={}\nterritory_sha256={}\nsupport_sha256={}\ntrim_k={}\ngc_definition_version={}\n\
-             bandwidth_length_bp={:?}\nbandwidth_gc={:?}\ncap={:?}\nmin_fragments={}\n",
+             fit_version={}\nbandwidth_length_bp={:?}\nbandwidth_gc={:?}\ncap={:?}\nmin_fragments={}\n",
             self.genome, self.territory_sha256, self.support_sha256, self.trim_k,
-            self.gc_definition_version, c.bandwidth_length_bp, c.bandwidth_gc, c.cap, c.min_fragments
+            self.gc_definition_version, self.fit_version, c.bandwidth_length_bp, c.bandwidth_gc, c.cap,
+            c.min_fragments
         );
         sha256_hex(canonical.as_bytes())
     }
@@ -625,6 +629,10 @@ pub(crate) fn sha256_hex(data: &[u8]) -> String {
 // The observed tally and the fit
 // ---------------------------------------------------------------------------------------------
 
+/// The version of the *fit*: everything between a tally and its weights that [`FitConfig`] does not
+/// hold (the smoother, its reach, the order of cap, clamp and normalisation). A change that moves a
+/// weight needs a new version, or a PON fitted the old way would match samples fitted the new way.
+pub const FIT_VERSION: u32 = 1;
 /// Gaussian kernel SD along fragment length, in bp, until donor data choose it by held-out residual.
 pub const DEFAULT_BANDWIDTH_LENGTH_BP: f64 = 5.0;
 /// Gaussian kernel SD along GC fraction, until donor data choose it by held-out residual.
@@ -1012,9 +1020,9 @@ fn fit_with_scales(
     if qc.lengths_unfitted as usize == lengths.len() {
         return Err(FitError::NothingFitted);
     }
-    let (mean, p95) = smoothing_bias(&lengths, &smoothed, exp, obs, cfg);
-    qc.smoothing_bias_mean = mean;
-    qc.smoothing_bias_p95 = p95;
+    let bias = smoothing_bias(&lengths, &smoothed, exp, obs, cfg);
+    qc.smoothing_bias_mean = bias.map(|(mean, _)| mean);
+    qc.smoothing_bias_p95 = bias.map(|(_, p95)| p95);
 
     let ep = expected.provenance();
     let provenance = Provenance {
@@ -1023,12 +1031,13 @@ fn fit_with_scales(
         support_sha256: support.digest(),
         trim_k: exp.trim_k(),
         gc_definition_version: GC_DEFINITION_VERSION,
+        fit_version: FIT_VERSION,
         fit_config: cfg.clone(),
         krewlyzer_version: env!("CARGO_PKG_VERSION").to_string(),
     };
-    info!("gc_model: fitted {} fragments over {} lengths ({} unobserved, {} unfitted); smoothing bias \
-           mean {:.4}, p95 {:.4}", fragments, lengths.len(), qc.lengths_unobserved, qc.lengths_unfitted,
-          qc.smoothing_bias_mean, qc.smoothing_bias_p95);
+    info!("gc_model: fitted {} fragments over {} lengths ({} unobserved, {} unfitted); smoothing bias {}",
+          fragments, lengths.len(), qc.lengths_unobserved, qc.lengths_unfitted,
+          bias.map_or("not estimable".to_string(), |(mean, p95)| format!("mean {mean:.4}, p95 {p95:.4}")));
     GcModel::from_parts(weights, capped, support.clone(), provenance, qc)
         .map(|m| (m, scales))
         .map_err(|e| FitError::ShapeMismatch(format!("{e:#}")))
@@ -1122,9 +1131,9 @@ fn length_slope_at(row: &SmoothedRow, n: f64, x: f64) -> Option<f64> {
 /// with the second derivative taken as the central difference of the fitted slopes (a second
 /// difference of `s` itself across lengths would need `s` interpolated between GC cells, and the
 /// interpolation error of a steep curve is as large as the bias). Returns the fragment-weighted
-/// mean and 95th percentile over the cells where it is estimable.
+/// mean and 95th percentile over the cells where it is estimable, `None` if no observed cell is.
 fn smoothing_bias(lengths: &[u16], smoothed: &[SmoothedRow], grid: &GcGrid<u64>, obs: &GcGrid<u64>,
-                  cfg: &FitConfig) -> (f64, f64) {
+                  cfg: &FitConfig) -> Option<(f64, f64)> {
     let (hl, hx) = (cfg.bandwidth_length_bp, cfg.bandwidth_gc);
     let mut cells: Vec<(f64, f64)> = Vec::new(); // (bias, fragments), in index order
     for (li, &len) in lengths.iter().enumerate() {
@@ -1155,7 +1164,7 @@ fn smoothing_bias(lengths: &[u16], smoothed: &[SmoothedRow], grid: &GcGrid<u64>,
     }
     let total: f64 = cells.iter().map(|c| c.1).sum();
     if total <= 0.0 {
-        return (0.0, 0.0);
+        return None;
     }
     let mean = cells.iter().map(|(b, o)| b * o).sum::<f64>() / total;
     cells.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1168,7 +1177,7 @@ fn smoothing_bias(lengths: &[u16], smoothed: &[SmoothedRow], grid: &GcGrid<u64>,
             break;
         }
     }
-    (mean, p95)
+    Some((mean, p95))
 }
 
 #[cfg(test)]
@@ -1235,13 +1244,15 @@ pub(crate) mod tests {
             support_sha256: support.digest(),
             trim_k: 2,
             gc_definition_version: GC_DEFINITION_VERSION,
+            fit_version: FIT_VERSION,
             fit_config: config(),
             krewlyzer_version: "0.0.0-test".into(),
         }
     }
 
-    /// A small model with a non-trivial weight surface, a hole in the support and an unfitted
-    /// length, built by hand: the file format is under test here, not the fit.
+    /// A small model with a non-trivial weight surface, a hole in the support, an unfitted length
+    /// and a bandwidth that takes 17 digits, as one chosen from data would. Built by hand: the file
+    /// format is under test here, not the fit.
     fn small_model(territory: &str) -> GcModel {
         let mut weights = GcGrid::new(24, 30, 2, None).unwrap();
         let mut support = GcGrid::new(24, 30, 2, false).unwrap();
@@ -1256,10 +1267,11 @@ pub(crate) mod tests {
         }
         let support = CellSet::from_grid(support, 0.995, "expected-table");
         let qc = FitQc { fragments: 123_456, clamped_weight_share: 0.0123, capped_weight_share: 0.004,
-                         smoothing_bias_mean: 0.001, smoothing_bias_p95: 0.01,
+                         smoothing_bias_mean: Some(0.001), smoothing_bias_p95: None,
                          lengths_unobserved: 0, lengths_unfitted: 1, fragments_outside_lengths: 0,
                          fragments_without_key: 0 };
-        let p = provenance(territory, &support);
+        let mut p = provenance(territory, &support);
+        p.fit_config.bandwidth_gc = 0.015575388462530551;
         GcModel::from_parts(weights, capped, support, p, qc).unwrap()
     }
 
@@ -1273,6 +1285,7 @@ pub(crate) mod tests {
         let bits = |g: &GcGrid<Option<f64>>| g.cells().iter().map(|w| w.map(f64::to_bits)).collect::<Vec<_>>();
         assert_eq!(bits(back.weights()), bits(m.weights()));
         assert_eq!(back, m);
+        assert_eq!(back.provenance().digest(), m.provenance().digest(), "still comparable with itself");
         assert_eq!(back.weight(27, Some(10)), None, "an unfitted length stays unfitted");
     }
 
@@ -1431,11 +1444,12 @@ pub(crate) mod tests {
             support_sha256: sha256_hex(b"support"),
             trim_k: 10,
             gc_definition_version: 1,
+            fit_version: 1,
             fit_config: FitConfig { bandwidth_length_bp: 5.0, bandwidth_gc: 0.02, cap: 10.0, min_fragments: 100_000 },
             krewlyzer_version: "0.9.2".into(),
         };
         // Cross-checked with Python hashlib over the same canonical string.
-        assert_eq!(p.digest(), "0e06cef4f8e46d2bcb627115f4a429c5e845344b053fbb41a353850ba93532ef");
+        assert_eq!(p.digest(), "b6bc527ccb7ad2ba5d0b7e277efe7581521fcbb4408107860af54c4441d51bd4");
     }
 
     #[test]
@@ -1452,6 +1466,9 @@ pub(crate) mod tests {
         let mut e = a.provenance().clone();
         e.fit_config.cap = 20.0;
         assert_ne!(a.provenance().digest(), e.digest());
+        let mut f = a.provenance().clone();
+        f.fit_version += 1;
+        assert_ne!(a.provenance().digest(), f.digest(), "a PON fitted another way is not comparable");
     }
 
     #[test]
@@ -1881,7 +1898,7 @@ pub(crate) mod fit_tests {
         let p = m.provenance();
         assert_eq!((p.genome.as_str(), p.territory_sha256.as_str()), ("synthetic", "territory-a"));
         assert_eq!(p.support_sha256, s.digest());
-        assert_eq!((p.trim_k, p.gc_definition_version), (K, GC_DEFINITION_VERSION));
+        assert_eq!((p.trim_k, p.gc_definition_version, p.fit_version), (K, GC_DEFINITION_VERSION, FIT_VERSION));
         assert_eq!(p.fit_config, FitConfig::default());
     }
 
@@ -1891,12 +1908,22 @@ pub(crate) mod fit_tests {
         let s = nonzero_support(&e);
         let flat = fit(&tally_from(&e, &mean_tally(&e, 2e6, &|_, _| 1.0), None), &e, &s, &FitConfig::default()).unwrap();
         let curved = fit(&tally_from(&e, &mean_tally(&e, 2e6, &steep(10.0)), None), &e, &s, &FitConfig::default()).unwrap();
-        let (b0, b1) = (flat.qc().smoothing_bias_mean, curved.qc().smoothing_bias_mean);
-        eprintln!("smoothing bias: flat {b0:.5}, κ=10 {b1:.5}, p95 {:.5}", curved.qc().smoothing_bias_p95);
+        let (b0, b1) = (flat.qc().smoothing_bias_mean.unwrap(), curved.qc().smoothing_bias_mean.unwrap());
+        let p95 = curved.qc().smoothing_bias_p95.unwrap();
+        eprintln!("smoothing bias: flat {b0:.5}, κ=10 {b1:.5}, p95 {p95:.5}");
         // (κh)² / 2 with κ = 10, h = 0.02 is 0.02; a flat bias has none beyond rounding.
         assert!(b0 < 0.002, "flat: {b0}");
         assert!((0.015..0.025).contains(&b1), "κ = 10: {b1}");
-        assert!(curved.qc().smoothing_bias_p95 >= b1);
+        assert!(p95 >= b1);
+        // Two cells at one length have no neighbours on both sides: unknown, not zero.
+        let mut two = GcGrid::new(100, 100, K, 0u64).unwrap();
+        two.row_mut(100)[40..42].fill(1_000_000);
+        let e = ExpectedTable::from_counts(two, "synthetic", "territory-a");
+        let mut t = Tally::for_expected(&e);
+        t.add(GcKey { length: 100, gc: 40 }, 100_000).unwrap();
+        t.add(GcKey { length: 100, gc: 41 }, 900_000).unwrap();
+        let m = fit(&t, &e, &CellSet::from_expected(&e, 1.0).unwrap(), &FitConfig::default()).unwrap();
+        assert_eq!((m.qc().smoothing_bias_mean, m.qc().smoothing_bias_p95), (None, None));
     }
 
     #[test]
@@ -1912,7 +1939,7 @@ pub(crate) mod fit_tests {
         assert_eq!(m.qc().lengths_unfitted, 11);
         assert_eq!(m.qc().lengths_unobserved, 51);
         assert_eq!(m.weight(125, Some(60)), None);
-        assert!(m.weight(110, Some(50)).is_some(), "unobserved, but smoothed from its neighbours");
+        assert!(m.weight(110, Some(50)).is_some_and(f64::is_finite), "unobserved, but smoothed from its neighbours");
     }
 }
 
@@ -2003,6 +2030,27 @@ mod sparse_tests {
         }
         assert!(m.capped().cells().iter().any(|&c| c), "the case must reach the cap");
         assert!(m.qc().capped_weight_share > 0.0);
+    }
+
+    #[test]
+    fn the_fit_of_version_1_is_pinned() {
+        assert_eq!(FIT_VERSION, 1, "a fit that gives other weights needs a new version and this test");
+        let e = expected_table(genome_shaped);
+        let t = tally_from(&e, &mean_tally(&e, 2e6, &steep(16.0)), None);
+        let m = fit(&t, &e, &support(&e), &FitConfig::default()).unwrap();
+        // The cap and the edge at the lowest and highest GC, and fitted cells between them.
+        for (len, gc, want, capped) in [
+            (60, 0, 11.639266747722198, true),
+            (60, 30, 0.15805296446556563, false),
+            (100, 38, 2.675466252632147, false),
+            (167, 94, 0.15978174497665576, false),
+            (200, 114, 0.15691907584726572, false),
+            (200, 190, 0.1155622757107019, true),
+        ] {
+            let w = m.weight(len, Some(gc)).unwrap();
+            assert!((w / want - 1.0).abs() < 1e-6, "length {len}, gc {gc}: {w}, was {want}");
+            assert_eq!(m.capped().get(len, gc), Some(&capped), "length {len}, gc {gc}");
+        }
     }
 
     #[test]
