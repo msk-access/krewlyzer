@@ -519,35 +519,18 @@ def read_bed(path: Path) -> List[Tuple[str, int, int, Optional[float]]]:
     return out
 
 
-def score_bed(truth: Sequence[Dict], bed: Path) -> Dict[str, Dict]:
-    """Per case: how many BED rows match the true interval exactly, and the
-    gc error when one does. Identical-coordinate cases share an interval, so
-    their expected count is the number of cases at it."""
-    rows = read_bed(bed)
-    by_interval: Dict[Tuple[str, int, int], List[Optional[float]]] = {}
-    for c, s, e, gc in rows:
-        by_interval.setdefault((c, s, e), []).append(gc)
-    expected: Dict[Tuple[str, int, int], int] = {}
+def score_bed(truth: Sequence[Dict], bed: Path) -> Tuple[Dict[str, Dict], int]:
+    """Per case, the gc of every row the truth has at its interval (``expected``)
+    and of every row the BED has there (``emitted``): two each where two cases
+    share the interval. And the number of rows at an interval the truth lacks."""
+    emitted: Dict[Tuple[str, int, int], List[Optional[float]]] = {}
+    for c, s, e, gc in read_bed(bed):
+        emitted.setdefault((c, s, e), []).append(gc)
+    expected: Dict[Tuple[str, int, int], List[Optional[float]]] = {}
+    for t in truth:
+        expected.setdefault((t["chrom"], t["start"], t["end"]), []).append(t["gc"])
+    cases = {}
     for t in truth:
         k = (t["chrom"], t["start"], t["end"])
-        expected[k] = expected.get(k, 0) + 1
-    out: Dict[str, Dict] = {}
-    for t in truth:
-        k = (t["chrom"], t["start"], t["end"])
-        got = by_interval.get(k, [])
-        gc = got[0] if got else None
-        out[t["case"]] = {
-            "emitted_at_true_interval": len(got),
-            "expected_at_interval": expected[k],
-            "gc_error": (None if gc is None or t["gc"] is None else abs(gc - t["gc"])),
-            "gc_emitted": gc,
-            # A value where the insert has no base to resolve one.
-            "gc_reported_unresolvable": bool(got)
-            and t["gc"] is None
-            and gc is not None,
-        }
-    matched = {k for k in by_interval if k in expected}
-    out["_extra_rows"] = {
-        "count": sum(len(v) for k, v in by_interval.items() if k not in matched)
-    }
-    return out
+        cases[t["case"]] = {"expected": expected[k], "emitted": emitted.get(k, [])}
+    return cases, sum(len(v) for k, v in emitted.items() if k not in expected)

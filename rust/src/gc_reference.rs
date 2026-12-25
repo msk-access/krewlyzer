@@ -530,14 +530,20 @@ pub struct Territory {
 
 impl Territory {
     /// Resolve BED-style records `(contig, start, end)` (0-based, half-open) against the FASTA.
-    /// Refuses a contig the FASTA lacks under either spelling, an empty interval or one past its
-    /// contig's end, and overlapping intervals.
+    /// Refuses a contig the FASTA lacks under either spelling or holds under both ([`Self::digest`]
+    /// could not tell the two apart), an empty interval or one past its contig's end, and
+    /// overlapping intervals.
     pub fn resolve(records: &[(String, u64, u64)], names: &ContigNames) -> Result<Self> {
         let mut intervals = Vec::with_capacity(records.len());
         for (name, start, end) in records {
             let contig = names.resolve(name, 0).name().map(str::to_string).ok_or_else(|| anyhow::anyhow!(
                 "territory contig {name} is not in the reference FASTA under either spelling; the \
                  territory was built for another reference"))?;
+            if let Some(other) = names.other_spelling(&contig) {
+                return Err(anyhow::anyhow!(
+                    "the reference FASTA holds both {contig} and {other}: a territory on one cannot be \
+                     told from the same intervals on the other"));
+            }
             let contig_len = names.length(&contig).expect("a resolved contig has a length");
             if start >= end || *end > contig_len {
                 return Err(anyhow::anyhow!(
@@ -909,6 +915,13 @@ mod expected_tests {
                     recs(&[("1", 0, 100), ("chr1", 50, 150)])] {
             assert!(Territory::resolve(&bad, &n).is_err(), "{bad:?} must be refused");
         }
+        // A FASTA with both spellings: the digest could not tell a territory on one from one on the other.
+        let both = ContigNames::new([("1".to_string(), 5_000), ("chr1".to_string(), 5_000), ("2".to_string(), 3_000)]);
+        for on in ["1", "chr1"] {
+            let refused = Territory::resolve(&recs(&[(on, 10, 20)]), &both).unwrap_err().to_string();
+            assert!(refused.contains("holds both"), "{refused}");
+        }
+        assert!(Territory::resolve(&recs(&[("2", 10, 20)]), &both).is_ok(), "contigs with one spelling are unaffected");
         // Another assembly with the same coordinates: another digest.
         let other = ContigNames::new([("1".to_string(), 6_000)]);
         assert_ne!(Territory::resolve(&recs(&[("1", 10, 20)]), &other).unwrap().digest(), plain.digest());

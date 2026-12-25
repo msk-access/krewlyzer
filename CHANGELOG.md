@@ -9,10 +9,10 @@ All notable changes to this project will be documented in this file.
 - **A GC model by exact fragment length and GC count, which no feature uses yet (#92).** No output
   changes. `gc_model.rs` fits one weight per length and GC count, against every window of the
   regions the fragments were counted over (`gc_reference.rs`, `ExpectedTable`), smoothed over
-  neighbouring lengths and GC counts. Every length keeps its total weight. Today's factors do not:
-  on one length bin with genome-shaped expected counts, a moderate GC bias (`exp(4 GC)`) raises the
-  bin's total by 21% at 100,000 fragments and 39% at 10,000,000. A fragment the model cannot place
-  has no weight, where today it weighs 1. On a synthetic 600 kb reference, an injected bias is
+  neighbouring lengths and GC counts. Every fitted length keeps its total weight. Today's factors do
+  not: on one length bin with genome-shaped expected counts, a moderate GC bias (`exp(4 GC)`) raises
+  the bin's total by 21% at 100,000 fragments and 39% at 10,000,000. A fragment the model cannot
+  place has no weight, where today it weighs 1. On a synthetic 600 kb reference, an injected bias is
   recovered within 5% in cells holding 99.2% of 2,000,000 fragments; at a tenth of that depth,
   97.7%, short of the 98% asked for, which a test pins. `docs/guides/gc-correction.md` describes the
   model.

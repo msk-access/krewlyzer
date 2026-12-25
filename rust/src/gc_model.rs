@@ -645,13 +645,18 @@ pub const WEIGHT_CAP: f64 = 10.0;
 pub const MIN_FIT_FRAGMENTS: u64 = 100_000;
 
 impl FitConfig {
-    /// Bandwidths finite and positive, the cap finite and at least 1, a positive minimum. Anything
-    /// else cannot define a model: a zero bandwidth makes every smoothed ratio NaN, and a cap
-    /// below 1 or NaN has no meaning (and panics in `f64::clamp`).
+    /// Bandwidths finite and positive, that of length no longer than the longest length a grid can
+    /// hold, the cap finite and at least 1, a positive minimum. Anything else cannot define a
+    /// model: a zero bandwidth makes every smoothed ratio NaN, a longer one overflows the kernel's
+    /// reach, and a cap below 1 or NaN has no meaning (and panics in `f64::clamp`).
     pub fn validate(&self) -> std::result::Result<(), String> {
         let positive = |v: f64| v.is_finite() && v > 0.0;
         if !positive(self.bandwidth_length_bp) {
             return Err(format!("bandwidth_length_bp {} is not finite and positive", self.bandwidth_length_bp));
+        }
+        if self.bandwidth_length_bp > f64::from(u16::MAX) {
+            return Err(format!("bandwidth_length_bp {} is longer than any fragment length ({})",
+                               self.bandwidth_length_bp, u16::MAX));
         }
         if !positive(self.bandwidth_gc) {
             return Err(format!("bandwidth_gc {} is not finite and positive", self.bandwidth_gc));
@@ -1785,6 +1790,7 @@ pub(crate) mod fit_tests {
             FitConfig { cap: f64::INFINITY, ..d.clone() },
             FitConfig { bandwidth_length_bp: 0.0, ..d.clone() },
             FitConfig { bandwidth_length_bp: f64::NAN, ..d.clone() },
+            FitConfig { bandwidth_length_bp: 1e9, ..d.clone() },
             FitConfig { bandwidth_gc: -0.02, ..d.clone() },
             FitConfig { bandwidth_gc: f64::INFINITY, ..d.clone() },
             FitConfig { min_fragments: 0, ..d.clone() },

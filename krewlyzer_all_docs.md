@@ -7838,11 +7838,11 @@ counts holding 99.5% of those windows are fitted: the support.
    (Gaussian weights, SD 5 bp and 0.02 of GC fraction, nothing beyond 4 SD).
 3. A raw weight of one over the smoothed ratio, held between 1/10 and 10. A GC count outside the
    support takes the nearest one inside it.
-4. The length's weights divided by their mean over its fragments, so the weights change no length's
-   total.
+4. The length's weights divided by their mean over its fragments, so the weights change no fitted
+   length's total.
 
-**What it refuses.** Below 100,000 fragments there is no model (over all lengths: one with few
-fragments still gets weights, and rough ones), and a fragment without a key, or
+**What it refuses.** Below 100,000 fragments, the default minimum, there is no model (over all
+lengths: one with few fragments still gets weights, and rough ones), and a fragment without a key, or
 outside the model, has no weight; it is never 1. The model reports the share of weight taken from the
 support's edge or held at the cap, the lengths it could not fit, and the fragments it could not key
 or place. A saved model names its genome, regions, support, trim, GC definition, fit version (1) and
