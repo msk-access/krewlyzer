@@ -15,6 +15,11 @@ All notable changes to this project will be documented in this file.
   600 kb reference, an injected bias is recovered within 5% in cells holding 99.2% of 2,000,000
   fragments; at a tenth of that depth, 97.7%, short of the 98% asked for, which a test pins.
   `docs/guides/gc-correction.md` describes the model.
+- **Simulated BAMs with known answers, and extraction scored on them (#92).** Each of 29 fragments is
+  one case extraction can get wrong (`tests/invariants/truth.py`): clips, indels, a missing mate,
+  mates across a chunk boundary, end-motif mismatches, family tags, a target's edge, an insert of N
+  only, a contig the FASTA lacks. Extraction places all 29 correctly. For the last two it writes a GC
+  of 0.0, though they have none; both are pinned, so a fix has to say so.
 - **build-pon admits only donors made by its own code, and the PON records the commit (#99).**
   A donor folder or a BED whose record names another commit, names none (a package built
   without one, or a source tree git could not name), says its code had uncommitted changes, or
