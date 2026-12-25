@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -1958,6 +1958,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-gc-model-not-used-yet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The GC model (not used yet)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#when-to-disable" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2837,6 +2848,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-gc-model-not-used-yet" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The GC model (not used yet)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#when-to-disable" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3308,6 +3330,38 @@ taking their ratio.</p>
 <a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="p">)</span>
 </code></pre></div>
 <hr>
+<h2 id="the-gc-model-not-used-yet">The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model (not used yet)</h2>
+<div class="admonition note">
+<p class="admonition-title">Library code only</p>
+<p>No feature uses this model, and it changes no output: every feature that corrects for <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> uses the
+factors described above. The code is in <code>gc_model.rs</code> and <code>gc_reference.rs</code>.</p>
+</div>
+<p>The model replaces the factors' bins with exact values: a weight for each fragment length and each
+<abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count.</p>
+<p><strong>The key.</strong> A fragment's cell is its exact length and the number of G and C bases left once 10 bp
+are trimmed from each end, in upper or lower case. Another base in that window (an N, say) gives the
+fragment no key, and so does a window under 20 bp. The trimmed bases are never read. This is <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
+definition version 1. Lengths run from 40 to 600 bp.</p>
+<p><strong>What was expected.</strong> The model is fitted against counts of every window of every length that lies
+inside one interval of the regions its fragments were counted over. At each length, only the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
+counts holding 99.5% of those windows are fitted: the support.</p>
+<p><strong>The fit.</strong> At each length:</p>
+<ol>
+<li>The ratio of the fragments' <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> distribution to the expected one, over the support.</li>
+<li>That ratio smoothed over length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> together, each point a line fitted to its neighbours
+   (Gaussian weights, SD 5 bp and 0.02 of <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> fraction, nothing beyond 4 SD).</li>
+<li>A raw weight of one over the smoothed ratio, held between 1/10 and 10. A <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count outside the
+   support takes the nearest one inside it.</li>
+<li>The length's weights divided by their mean over its fragments, so the weights change no fitted
+   length's total.</li>
+</ol>
+<p><strong>What it refuses.</strong> Below 100,000 fragments, the default minimum, there is no model (over all
+lengths: one with few fragments still gets weights, and rough ones), and a fragment without a key, or
+outside the model, has no weight; it is never 1. The model reports the share of weight taken from the
+support's edge or held at the cap, the lengths it could not fit, and the fragments it could not key
+or place. A saved model names its genome, regions, support, trim, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> definition, fit version (1) and
+fit settings, and one without them, or with another <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> definition, is not loaded.</p>
+<hr>
 <h2 id="when-to-disable">When to Disable</h2>
 <p>Disable <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction (<code>--no-gc-correct</code>) only to see uncorrected signal, for instance what the
 correction changes. Uncorrected features cannot be scored against a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>
@@ -3336,7 +3390,7 @@ correction changes. Uncorrected features cannot be scored against a <abbr title=
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 21, 2026 20:21:10 UTC"><span class="timeago" datetime="2026-12-21T20:21:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 21, 2026 20:21:10 UTC">2026-12-21</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 25, 2026 05:20:31 UTC"><span class="timeago" datetime="2026-12-25T05:20:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 25, 2026 05:20:31 UTC">2026-12-25</span>
   </span>
 
     
