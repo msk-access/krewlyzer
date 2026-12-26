@@ -165,7 +165,8 @@ within the maximum length of one of the 10 Mb borders between the parts that thr
 pass, each is then counted in its own row and nothing is lost: the fragment is written from its read 1.
 
 Fragments that the blacklist excludes are in none of the counts. The end motifs come from every read
-that passes, so a lost fragment still gives one.
+that passes and is at least as long as a motif, so a lost fragment still gives one unless its read is
+shorter.
 
 ### GC Correction Factors Format
 
