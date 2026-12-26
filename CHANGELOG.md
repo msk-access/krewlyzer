@@ -225,8 +225,8 @@ All notable changes to this project will be documented in this file.
   in. The file is the same. On a generated BAM of 4.7 million fragments, on 8 threads, extraction
   took 4.8 s instead of 12.7 and at most 255 MB of memory instead of 411. A BED that cannot be
   written (a full disk) ends the run at once, with an error that names the file: it gave only the
-  system's reason. An extraction that fails once it has begun the BED removes it, or its error says
-  that it cannot.
+  system's reason. A pass over the BAM that fails once it has begun the BED removes it, or its error
+  says that it cannot.
 - **Extraction joins both reads of a fragment, and logs how they compare.** Each read was used by
   itself, so nothing could tell a fragment whose second read is missing from one whose reads
   disagree. The two are now joined by name into one record as the BAM is read, and the log counts
