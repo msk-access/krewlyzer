@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import gzip
 import math
+import multiprocessing
 import random
+import resource
 from collections import Counter, defaultdict
 from copy import copy
 from dataclasses import dataclass, field
@@ -397,7 +399,7 @@ def _write_regions(path: Path, regions, prefix: str) -> str:
 
 
 def extracted(
-    bam: Path, reference: Path, settings: Settings, directory: Path
+    bam: Path, reference: Path, settings: Settings, directory: Path, threads: int = 1
 ) -> Extraction:
     bed = directory / "fragments.bed.gz"
     targets = blacklist = None
@@ -415,7 +417,7 @@ def extracted(
             MIN_LEN,
             MAX_LEN,
             settings.kmer,
-            1,  # threads
+            threads,
             str(bed),
             "enable",  # count motifs
             blacklist,
@@ -463,3 +465,43 @@ def test_extraction_does_what_its_rules_say(settings, bam, reference, tmp_path):
     assert min(want.counts[how] for how in JOINED) > 0, "it lacks a way to join"
     assert sum(want.counts[how] for how in WRITTEN) == len(want.rows)
     assert extracted(bam, fasta, settings, tmp_path) == want
+
+
+def _apart(function, *args):
+    """``function(*args)`` in a process of its own, killed after a minute: the extractor's threads
+    are made once per process, and a pass that hangs must not hold the suite."""
+    with multiprocessing.get_context("spawn").Pool(1) as pool:
+        return pool.apply_async(function, args).get(timeout=60)
+
+
+def test_threads_change_nothing(bam, reference, tmp_path):
+    """On several threads the chunks finish in any order."""
+    fasta, _ = reference
+    settings, apart = SETTINGS[0], tmp_path / "apart"
+    apart.mkdir()
+    several = _apart(extracted, bam, fasta, settings, apart, 8)
+    assert several == extracted(bam, fasta, settings, tmp_path)
+
+
+def _the_error_on_a_full_disk(*args) -> Tuple[str, str]:
+    resource.setrlimit(resource.RLIMIT_FSIZE, (2_000, 2_000))
+    try:
+        extracted(*args)
+    except Exception as error:
+        return type(error).__name__, str(error)
+    return "", "no error"
+
+
+@pytest.mark.parametrize(
+    "n_fragments", [16_000, 1_000], ids=["while-reading", "on-closing"]
+)
+def test_a_bed_that_cannot_be_written_is_an_error(n_fragments, reference, tmp_path):
+    """The disk fills with the first contig's rows, while the others are still being read, or
+    only as the file is closed: until then a small BED is held in memory."""
+    fasta, _ = reference
+    bam = random_bam(tmp_path, seed=4, n_fragments=n_fragments)
+    kind, message = _apart(_the_error_on_a_full_disk, bam, fasta, SETTINGS[0], tmp_path)
+    assert kind == "OSError"
+    # Named by its name alone: its folders are named for the sample.
+    assert "fragments.bed.gz cannot be written" in message
+    assert str(tmp_path) not in message

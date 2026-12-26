@@ -12,11 +12,12 @@
 
 use pyo3::prelude::*;
 use std::fs::File;
-use std::io::Write;
+use std::io::{self, Write};
 use std::collections::HashMap;
 use std::io::BufRead;
 use rust_htslib::bam::{Read, Record};
 use std::path::Path;
+use std::sync::mpsc::sync_channel;
 use rayon::prelude::*;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::time::Duration;
@@ -413,6 +414,87 @@ impl Extraction<'_> {
     }
 }
 
+/// The fragment BED, written one contig at a time.
+///
+/// A contig's rows are sorted once its last chunk is in. They must be sorted because a fragment
+/// whose read 1 is the rightmost starts before that read, by up to the longest fragment, and so
+/// before the chunk its row comes from: sorting each chunk alone is not enough. Unsorted output
+/// makes tabix indexing fail outright, which takes every downstream feature with it. Fragments of
+/// one start stay in the order of their read 1 in the BAM.
+struct FragmentBed<'a> {
+    writer: bgzf::io::Writer<File>,
+    /// Every chunk, in the BAM's order, which is the order the contigs are written in.
+    chunks: &'a [Chunk],
+    /// The first chunk not taken yet, and its contig's rows from the chunks before it.
+    next: usize,
+    contig: Vec<Row>,
+    /// Rows of the chunks after `next` that are in already, by chunk.
+    early: HashMap<usize, Vec<Row>>,
+}
+
+impl<'a> FragmentBed<'a> {
+    fn create(path: &Path, chunks: &'a [Chunk]) -> io::Result<Self> {
+        let writer = bgzf::io::Writer::new(File::create(path)?);
+        Ok(Self { writer, chunks, next: 0, contig: Vec::new(), early: HashMap::new() })
+    }
+
+    /// Take the rows of chunk number `chunk`, and write every contig that is complete with them.
+    fn add(&mut self, chunk: usize, rows: Vec<Row>) -> io::Result<()> {
+        self.early.insert(chunk, rows);
+        while let Some(rows) = self.early.remove(&self.next) {
+            let Chunk { tid, chrom, .. } = &self.chunks[self.next];
+            self.next += 1;
+            self.contig.extend(rows);
+            if self.chunks.get(self.next).is_none_or(|next| next.tid != *tid) {
+                self.contig.sort_unstable_by_key(|row| (row.start, row.read));
+                for row in self.contig.drain(..) {
+                    writeln!(self.writer, "{chrom}\t{}\t{}\t{:.4}", row.start, row.end, row.gc)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Write the end-of-file marker.
+    fn finish(self) -> io::Result<()> {
+        self.writer.finish().map(drop)
+    }
+}
+
+/// Read every chunk on rayon's threads, add up their counts, and write the BED as they come in.
+fn extract(extraction: &Extraction, chunks: &[Chunk], bed_path: Option<&Path>, pb: &ProgressBar)
+    -> Result<ChunkResult, String> {
+    // Named by its name alone: its folders are named for the sample.
+    let unwritable = |e: io::Error| {
+        let name = bed_path.and_then(Path::file_name).unwrap_or_default().to_string_lossy();
+        format!("{name} cannot be written: {e}")
+    };
+    let mut bed = bed_path.map(|path| FragmentBed::create(path, chunks)).transpose().map_err(unwritable)?;
+
+    std::thread::scope(|scope| {
+        // While a contig is written, each thread can finish one chunk and go on with the next.
+        let (sender, results) = sync_channel(rayon::current_num_threads());
+        scope.spawn(move || {
+            // Handed out one by one in the BAM's order, so that few wait for one before them. A
+            // send fails once the loop below has ended on an error, and that ends the pass.
+            let _ = chunks.iter().enumerate().par_bridge()
+                .try_for_each_with(sender, |sender, (i, chunk)| sender.send((i, extraction.chunk(chunk))).ok());
+        });
+
+        let mut total = ChunkResult::default();
+        for (i, result) in results {
+            let mut result = result?;
+            if let Some(bed) = &mut bed {
+                bed.add(i, std::mem::take(&mut result.rows)).map_err(unwritable)?;
+            }
+            total.merge_counts(result);
+            pb.inc(1);
+        }
+        bed.map_or(Ok(()), FragmentBed::finish).map_err(unwritable)?;
+        Ok(total)
+    })
+}
+
 /// Unified Parallel Engine
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
@@ -555,52 +637,15 @@ pub fn process_bam_parallel(
         pb
     };
 
-    // Release GIL before par_iter to prevent pyo3-log deadlock
-    let results: Vec<ChunkResult> = py.allow_threads(|| {
-        chunks.par_iter().map(|chunk| {
-            let result = extraction.chunk(chunk);
-            pb.inc(1);
-            result
-        }).collect::<Result<Vec<_>, String>>()
-    }) // end py.allow_threads
-    .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
+    if let Some(path) = &output_bed_path {
+        info!("Writing BED to {}...", path);
+    }
+    // Release the GIL first: the threads log through pyo3-log, which takes it
+    let total = py.allow_threads(|| extract(&extraction, &chunks, output_bed_path.as_deref().map(Path::new), &pb))
+        .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
 
     pb.finish_with_message("Done processing chunks.");
-    
-    // Write BED if requested
-    if let Some(path) = output_bed_path {
-        info!("Writing BED to {}...", path);
-        let file = File::create(path)?;
-        let mut writer = bgzf::io::Writer::new(file);
 
-        // Emit each chromosome's fragments in coordinate order.
-        //
-        // Chunks arrive in header order, and every chunk of a chromosome is
-        // contiguous, so buffering one chromosome at a time is enough -- no
-        // need to hold the genome. Sorting is required because a fragment whose
-        // R1 is the rightmost mate starts before the read that produced it, by
-        // up to (max_len - read_length). That is small next to a 10Mb chunk but
-        // it does cross chunk boundaries, so a per-chunk sort would not be
-        // enough. Unsorted output makes tabix indexing fail outright, which
-        // takes every downstream feature with it.
-        // Fragments of one start stay in the order of their read 1 in the BAM.
-        let mut pending: Vec<&Row> = Vec::new();
-        for (i, (chunk, result)) in chunks.iter().zip(&results).enumerate() {
-            pending.extend(&result.rows);
-            if chunks.get(i + 1).is_none_or(|next| next.tid != chunk.tid) {
-                pending.sort_unstable_by_key(|row| (row.start, row.read));
-                for row in pending.drain(..) {
-                    writeln!(writer, "{}\t{}\t{}\t{:.4}", chunk.chrom, row.start, row.end, row.gc)?;
-                }
-            }
-        }
-        writer.finish()?;  // Ensure proper EOF marker
-    }
-    
-    let mut total = ChunkResult::default();
-    for result in results {
-        total.merge_counts(result);
-    }
     let joined = |how: Joined| total.joined.get(&how).copied().unwrap_or(0);
     let count = Joined::ALL.iter().filter(|(how, _)| how.has_row()).map(|&(how, _)| joined(how)).sum();
 

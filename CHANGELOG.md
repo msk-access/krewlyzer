@@ -220,6 +220,12 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **The fragment BED is written while the BAM is read.** Every fragment of the sample was held until
+  the last read was in, then sorted and written. A contig is now written as soon as its reads are
+  in. The file is the same. On a generated BAM of 4.7 million fragments, on 8 threads, extraction
+  took 4.8 s instead of 12.7 and at most 255 MB of memory instead of 411. A BED that cannot be
+  written (a full disk) ends the run at once, with an error that names the file: it gave only the
+  system's reason.
 - **Extraction joins both reads of a fragment, and logs how they compare.** Each read was used by
   itself, so nothing could tell a fragment whose second read is missing from one whose reads
   disagree. The two are now joined by name into one record as the BAM is read, and the log counts
