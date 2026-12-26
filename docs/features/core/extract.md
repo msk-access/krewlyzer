@@ -152,14 +152,20 @@ they compare:
 |------------|:---:|---------|
 | pairs agree | yes | Both reads pass the filters, and their outermost bases are the interval written |
 | pairs that do not | yes | Both pass, and their outermost bases are another interval |
-| read 2 absent | yes | The BAM has no read 2 that could be its mate: missing, unmapped, QC-fail, or with a template length outside the limits |
+| no read 2 joined | yes | Read 1 passes and no read 2 was joined to it |
 | read 2 refused | yes | Read 2 fails MAPQ, or the duplicate or proper-pair filter |
-| without read 1 | **no** | Read 2 passes; the BAM has no read 1 for it |
+| no read 1 joined | **no** | Read 2 passes and no read 1 was joined to it |
 | read 1 refused | **no** | Read 2 passes; read 1 fails MAPQ, or the duplicate or proper-pair filter |
 
-The last two are fragments that `extract` loses today. Fragments that the blacklist excludes are in
-none of the counts. The end motifs come from every read that passes, so a lost fragment still gives
-one.
+A read is joined to none when the BAM lacks its mate, or holds it unmapped, QC-fail or with a template
+length outside the limits. Such a read 2 is a fragment that `extract` loses today, as is one whose
+read 1 is refused. A read can also miss a mate that the BAM does hold: when the two start further
+apart than the maximum length, when several fragments share one name, or when a mate position is wrong
+within the maximum length of one of the 10 Mb borders between the parts that threads read. If both
+pass, each is then counted in its own row and nothing is lost: the fragment is written from its read 1.
+
+Fragments that the blacklist excludes are in none of the counts. The end motifs come from every read
+that passes, so a lost fragment still gives one.
 
 ### GC Correction Factors Format
 

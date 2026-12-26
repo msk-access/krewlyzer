@@ -2,8 +2,9 @@
 //!
 //! Extraction reads a BAM in chunks, on several threads. Every read belongs to exactly one chunk,
 //! the one that holds its [`owner_position`], whatever else the read says of its fragment; and two
-//! reads that agree on where they lie belong to the same one. There [`MatePairer`] joins them by
-//! name. A read whose mate never comes is a record of its own: no read is dropped here.
+//! reads that agree on where they lie, starting no further apart than the longest fragment, belong
+//! to the same one. There [`MatePairer`] joins them by name. A read that none joins is a record of
+//! its own: no read is dropped here.
 
 use std::collections::HashMap;
 
@@ -62,11 +63,12 @@ pub enum Joined {
     PairsAgree,
     /// Both reads pass, and their outermost bases are another interval than the one written.
     PairsDisagree,
-    /// Written from read 1; the BAM has no read 2 that a record takes.
+    /// Written from read 1; no read 2 joined it. The BAM lacks one that a record takes, or the two
+    /// do not lead to each other: see [`owner_position`] and [`MatePairer`].
     MateAbsent,
     /// Written from read 1; the filter refuses read 2.
     MateRejected,
-    /// Not written: the BAM has no read 1 that a record takes, and read 2 passes.
+    /// Not written: read 2 passes, and no read 1 joined it, for either of those reasons.
     FirstAbsent,
     /// Not written: the filter refuses read 1, and read 2 passes.
     FirstRejected,

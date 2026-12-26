@@ -98,9 +98,9 @@ impl Targets {
     }
 
     /// Whether `[start, end)` on `contig` (with or without `chr`) shares at least one base with a
-    /// target.
+    /// target. A fragment of length 0 has none to share.
     pub fn overlaps(&self, contig: &str, start: u64, end: u64) -> bool {
-        self.0.overlaps(contig, start, end)
+        start < end && self.0.overlaps(contig, start, end)
     }
 
     /// Whether a target base lies in `[start, end)` on `contig` or within `reach` bases of it.
@@ -128,7 +128,8 @@ pub struct TargetsById(HashMap<u32, ContigIntervals>);
 impl TargetsById {
     /// Whether `fragment` shares at least one base with a target.
     pub fn covers(&self, fragment: &Fragment) -> bool {
-        self.0.get(&fragment.chrom_id).is_some_and(|c| c.overlaps(fragment.start, fragment.end))
+        fragment.start < fragment.end
+            && self.0.get(&fragment.chrom_id).is_some_and(|c| c.overlaps(fragment.start, fragment.end))
     }
 }
 
@@ -212,14 +213,18 @@ mod tests {
         let t = targets("chr1\t10\t20\nGL000220.1\t0\t100\n");
         let mut chrom_map = ChromosomeMap::new();
         let by_id = t.by_id(&mut chrom_map);
-        for (contig, start, end) in [
-            ("1", 19, 30), ("1", 20, 30), ("1", 0, 10), ("1", 15, 15), ("GL000220.1", 50, 60),
-            ("2", 10, 20),
+        for (contig, start, end, covered) in [
+            ("1", 19, 30, true), ("1", 20, 30, false), ("1", 0, 10, false),
+            ("1", 15, 15, false), // inside a target, but without a base
+            ("GL000220.1", 50, 60, true), ("2", 10, 20, false),
         ] {
             let fragment = Fragment {
                 chrom_id: chrom_map.get_id(contig), start, end, length: end - start, gc: 0.0, weight: 1.0,
             };
-            assert_eq!(by_id.covers(&fragment), t.overlaps(contig, start, end), "{contig}:{start}-{end}");
+            assert_eq!(
+                (t.overlaps(contig, start, end), by_id.covers(&fragment)), (covered, covered),
+                "{contig}:{start}-{end}"
+            );
         }
     }
 

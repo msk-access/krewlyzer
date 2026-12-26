@@ -465,13 +465,11 @@ impl<'a> FragmentBed<'a> {
 fn extract(extraction: &Extraction, chunks: &[Chunk], bed_path: Option<&Path>, pb: &ProgressBar)
     -> Result<ChunkResult, String> {
     // Named by its name alone: its folders are named for the sample.
-    let unwritable = |e: io::Error| {
-        let name = bed_path.and_then(Path::file_name).unwrap_or_default().to_string_lossy();
-        format!("{name} cannot be written: {e}")
-    };
+    let name = bed_path.and_then(Path::file_name).unwrap_or_default().to_string_lossy();
+    let unwritable = |e: io::Error| format!("{name} cannot be written: {e}");
     let mut bed = bed_path.map(|path| FragmentBed::create(path, chunks)).transpose().map_err(unwritable)?;
 
-    std::thread::scope(|scope| {
+    let total = std::thread::scope(|scope| {
         // While a contig is written, each thread can finish one chunk and go on with the next.
         let (sender, results) = sync_channel(rayon::current_num_threads());
         scope.spawn(move || {
@@ -492,6 +490,11 @@ fn extract(extraction: &Extraction, chunks: &[Chunk], bed_path: Option<&Path>, p
         }
         bed.map_or(Ok(()), FragmentBed::finish).map_err(unwritable)?;
         Ok(total)
+    });
+    // The BED of a pass that failed holds part of the sample, and bgzf ends it as a whole one.
+    total.map_err(|cause: String| match bed_path.map(std::fs::remove_file) {
+        Some(Err(e)) => format!("{cause}; {name} holds part of the sample and cannot be removed: {e}"),
+        _ => cause,
     })
 }
 
@@ -652,9 +655,9 @@ pub fn process_bam_parallel(
     debug!("Total GC observation bins: {} off-target, {} on-target",
            total.off_target.gc_observations.len(), total.on_target.gc_observations.len());
     info!("Extracted {count} fragments");
-    info!("Their two reads: {} pairs agree on the fragment and {} do not; read 2 is absent from {} and \
-           refused by the filter in {}. Not extracted, for a fragment is written from its read 1: {} \
-           without read 1 and {} whose read 1 the filter refuses",
+    info!("Their two reads: {} pairs agree on the fragment and {} do not; {} have no read 2 joined to \
+           them and {} one that the filter refuses. Not extracted, for a fragment is written from its \
+           read 1: {} with no read 1 joined to them and {} with one that the filter refuses",
           joined(Joined::PairsAgree), joined(Joined::PairsDisagree), joined(Joined::MateAbsent),
           joined(Joined::MateRejected), joined(Joined::FirstAbsent), joined(Joined::FirstRejected));
     let on_count: u64 = total.on_target.end_motifs.values().sum();

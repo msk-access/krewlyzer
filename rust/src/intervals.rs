@@ -1,6 +1,7 @@
-//! Sorted genomic intervals and the one rule for overlapping them: `[start, end)` and an interval
-//! share at least one base. The targets and the blacklist are both searched by it, each keeping its
-//! own rules for reading its file (`targets.rs`, `extract_motif.rs`).
+//! Sorted genomic intervals and the one rule for overlapping them: an interval overlaps
+//! `[start, end)` when it starts before `end` and ends after `start`. Where both cover a base, that
+//! is sharing one. The targets and the blacklist are both searched by it, each keeping its own rules
+//! for reading its file and for a fragment without a base (`targets.rs`, `extract_motif.rs`).
 //!
 //! Contig names go through [`norm_chrom`] on the way in and in every query, so `chr1` and `1` are
 //! one contig.
@@ -26,19 +27,16 @@ impl ContigIntervals {
         Self { intervals, max_end }
     }
 
-    /// How many intervals start before `end`: the only ones that can share a base with a query
-    /// that ends there.
+    /// How many intervals start before `end`: the only ones that can overlap a query that ends
+    /// there.
     fn before(&self, end: u64) -> usize {
         self.intervals.partition_point(|&(s, _)| s < end)
     }
 
-    /// Whether `[start, end)` shares at least one base with an interval.
+    /// Whether an interval overlaps `[start, end)`.
     pub fn overlaps(&self, start: u64, end: u64) -> bool {
-        if start >= end {
-            return false;
-        }
-        // One of the intervals that start before `end` shares a base with the query exactly when
-        // the largest end among them is past `start`.
+        // One of the intervals that start before `end` does exactly when the largest end among
+        // them is past `start`.
         let k = self.before(end);
         k > 0 && self.max_end[k - 1] > start
     }
@@ -62,12 +60,12 @@ impl<S: AsRef<str>> FromIterator<(S, u64, u64)> for Intervals {
 }
 
 impl Intervals {
-    /// Whether `[start, end)` on `contig` shares at least one base with an interval.
+    /// Whether an interval overlaps `[start, end)` on `contig`.
     pub fn overlaps(&self, contig: &str, start: u64, end: u64) -> bool {
         self.contigs.get(norm_chrom(contig)).is_some_and(|c| c.overlaps(start, end))
     }
 
-    /// The intervals that share a base with `[start, end)` on `contig`, in order.
+    /// The intervals that overlap `[start, end)` on `contig`, in order.
     pub fn overlapping(&self, contig: &str, start: u64, end: u64) -> Vec<(u64, u64)> {
         self.contigs.get(norm_chrom(contig)).map_or_else(Vec::new, |c| {
             c.intervals[..c.before(end)].iter().copied().filter(|&(_, e)| e > start).collect()
@@ -91,7 +89,7 @@ mod tests {
 
     /// Every query on a small contig against a direct scan, for the layouts a search over sorted
     /// starts can get wrong: nested, repeated, touching, and the zero-length and reversed entries a
-    /// blacklist may hold.
+    /// blacklist may hold. A read of template length 0 is a query without a base.
     #[test]
     fn a_search_finds_what_a_direct_scan_finds() {
         let layouts: [&[(u64, u64)]; 6] = [
@@ -107,7 +105,7 @@ mod tests {
             let mut sorted = layout.to_vec();
             sorted.sort_unstable();
             for start in 0..30 {
-                for end in start + 1..=30 {
+                for end in start..=30 {
                     let scan: Vec<(u64, u64)> =
                         sorted.iter().copied().filter(|&(s, e)| start < e && end > s).collect();
                     let query = format!("[{start}, {end}) over {layout:?}");
@@ -115,7 +113,6 @@ mod tests {
                     assert_eq!(intervals.overlapping("chr1", start, end), scan, "{query}");
                     assert!(!intervals.overlaps("2", start, end), "{query}, on another contig");
                 }
-                assert!(!intervals.overlaps("1", start, start), "no base in [{start}, {start}), {layout:?}");
             }
         }
     }

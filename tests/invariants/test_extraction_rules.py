@@ -505,3 +505,4 @@ def test_a_bed_that_cannot_be_written_is_an_error(n_fragments, reference, tmp_pa
     # Named by its name alone: its folders are named for the sample.
     assert "fragments.bed.gz cannot be written" in message
     assert str(tmp_path) not in message
+    assert not (tmp_path / "fragments.bed.gz").exists(), "it holds part of the sample"

@@ -146,7 +146,7 @@ class extract_motif:
         ``fragment_counts``: ``fragments_on_missing_contig`` and ``gc_fetch_failed``, the fragments
         without GC; and how each fragment's two reads joined. The first four add up to
         ``fragment_count``: ``pairs_agree`` (the reads' outermost bases are the fragment written),
-        ``pairs_disagree``, ``mate_absent`` and ``mate_rejected`` (read 2 is not there, or the
+        ``pairs_disagree``, ``mate_absent`` and ``mate_rejected`` (no read 2 joined it, or the
         filters refuse it). ``first_absent`` and ``first_rejected`` say the same of read 1, for the
         fragments that are not written because a row comes from read 1.
         """

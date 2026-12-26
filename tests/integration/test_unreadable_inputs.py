@@ -194,12 +194,16 @@ def test_an_intact_bam_passes_the_check(inputs):
 def _a_damaged_bam_fails(tool: str, inputs: dict, tmp_path: Path) -> None:
     bam = inputs["bam"]["damaged"]
     assert _core.check_bam(str(bam)) is None, "whole, so the check passes it"
-    code, text = _run(_command(tool, bam, inputs["ref"], tmp_path / "out", inputs))
+    out = tmp_path / "out"
+    code, text = _run(_command(tool, bam, inputs["ref"], out, inputs))
 
     assert code > 0, f"{tool} on a damaged BAM: exit {code}, expected an error. {text}"
     assert (
         bam.name in text and "cannot be decoded" in text
     ), f"{tool} did not name the BAM and why: {text[-600:]}"
+    # Closed early, a BED of part of the sample still ends as a whole one does.
+    left = [path.name for path in out.rglob("*.bed.gz")]
+    assert not left, f"{tool} left {left}"
 
 
 # Each reads the BAM through a Rust loop that skipped a read it could not decode.

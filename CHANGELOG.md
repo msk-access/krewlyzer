@@ -225,14 +225,14 @@ All notable changes to this project will be documented in this file.
   in. The file is the same. On a generated BAM of 4.7 million fragments, on 8 threads, extraction
   took 4.8 s instead of 12.7 and at most 255 MB of memory instead of 411. A BED that cannot be
   written (a full disk) ends the run at once, with an error that names the file: it gave only the
-  system's reason.
+  system's reason. No BED is left by an extraction that fails.
 - **Extraction joins both reads of a fragment, and logs how they compare.** Each read was used by
   itself, so nothing could tell a fragment whose second read is missing from one whose reads
   disagree. The two are now joined by name into one record as the BAM is read, and the log counts
-  the pairs that agree on the fragment, those that do not, the fragments whose read 2 is absent or
-  refused by the filters, and those lost because their read 1 is. The rows, motifs and GC counts
-  follow the same rules as before, and no output changes: `test_extraction_rules.py` compares them
-  with those rules written a second time.
+  the pairs that agree on the fragment, those that do not, the fragments with no read 2 joined to
+  them or one that the filters refuse, and those not written because that holds for their read 1.
+  The rows, motifs and GC counts follow the same rules as before, and no output changes:
+  `test_extraction_rules.py` compares them with those rules written a second time.
 - **The blacklist is searched as the targets are.** Extraction compared the fragment of every read
   with every region of the blacklist, one after another. It now finds the regions near it with the
   sorted search the targets already used, which both share (`intervals.rs`). No output changes.
