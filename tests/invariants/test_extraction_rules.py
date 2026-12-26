@@ -1,0 +1,385 @@
+"""The extractor against its own rules, written a second time, on random BAMs.
+
+``by_the_rules`` is a slow, plain extraction: pysam and Python, one read at a
+time, no chunks, nothing from ``_core``. The shipped extractor has to give the
+same rows in the same order, the same motif and GC counts, for BAMs in which
+everything a read can carry is drawn at random: clips, indels, flags, MAPQ, a
+missing mate, a template length or mate position that is wrong, names used
+twice, fragments over the chunk boundary, on a contig's first or last base, on a
+contig shorter than a fragment or absent from the reference.
+
+It states what extraction **does**, right or wrong; ``test_truth_baseline.py``
+states where that is wrong. A change of rule changes ``by_the_rules`` in the same
+commit, and a change that is meant to alter no rule leaves this file alone.
+"""
+
+from __future__ import annotations
+
+import gzip
+import math
+import random
+from collections import Counter
+from copy import copy
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import pysam
+import pytest
+
+from krewlyzer import _core
+
+from .synth import Contig, _header
+from .truth import ABSENT, CHUNK, CHUNK_CONTIG, MAIN, make_truth_reference, revcomp
+
+pytestmark = [pytest.mark.invariant, pytest.mark.rust]
+
+MIN_MAPQ, MIN_LEN, MAX_LEN = 20, 65, 1000
+
+#: Shorter than the longest fragment, so a fetch or a span can reach past both its ends.
+SHORT = Contig("chr3", 700)
+CONTIGS = (MAIN, CHUNK_CONTIG, SHORT, ABSENT)
+
+#: Regions a fragment can miss, touch or cross: overlapping, nested, on the chunk boundary, on the
+#: contig the reference lacks. The blacklist also has a zero-length entry, which it accepts.
+TARGETS = (
+    ("chr1", 20_000, 20_200),
+    ("chr1", 20_050, 20_100),
+    ("chr1", 40_000, 40_200),
+    ("chr2", CHUNK - 150, CHUNK - 50),
+    ("chr2", CHUNK + 300, CHUNK + 400),
+    ("chrZ", 5_000, 5_300),
+)
+BLACKLIST = (
+    ("chr1", 20_600, 20_700),
+    ("chr1", 20_620, 20_640),
+    ("chr1", 19_300, 19_300),
+    ("chr2", CHUNK - 500, CHUNK - 450),
+    ("chrZ", 7_000, 7_100),
+)
+
+
+@dataclass(frozen=True)
+class Settings:
+    name: str
+    require_proper_pair: bool = False
+    skip_duplicates: bool = True
+    kmer: int = 4
+    targets: bool = True
+    blacklist: bool = True
+    prefix: str = "chr"  # how the region files name a contig
+
+
+SETTINGS = (
+    Settings("pipeline"),
+    Settings("cli", require_proper_pair=True, targets=False, blacklist=False),
+    Settings("duplicates_kept", skip_duplicates=False, kmer=5, targets=False),
+    Settings("regions_without_chr", prefix=""),
+)
+
+
+def _counters() -> Tuple[Dict, Dict]:
+    return Counter(), Counter()
+
+
+@dataclass
+class Extraction:
+    """What an extraction gives. Each pair is (off-target, on-target)."""
+
+    rows: List[Tuple[str, int, int, str]] = field(default_factory=list)
+    end_motifs: Tuple[Dict, Dict] = field(default_factory=_counters)
+    bp_motifs: Tuple[Dict, Dict] = field(default_factory=_counters)
+    gc: Tuple[Dict, Dict] = field(default_factory=_counters)
+    count: int = 0
+    contigs: Dict[str, int] = field(default_factory=dict)
+
+
+# --------------------------------------------------------------------------
+# The random BAM
+# --------------------------------------------------------------------------
+
+
+def _length(rng: random.Random) -> int:
+    if rng.random() < 0.1:  # either side of both limits
+        return rng.choice((MIN_LEN - 1, MIN_LEN, MAX_LEN, MAX_LEN + 1))
+    return rng.randint(40, 1_100)
+
+
+def _place(rng: random.Random, length: int) -> Tuple[Contig, int, int]:
+    """(contig, start, end) of a fragment, most of them where a rule can go wrong."""
+    zone = rng.random()
+    if zone < 0.30:
+        contig, start = CHUNK_CONTIG, rng.randint(CHUNK - 1_200, CHUNK + 900)
+    elif zone < 0.50:
+        contig, start = MAIN, rng.randint(19_000, 21_000)
+    elif zone < 0.60:  # one end exactly at a region's edge, or one base over it
+        name, a, b = rng.choice(TARGETS + BLACKLIST)
+        contig = next(c for c in CONTIGS if c.name == name)
+        start = rng.choice((a - length, b)) + rng.choice((-1, 0, 1))
+    elif zone < 0.68:  # many fragments sharing a start, some of them over the boundary
+        contig, start = rng.choice(((MAIN, 90_000), (CHUNK_CONTIG, CHUNK - 60)))
+    elif zone < 0.74:
+        contig = rng.choice(CONTIGS)
+        start = rng.choice((0, contig.length - length))
+    elif zone < 0.80:
+        contig, start = SHORT, rng.randint(0, SHORT.length)
+    elif zone < 0.85:
+        contig, start = ABSENT, rng.randint(4_000, 8_000)
+    else:
+        contig, start = MAIN, rng.randint(0, MAIN.length)
+    start = max(0, min(start, contig.length - length))
+    return contig, start, min(start + length, contig.length)
+
+
+def _cigar(rng: random.Random, span: int) -> List[Tuple[int, int]]:
+    """A CIGAR over ``span`` reference bases: soft clips, one insertion, one deletion."""
+    cigar = [(0, span)]
+    if span > 10 and rng.random() < 0.1:
+        a, gap = rng.randint(1, 4), rng.randint(1, 4)
+        cigar = [(0, a), (2, gap), (0, span - a - gap)]
+    elif span > 10 and rng.random() < 0.1:
+        a = rng.randint(1, 4)
+        cigar = [(0, a), (1, rng.randint(1, 4)), (0, span - a)]
+    if rng.random() < 0.5:  # near the read's other end
+        cigar.reverse()
+    if rng.random() < 0.1:
+        cigar.insert(0, (4, rng.randint(1, 8)))
+    if rng.random() < 0.1:
+        cigar.append((4, rng.randint(1, 8)))
+    return cigar
+
+
+def _reads(rng: random.Random, name: str) -> List[pysam.AlignedSegment]:
+    """One fragment's reads: usually two that agree, often not."""
+    contig, start, end = _place(rng, _length(rng))
+    tid = CONTIGS.index(contig)
+    length = end - start
+    spans = [min(length, rng.randint(30, 60)) for _ in range(2)]
+    if rng.random() < 0.01:  # fewer bases than the motif is long
+        spans[rng.randrange(2)] = 3
+    positions = (start, end - spans[1])
+    first = rng.randrange(2)  # which read, left or right, is read 1
+    proper = rng.random() < 0.9
+    duplicate = rng.random() < 0.05
+    missing = rng.randrange(2) if rng.random() < 0.1 else None
+
+    reads = []
+    for side in (0, 1):
+        if side == missing:
+            continue
+        read = pysam.AlignedSegment()
+        read.query_name = name
+        read.reference_id = tid
+        read.reference_start = positions[side]
+        read.cigartuples = _cigar(rng, spans[side])
+        bases = "ACGTN" if rng.random() < 0.05 else "ACGT"
+        read.query_sequence = "".join(
+            rng.choices(bases, k=sum(n for op, n in read.cigartuples if op != 2))
+        )
+        read.mapping_quality = rng.choice((60, 60, 60, 60, 60, 60, 0, 19, 20, 37))
+
+        read.is_paired = True
+        read.is_proper_pair = proper
+        read.is_read1, read.is_read2 = side == first, side != first
+        read.is_reverse = (side == 1) != (rng.random() < 0.05)
+        read.is_duplicate = duplicate or rng.random() < 0.03
+        read.is_qcfail = rng.random() < 0.02
+
+        read.next_reference_id = tid
+        read.next_reference_start = positions[1 - side]
+        if rng.random() < 0.03:  # the mate's position is wrong
+            moved = positions[1 - side] + rng.randint(-2_000, 2_000)
+            read.next_reference_start = max(0, moved)
+        elif rng.random() < 0.01:  # or its contig
+            read.next_reference_id = (tid + 1) % len(CONTIGS)
+        read.template_length = length if side == 0 else -length
+        if rng.random() < 0.03:
+            read.template_length += rng.randint(-30, 30)
+        elif rng.random() < 0.02:
+            read.template_length *= rng.choice((0, -1))
+        reads.append(read)
+
+        if rng.random() < 0.04:  # another record of this read, none of which counts
+            other = copy(read)
+            kind = rng.choice(("is_secondary", "is_supplementary", "is_unmapped"))
+            setattr(other, kind, True)
+            reads.append(other)
+    return reads
+
+
+def random_bam(directory: Path, seed: int, n_fragments: int = 4_000) -> Path:
+    """A sorted, indexed BAM of ``n_fragments`` random fragments on ``CONTIGS``."""
+    rng = random.Random(seed)
+    unsorted, path = directory / "unsorted.bam", directory / f"seed{seed}.bam"
+    with pysam.AlignmentFile(str(unsorted), "wb", header=_header(CONTIGS)) as bam:
+        name = ""
+        for i in range(n_fragments):
+            if i == 0 or rng.random() >= 0.01:  # 1% share the name before them
+                name = f"fragment{i}"
+            for read in _reads(rng, name):
+                bam.write(read)
+    pysam.sort("-o", str(path), str(unsorted))
+    pysam.index(str(path))
+    unsorted.unlink()
+    return path
+
+
+# --------------------------------------------------------------------------
+# Today's rules
+# --------------------------------------------------------------------------
+
+
+def _hits(regions, contig: str, start: int, end: int) -> bool:
+    return any(c == contig and start < b and end > a for c, a, b in regions)
+
+
+def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extraction:
+    """What the extractor should give, one read at a time in the BAM's order."""
+    out = Extraction()
+    n_absent = 0
+    context = math.ceil(settings.kmer / 2)
+    rows: Dict[str, List[Tuple[str, int, int, str]]] = {c.name: [] for c in CONTIGS}
+    with pysam.AlignmentFile(str(bam)) as handle:
+        for read in handle.fetch(until_eof=True):
+            if read.is_unmapped or read.is_secondary or read.is_supplementary:
+                continue
+            if read.is_qcfail or read.mapping_quality < MIN_MAPQ:
+                continue
+            if settings.skip_duplicates and read.is_duplicate:
+                continue
+            if settings.require_proper_pair and not read.is_proper_pair:
+                continue
+
+            # The fragment is this read's outer end and the aligner's template length.
+            length = abs(read.template_length)
+            if not MIN_LEN <= length <= MAX_LEN:
+                continue
+            contig = read.reference_name
+            if read.template_length >= 0:
+                start, end = read.reference_start, read.reference_start + length
+            else:
+                start, end = max(0, read.reference_end - length), read.reference_end
+            if settings.blacklist and _hits(BLACKLIST, contig, start, end):
+                continue
+            on = int(settings.targets and _hits(TARGETS, contig, start, end))
+            seq: Optional[str] = seqs.get(contig)
+
+            # One row, one count and one GC observation per fragment, from read 1.
+            if read.is_read1:
+                out.count += 1
+                gc = 0.0
+                if seq is None:
+                    n_absent += 1
+                else:
+                    insert = seq[start:end]
+                    acgt = sum(insert.count(b) for b in "ACGT")
+                    if acgt:
+                        gc = (insert.count("G") + insert.count("C")) / acgt
+                    length_bin = min(max(length - 60, 0) // 5, 67)
+                    out.gc[on][length_bin, math.floor(gc * 100 + 0.5)] += 1
+                rows[contig].append((contig, start, end, f"{gc:.4f}"))
+
+            # One end motif and one breakpoint motif per read, from its 5' end.
+            bases = read.query_sequence
+            if len(bases) < settings.kmer:
+                continue
+            if read.is_reverse:
+                motif = revcomp(bases[-settings.kmer :])
+            else:
+                motif = bases[: settings.kmer]
+            out.end_motifs[on][motif] += 1
+            if seq is None:
+                continue
+            if read.is_reverse:
+                at = read.reference_end
+                breakpoint_motif = motif[:context] + seq[at : at + context]
+            else:
+                at = read.reference_start
+                # Nothing lies before a contig's first base; that base is taken instead.
+                before = seq[max(0, at - context) : at] or seq[0]
+                breakpoint_motif = before + motif[:context]
+            out.bp_motifs[on][breakpoint_motif] += 1
+
+    for contig in CONTIGS:  # the header's order; by start, ties in the BAM's order
+        out.rows += sorted(rows[contig.name], key=lambda row: row[1])
+    out.contigs = {"fragments_on_missing_contig": n_absent, "gc_fetch_failed": 0}
+    return out
+
+
+# --------------------------------------------------------------------------
+# The shipped extractor
+# --------------------------------------------------------------------------
+
+
+def _write_regions(path: Path, regions, prefix: str) -> str:
+    path.write_text(
+        "".join(f"{prefix}{c.removeprefix('chr')}\t{a}\t{b}\n" for c, a, b in regions)
+    )
+    return str(path)
+
+
+def extracted(
+    bam: Path, reference: Path, settings: Settings, directory: Path
+) -> Extraction:
+    bed = directory / "fragments.bed.gz"
+    targets = blacklist = None
+    if settings.targets:
+        targets = _write_regions(directory / "targets.bed", TARGETS, settings.prefix)
+    if settings.blacklist:
+        blacklist = _write_regions(
+            directory / "blacklist.bed", BLACKLIST, settings.prefix
+        )
+    count, end, bp, gc, end_on, bp_on, gc_on, contigs, _ = (
+        _core.extract_motif.process_bam_parallel(
+            str(bam),
+            str(reference),
+            MIN_MAPQ,
+            MIN_LEN,
+            MAX_LEN,
+            settings.kmer,
+            1,  # threads
+            str(bed),
+            "enable",  # count motifs
+            blacklist,
+            targets,
+            settings.skip_duplicates,
+            settings.require_proper_pair,
+            True,  # silent
+        )
+    )
+    rows = []
+    with gzip.open(bed, "rt") as fh:
+        for line in fh:
+            contig, a, b, gc_text = line.rstrip("\n").split("\t")
+            rows.append((contig, int(a), int(b), gc_text))
+    return Extraction(rows, (end, end_on), (bp, bp_on), (gc, gc_on), count, contigs)
+
+
+# --------------------------------------------------------------------------
+# The comparison
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def reference(tmp_path_factory) -> Tuple[Path, Dict[str, str]]:
+    """The truth's reference with one more contig, ``SHORT``."""
+    path = tmp_path_factory.mktemp("reference") / "ref.fa"
+    seqs = make_truth_reference(path)
+    seqs[SHORT.name] = "".join(random.Random(5).choices("ACGT", k=SHORT.length))
+    with open(path, "a") as fh:
+        fh.write(f">{SHORT.name}\n{seqs[SHORT.name]}\n")
+    pysam.faidx(str(path))
+    return path, seqs
+
+
+@pytest.fixture(scope="module", params=[1, 2, 3], ids="seed{}".format)
+def bam(request, tmp_path_factory) -> Path:
+    return random_bam(tmp_path_factory.mktemp("bam"), request.param)
+
+
+@pytest.mark.parametrize("settings", SETTINGS, ids=lambda s: s.name)
+def test_extraction_does_what_its_rules_say(settings, bam, reference, tmp_path):
+    fasta, seqs = reference
+    want = by_the_rules(bam, seqs, settings)
+    assert len(want.rows) > 500, "the random BAM holds too few usable fragments"
+    assert extracted(bam, fasta, settings, tmp_path) == want
