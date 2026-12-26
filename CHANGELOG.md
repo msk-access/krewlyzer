@@ -220,6 +220,13 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **Extraction joins both reads of a fragment, and logs how they compare.** Each read was used by
+  itself, so nothing could tell a fragment whose second read is missing from one whose reads
+  disagree. The two are now joined by name into one record as the BAM is read, and the log counts
+  the pairs that agree on the fragment, those that do not, the fragments whose read 2 is absent or
+  refused by the filters, and those lost because their read 1 is. The rows, motifs and GC counts
+  follow the same rules as before, and no output changes: `test_extraction_rules.py` compares them
+  with those rules written a second time.
 - **The blacklist is searched as the targets are.** Extraction compared the fragment of every read
   with every region of the blacklist, one after another. It now finds the regions near it with the
   sorted search the targets already used, which both share (`intervals.rs`). No output changes.

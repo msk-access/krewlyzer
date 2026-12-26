@@ -102,6 +102,8 @@ def aggregate_by_gene(
 # ---------------------------------------------------------------------------
 
 class extract_motif:
+    CHUNK_BP: int  # bases of a contig one thread reads at a time
+
     @staticmethod
     def process_bam_parallel(
         bam_path: str,
@@ -127,7 +129,7 @@ class extract_motif:
         dict[str, int],  # end_motifs_on (on-target)
         dict[str, int],  # bp_motifs_on (on-target)
         dict[tuple[int, int], int],  # gc_observations_ontarget (on-target)
-        dict[str, int],  # contig guard: fragments_on_missing_contig, gc_fetch_failed
+        dict[str, int],  # fragment counts, by name: see below
         dict[
             tuple[int, int], int
         ],  # gc_expected_ontarget: what the on-target model is fitted against
@@ -135,11 +137,18 @@ class extract_motif:
         """Extract fragments and motifs from a BAM in parallel.
 
         Returns a 9-tuple of (fragment_count, end_motifs, bp_motifs, gc_obs, end_motifs_on,
-        bp_motifs_on, gc_obs_on, contig_guard, gc_expected_on). ``gc_expected_on`` counts the
+        bp_motifs_on, gc_obs_on, fragment_counts, gc_expected_on). ``gc_expected_on`` counts the
         fragments the targets could yield (each bin's midpoint length, inside the contig, clear of
         the blacklist), keyed as ``gc_obs_on``; empty without targets, without the BED, or when
         ``gc_correct`` is false and no model is to be fitted against them. Target
         regions match with or without a leading `chr`.
+
+        ``fragment_counts``: ``fragments_on_missing_contig`` and ``gc_fetch_failed``, the fragments
+        without GC; and how each fragment's two reads joined. The first four add up to
+        ``fragment_count``: ``pairs_agree`` (the reads' outermost bases are the fragment written),
+        ``pairs_disagree``, ``mate_absent`` and ``mate_rejected`` (read 2 is not there, or the
+        filters refuse it). ``first_absent`` and ``first_rejected`` say the same of read 1, for the
+        fragments that are not written because a row comes from read 1.
         """
         ...
 

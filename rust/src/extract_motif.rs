@@ -1,6 +1,7 @@
 //! BAM/CRAM Fragment Extraction with Motif Counting
 //!
-//! Extracts cfDNA fragments from BAM/CRAM files in a single pass:
+//! Extracts cfDNA fragments from BAM/CRAM files in a single pass, each from both its reads
+//! ([`crate::fragment`]):
 //! - Fragment coordinates → BED.gz output
 //! - End motif (EM) k-mer counts
 //! - Breakpoint motif (BPM) k-mer counts
@@ -14,7 +15,7 @@ use std::fs::File;
 use std::io::Write;
 use std::collections::HashMap;
 use std::io::BufRead;
-use rust_htslib::bam::Read;
+use rust_htslib::bam::{Read, Record};
 use std::path::Path;
 use rayon::prelude::*;
 use indicatif::{ProgressBar, ProgressStyle};
@@ -25,11 +26,17 @@ use noodles::bgzf;
 // Use shared utilities to avoid code duplication
 use crate::motif_utils::{reverse_complement, calculate_gc};
 use crate::contigs::ContigNames;
-use crate::fragment::tlen_span;
+use crate::filters::FilterPolicy;
+use crate::fragment::{owner_position, FragmentRecord, Joined, Mate, MatePairer};
 use crate::intervals::Intervals;
 use crate::targets::Targets;
 use crate::inputs::{open_bam, open_reference, undecodable_read, Reference};
 
+/// How many bases of a contig one chunk covers. Python tests put fragments on the boundary of two.
+pub const CHUNK_BP: u64 = 10_000_000;
+
+/// A stretch of a contig, read by one thread, and the fragments whose reads it owns
+/// ([`owner_position`]).
 struct Chunk {
     tid: u32,
     chrom: String,
@@ -38,46 +45,63 @@ struct Chunk {
     fasta_name: Option<String>,
     start: u64,
     end: u64,
+    /// Past `end` by the longest fragment, where the last of its fragments' reads can start.
+    fetch_end: u64,
 }
 
-// Result from a single chunk
-struct ChunkResult {
-    /// (fragment start, BED line). The start is kept alongside so the
-    /// writer can restore coordinate order: a reverse-oriented fragment
-    /// begins before the read that produced it, so read order is no longer
-    /// fragment order and tabix would reject the output.
-    fragments: Vec<(u64, String)>,
-    // Off-target motifs (primary - unbiased)
+/// One line of the fragment BED. Its contig is the chunk's.
+struct Row {
+    start: u64,
+    end: u64,
+    gc: f64,
+    /// The place of its read 1 in the BAM: position, and number among the reads that start there.
+    read: (i64, u32),
+}
+
+/// What is counted apart on and off target. Off-target is the main one: capture has not biased it.
+#[derive(Default)]
+struct Tallies {
     end_motifs: HashMap<String, u64>,
     bp_motifs: HashMap<String, u64>,
-    // On-target motifs (for comparison - PCR biased)
-    end_motifs_on: HashMap<String, u64>,
-    bp_motifs_on: HashMap<String, u64>,
-    count: u64,
-    // GC observations for correction factor computation
-    // Key: (length_bin, gc_percent), Value: count
-    gc_observations: HashMap<(u8, u8), u64>,         // Off-target (unbiased)
-    gc_observations_ontarget: HashMap<(u8, u8), u64>, // On-target (for panel mode)
+    /// By (length bin, GC percent), for the correction factors.
+    gc_observations: HashMap<(u8, u8), u64>,
+}
+
+#[derive(Default)]
+struct ChunkResult {
+    rows: Vec<Row>,
+    off_target: Tallies,
+    on_target: Tallies,
+    /// Every fragment the blacklist leaves in and at least one read passes for, by how its reads joined.
+    joined: HashMap<Joined, u64>,
     // Fragments whose contig the reference lacks (their GC cannot be computed), and fragments
     // whose GC fetch failed on a contig it has. Neither enters the GC observations.
     n_missing_contig: u64,
     n_gc_fetch_failed: u64,
 }
 
+fn add_counts<K: std::hash::Hash + Eq>(into: &mut HashMap<K, u64>, from: HashMap<K, u64>) {
+    for (key, n) in from {
+        *into.entry(key).or_default() += n;
+    }
+}
+
+impl Tallies {
+    fn merge(&mut self, other: Self) {
+        add_counts(&mut self.end_motifs, other.end_motifs);
+        add_counts(&mut self.bp_motifs, other.bp_motifs);
+        add_counts(&mut self.gc_observations, other.gc_observations);
+    }
+}
+
 impl ChunkResult {
-    fn new() -> Self {
-        Self {
-            fragments: Vec::new(),
-            end_motifs: HashMap::new(),
-            bp_motifs: HashMap::new(),
-            end_motifs_on: HashMap::new(),
-            bp_motifs_on: HashMap::new(),
-            count: 0,
-            gc_observations: HashMap::new(),
-            gc_observations_ontarget: HashMap::new(),
-            n_missing_contig: 0,
-            n_gc_fetch_failed: 0,
-        }
+    /// Add another chunk's counts, not its rows.
+    fn merge_counts(&mut self, other: Self) {
+        self.off_target.merge(other.off_target);
+        self.on_target.merge(other.on_target);
+        add_counts(&mut self.joined, other.joined);
+        self.n_missing_contig += other.n_missing_contig;
+        self.n_gc_fetch_failed += other.n_gc_fetch_failed;
     }
 }
 
@@ -227,16 +251,166 @@ pub(crate) fn on_target_expected(
     Ok(counts)
 }
 
-#[derive(Clone)]
-pub struct UnifiedConfig {
-    pub mapq: u8,
-    pub min_len: u32,
-    pub max_len: u32,
-    pub kmer: usize,
-    pub count_motifs: bool,
-    pub output_bed: bool,
-    pub skip_duplicates: bool,
-    pub require_proper_pair: bool,
+/// The first `k` bases of `read`, 5' to 3': the end motif of the fragment end it was read from.
+/// `None` when it is shorter.
+fn end_motif(read: &Record, k: usize) -> Option<Vec<u8>> {
+    let bases = read.seq();
+    let len = bases.len();
+    if len < k {
+        return None;
+    }
+    let take = |range: std::ops::Range<usize>| range.map(|i| bases[i]).collect::<Vec<u8>>();
+    Some(if read.is_reverse() { reverse_complement(&take(len - k..len)) } else { take(0..k) })
+}
+
+/// The breakpoint motif of the fragment end `mate` was read from: the `p` reference bases outside
+/// the fragment and the first `p` bases of the read's end motif. The reference's come first at a
+/// forward read, last at a reverse one.
+fn breakpoint_motif(fasta: &Reference, fasta_name: &str, mate: &Mate, motif: &[u8], p: usize) -> String {
+    let inside = &motif[..p.min(motif.len())];
+    let full = if mate.reverse {
+        let end = mate.end as usize;
+        [inside, &fasta.fetch_seq(fasta_name, end, end + p - 1).unwrap_or_default()].concat()
+    } else {
+        // `fetch_seq` takes its last base inclusive: at a contig's first base this fetches that base.
+        let pos = mate.pos as usize;
+        [&fasta.fetch_seq(fasta_name, pos.saturating_sub(p), pos.saturating_sub(1)).unwrap_or_default(), inside]
+            .concat()
+    };
+    String::from_utf8_lossy(&full).into_owned()
+}
+
+/// What a run extracts and by which rules: the same for every chunk.
+struct Extraction<'a> {
+    bam: &'a Path,
+    reference: &'a Path,
+    filter: FilterPolicy,
+    exclude: Intervals,
+    /// For the off-target GC model and motifs (panel data like MSK-ACCESS).
+    targets: Option<Targets>,
+    kmer: usize,
+    count_motifs: bool,
+    output_bed: bool,
+}
+
+impl Extraction<'_> {
+    fn chunk(&self, chunk: &Chunk) -> Result<ChunkResult, String> {
+        // Both opened on the main thread, so a failure here is the file failing under the run: an
+        // error, not a chunk of the sample quietly left out.
+        let mut bam = open_bam(self.bam)?;
+        // Only open FASTA if needed (for GC or Breakpoint Motif)
+        let fasta = if self.output_bed || (self.count_motifs && self.kmer > 0) {
+            Some(open_reference(self.reference)?)
+        } else {
+            None
+        };
+        bam.fetch((chunk.tid, chunk.start, chunk.fetch_end)).map_err(|e| {
+            format!(
+                "BAM {}: {}:{}-{} cannot be fetched: {e}",
+                self.bam.display(), chunk.chrom, chunk.start, chunk.fetch_end
+            )
+        })?;
+
+        let mut result = ChunkResult::default();
+        let mut pairer = MatePairer::new(self.filter.max_len);
+        let mut complete = Vec::new();
+        let (mut last_pos, mut nth_at_pos) = (-1, 0);
+        for read in bam.records() {
+            let read = read
+                .map_err(|e| undecodable_read(self.bam, &chunk.chrom, chunk.start, chunk.fetch_end, e))?;
+            nth_at_pos = if read.pos() == last_pos { nth_at_pos + 1 } else { 0 };
+            last_pos = read.pos();
+
+            let owned = (chunk.start..chunk.end).contains(&(owner_position(&read, self.filter.max_len) as u64));
+            if !owned || !self.filter.takes(&read) {
+                continue;
+            }
+            let mate = Mate {
+                pos: read.pos(),
+                end: read.cigar().end_pos(),
+                tlen: read.insert_size(),
+                reverse: read.is_reverse(),
+                passes: self.filter.passes(&read),
+                nth_at_pos,
+                end_motif: if self.count_motifs { end_motif(&read, self.kmer) } else { None },
+            };
+            pairer.push(read.qname(), read.is_first_in_template(), mate, &mut complete);
+            for record in complete.drain(..) {
+                self.count(&record, chunk, fasta.as_ref(), &mut result);
+            }
+        }
+        pairer.finish(&mut complete);
+        for record in &complete {
+            self.count(record, chunk, fasta.as_ref(), &mut result);
+        }
+        Ok(result)
+    }
+
+    /// Whether the fragment, where `mate` places it, is on-target; `None` when the blacklist
+    /// excludes it.
+    fn on_target(&self, chrom: &str, mate: &Mate) -> Option<bool> {
+        let (start, end) = mate.span();
+        if self.exclude.overlaps(chrom, start, end) {
+            return None;
+        }
+        Some(self.targets.as_ref().is_some_and(|t| t.overlaps(chrom, start, end)))
+    }
+
+    /// Count one fragment. Its row, GC and contig are read 1's alone, so that each pair counts
+    /// once; its motifs are every end's, so both reads'.
+    fn count(&self, record: &FragmentRecord, chunk: &Chunk, fasta: Option<&Reference>, result: &mut ChunkResult) {
+        if let Some((mate, joined)) = record.joined() {
+            if let Some(on_target) = self.on_target(&chunk.chrom, mate) {
+                *result.joined.entry(joined).or_default() += 1;
+                if joined.has_row() {
+                    self.count_row(mate, on_target, chunk, fasta, result);
+                }
+            }
+        }
+
+        for mate in record.mates().filter(|m| m.passes) {
+            let Some(motif) = &mate.end_motif else { continue };
+            let Some(on_target) = self.on_target(&chunk.chrom, mate) else { continue };
+            let tallies = if on_target { &mut result.on_target } else { &mut result.off_target };
+            *tallies.end_motifs.entry(String::from_utf8_lossy(motif).into_owned()).or_default() += 1;
+            if let (Some(name), Some(fa)) = (chunk.fasta_name.as_deref(), fasta) {
+                let motif = breakpoint_motif(fa, name, mate, motif, self.kmer.div_ceil(2));
+                *tallies.bp_motifs.entry(motif).or_default() += 1;
+            }
+        }
+    }
+
+    fn count_row(
+        &self, first: &Mate, on_target: bool, chunk: &Chunk, fasta: Option<&Reference>, result: &mut ChunkResult,
+    ) {
+        if chunk.fasta_name.is_none() { result.n_missing_contig += 1; }
+        if !self.output_bed { return; }
+
+        // None when the reference lacks the contig or the fetch fails. Such a fragment is still
+        // written (GC 0.0 in the BED, as before) but enters no GC observation: counted at 0% it
+        // would bias the model's lowest bin.
+        let (start, end) = first.span();
+        let gc = match (chunk.fasta_name.as_deref(), fasta) {
+            (Some(name), Some(fa)) => {
+                let gc = fragment_gc(fa, name, start, end);
+                if gc.is_none() { result.n_gc_fetch_failed += 1; }
+                gc
+            }
+            // Not reached: the reference opens above whenever the BED is written.
+            (Some(_), None) => { result.n_gc_fetch_failed += 1; None }
+            (None, _) => None,
+        };
+        result.rows.push(Row { start, end, gc: gc.unwrap_or(0.0), read: (first.pos, first.nth_at_pos) });
+
+        // GC observation for correction factor computation, in the bins and at the GC percent
+        // `on_target_expected` counts its fragments in.
+        if let Some(gc) = gc {
+            let length = first.tlen.unsigned_abs();
+            let length_bin = (length.saturating_sub(60) / 5).min(u64::from(GC_LENGTH_BINS - 1)) as u8;
+            let tallies = if on_target { &mut result.on_target } else { &mut result.off_target };
+            *tallies.gc_observations.entry((length_bin, gc_percent(gc))).or_default() += 1;
+        }
+    }
 }
 
 /// Unified Parallel Engine
@@ -268,7 +442,7 @@ pub fn process_bam_parallel(
     HashMap<String, u64>,     // end_motifs_on (on-target)
     HashMap<String, u64>,     // bp_motifs_on (on-target)
     HashMap<(u8, u8), u64>,   // gc_observations_ontarget (on-target)
-    HashMap<String, u64>,     // contig counts: fragments_on_missing_contig, gc_fetch_failed
+    HashMap<String, u64>,     // counts: fragments_on_missing_contig, gc_fetch_failed, and Joined's
     HashMap<(u8, u8), u64>,   // gc_expected_ontarget: what the on-target model is fitted against
 )> {
     
@@ -287,10 +461,6 @@ pub fn process_bam_parallel(
         Some(p) => load(&p)?,
         None => Intervals::default(),
     };
-    // To share with Rayon, we wrap in Arc
-    let exclude_arc = std::sync::Arc::new(exclude_regions);
-
-    // The targets, for the off-target GC model (panel data like MSK-ACCESS)
     let targets = match target_regions_path {
         Some(ref p) => {
             let targets = Targets::read(Path::new(p))
@@ -300,7 +470,6 @@ pub fn process_bam_parallel(
         },
         None => None,
     };
-    let targets = std::sync::Arc::new(targets);
 
     // The reference's contigs (names and lengths), for the one BAM-to-FASTA rule in contigs.rs.
     // A reference that cannot be opened is an error: it used to leave every fragment at GC 0.
@@ -314,22 +483,22 @@ pub fn process_bam_parallel(
     let gc_expected_ontarget = match targets.as_ref() {
         Some(t) if gc_correct && output_bed_path.is_some() => {
             let fa = open_reference(Path::new(&fasta_path)).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
-            on_target_expected(&fa, &contig_names, t, &exclude_arc).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?
+            on_target_expected(&fa, &contig_names, t, &exclude_regions).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?
         }
         _ => HashMap::new(),
     };
 
-    let config = UnifiedConfig {
-        mapq,
-        min_len,
-        max_len,
+    let extraction = Extraction {
+        bam: Path::new(&bam_path),
+        reference: Path::new(&fasta_path),
+        filter: FilterPolicy { mapq, min_len, max_len, skip_duplicates, require_proper_pair },
+        exclude: exclude_regions,
+        targets,
         kmer,
         count_motifs: output_motif_prefix.is_some(),
         output_bed: output_bed_path.is_some(),
-        skip_duplicates,
-        require_proper_pair,
     };
-    
+
     // 2. Scan Header for Chunks
     // We need to read the BAM header once to define chunks
     let bam_reader = open_bam(Path::new(&bam_path))
@@ -355,18 +524,17 @@ pub fn process_bam_parallel(
     }
 
     let mut chunks = Vec::new();
-    let chunk_size = 10_000_000; // 10Mb chunks
-
     for (tid, ((name, len), fasta_name)) in bam_contigs.iter().zip(fasta_names).enumerate() {
         let mut start = 0;
         while start < *len {
-            let end = (start + chunk_size).min(*len);
+            let end = (start + CHUNK_BP).min(*len);
             chunks.push(Chunk {
                 tid: tid as u32,
                 chrom: name.clone(),
                 fasta_name: fasta_name.clone(),
                 start,
                 end,
+                fetch_end: (end + u64::from(max_len)).min(*len),
             });
             start = end;
         }
@@ -389,188 +557,16 @@ pub fn process_bam_parallel(
 
     // Release GIL before par_iter to prevent pyo3-log deadlock
     let results: Vec<ChunkResult> = py.allow_threads(|| {
-        chunks.par_iter().map(|chunk| -> Result<ChunkResult, String> {
-        let mut result = ChunkResult::new();
-
-        // Thread-local readers. Both opened on the main thread, so a failure here is the file
-        // failing under the run: an error, not a chunk of the sample quietly left out.
-        let mut local_bam = open_bam(Path::new(&bam_path))?;
-
-        // Only open FASTA if needed (for GC or Breakpoint Motif)
-        let local_fasta = if config.output_bed || (config.count_motifs && kmer > 0) {
-            Some(open_reference(Path::new(&fasta_path))?)
-        } else { None };
-
-        // Fetch Region
-        local_bam.fetch((chunk.tid, chunk.start, chunk.end)).map_err(|e| {
-            format!("BAM {bam_path}: {}:{}-{} cannot be fetched: {e}", chunk.chrom, chunk.start, chunk.end)
-        })?;
-
-        // The reference's name for this contig, for every fetch below; `None` when it lacks it.
-        let fasta_name = chunk.fasta_name.as_deref();
-
-        let context_len = (config.kmer as f64 / 2.0).ceil() as usize;
-
-        for record_res in local_bam.records() {
-            let record = record_res.map_err(|e| {
-                undecodable_read(Path::new(&bam_path), &chunk.chrom, chunk.start, chunk.end, e)
-            })?;
-
-            // Standard Filters
-            if record.is_unmapped() || record.is_secondary() || record.is_supplementary() 
-               || record.is_quality_check_failed() { continue; }
-            
-            if config.skip_duplicates && record.is_duplicate() { continue; }
-            if record.mapq() < config.mapq { continue; }
-            
-            if config.require_proper_pair
-                 && (!record.is_paired() || !record.is_proper_pair()) { continue; }
-            
-            // Note: We iterate ALL reads in the chunk.
-            // But chunks overlap (boundary issues).
-            // Logic: process read only if its start position is within [chunk.start, chunk.end)
-            if (record.pos() as u64) < chunk.start || (record.pos() as u64) >= chunk.end {
-                continue;
-            }
-
-            // --- The fragment, from either mate ---
-            let tlen_signed = record.insert_size();
-            let tlen = tlen_signed.unsigned_abs();
-            if tlen < config.min_len as u64 || tlen > config.max_len as u64 { continue; }
-
-            let (start, end) = tlen_span(record.pos(), record.cigar().end_pos(), tlen_signed, tlen);
-
-            if exclude_arc.overlaps(&chunk.chrom, start, end) {
-                continue;
-            }
-            let is_on_target = targets.as_ref().as_ref().is_some_and(|t| t.overlaps(&chunk.chrom, start, end));
-
-            // --- Fragment count, contig counts, BED and GC: R1 only, so each pair counts once ---
-            if record.is_first_in_template() {
-                result.count += 1;
-                if fasta_name.is_none() { result.n_missing_contig += 1; }
-
-                if config.output_bed {
-                    // None when the reference lacks the contig or the fetch fails. Such a fragment
-                    // is still written (GC 0.0 in the BED, as before) but enters no GC observation:
-                    // counted at 0% it would bias the model's lowest bin.
-                    let gc = match (fasta_name, &local_fasta) {
-                        (Some(name), Some(fa)) => {
-                            let gc = fragment_gc(fa, name, start, end);
-                            if gc.is_none() { result.n_gc_fetch_failed += 1; }
-                            gc
-                        }
-                        // Not reached: the reference opens above whenever the BED is written.
-                        (Some(_), None) => { result.n_gc_fetch_failed += 1; None }
-                        (None, _) => None,
-                    };
-
-                    result
-                        .fragments
-                        .push((start, format!("{}\t{}\t{}\t{:.4}", chunk.chrom, start, end, gc.unwrap_or(0.0))));
-
-                    // GC observation for correction factor computation, in the bins and at the GC
-                    // percent `on_target_expected` counts its fragments in. Panel mode: separate
-                    // on-target and off-target for dual GC models.
-                    if let Some(gc) = gc {
-                        let length_bin = ((tlen.saturating_sub(60)) / 5).min(u64::from(GC_LENGTH_BINS - 1)) as u8;
-                        let gc_pct = gc_percent(gc);
-                        let observations = if is_on_target {
-                            &mut result.gc_observations_ontarget
-                        } else {
-                            &mut result.gc_observations
-                        };
-                        *observations.entry((length_bin, gc_pct)).or_insert(0) += 1;
-                    }
-                }
-            }
-            
-            // --- Motif Logic: every fragment end, so both mates ---
-            if config.count_motifs {
-                let seq = record.seq();
-                if seq.len() < config.kmer { continue; }
-                
-                let mut motif_seq: Vec<u8> = Vec::new();
-                let genomic_coords; 
-                
-                if !record.is_reverse() {
-                     for i in 0..config.kmer { motif_seq.push(seq[i]); }
-                     genomic_coords = (record.pos(), record.pos());
-                } else {
-                     let len = seq.len();
-                     let raw_end = &seq.as_bytes()[len-config.kmer..];
-                     motif_seq = reverse_complement(raw_end); 
-                     genomic_coords = (record.cigar().end_pos(), record.cigar().end_pos());
-                }
-                
-                // Store End Motif (route to on-target or off-target)
-                let motif_str = String::from_utf8_lossy(&motif_seq).to_string();
-                if is_on_target {
-                    *result.end_motifs_on.entry(motif_str.clone()).or_default() += 1;
-                } else {
-                    *result.end_motifs.entry(motif_str.clone()).or_default() += 1;
-                }
-                
-                // Breakpoint motif: reference context + fragment end, so it needs the FASTA.
-                // If FWD: Ref[pos-p..pos] + Frag[0..p]
-                // If REV: Frag[end-p..end] (RC) + Ref[end..end+p]
-                if let (Some(name), Some(fa)) = (fasta_name, &local_fasta) {
-                    let p = context_len;
-                    let bp_str = if !record.is_reverse() {
-                        let pos = genomic_coords.0 as usize;
-                        let ctx_start = pos.saturating_sub(p);
-                        let ref_seq = fa.fetch_seq(name, ctx_start, pos.saturating_sub(1)).unwrap_or_default();
-                        let frag_part = &motif_seq[0..p.min(motif_seq.len())];
-                        let full = [ref_seq, frag_part.to_vec()].concat();
-                        String::from_utf8_lossy(&full).to_string()
-                    } else {
-                        // Reverse
-                        let pos = genomic_coords.0 as usize; // end of mapping
-                        let ref_seq = fa.fetch_seq(name, pos, pos + p - 1).unwrap_or_default();
-                        let frag_part = &motif_seq[0..p.min(motif_seq.len())]; // acts as RC of end
-                        let full = [frag_part.to_vec(), ref_seq].concat();
-                        String::from_utf8_lossy(&full).to_string()
-                    };
-                    
-                    // Route BP motif to on-target or off-target
-                    if is_on_target {
-                        *result.bp_motifs_on.entry(bp_str).or_default() += 1;
-                    } else {
-                        *result.bp_motifs.entry(bp_str).or_default() += 1;
-                    }
-                }
-            }
-        }
-        
-        pb.inc(1);
-        Ok(result)
-    }).collect::<Result<Vec<_>, String>>()
+        chunks.par_iter().map(|chunk| {
+            let result = extraction.chunk(chunk);
+            pb.inc(1);
+            result
+        }).collect::<Result<Vec<_>, String>>()
     }) // end py.allow_threads
     .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
 
     pb.finish_with_message("Done processing chunks.");
     
-    // 4. Merge Results
-    info!("Merging results...");
-    let mut total_count = 0;
-    let (mut n_missing_contig, mut n_gc_fetch_failed) = (0u64, 0u64);
-    let mut final_end_motifs = HashMap::new();
-    let mut final_bp_motifs = HashMap::new();
-    let mut final_gc_observations: HashMap<(u8, u8), u64> = HashMap::new();
-    let mut final_gc_observations_ontarget: HashMap<(u8, u8), u64> = HashMap::new();
-
-    for res in &results {
-        total_count += res.count;
-        n_missing_contig += res.n_missing_contig;
-        n_gc_fetch_failed += res.n_gc_fetch_failed;
-        for ((len_bin, gc_pct), count) in &res.gc_observations {
-            *final_gc_observations.entry((*len_bin, *gc_pct)).or_insert(0) += count;
-        }
-        for ((len_bin, gc_pct), count) in &res.gc_observations_ontarget {
-            *final_gc_observations_ontarget.entry((*len_bin, *gc_pct)).or_insert(0) += count;
-        }
-    }
-
     // Write BED if requested
     if let Some(path) = output_bed_path {
         info!("Writing BED to {}...", path);
@@ -587,73 +583,52 @@ pub fn process_bam_parallel(
         // it does cross chunk boundaries, so a per-chunk sort would not be
         // enough. Unsorted output makes tabix indexing fail outright, which
         // takes every downstream feature with it.
-        let mut pending: Vec<(u64, &String)> = Vec::new();
-        let mut pending_chrom: Option<&str> = None;
-
-        let flush = |buf: &mut Vec<(u64, &String)>,
-                         w: &mut bgzf::io::Writer<File>|
-         -> std::io::Result<()> {
-            buf.sort_by_key(|(start, _)| *start);
-            for (_, line) in buf.iter() {
-                writeln!(w, "{}", line)?;
+        // Fragments of one start stay in the order of their read 1 in the BAM.
+        let mut pending: Vec<&Row> = Vec::new();
+        for (i, (chunk, result)) in chunks.iter().zip(&results).enumerate() {
+            pending.extend(&result.rows);
+            if chunks.get(i + 1).is_none_or(|next| next.tid != chunk.tid) {
+                pending.sort_unstable_by_key(|row| (row.start, row.read));
+                for row in pending.drain(..) {
+                    writeln!(writer, "{}\t{}\t{}\t{:.4}", chunk.chrom, row.start, row.end, row.gc)?;
+                }
             }
-            buf.clear();
-            Ok(())
-        };
-
-        for (chunk, res) in chunks.iter().zip(results.iter()) {
-            if pending_chrom != Some(chunk.chrom.as_str()) {
-                flush(&mut pending, &mut writer)?;
-                pending_chrom = Some(chunk.chrom.as_str());
-            }
-            pending.extend(res.fragments.iter().map(|(s, line)| (*s, line)));
         }
-        flush(&mut pending, &mut writer)?;
         writer.finish()?;  // Ensure proper EOF marker
     }
     
-    debug!("Total GC observation bins: {} off-target, {} on-target", 
-           final_gc_observations.len(), final_gc_observations_ontarget.len());
-    info!("Extracted {} fragments", total_count);
-    
-    // Merge Motifs (off-target and on-target separately)
-    let mut final_end_motifs_on = HashMap::new();
-    let mut final_bp_motifs_on = HashMap::new();
-    
-    if config.count_motifs {
-        for res in results {
-            // Off-target motifs
-            for (k, v) in res.end_motifs {
-                *final_end_motifs.entry(k).or_default() += v;
-            }
-            for (k, v) in res.bp_motifs {
-                *final_bp_motifs.entry(k).or_default() += v;
-            }
-            // On-target motifs
-            for (k, v) in res.end_motifs_on {
-                *final_end_motifs_on.entry(k).or_default() += v;
-            }
-            for (k, v) in res.bp_motifs_on {
-                *final_bp_motifs_on.entry(k).or_default() += v;
-            }
-        }
-        
-        // Log on-target counts if present
-        let on_count: u64 = final_end_motifs_on.values().sum();
-        let off_count: u64 = final_end_motifs.values().sum();
-        if on_count > 0 {
-            info!("Motif: {} off-target, {} on-target fragment ends", off_count, on_count);
-        }
+    let mut total = ChunkResult::default();
+    for result in results {
+        total.merge_counts(result);
     }
-    
+    let joined = |how: Joined| total.joined.get(&how).copied().unwrap_or(0);
+    let count = Joined::ALL.iter().filter(|(how, _)| how.has_row()).map(|&(how, _)| joined(how)).sum();
+
+    debug!("Total GC observation bins: {} off-target, {} on-target",
+           total.off_target.gc_observations.len(), total.on_target.gc_observations.len());
+    info!("Extracted {count} fragments");
+    info!("Their two reads: {} pairs agree on the fragment and {} do not; read 2 is absent from {} and \
+           refused by the filter in {}. Not extracted, for a fragment is written from its read 1: {} \
+           without read 1 and {} whose read 1 the filter refuses",
+          joined(Joined::PairsAgree), joined(Joined::PairsDisagree), joined(Joined::MateAbsent),
+          joined(Joined::MateRejected), joined(Joined::FirstAbsent), joined(Joined::FirstRejected));
+    let on_count: u64 = total.on_target.end_motifs.values().sum();
+    if on_count > 0 {
+        info!("Motif: {} off-target, {} on-target fragment ends",
+              total.off_target.end_motifs.values().sum::<u64>(), on_count);
+    }
+
     // Reported here; the policy (when to warn) is check_reference_contigs in core/gc_assets.py.
     info!("Contigs: {} fragments on contigs the reference lacks, {} failed GC fetches; neither enters a GC model",
-          n_missing_contig, n_gc_fetch_failed);
-    let guard: HashMap<String, u64> = [
-        ("fragments_on_missing_contig".to_string(), n_missing_contig),
-        ("gc_fetch_failed".to_string(), n_gc_fetch_failed),
-    ].into_iter().collect();
-    Ok((total_count, final_end_motifs, final_bp_motifs, final_gc_observations, final_end_motifs_on, final_bp_motifs_on, final_gc_observations_ontarget, guard, gc_expected_ontarget))
+          total.n_missing_contig, total.n_gc_fetch_failed);
+    let counts: HashMap<String, u64> = Joined::ALL.iter()
+        .map(|&(how, name)| (name, joined(how)))
+        .chain([("fragments_on_missing_contig", total.n_missing_contig), ("gc_fetch_failed", total.n_gc_fetch_failed)])
+        .map(|(name, n)| (name.to_string(), n))
+        .collect();
+    let (off, on) = (total.off_target, total.on_target);
+    Ok((count, off.end_motifs, off.bp_motifs, off.gc_observations, on.end_motifs, on.bp_motifs, on.gc_observations,
+        counts, gc_expected_ontarget))
 }
 
 #[cfg(test)]

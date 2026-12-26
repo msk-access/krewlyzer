@@ -89,7 +89,7 @@ lib.rs
 | `fragment.rs` | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
 | `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
-| `extract_motif.rs` | BAM parsing, fragment + motif extraction |
+| `extract_motif.rs` | BAM parsing, fragment + motif extraction from `fragment.rs`'s records |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS, GC utils |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
 | `fsd.rs` | Per-arm size distribution + PON log-ratio |

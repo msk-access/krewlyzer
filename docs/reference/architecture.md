@@ -53,7 +53,7 @@ The performance-critical functions are implemented in Rust and exposed to Python
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
 | `fragment.rs` | 15KB | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
 | `intervals.rs` | 4KB | The one overlap rule, a sorted search, for the targets and the blacklist |
-| `extract_motif.rs` | 17KB | BAM parsing, fragment extraction, motif counting |
+| `extract_motif.rs` | 17KB | BAM parsing, fragment extraction and motif counting from `fragment.rs`'s records |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |
 | `region_mds.rs` | 18KB | Per-region MDS analysis (Helzer et al.) |
 | `region_entropy.rs` | 15KB | TFBS/ATAC region entropy with panel support |

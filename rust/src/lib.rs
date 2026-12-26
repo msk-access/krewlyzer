@@ -101,6 +101,7 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Unified Engine (Extract+Motif)
     let extract_motif_mod = PyModule::new(m.py(), "extract_motif")?;
     extract_motif_mod.add_function(wrap_pyfunction!(extract_motif::process_bam_parallel, &extract_motif_mod)?)?;
+    extract_motif_mod.add("CHUNK_BP", extract_motif::CHUNK_BP)?;
     m.add_submodule(&extract_motif_mod)?;
 
     // Targets: the one reader of a targets file (digest and entry count)

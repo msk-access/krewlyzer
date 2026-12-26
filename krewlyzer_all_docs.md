@@ -896,7 +896,7 @@ lib.rs
 | `fragment.rs` | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
 | `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
-| `extract_motif.rs` | BAM parsing, fragment + motif extraction |
+| `extract_motif.rs` | BAM parsing, fragment + motif extraction from `fragment.rs`'s records |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS, GC utils |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
 | `fsd.rs` | Per-arm size distribution + PON log-ratio |
@@ -2094,6 +2094,25 @@ PON build's for each donor, work the same way.
 `--chromosomes` was removed. It was accepted and ignored, so a run asking for one chromosome
 wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:
 to lower memory, lower `--threads`.
+
+### How a Fragment's Two Reads Are Used
+
+A fragment is written once, from its read 1: that read's outer end and the aligner's template
+length give the interval. Its two reads are joined by name as the BAM is read, and the log says how
+they compare:
+
+| In the log | The fragment is written | Meaning |
+|------------|:---:|---------|
+| pairs agree | yes | Both reads pass the filters, and their outermost bases are the interval written |
+| pairs that do not | yes | Both pass, and their outermost bases are another interval |
+| read 2 absent | yes | The BAM has no read 2 that could be its mate: missing, unmapped, QC-fail, or with a template length outside the limits |
+| read 2 refused | yes | Read 2 fails MAPQ, or the duplicate or proper-pair filter |
+| without read 1 | **no** | Read 2 passes; the BAM has no read 1 for it |
+| read 1 refused | **no** | Read 2 passes; read 1 fails MAPQ, or the duplicate or proper-pair filter |
+
+The last two are fragments that `extract` loses today. Fragments that the blacklist excludes are in
+none of the counts. The end motifs come from every read that passes, so a lost fragment still gives
+one.
 
 ### GC Correction Factors Format
 
@@ -9409,7 +9428,7 @@ The performance-critical functions are implemented in Rust and exposed to Python
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
 | `fragment.rs` | 15KB | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
 | `intervals.rs` | 4KB | The one overlap rule, a sorted search, for the targets and the blacklist |
-| `extract_motif.rs` | 17KB | BAM parsing, fragment extraction, motif counting |
+| `extract_motif.rs` | 17KB | BAM parsing, fragment extraction and motif counting from `fragment.rs`'s records |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |
 | `region_mds.rs` | 18KB | Per-region MDS analysis (Helzer et al.) |
 | `region_entropy.rs` | 15KB | TFBS/ATAC region entropy with panel support |

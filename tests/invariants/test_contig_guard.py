@@ -52,6 +52,11 @@ def _extract(sample, reference, out=None, targets=None, exclude=None):
     )
 
 
+def _without_gc(result):
+    """(fragments on contigs the reference lacks, failed sequence fetches)."""
+    return result[7]["fragments_on_missing_contig"], result[7]["gc_fetch_failed"]
+
+
 def _bed_lines(path):
     with gzip.open(path, "rt") as fh:  # extract writes BGZF
         return fh.read().splitlines()
@@ -83,8 +88,8 @@ def test_a_reference_spelling_contigs_the_other_way_gives_the_same_result(
     assert (
         len(set(gc)) > 1 and same[2]
     ), "GC and breakpoint motifs must be real to compare"
-    assert renamed[7] == {"fragments_on_missing_contig": 0, "gc_fetch_failed": 0}
-    assert renamed[:7] == same[:7]  # counts, end and breakpoint motifs, GC observations
+    assert _without_gc(renamed) == (0, 0)
+    assert renamed == same  # every count, motif and GC observation
     assert _bed_lines(tmp_path / "renamed.bed.gz") == _bed_lines(
         tmp_path / "same.bed.gz"
     )
@@ -120,7 +125,7 @@ def test_fragments_on_a_contig_the_reference_lacks_are_counted_and_kept_out_of_g
         if line.startswith(f"{DECOY.name}\t")
     )
     assert 0 < on_decoy < result[0]
-    assert result[7] == {"fragments_on_missing_contig": on_decoy, "gc_fetch_failed": 0}
+    assert _without_gc(result) == (on_decoy, 0)
     observed = sum(result[3].values()) + sum(result[6].values())
     assert (
         observed == result[0] - on_decoy

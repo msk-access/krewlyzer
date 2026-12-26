@@ -56,7 +56,7 @@ pub fn tlen_span(pos: i64, end: i64, tlen: i64, length: u64) -> (u64, u64) {
 
 /// How a fragment's two reads stand to each other, and to extraction's rule that a fragment is
 /// written from its read 1, at the interval that read's TLEN gives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Joined {
     /// Both reads pass, and their outermost bases are the interval written.
     PairsAgree,
@@ -70,6 +70,23 @@ pub enum Joined {
     FirstAbsent,
     /// Not written: the filter refuses read 1, and read 2 passes.
     FirstRejected,
+}
+
+impl Joined {
+    /// Each with the name its count goes by.
+    pub const ALL: [(Self, &'static str); 6] = [
+        (Self::PairsAgree, "pairs_agree"),
+        (Self::PairsDisagree, "pairs_disagree"),
+        (Self::MateAbsent, "mate_absent"),
+        (Self::MateRejected, "mate_rejected"),
+        (Self::FirstAbsent, "first_absent"),
+        (Self::FirstRejected, "first_rejected"),
+    ];
+
+    /// Whether extraction writes the fragment.
+    pub fn has_row(self) -> bool {
+        !matches!(self, Self::FirstAbsent | Self::FirstRejected)
+    }
 }
 
 /// A fragment's reads: read 1, and the other. At least one is there.

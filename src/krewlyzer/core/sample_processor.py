@@ -185,8 +185,8 @@ class ExtractionResult:
     gc_observations_ontarget: Dict[Any, Any] = field(default_factory=dict)
     gc_expected_ontarget: Dict[Any, Any] = field(default_factory=dict)
 
-    # Contig guard counts from extract (fragments_on_missing_contig, gc_fetch_failed)
-    contig_guard: Dict[str, int] = field(default_factory=dict)
+    # Fragments without GC, and how each fragment's two reads joined: named in _core.pyi
+    fragment_counts: Dict[str, int] = field(default_factory=dict)
 
     # Derived data
     mds_score: float = 0.0
@@ -469,16 +469,16 @@ def extract_sample(
         em_counts_on_raw,
         bpm_counts_on_raw,
         gc_obs_on,
-        contig_guard,
+        fragment_counts,
         gc_expected_on,
     ) = result
 
     # Fragments on contigs the reference lacks (decoys, alts) and failed fetches have no GC and
     # enter no GC model; a wrong reference was already refused by extract.
-    contig_guard = dict(contig_guard or {})
+    fragment_counts = dict(fragment_counts or {})
     check_reference_contigs(
-        contig_guard.get("fragments_on_missing_contig", 0),
-        contig_guard.get("gc_fetch_failed", 0),
+        fragment_counts.get("fragments_on_missing_contig", 0),
+        fragment_counts.get("gc_fetch_failed", 0),
         fragment_count,
     )
 
@@ -528,7 +528,7 @@ def extract_sample(
         bpm_counts_ontarget=bpm_counts_ontarget,
         gc_observations_ontarget=gc_observations_ontarget,
         gc_expected_ontarget=dict(gc_expected_on),
-        contig_guard=contig_guard,
+        fragment_counts=fragment_counts,
         mds_score=mds_score,
         kmer_frequencies=kmer_frequencies,
         is_panel_mode=is_panel_mode,
@@ -966,9 +966,9 @@ def write_extraction_outputs(
         "filters_blacklist_sha256": result.blacklist_sha256,
         "gc_correction_computed": False,  # True below only if a table was written
         "fragments_on_missing_contig": int(
-            result.contig_guard.get("fragments_on_missing_contig", 0)
+            result.fragment_counts.get("fragments_on_missing_contig", 0)
         ),
-        "gc_fetch_failed": int(result.contig_guard.get("gc_fetch_failed", 0)),
+        "gc_fetch_failed": int(result.fragment_counts.get("gc_fetch_failed", 0)),
         "timestamp": datetime.now().isoformat(),
         # Which code made the folder: a folder extracted from a BED holds this record alone, and
         # build-pon reads its donors' code from it (#99).

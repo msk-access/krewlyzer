@@ -1,8 +1,9 @@
 """The extractor against its own rules, written a second time, on random BAMs.
 
 ``by_the_rules`` is a slow, plain extraction: pysam and Python, one read at a
-time, no chunks, nothing from ``_core``. The shipped extractor has to give the
-same rows in the same order, the same motif and GC counts, for BAMs in which
+time, nothing from ``_core`` but the chunk's size. The shipped extractor has to give the
+same rows in the same order, the same motif and GC counts, and the same count of
+how each fragment's two reads joined, for BAMs in which
 everything a read can carry is drawn at random: clips, indels, flags, MAPQ, a
 missing mate, a template length or mate position that is wrong, names used
 twice, fragments over the chunk boundary, on a contig's first or last base, on a
@@ -18,11 +19,11 @@ from __future__ import annotations
 import gzip
 import math
 import random
-from collections import Counter
+from collections import Counter, defaultdict
 from copy import copy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 import pysam
 import pytest
@@ -78,6 +79,12 @@ SETTINGS = (
 )
 
 
+#: How a fragment's two reads joined: first those of the rows written, then of the fragments that
+#: have no row, because a row is written from read 1 alone.
+WRITTEN = ("pairs_agree", "pairs_disagree", "mate_absent", "mate_rejected")
+JOINED = WRITTEN + ("first_absent", "first_rejected")
+
+
 def _counters() -> Tuple[Dict, Dict]:
     return Counter(), Counter()
 
@@ -91,7 +98,7 @@ class Extraction:
     bp_motifs: Tuple[Dict, Dict] = field(default_factory=_counters)
     gc: Tuple[Dict, Dict] = field(default_factory=_counters)
     count: int = 0
-    contigs: Dict[str, int] = field(default_factory=dict)
+    counts: Dict[str, int] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------
@@ -233,21 +240,64 @@ def _hits(regions, contig: str, start: int, end: int) -> bool:
     return any(c == contig and start < b and end > a for c, a, b in regions)
 
 
+class _Read(NamedTuple):
+    """What joining asks of a read."""
+
+    is_read1: bool
+    start: int
+    end: int
+    fragment: Tuple[int, int]  # as this read alone places it
+    passes: bool
+    blacklisted: bool
+
+
+def _fragments(reads: List[_Read]) -> Iterator[Dict[bool, _Read]]:
+    """One name's reads, in the BAM's order, as fragments: ``{is read 1: read}``. A read joins the
+    one before it if that one is not joined yet, has the other role, and starts within the longest
+    fragment."""
+    waiting = None
+    for read in reads:
+        if waiting is None:
+            waiting = read
+        elif (
+            waiting.is_read1 != read.is_read1 and read.start - waiting.start <= MAX_LEN
+        ):
+            yield {waiting.is_read1: waiting, read.is_read1: read}
+            waiting = None
+        else:
+            yield {waiting.is_read1: waiting}
+            waiting = read
+    if waiting is not None:
+        yield {waiting.is_read1: waiting}
+
+
+def _how_joined(first: Optional[_Read], second: Optional[_Read]) -> Optional[str]:
+    if first is not None and first.passes:
+        if first.blacklisted:
+            return None
+        if second is None:
+            return "mate_absent"
+        if not second.passes:
+            return "mate_rejected"
+        outermost = min(first.start, second.start), max(first.end, second.end)
+        return "pairs_agree" if outermost == first.fragment else "pairs_disagree"
+    if second is not None and second.passes and not second.blacklisted:
+        return "first_absent" if first is None else "first_rejected"
+    return None
+
+
 def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extraction:
     """What the extractor should give, one read at a time in the BAM's order."""
     out = Extraction()
     n_absent = 0
     context = math.ceil(settings.kmer / 2)
     rows: Dict[str, List[Tuple[str, int, int, str]]] = {c.name: [] for c in CONTIGS}
+    named: Dict[Tuple[str, int, str], List[_Read]] = defaultdict(list)
     with pysam.AlignmentFile(str(bam)) as handle:
         for read in handle.fetch(until_eof=True):
             if read.is_unmapped or read.is_secondary or read.is_supplementary:
                 continue
-            if read.is_qcfail or read.mapping_quality < MIN_MAPQ:
-                continue
-            if settings.skip_duplicates and read.is_duplicate:
-                continue
-            if settings.require_proper_pair and not read.is_proper_pair:
+            if read.is_qcfail:
                 continue
 
             # The fragment is this read's outer end and the aligner's template length.
@@ -259,7 +309,29 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
                 start, end = read.reference_start, read.reference_start + length
             else:
                 start, end = max(0, read.reference_end - length), read.reference_end
-            if settings.blacklist and _hits(BLACKLIST, contig, start, end):
+            passes = (
+                read.mapping_quality >= MIN_MAPQ
+                and not (settings.skip_duplicates and read.is_duplicate)
+                and (read.is_proper_pair or not settings.require_proper_pair)
+            )
+            blacklisted = settings.blacklist and _hits(BLACKLIST, contig, start, end)
+
+            # Two reads are joined only inside one chunk: the one that holds the leftmost of a
+            # read's own start and the one it reports for its mate, if that is near enough.
+            owner, mate = read.reference_start, read.next_reference_start
+            if mate >= 0 and abs(mate - owner) <= MAX_LEN:
+                owner = min(owner, mate)
+            named[contig, owner // CHUNK, read.query_name].append(
+                _Read(
+                    read.is_read1,
+                    read.reference_start,
+                    read.reference_end,
+                    (start, end),
+                    passes,
+                    blacklisted,
+                )
+            )
+            if blacklisted or not passes:
                 continue
             on = int(settings.targets and _hits(TARGETS, contig, start, end))
             seq: Optional[str] = seqs.get(contig)
@@ -302,7 +374,13 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
 
     for contig in CONTIGS:  # the header's order; by start, ties in the BAM's order
         out.rows += sorted(rows[contig.name], key=lambda row: row[1])
-    out.contigs = {"fragments_on_missing_contig": n_absent, "gc_fetch_failed": 0}
+    joined = Counter(
+        _how_joined(fragment.get(True), fragment.get(False))
+        for reads in named.values()
+        for fragment in _fragments(reads)
+    )
+    out.counts = {how: joined[how] for how in JOINED}
+    out.counts.update(fragments_on_missing_contig=n_absent, gc_fetch_failed=0)
     return out
 
 
@@ -329,7 +407,7 @@ def extracted(
         blacklist = _write_regions(
             directory / "blacklist.bed", BLACKLIST, settings.prefix
         )
-    count, end, bp, gc, end_on, bp_on, gc_on, contigs, _ = (
+    count, end, bp, gc, end_on, bp_on, gc_on, counts, _ = (
         _core.extract_motif.process_bam_parallel(
             str(bam),
             str(reference),
@@ -352,7 +430,7 @@ def extracted(
         for line in fh:
             contig, a, b, gc_text = line.rstrip("\n").split("\t")
             rows.append((contig, int(a), int(b), gc_text))
-    return Extraction(rows, (end, end_on), (bp, bp_on), (gc, gc_on), count, contigs)
+    return Extraction(rows, (end, end_on), (bp, bp_on), (gc, gc_on), count, counts)
 
 
 # --------------------------------------------------------------------------
@@ -382,4 +460,6 @@ def test_extraction_does_what_its_rules_say(settings, bam, reference, tmp_path):
     fasta, seqs = reference
     want = by_the_rules(bam, seqs, settings)
     assert len(want.rows) > 500, "the random BAM holds too few usable fragments"
+    assert min(want.counts[how] for how in JOINED) > 0, "it lacks a way to join"
+    assert sum(want.counts[how] for how in WRITTEN) == len(want.rows)
     assert extracted(bam, fasta, settings, tmp_path) == want
