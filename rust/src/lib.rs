@@ -39,6 +39,7 @@ pub mod mfsd;
 pub mod uxm;
 pub mod extract_motif;
 pub mod contigs;         // One BAM-to-FASTA contig-name rule
+pub mod intervals;       // The one overlap rule, for the targets and the blacklist
 pub mod targets;         // The one reader of a targets file
 pub mod inputs;          // One way to open a BAM or reference FASTA
 pub mod engine;

@@ -51,6 +51,7 @@ The performance-critical functions are implemented in Rust and exposed to Python
 |--------|------|---------|
 | `lib.rs` | 4KB | PyO3 module definition, thread config |
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
+| `intervals.rs` | 4KB | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `extract_motif.rs` | 17KB | BAM parsing, fragment extraction, motif counting |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |
 | `region_mds.rs` | 18KB | Per-region MDS analysis (Helzer et al.) |

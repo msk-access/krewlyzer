@@ -220,6 +220,9 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **The blacklist is searched as the targets are.** Extraction compared the fragment of every read
+  with every region of the blacklist, one after another. It now finds the regions near it with the
+  sorted search the targets already used, which both share (`intervals.rs`). No output changes.
 - **A data folder of another krewlyzer version is refused.** `KREWLYZER_DATA_DIR` names a clone
   that upgrading the package leaves as it was, and the runs went on with its earlier files: another
   release's targets, for one, with no message. The folder now holds a `DIGEST` of its data files,

@@ -12,7 +12,7 @@
 use pyo3::prelude::*;
 use std::fs::File;
 use std::io::Write;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::BufRead;
 use rust_htslib::bam::Read;
 use std::path::Path;
@@ -24,7 +24,8 @@ use noodles::bgzf;
 
 // Use shared utilities to avoid code duplication
 use crate::motif_utils::{reverse_complement, calculate_gc};
-use crate::contigs::{norm_chrom, ContigNames};
+use crate::contigs::ContigNames;
+use crate::intervals::Intervals;
 use crate::targets::Targets;
 use crate::inputs::{open_bam, open_reference, undecodable_read, Reference};
 
@@ -79,17 +80,16 @@ impl ChunkResult {
     }
 }
 
-/// The blacklist's regions (chrom, start, end), contig names without a leading `chr`, so `chr1` and
-/// `1` match; queries go through [`overlaps_region`], which normalises the same way. The bundled
-/// hg19 blacklist names `chr1` while MSK-ACCESS BAMs name `1`: with exact matching it matched
-/// nothing and was never applied. The targets are read by [`Targets`], as on every other route.
+/// The blacklist's regions. [`Intervals`] matches `chr1` and `1`: the bundled hg19 blacklist names
+/// `chr1` while MSK-ACCESS BAMs name `1`, and with exact matching it matched nothing and was never
+/// applied. The targets are read by [`Targets`], as on every other route.
 ///
 /// A BED that cannot be opened, or read to its end, is an error naming it. This used to skip the
 /// first and stop quietly at the second, keeping the regions before the damage: a truncated
 /// blacklist left in fragments it should remove.
-fn load_regions(path: &str) -> anyhow::Result<HashSet<(String, u64, u64)>> {
+fn load_regions(path: &str) -> anyhow::Result<Intervals> {
     use anyhow::Context as _;
-    let mut regions = HashSet::new();
+    let mut regions: Vec<(String, u64, u64)> = Vec::new();
     let path_buf = std::path::PathBuf::from(path);
     let reader = crate::bed::get_reader(&path_buf)?;
     for line in reader.lines() {
@@ -97,21 +97,11 @@ fn load_regions(path: &str) -> anyhow::Result<HashSet<(String, u64, u64)>> {
         let fields: Vec<&str> = line.split('\t').collect();
         if fields.len() >= 3 {
             if let (Ok(start), Ok(end)) = (fields[1].parse(), fields[2].parse()) {
-                regions.insert((norm_chrom(fields[0]).to_string(), start, end));
+                regions.push((fields[0].to_string(), start, end));
             }
         }
     }
-    Ok(regions)
-}
-
-fn overlaps_region(chrom: &str, start: u64, end: u64, exclude: &HashSet<(String, u64, u64)>) -> bool {
-    let chrom = norm_chrom(chrom);
-    for (ex_chrom, ex_start, ex_end) in exclude {
-        if chrom == ex_chrom && start < *ex_end && end > *ex_start {
-            return true;
-        }
-    }
-    false
+    Ok(regions.into_iter().collect())
 }
 
 // NOTE: reverse_complement and calculate_gc moved to motif_utils.rs
@@ -172,7 +162,7 @@ pub(crate) fn on_target_expected(
     fasta: &Reference,
     contigs: &ContigNames,
     targets: &Targets,
-    exclude: &HashSet<(String, u64, u64)>,
+    exclude: &Intervals,
 ) -> Result<HashMap<(u8, u8), u64>, String> {
     let longest = bin_midpoint(GC_LENGTH_BINS - 1);
     // Targets in clusters no fragment can span the gap between (`longest` or more apart), so
@@ -215,12 +205,8 @@ pub(crate) fn on_target_expected(
             gc[i + 1] = gc[i] + g;
             acgt[i + 1] = acgt[i] + v;
         }
-        // The blacklist entries this window can reach, under extraction's overlap rule.
-        let blacklisted: Vec<(u64, u64)> = exclude
-            .iter()
-            .filter(|(c, s, e)| c == contig && *s < w1 && *e > w0)
-            .map(|&(_, s, e)| (s, e))
-            .collect();
+        // The few blacklist entries this window can reach, scanned for each fragment below.
+        let blacklisted = exclude.overlapping(contig, w0, w1);
         for bin in 0..GC_LENGTH_BINS {
             let len = bin_midpoint(bin);
             if len > contig_len {
@@ -320,7 +306,7 @@ pub fn process_bam_parallel(
     // Load blacklist (Main thread)
     let exclude_regions = match exclude_path {
         Some(p) => load(&p)?,
-        None => HashSet::new(),
+        None => Intervals::default(),
     };
     // To share with Rayon, we wrap in Arc
     let exclude_arc = std::sync::Arc::new(exclude_regions);
@@ -475,7 +461,7 @@ pub fn process_bam_parallel(
 
             let (start, end) = fragment_span(&record, tlen);
 
-            if !exclude_arc.is_empty() && overlaps_region(&chunk.chrom, start, end, &exclude_arc) {
+            if exclude_arc.overlaps(&chunk.chrom, start, end) {
                 continue;
             }
             let is_on_target = targets.as_ref().as_ref().is_some_and(|t| t.overlaps(&chunk.chrom, start, end));
@@ -729,7 +715,7 @@ mod tests {
         fa: &Reference,
         contig: &str,
         targets: &Targets,
-        exclude: &HashSet<(String, u64, u64)>,
+        exclude: &Intervals,
     ) -> HashMap<(u8, u8), u64> {
         let len = fa.fetch_seq_len(contig);
         let mut counts = HashMap::new();
@@ -737,7 +723,7 @@ mod tests {
             let l = bin_midpoint(bin);
             for start in 0..=len - l {
                 let end = start + l;
-                if targets.overlaps(contig, start, end) && !overlaps_region(contig, start, end, exclude) {
+                if targets.overlaps(contig, start, end) && !exclude.overlaps(contig, start, end) {
                     let gc = fragment_gc(fa, contig, start, end).unwrap();
                     *counts.entry((bin, gc_percent(gc))).or_insert(0) += 1;
                 }
@@ -756,7 +742,7 @@ mod tests {
     #[test]
     fn on_target_expected_counts_each_fragment_extraction_could_count_on_target() {
         let dir = tempfile::tempdir().unwrap();
-        let blacklist: HashSet<(String, u64, u64)> = [("1".to_string(), 1_250, 1_600)].into_iter().collect();
+        let blacklist: Intervals = [("1", 1_250, 1_600)].into_iter().collect();
         let layouts = [
             ("one block", "chr1\t1000\t1200\n"),
             ("two blocks closer than a fragment", "chr1\t800\t900\nchr1\t950\t1100\n"),
@@ -799,10 +785,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for path in test_beds::valid(dir.path()) {
             let regions = load_regions(path.to_str().unwrap()).unwrap();
-            assert_eq!(regions.len(), N_REGIONS, "{}", test_beds::name(&path));
+            assert_eq!(regions.iter().count(), N_REGIONS, "{}", test_beds::name(&path));
             // Contig names lose their `chr`, so a `1`-named BAM matches a `chr1` BED.
-            assert!(regions.contains(&("1".to_string(), 0, 150)));
-            assert!(regions.contains(&("2".to_string(), 1000, 1151)));
+            assert_eq!(regions.overlapping("1", 0, 150), [(0, 150)]);
+            assert!(regions.overlapping("2", 1000, 1151).contains(&(1000, 1151)));
         }
     }
 
@@ -816,7 +802,7 @@ mod tests {
             let name = test_beds::name(path);
             match load_regions(path.to_str().unwrap()) {
                 Ok(regions) => Some(format!("{}: read as {} of {} regions, without an error",
-                                            name, regions.len(), N_REGIONS)),
+                                            name, regions.iter().count(), N_REGIONS)),
                 Err(e) if !format!("{:#}", e).contains(name) =>
                     Some(format!("{}: the error does not name the file: {:#}", name, e)),
                 Err(_) => None,

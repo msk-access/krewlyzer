@@ -852,7 +852,7 @@ krewlyzer/
 │   │   ├── model.py        # PonModel dataclass
 │   │   └── build.py        # PON building logic
 │   └── data/               # Bundled assets (Git LFS)
-├── rust/                   # Rust backend (19 modules)
+├── rust/                   # Rust backend
 │   ├── Cargo.toml
 │   └── src/
 │       ├── lib.rs          # PyO3 module exports
@@ -893,6 +893,7 @@ lib.rs
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
+| `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
 | `extract_motif.rs` | BAM parsing, fragment + motif extraction |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS, GC utils |
@@ -9405,6 +9406,7 @@ The performance-critical functions are implemented in Rust and exposed to Python
 |--------|------|---------|
 | `lib.rs` | 4KB | PyO3 module definition, thread config |
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
+| `intervals.rs` | 4KB | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `extract_motif.rs` | 17KB | BAM parsing, fragment extraction, motif counting |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |
 | `region_mds.rs` | 18KB | Per-region MDS analysis (Helzer et al.) |
