@@ -342,9 +342,9 @@ def extract_sample(
         write_bed: Whether to write BED.gz output (default: True)
         output_dir: Directory for BED.gz (required if write_bed=True). The engine writes
             `{sample}.bed.gz` there and nothing else, over any BED already there. A call that
-            fails before it reads the BAM's reads leaves an earlier BED as it was; one that fails
-            later removes the BED, or its error says that it cannot. So after an error no BED there
-            is this call's result, and two calls for one sample must not share the folder: a
+            fails before it creates its BED leaves an earlier one as it was; one that fails later
+            removes the BED, or its error says that it cannot. So after an error no BED there is
+            this call's result, and two calls for one sample must not share the folder: a
             sample's folder gets its BED from `extract_to_folder`, which passes a new staging
             folder here
         sample_name: Sample ID (derived from input filename if None)
