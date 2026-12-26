@@ -852,14 +852,14 @@ krewlyzer/
 │   │   ├── model.py        # PonModel dataclass
 │   │   └── build.py        # PON building logic
 │   └── data/               # Bundled assets (Git LFS)
-├── rust/                   # Rust backend (19 modules)
+├── rust/                   # Rust backend
 │   ├── Cargo.toml
 │   └── src/
 │       ├── lib.rs          # PyO3 module exports
 │       ├── pipeline.rs     # Unified pipeline entry
 │       ├── engine.rs       # Core engine utilities
 │       ├── bed.rs          # BGZF/gzip BED reader
-│       ├── filters.rs      # Fragment filtering logic
+│       ├── filters.rs      # Which reads extraction uses
 │       └── (feature modules: see table below)
 ├── tests/                  # Test suite (244 tests, 4 skipped)
 ├── docs/                   # MkDocs documentation
@@ -893,8 +893,10 @@ lib.rs
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
+| `fragment.rs` | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
+| `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
-| `extract_motif.rs` | BAM parsing, fragment + motif extraction |
+| `extract_motif.rs` | BAM parsing, fragment + motif extraction from `fragment.rs`'s records |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS, GC utils |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
 | `fsd.rs` | Per-arm size distribution + PON log-ratio |
@@ -908,7 +910,7 @@ lib.rs
 | `gc_reference.rs` | Pre-computed GC reference generation; expected counts over a territory |
 | `gc_model.rs` | The GC model by exact length and GC count; no feature uses it yet |
 | `pon_builder.rs` | PON model construction |
-| `filters.rs` | Fragment filtering logic |
+| `filters.rs` | Which reads extraction uses |
 
 
 ### Unified Pipeline
@@ -2092,6 +2094,32 @@ PON build's for each donor, work the same way.
 `--chromosomes` was removed. It was accepted and ignored, so a run asking for one chromosome
 wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:
 to lower memory, lower `--threads`.
+
+### How a Fragment's Two Reads Are Used
+
+A fragment is written once, from its read 1: that read's outer end and the aligner's template
+length give the interval. Its two reads are joined by name as the BAM is read, and the log says how
+they compare:
+
+| In the log | The fragment is written | Meaning |
+|------------|:---:|---------|
+| pairs agree | yes | Both reads pass the filters, and their outermost bases are the interval written |
+| pairs that do not | yes | Both pass, and their outermost bases are another interval |
+| no read 2 joined | yes | Read 1 passes and no read 2 was joined to it |
+| read 2 refused | yes | Read 2 fails MAPQ, or the duplicate or proper-pair filter |
+| no read 1 joined | **no** | Read 2 passes and no read 1 was joined to it |
+| read 1 refused | **no** | Read 2 passes; read 1 fails MAPQ, or the duplicate or proper-pair filter |
+
+A read is joined to none when the BAM lacks its mate, or holds it unmapped, QC-fail or with a template
+length outside the limits. Such a read 2 is a fragment that `extract` loses today, as is one whose
+read 1 is refused. A read can also miss a mate that the BAM does hold: when the two start further
+apart than the maximum length, when several fragments share one name, or when a mate position is wrong
+within the maximum length of one of the 10 Mb borders between the parts that threads read. If both
+pass, each is then counted in its own row and nothing is lost: the fragment is written from its read 1.
+
+Fragments that the blacklist excludes are in none of the counts. The end motifs come from every read
+that passes and is at least as long as a motif, so a lost fragment still gives one unless its read is
+shorter.
 
 ### GC Correction Factors Format
 
@@ -9405,7 +9433,9 @@ The performance-critical functions are implemented in Rust and exposed to Python
 |--------|------|---------|
 | `lib.rs` | 4KB | PyO3 module definition, thread config |
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
-| `extract_motif.rs` | 17KB | BAM parsing, fragment extraction, motif counting |
+| `fragment.rs` | 17KB | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
+| `intervals.rs` | 5KB | The one overlap rule, a sorted search, for the targets and the blacklist |
+| `extract_motif.rs` | 37KB | BAM parsing, fragment extraction and motif counting from `fragment.rs`'s records |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |
 | `region_mds.rs` | 18KB | Per-region MDS analysis (Helzer et al.) |
 | `region_entropy.rs` | 15KB | TFBS/ATAC region entropy with panel support |
@@ -9418,7 +9448,7 @@ The performance-critical functions are implemented in Rust and exposed to Python
 | `gc_correction.rs` | 20KB | LOESS-based GC bias correction |
 | `pon_model.rs` | 7KB | PON model loading and hybrid correction |
 | `gc_reference.rs` | 20KB | Pre-computed GC reference generation |
-| `filters.rs` | 3KB | Fragment filtering logic |
+| `filters.rs` | 3KB | Which reads extraction uses |
 | `pon_builder.rs` | 15KB | PON model construction |
 | `uxm.rs` | 12KB | Fragment-level methylation (UXM) |
 

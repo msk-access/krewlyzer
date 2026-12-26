@@ -45,14 +45,14 @@ krewlyzer/
 │   │   ├── model.py        # PonModel dataclass
 │   │   └── build.py        # PON building logic
 │   └── data/               # Bundled assets (Git LFS)
-├── rust/                   # Rust backend (19 modules)
+├── rust/                   # Rust backend
 │   ├── Cargo.toml
 │   └── src/
 │       ├── lib.rs          # PyO3 module exports
 │       ├── pipeline.rs     # Unified pipeline entry
 │       ├── engine.rs       # Core engine utilities
 │       ├── bed.rs          # BGZF/gzip BED reader
-│       ├── filters.rs      # Fragment filtering logic
+│       ├── filters.rs      # Which reads extraction uses
 │       └── (feature modules: see table below)
 ├── tests/                  # Test suite (244 tests, 4 skipped)
 ├── docs/                   # MkDocs documentation
@@ -86,8 +86,10 @@ lib.rs
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
+| `fragment.rs` | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
+| `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
-| `extract_motif.rs` | BAM parsing, fragment + motif extraction |
+| `extract_motif.rs` | BAM parsing, fragment + motif extraction from `fragment.rs`'s records |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS, GC utils |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
 | `fsd.rs` | Per-arm size distribution + PON log-ratio |
@@ -101,7 +103,7 @@ lib.rs
 | `gc_reference.rs` | Pre-computed GC reference generation; expected counts over a territory |
 | `gc_model.rs` | The GC model by exact length and GC count; no feature uses it yet |
 | `pon_builder.rs` | PON model construction |
-| `filters.rs` | Fragment filtering logic |
+| `filters.rs` | Which reads extraction uses |
 
 
 ### Unified Pipeline

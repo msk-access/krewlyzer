@@ -17,7 +17,7 @@ alwaysApply: true
 | Interval tree lookups | |
 | Fragment counting/aggregation | |
 
-## Rust Modules (19 total)
+## Rust Modules
 
 | Module | Purpose |
 |--------|---------|
@@ -26,8 +26,10 @@ alwaysApply: true
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
+| `fragment.rs` | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
+| `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
-| `extract_motif.rs` | BAM parsing, fragment extraction |
+| `extract_motif.rs` | BAM parsing, fragment extraction from `fragment.rs`'s records |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS calculation, GC content |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
 | `fsd.rs` | Size distribution + PON log-ratio |
@@ -41,7 +43,7 @@ alwaysApply: true
 | `gc_reference.rs` | Pre-computed GC reference generation; expected counts over a territory |
 | `gc_model.rs` | The GC model that will replace the LOESS fit; no feature uses it yet (`memory/decisions/gc-model.md`) |
 | `pon_builder.rs` | PON model construction |
-| `filters.rs` | Fragment filtering logic |
+| `filters.rs` | Which reads extraction uses |
 
 ## PON Z-Score Pattern
 

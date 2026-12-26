@@ -19,6 +19,8 @@
 //! - **gc_correction**: LOESS-based GC bias correction
 //! - **gc_model**: the GC model that will replace it (key, fit, provenance); no feature uses it yet
 //! - **filters**: Read filtering (MAPQ, length, proper pair, duplicates)
+//! - **fragment**: One fragment, joined from both its reads
+//! - **intervals**: The one overlap rule, for the targets and the blacklist
 //! - **bed**: BED file parsing (gzip-compressed)
 //! - **inputs**: Opening a BAM or reference FASTA, refusing one htslib cannot read
 
@@ -30,6 +32,7 @@ pub mod output_utils;
 // fsc, wps, fsd, ocf, mfsd, uxm maintained for individual tool access via legacy-compatible APIs (using new engines internally)
 
 pub mod filters;
+pub mod fragment;        // One fragment, from both its reads
 pub mod bed;
 pub mod fsc;
 pub mod fsd;
@@ -39,6 +42,7 @@ pub mod mfsd;
 pub mod uxm;
 pub mod extract_motif;
 pub mod contigs;         // One BAM-to-FASTA contig-name rule
+pub mod intervals;       // The one overlap rule, for the targets and the blacklist
 pub mod targets;         // The one reader of a targets file
 pub mod inputs;          // One way to open a BAM or reference FASTA
 pub mod engine;
@@ -51,51 +55,12 @@ pub mod region_entropy;  // TFBS/ATAC size entropy
 pub mod motif_utils;     // Shared motif/sequence utilities
 pub mod region_mds;      // Per-region MDS (Helzer et al.)
 
-/// Read filtering configuration
-#[pyclass]
-#[derive(Clone, Debug)]
-pub struct ReadFilters {
-    #[pyo3(get, set)]
-    pub mapq: u8,
-    #[pyo3(get, set)]
-    pub min_length: u32,
-    #[pyo3(get, set)]
-    pub max_length: u32,
-    #[pyo3(get, set)]
-    pub skip_duplicates: bool,
-    #[pyo3(get, set)]
-    pub require_proper_pair: bool,
-}
-
-#[pymethods]
-impl ReadFilters {
-    #[new]
-    #[pyo3(signature = (mapq=20, min_length=65, max_length=400, skip_duplicates=true, require_proper_pair=true))]
-    fn new(
-        mapq: u8,
-        min_length: u32,
-        max_length: u32,
-        skip_duplicates: bool,
-        require_proper_pair: bool,
-    ) -> Self {
-        Self {
-            mapq,
-            min_length,
-            max_length,
-            skip_duplicates,
-            require_proper_pair,
-        }
-    }
-}
-
 #[pymodule]
 #[pyo3(name = "_core")]
 fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Initialize logging (bridges Rust log -> Python logging)
     let _ = pyo3_log::init();
 
-    m.add_class::<ReadFilters>()?;
-    
     // Thread configuration
     m.add_function(wrap_pyfunction!(configure_threads, m)?)?;
 
@@ -136,6 +101,7 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Unified Engine (Extract+Motif)
     let extract_motif_mod = PyModule::new(m.py(), "extract_motif")?;
     extract_motif_mod.add_function(wrap_pyfunction!(extract_motif::process_bam_parallel, &extract_motif_mod)?)?;
+    extract_motif_mod.add("CHUNK_BP", extract_motif::CHUNK_BP)?;
     m.add_submodule(&extract_motif_mod)?;
 
     // Targets: the one reader of a targets file (digest and entry count)
