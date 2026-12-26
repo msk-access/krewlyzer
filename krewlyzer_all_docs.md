@@ -859,7 +859,7 @@ krewlyzer/
 │       ├── pipeline.rs     # Unified pipeline entry
 │       ├── engine.rs       # Core engine utilities
 │       ├── bed.rs          # BGZF/gzip BED reader
-│       ├── filters.rs      # Fragment filtering logic
+│       ├── filters.rs      # Which reads extraction uses
 │       └── (feature modules: see table below)
 ├── tests/                  # Test suite (244 tests, 4 skipped)
 ├── docs/                   # MkDocs documentation
@@ -893,6 +893,7 @@ lib.rs
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
+| `fragment.rs` | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
 | `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
 | `extract_motif.rs` | BAM parsing, fragment + motif extraction |
@@ -909,7 +910,7 @@ lib.rs
 | `gc_reference.rs` | Pre-computed GC reference generation; expected counts over a territory |
 | `gc_model.rs` | The GC model by exact length and GC count; no feature uses it yet |
 | `pon_builder.rs` | PON model construction |
-| `filters.rs` | Fragment filtering logic |
+| `filters.rs` | Which reads extraction uses |
 
 
 ### Unified Pipeline
@@ -9406,6 +9407,7 @@ The performance-critical functions are implemented in Rust and exposed to Python
 |--------|------|---------|
 | `lib.rs` | 4KB | PyO3 module definition, thread config |
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
+| `fragment.rs` | 15KB | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
 | `intervals.rs` | 4KB | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `extract_motif.rs` | 17KB | BAM parsing, fragment extraction, motif counting |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |
@@ -9420,7 +9422,7 @@ The performance-critical functions are implemented in Rust and exposed to Python
 | `gc_correction.rs` | 20KB | LOESS-based GC bias correction |
 | `pon_model.rs` | 7KB | PON model loading and hybrid correction |
 | `gc_reference.rs` | 20KB | Pre-computed GC reference generation |
-| `filters.rs` | 3KB | Fragment filtering logic |
+| `filters.rs` | 3KB | Which reads extraction uses |
 | `pon_builder.rs` | 15KB | PON model construction |
 | `uxm.rs` | 12KB | Fragment-level methylation (UXM) |
 

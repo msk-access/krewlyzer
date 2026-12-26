@@ -1484,7 +1484,8 @@ pub fn calculate_mfsd(
                 // reference could not be opened), or for a contig the reference lacks.
                 let gc_weight = match (&thread_fasta, fasta_name) {
                     (Some(fasta), Some(fasta_name)) => {
-                        let (frag_start, frag_end) = crate::extract_motif::fragment_span(&record, frag_len as u64);
+                        let (frag_start, frag_end) = crate::fragment::tlen_span(
+                            record.pos(), record.cigar().end_pos(), record.insert_size(), frag_len as u64);
                         let on_target = targets.as_ref().is_some_and(|t| t.overlaps(&var.chrom, frag_start, frag_end));
                         crate::extract_motif::fragment_gc(fasta, fasta_name, frag_start, frag_end)
                             .map_or(1.0, |gc| models.factor(on_target, frag_len as u64, gc))

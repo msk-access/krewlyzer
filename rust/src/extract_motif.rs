@@ -25,6 +25,7 @@ use noodles::bgzf;
 // Use shared utilities to avoid code duplication
 use crate::motif_utils::{reverse_complement, calculate_gc};
 use crate::contigs::ContigNames;
+use crate::fragment::tlen_span;
 use crate::intervals::Intervals;
 use crate::targets::Targets;
 use crate::inputs::{open_bam, open_reference, undecodable_read, Reference};
@@ -105,28 +106,6 @@ fn load_regions(path: &str) -> anyhow::Result<Intervals> {
 }
 
 // NOTE: reverse_complement and calculate_gc moved to motif_utils.rs
-
-/// The reference interval `[start, end)` of a fragment `length` bases long, from either of its
-/// reads: extraction's definition, which mFSD shares.
-///
-/// The fragment spans the outermost bases of the pair, which is not `pos() + length` when this
-/// read is the rightmost one: there `pos()` is near the fragment's 3' end and the interval lands
-/// ~(length - read_length) too far right. Consensus BAMs normalise R1 to forward so this is rare
-/// there (<1%), but uncollapsed and WGS input run ~50%.
-///
-/// Branch on the TLEN sign, not on is_reverse(). htslib gives the rightmost segment of a pair a
-/// negative TLEN, and "am I the rightmost read" is exactly the question here. The two agree for
-/// well-formed FR pairs and diverge for malformed ones -- data contains records flagged forward
-/// whose mate lies to their left. A read with TLEN 0 is its own fragment, from its start.
-pub(crate) fn fragment_span(record: &rust_htslib::bam::Record, length: u64) -> (u64, u64) {
-    if record.insert_size() >= 0 {
-        let start = record.pos() as u64;
-        (start, start + length)
-    } else {
-        let end = record.cigar().end_pos() as u64;
-        (end.saturating_sub(length), end)
-    }
-}
 
 /// The GC fraction of `[start, end)` on the reference's contig `name`, as extraction computes the
 /// GC its factor tables are fitted on: N bases are not counted. None when the fetch fails.
@@ -459,7 +438,7 @@ pub fn process_bam_parallel(
             let tlen = tlen_signed.unsigned_abs();
             if tlen < config.min_len as u64 || tlen > config.max_len as u64 { continue; }
 
-            let (start, end) = fragment_span(&record, tlen);
+            let (start, end) = tlen_span(record.pos(), record.cigar().end_pos(), tlen_signed, tlen);
 
             if exclude_arc.overlaps(&chunk.chrom, start, end) {
                 continue;
