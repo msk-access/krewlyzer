@@ -554,21 +554,27 @@ def _uxm_errors(result) -> list:
 
 
 @pytest.mark.parametrize(
-    "restored, source, problem",
+    "restored, total, source, problem",
     [
-        pytest.param(0, "reads", None, id="another-caller"),
-        pytest.param(1_000_000, "reference", None, id="marianas"),
-        pytest.param(999_999, "reference", "999999 of 1000000", id="some"),
-        pytest.param(0, "reference", "'reference'", id="none-from-the-reference"),
-        pytest.param(1_000_000, "reads", "'reads'", id="all-from-the-reads"),
-        pytest.param(1_000_000, "mixed", "'mixed'", id="a-motif-from-a-read"),
-        pytest.param(0, "mixed", "'mixed'", id="a-motif-from-the-reference"),
-        pytest.param("many", "reference", "not a count", id="a-word"),
-        pytest.param(None, "reference", "not a count", id="no-value"),
+        pytest.param(0, 1_000_000, "reads", None, id="another-caller"),
+        pytest.param(1_000_000, 1_000_000, "reference", None, id="marianas"),
+        pytest.param(999_999, 1_000_000, "reference", "999999 of 1000000", id="some"),
+        pytest.param(
+            0, 1_000_000, "reference", "'reference'", id="none-from-the-reference"
+        ),
+        pytest.param(1_000_000, 1_000_000, "reads", "'reads'", id="all-from-the-reads"),
+        pytest.param(
+            1_000_000, 1_000_000, "mixed", "'mixed'", id="a-motif-from-a-read"
+        ),
+        pytest.param(0, 1_000_000, "mixed", "'mixed'", id="a-motif-from-the-reference"),
+        pytest.param("many", 1_000_000, "reference", "not a count", id="a-word"),
+        pytest.param(None, 1_000_000, "reference", "not a count", id="no-value"),
+        pytest.param(0, float("inf"), "reads", "not a count", id="no-end"),
+        pytest.param(1.5, 1.5, "reference", "not a count", id="a-fraction"),
     ],
 )
 def test_a_record_restores_every_fragments_ends_or_none(
-    tmp_path, restored, source, problem
+    tmp_path, restored, total, source, problem
 ):
     """One caller makes a BAM: all its reads are Marianas's or none is. A record in between comes
     from a BAM of two callers, whose motif tables mix letters of the reads and of the reference.
@@ -577,7 +583,7 @@ def test_a_record_restores_every_fragments_ends_or_none(
     (name,) = write_cohort(tmp_path, n_samples=1)
     path = tmp_path / name / f"{name}.metadata.parquet"
     row = pd.read_parquet(path).assign(
-        total_fragments=1_000_000, ends_restored=restored, end_motif_source=source
+        total_fragments=total, ends_restored=restored, end_motif_source=source
     )
     row.to_parquet(path, index=False)
 
