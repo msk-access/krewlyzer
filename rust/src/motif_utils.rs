@@ -45,6 +45,11 @@ fn base_to_index(base: u8) -> Option<usize> {
     }
 }
 
+/// Whether every base of `motif` is A, C, G or T: the motif tables hold no other.
+pub fn is_acgt(motif: &[u8]) -> bool {
+    motif.iter().all(|&base| base_to_index(base).is_some())
+}
+
 /// Convert a 4-mer sequence to an index (0-255).
 ///
 /// Uses 2-bit encoding: A=0, C=1, G=2, T=3.

@@ -406,7 +406,8 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
             else:
                 motif = bases[: settings.kmer]
             out.end_motifs[on][motif] += 1
-            n_from_reference += trimmed
+            # Of the motifs the tables keep: one with an N is in none.
+            n_from_reference += trimmed and set(motif) <= set("ACGT")
             if seq is None:
                 continue
             if read.is_reverse:

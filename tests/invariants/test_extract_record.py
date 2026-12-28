@@ -82,6 +82,13 @@ def _hand_fragment_7_to(caller, bam, path):
     return path
 
 
+def _all_n(sample, path):
+    """The sample's reference with every base an N."""
+    path.write_text("".join(f">{c.name}\n{'N' * c.length}\n" for c in sample.contigs))
+    pysam.faidx(str(path))
+    return path
+
+
 # ── 1. A record another stage wrote into is not replaced ─────────────────────────────────────
 
 
@@ -198,21 +205,24 @@ def test_recorded_filters_are_the_ones_the_run_used(sample, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "name, trim, stray, source",
+    "name, trim, stray, all_n, source",
     [
-        (MARIANAS, MARIANAS_TRIM, None, "reference"),
-        ("frag", 0, None, "reads"),
-        (MARIANAS, MARIANAS_TRIM, "frag", "mixed"),
-        ("frag", 0, MARIANAS, "mixed"),
+        (MARIANAS, MARIANAS_TRIM, None, False, "reference"),
+        ("frag", 0, None, False, "reads"),
+        (MARIANAS, MARIANAS_TRIM, "frag", False, "mixed"),
+        ("frag", 0, MARIANAS, False, "mixed"),
+        (MARIANAS, MARIANAS_TRIM, None, True, "none"),
+        (MARIANAS, MARIANAS_TRIM, "frag", True, "reads"),
     ],
 )
 def test_the_record_says_whose_ends_were_restored(
-    sample, tmp_path, name, trim, stray, source
+    sample, tmp_path, name, trim, stray, all_n, source
 ):
     """Marianas trims the ends off its reads. Extraction puts them back and takes their motifs from
     the reference, which a reader of the motif tables must be able to see: also when the only reads
     of another caller are read 2s, which give a motif, whose read 1 is refused, so that no fragment
-    is written for them."""
+    is written for them. A motif with an N is in no table, so where the reference is all N the
+    tables hold the reads' motifs, or none."""
     bam = write_bam(
         tmp_path / "in.bam",
         sample.fragments,
@@ -224,7 +234,8 @@ def test_the_record_says_whose_ends_were_restored(
     )
     if stray:
         bam = _hand_fragment_7_to(stray, bam, tmp_path / "two_callers.bam")
-    result = _extract(replace(sample, bam=bam), tmp_path / "out")
+    reference = _all_n(sample, tmp_path / "n.fa") if all_n else sample.reference
+    result = _extract(replace(sample, bam=bam, reference=reference), tmp_path / "out")
     assert result.exit_code == 0, result.output
     row = record(tmp_path / "out")
     assert row["total_fragments"] > 0

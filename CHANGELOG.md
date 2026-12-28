@@ -8,9 +8,9 @@ All notable changes to this project will be documented in this file.
 
 - **The extraction record says whose ends were restored, and where the motif letters come from.**
   `{sample}.metadata` gains `ends_restored`, the number of fragments placed as they were before
-  Marianas trimmed their reads, and `end_motif_source`: `reads`, `reference`, or `mixed` when the
-  motif tables hold letters of both. `validate-output` reports a sample where only some fragments
-  were restored, or where the two disagree.
+  Marianas trimmed their reads, and `end_motif_source`: `reads`, `reference`, `mixed` when the
+  EndMotif tables hold letters of both, or `none` when they hold no motif. `validate-output`
+  reports a sample where only some fragments were restored, or where the two disagree.
 - **A GC model by exact fragment length and GC count, which no feature uses yet (#92).** No output
   changes. `gc_model.rs` fits one weight per length and GC count, against every window of the
   regions the fragments were counted over (`gc_reference.rs`, `ExpectedTable`), smoothed over

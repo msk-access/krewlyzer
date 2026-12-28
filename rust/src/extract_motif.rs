@@ -25,7 +25,7 @@ use log::{info, debug, warn};
 use noodles::bgzf;
 
 // Use shared utilities to avoid code duplication
-use crate::motif_utils::{reverse_complement, calculate_gc};
+use crate::motif_utils::{calculate_gc, is_acgt, reverse_complement};
 use crate::contigs::ContigNames;
 use crate::filters::FilterPolicy;
 use crate::fragment::{owner_position, FragmentRecord, Joined, Mate, MatePairer, OwnEnd, Placement, MARIANAS_TRIM};
@@ -84,7 +84,8 @@ struct ChunkResult {
     // have no motif, because the contig or the reference does not reach them.
     n_restored: u64,
     n_restored_without_motif: u64,
-    /// End motifs counted whose letters are the reference's, for a trimmed read lacks them.
+    /// End motifs of A, C, G and T alone, which are those the tables hold, whose letters are the
+    /// reference's, for a trimmed read lacks them.
     n_motifs_from_reference: u64,
 }
 
@@ -417,7 +418,7 @@ impl Extraction<'_> {
                 result.n_restored_without_motif += u64::from(mate.at.is_restored());
                 continue;
             };
-            result.n_motifs_from_reference += u64::from(mate.at.is_restored());
+            result.n_motifs_from_reference += u64::from(mate.at.is_restored() && is_acgt(motif));
             let tallies = if on_target { &mut result.on_target } else { &mut result.off_target };
             *tallies.end_motifs.entry(String::from_utf8_lossy(motif).into_owned()).or_default() += 1;
             if let (Some(name), Some(fa)) = (chunk.fasta_name.as_deref(), fasta) {

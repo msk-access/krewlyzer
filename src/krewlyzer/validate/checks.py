@@ -484,10 +484,14 @@ def ends_restored_all_or_none(df: pd.DataFrame) -> List[str]:
             "Marianas and of another caller, and its motif tables mix the reference's letters "
             "with the reads'"
         ]
-    source = "reference" if restored else "reads"
-    if row["end_motif_source"] != source:
+    source, given = "reference" if restored else "reads", row["end_motif_source"]
+    # No motif says nothing of a second caller. Nor do motifs without a fragment, unless mixed: they
+    # are those of read 2s whose read 1 was refused.
+    if given == "none" or (not total and given in ("reads", "reference")):
+        return []
+    if given != source:
         return [
-            f"end_motif_source is {row['end_motif_source']!r} where ends_restored ({restored} of "
+            f"end_motif_source is {given!r} where ends_restored ({restored} of "
             f"{total}) means {source!r}: the motif tables hold ends of another caller's reads"
         ]
     return []

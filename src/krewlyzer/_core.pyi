@@ -146,7 +146,7 @@ class extract_motif:
         ``fragment_counts``: ``fragments_on_missing_contig`` and ``gc_fetch_failed``, the fragments
         without GC; ``ends_restored``, the fragments written whose Marianas reads were trimmed at
         both ends and which are placed as before; ``end_motifs_from_reference``, the end motifs of
-        such reads, whose letters are the reference's; and how each fragment's two reads joined. The
+        such reads, whose letters are the reference's, but for those with an N; and how each fragment's two reads joined. The
         first four add up to ``fragment_count``: ``pairs_agree`` (the reads' outermost bases are the fragment written),
         ``pairs_disagree``, ``mate_absent`` and ``mate_rejected`` (no read 2 joined it, or the
         filters refuse it). ``first_absent`` and ``first_rejected`` say the same of read 1, for the

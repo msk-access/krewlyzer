@@ -945,11 +945,19 @@ def write_extraction_outputs(
         outputs["tbi"] = tbi_path
         logger.debug(f"  Created tabix index: {tbi_path.name}")
 
-    # Whose letters the end motifs are. Counted over the ends in the motif tables, not over the
-    # fragments written: a read 2 whose read 1 is refused gives a motif and no fragment.
-    n_motifs = sum(result.em_counts.values()) + sum(result.em_counts_ontarget.values())
+    # Whose letters the end motifs are. Counted over the motifs the EndMotif tables hold, not over
+    # the fragments written: a read 2 whose read 1 is refused gives a motif and no fragment, and a
+    # motif with an N is in no table.
+    n_motifs = sum(
+        n
+        for counts in (result.em_counts, result.em_counts_ontarget)
+        for motif, n in counts.items()
+        if set(motif) <= set("ACGT")
+    )
     from_reference = result.fragment_counts.get("end_motifs_from_reference", 0)
-    if not from_reference:
+    if not n_motifs:
+        end_motif_source = "none"
+    elif not from_reference:
         end_motif_source = "reads"
     else:
         end_motif_source = "reference" if from_reference == n_motifs else "mixed"
