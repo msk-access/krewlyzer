@@ -85,7 +85,7 @@ class TestResolveTargetRegions:
         """`-T` pointed into a clone that skipped `git lfs pull`: a panel of nothing."""
         with pytest.raises(ValueError, match="git lfs pull"):
             resolve_target_regions(
-                _lfs_pointer(tmp_path / "xs1.targets.bed.gz"),
+                _lfs_pointer(tmp_path / "xs1.targets.bed"),
                 "xs1",
                 False,
                 mock_assets,
@@ -502,10 +502,11 @@ class TestResolveExcludeRegions:
     def test_an_explicit_file_that_is_an_lfs_pointer_is_an_error(
         self, mock_assets, mock_logger, tmp_path
     ):
-        """`-x` pointed into a clone that skipped `git lfs pull`: it excluded nothing."""
+        """`-x` pointed into a clone that skipped `git lfs pull`: it excluded nothing. Not named
+        `.gz`, which the reader says this of itself."""
         with pytest.raises(ValueError, match="git lfs pull"):
             resolve_exclude_regions(
-                _lfs_pointer(tmp_path / "hg19-blacklist.v2.bed.gz"),
+                _lfs_pointer(tmp_path / "hg19-blacklist.v2.bed"),
                 mock_assets,
                 mock_logger,
             )

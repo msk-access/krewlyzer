@@ -173,7 +173,8 @@ def read_explicit_targets(path: Path) -> Targets:
 
 def _refuse_an_lfs_pointer(path: Path, option: str) -> None:
     """An explicit file that is a Git LFS pointer, as one taken from a clone that skipped
-    `git lfs pull` is: it exists, and reads as a region set of nothing."""
+    `git lfs pull` is: it exists, and the reader could only say that its first line is not a
+    region."""
     from krewlyzer.assets import is_lfs_pointer
 
     if is_lfs_pointer(path):
