@@ -201,7 +201,8 @@ mkdocs serve
 - **Include tests** - All new features need tests
 - **Update docs** - Add/update documentation as needed
 - **Pass CI** - All checks must pass
-- **Describe changes** - Clear PR description with context
+- **Describe changes** - Clear PR description with context, starting with its fault list
+  (`AGENTS.md`, "Testing rules")
 
 ### CI Checks
 

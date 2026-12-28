@@ -7,10 +7,11 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - **CI checks a pull request's fault list.** `fault-list.yml` runs `scripts/check_fault_list.py` on
-  every pull request into `develop`, and again when its description is edited. It fails when a new
-  test function, Python or Rust, is on no line of the list at the top of the description, or when
-  a line names no test of a changed test file, or two. It is on trial for 20 merged pull requests,
-  against a baseline of a median of 10 new test functions per code pull request.
+  every pull request into `develop`, and again when its description is edited. Where there are new
+  test functions, Python or Rust, it fails when one is on no line of the list at the top of the
+  description, or when a line names no test of a changed test file, or two. It is on trial for 20
+  merged pull requests, against a baseline of a median of 10 new test functions per code pull
+  request.
 - **A GC model by exact fragment length and GC count, which no feature uses yet (#92).** No output
   changes. `gc_model.rs` fits one weight per length and GC count, against every window of the
   regions the fragments were counted over (`gc_reference.rs`, `ExpectedTable`), smoothed over
