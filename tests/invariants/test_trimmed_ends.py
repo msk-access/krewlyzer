@@ -70,7 +70,21 @@ def extract(bam: Path, reference: Path, directory: Path):
         return fh.read(), result[:7]
 
 
-@pytest.mark.parametrize("tool", [extract])
+def region_mds(bam: Path, reference: Path, directory: Path):
+    """The exon and the gene table, over two regions that hold every fragment."""
+    genes, exon, gene = (directory / name for name in ("genes.bed", "exon", "gene"))
+    genes.write_text(
+        "".join(f"{c.name}\t0\t{c.length}\tGENE{c.name}\texon_01\n" for c in CONTIGS)
+    )
+    _core.region_mds.run_region_mds(
+        *map(str, (bam, reference, genes, exon, gene)),
+        max_len=1000,
+        silent=True,
+    )
+    return exon.read_text(), gene.read_text()
+
+
+@pytest.mark.parametrize("tool", [extract, region_mds])
 def test_a_fragment_marianas_trimmed_gives_the_tables_of_the_whole_one(
     tool, bams, reference, tmp_path
 ):

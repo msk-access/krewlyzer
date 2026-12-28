@@ -66,7 +66,7 @@ krewlyzer region-mds sample.bam ref.fa output/ --gene-bed custom.bed
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
 | `bam_input` | | PATH | *required* | Input BAM file (indexed) |
-| `reference` | | PATH | *required* | Reference genome FASTA |
+| `reference` | | PATH | *required* | Reference genome FASTA, the one the BAM was aligned to: another assembly is refused. XS1 motifs come from it, whose reads were [trimmed at both ends](../core/extract.md#reads-that-marianas-trimmed-xs1) |
 | `output` | | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name (default: derived from BAM filename) |
 | `--gene-bed` | `-g` | PATH | | Custom gene/exon BED file |

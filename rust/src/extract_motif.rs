@@ -259,8 +259,21 @@ pub(crate) fn on_target_expected(
     Ok(counts)
 }
 
-/// The first `k` bases of `read`, 5' to 3': the end motif of the fragment end it was read from.
-/// `None` when it is shorter.
+/// The motif of the fragment end `read` was read from: the first `k` bases of the fragment there, 5'
+/// to 3'. They are the read's own or, where they were deleted from it, those of the `reference`,
+/// given with its name for the contig. `None` when neither holds them all.
+pub(crate) fn own_end_motif(read: &Record, at: &Placement, reference: Option<(&Reference, &str)>, k: usize)
+    -> Option<Vec<u8>> {
+    match at.own_end {
+        OwnEnd::AsRead => end_motif(read, k),
+        OwnEnd::Restored(own_end) => {
+            reference.and_then(|(fasta, name)| reference_motif(fasta, name, own_end, read.is_reverse(), k))
+        }
+        OwnEnd::OffContig => None,
+    }
+}
+
+/// The first `k` bases of `read`, 5' to 3'. `None` when it is shorter.
 fn end_motif(read: &Record, k: usize) -> Option<Vec<u8>> {
     let bases = read.seq();
     let len = bases.len();
@@ -271,9 +284,9 @@ fn end_motif(read: &Record, k: usize) -> Option<Vec<u8>> {
     Some(if read.is_reverse() { reverse_complement(&take(len - k..len)) } else { take(0..k) })
 }
 
-/// The first `k` bases of the fragment at its end `own_end`, 5' to 3', from the reference: the motif of
-/// an end whose own bases were deleted from its read. `None` when the reference has fewer there.
-pub(crate) fn reference_motif(fasta: &Reference, name: &str, own_end: u64, reverse: bool, k: usize)
+/// The first `k` reference bases inside a fragment whose end is `own_end`, 5' to 3'. `None` when the
+/// reference has fewer there.
+fn reference_motif(fasta: &Reference, name: &str, own_end: u64, reverse: bool, k: usize)
     -> Option<Vec<u8>> {
     let from = if reverse { (own_end as usize).checked_sub(k)? } else { own_end as usize };
     let bases = fasta.fetch_seq(name, from, from + k - 1).ok().filter(|bases| bases.len() == k)?;
@@ -346,12 +359,10 @@ impl Extraction<'_> {
             if !self.filter.takes(&read, at.length()) {
                 continue;
             }
-            let end_motif = match at.own_end {
-                _ if !self.count_motifs => None,
-                OwnEnd::AsRead => end_motif(&read, self.kmer),
-                OwnEnd::Restored(own_end) => fasta.as_ref().zip(chunk.fasta_name.as_deref())
-                    .and_then(|(fa, name)| reference_motif(fa, name, own_end, read.is_reverse(), self.kmer)),
-                OwnEnd::OffContig => None,
+            let end_motif = if self.count_motifs {
+                own_end_motif(&read, &at, fasta.as_ref().zip(chunk.fasta_name.as_deref()), self.kmer)
+            } else {
+                None
             };
             let mate = Mate {
                 pos: read.pos(),
