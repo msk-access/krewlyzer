@@ -895,7 +895,9 @@ lib.rs
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
 | `fragment.rs` | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
 | `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
-| `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
+| `region_file.rs` | The one reader of a targets file and a blacklist, and what one read of it gave: path, bytes and intervals |
+| `targets.rs` | `Targets`: the one on-target check every route uses, and a digest of the intervals |
+| `blacklist.rs` | `Blacklist`: the regions a run leaves out, and the digest of the file |
 | `extract_motif.rs` | BAM parsing, fragment + motif extraction from `fragment.rs`'s records |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS, GC utils |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
@@ -8362,7 +8364,7 @@ chr1    27022522    27022622    ARID1A_exon1
 - Standard BED format (0-based, half-open)
 - Optional 4th column for region names
 
-Every route reads the file with one reader (`rust/src/targets.rs`), before any work:
+Every route reads the file with one reader (`rust/src/region_file.rs`), before any work:
 
 - A line needs at least 3 tab-separated fields, with non-negative integer coordinates and an end
   larger than its start: a zero-length entry (`start == end`) covers no base. Anything else is an
@@ -9468,6 +9470,9 @@ The performance-critical functions are implemented in Rust and exposed to Python
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
 | `fragment.rs` | 17KB | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
 | `intervals.rs` | 5KB | The one overlap rule, a sorted search, for the targets and the blacklist |
+| `region_file.rs` | 10KB | The one reader of a targets file and a blacklist, and what one read of it gave: path, bytes and intervals |
+| `targets.rs` | 8KB | `Targets`: the one on-target check every route uses, and a digest of the intervals |
+| `blacklist.rs` | 3KB | `Blacklist`: the regions a run leaves out, and the digest of the file |
 | `extract_motif.rs` | 37KB | BAM parsing, fragment extraction and motif counting from `fragment.rs`'s records |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |
 | `region_mds.rs` | 18KB | Per-region MDS analysis (Helzer et al.) |

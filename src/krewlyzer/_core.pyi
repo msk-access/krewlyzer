@@ -13,11 +13,50 @@
 # called via `str(path)` at all call sites.  Accept `str | None` for optional
 # path args to match actual usage throughout the Python codebase.
 
-from typing import Any
+from os import PathLike
+from typing import Any, final
 
 # ---------------------------------------------------------------------------
 # Top-level functions
 # ---------------------------------------------------------------------------
+
+class _RegionFile:
+    """What one read of a file of regions gave. A run reads the file once, at its start, and every
+    step uses the object, whatever becomes of the file.
+
+    Reading raises `ValueError` naming the file (not its directory) and, for a malformed line, the
+    line: fewer than 3 tab-separated fields, a coordinate that is not a non-negative integer or is
+    larger than 2147483647, or an end not past its start.
+    """
+
+    def __init__(self, path: str | PathLike[str], data: bytes) -> None:
+        """The object of a file whose content is `data`: how a worker process gets a copy."""
+        ...
+
+    @property
+    def path(self) -> str: ...
+    @property
+    def sha256(self) -> str: ...
+    @property
+    def n_intervals(self) -> int: ...
+
+@final
+class Targets(_RegionFile):
+    """The targets of a panel. A file with no interval is refused.
+
+    `sha256` is that of the sorted intervals, not of the file's bytes: the same targets gzipped,
+    `chr`-named or in another order give one digest.
+    """
+
+    @staticmethod
+    def read(path: str | PathLike[str]) -> Targets: ...
+
+@final
+class Blacklist(_RegionFile):
+    """The regions a run leaves out; it may hold none. `sha256` is that of the file's bytes."""
+
+    @staticmethod
+    def read(path: str | PathLike[str]) -> Blacklist: ...
 
 def configure_threads(num_threads: int = 0) -> None:
     """Configure the global Rayon thread pool used by all Rust compute kernels.

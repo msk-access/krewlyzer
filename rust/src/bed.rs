@@ -22,13 +22,23 @@ pub(crate) fn shown(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
+/// Open a file, or say which one could not be and why. The reason goes in the message: callers show
+/// an error with `{}`, which drops a context's cause.
+pub(crate) fn open(path: &Path) -> Result<File> {
+    File::open(path).map_err(|e| anyhow::anyhow!("{} cannot be opened ({:?})", shown(path), e.kind()))
+}
+
+pub(crate) fn unreadable(path: &Path, e: std::io::Error) -> anyhow::Error {
+    anyhow::anyhow!("{} cannot be read ({:?})", shown(path), e.kind())
+}
+
 /// Refuse a BGZF file without its end-of-file marker, leaving `file` at its start.
-fn require_bgzf_eof(file: &mut File, path: &Path) -> Result<()> {
+fn require_bgzf_eof(file: &mut (impl Read + Seek), path: &Path) -> Result<()> {
     let mut tail = [0u8; BGZF_EOF.len()];
     let unreadable = |e: std::io::Error| {
         anyhow::anyhow!("{}: its end cannot be read to check that it is whole ({:?})", shown(path), e.kind())
     };
-    if file.metadata().map_err(unreadable)?.len() >= tail.len() as u64 {
+    if file.seek(SeekFrom::End(0)).map_err(unreadable)? >= tail.len() as u64 {
         file.seek(SeekFrom::End(-(tail.len() as i64))).map_err(unreadable)?;
         file.read_exact(&mut tail).map_err(unreadable)?;
         file.seek(SeekFrom::Start(0)).map_err(unreadable)?;
@@ -66,13 +76,14 @@ fn is_bgzf(head: &[u8]) -> bool {
 /// The file must be seekable, to read its head and, for BGZF, its end-of-file marker: a pipe or
 /// FIFO is an error, though nothing in krewlyzer or its pipeline passes one.
 pub fn get_reader(path: &Path) -> Result<Box<dyn BufRead>> {
-    let mut file = File::open(path)
-        .map_err(|e| anyhow::anyhow!("{} cannot be opened ({:?})", shown(path), e.kind()))?;
-    // The reason goes in the message: callers show an error with `{}`, which drops a context's cause.
-    let unreadable = |e: std::io::Error| anyhow::anyhow!("{} cannot be read ({:?})", shown(path), e.kind());
+    reader_over(open(path)?, path)
+}
+
+/// [`get_reader`] over the content of the file `path`, for a caller that holds it already.
+pub(crate) fn reader_over<'a>(mut file: impl Read + Seek + 'a, path: &Path) -> Result<Box<dyn BufRead + 'a>> {
     let mut head = Vec::with_capacity(18);
-    (&mut file).take(18).read_to_end(&mut head).map_err(unreadable)?;
-    file.seek(SeekFrom::Start(0)).map_err(unreadable)?;
+    (&mut file).take(18).read_to_end(&mut head).map_err(|e| unreadable(path, e))?;
+    file.seek(SeekFrom::Start(0)).map_err(|e| unreadable(path, e))?;
     if is_bgzf(&head) {
         require_bgzf_eof(&mut file, path)?;
         Ok(Box::new(BufReader::new(noodles::bgzf::io::Reader::new(file))))

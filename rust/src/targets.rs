@@ -1,106 +1,59 @@
-//! The one reader of a targets file: which bases a panel captures.
+//! Which bases a panel captures, and the one on-target check.
 //!
 //! Every on/off-target decision reads its intervals from here, so a fragment is on-target by the
-//! same rule in every table: it shares at least one base with a target. Intervals are half-open,
-//! as in the BED (`[start, end)`), and every contig is kept; names go through
-//! [`contigs::norm_chrom`], so `chr1` and `1` are one contig.
-//!
-//! The file is refused, with its name (never its directory) and the line, when a line has fewer
-//! than three fields, a coordinate that is not a non-negative integer, an end before its start, or
-//! an end equal to it (a zero-length entry covers no base, so no fragment could be on-target by
-//! it); and when it holds no interval at all. Blank, `#`, `track` and `browser` lines are skipped.
+//! same rule in every table: it shares at least one base with a target. How the file is read is in
+//! [`region_file`](crate::region_file); one that holds no interval is refused too, for no fragment
+//! could be on-target by it.
 //!
 //! [`Targets::digest`] identifies the intervals, not the file's bytes: the same targets plain or
 //! gzipped, `chr`-prefixed or not, in any order, give one digest.
 
 use std::collections::HashMap;
-use std::io::BufRead;
 use std::path::Path;
 
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use sha2::{Digest, Sha256};
 
 use crate::bed::{self, ChromosomeMap, Fragment};
-use crate::intervals::{ContigIntervals, Intervals};
-
-#[derive(thiserror::Error, Debug)]
-pub enum TargetsError {
-    /// From [`bed::get_reader`], whose message names the file.
-    #[error("{0}")]
-    Open(String),
-    #[error("{file} cannot be read at line {line}: {source}")]
-    Read { file: String, line: usize, #[source] source: std::io::Error },
-    #[error("{file} line {line}: {reason}")]
-    Malformed { file: String, line: usize, reason: &'static str },
-    #[error("{file} holds no target interval")]
-    Empty { file: String },
-}
+use crate::gc_model::sha256_hex;
+use crate::intervals::ContigIntervals;
+use crate::region_file::{region_file_class, RegionFile, RegionFileError};
 
 /// The intervals of a targets file: at least one, each covering a base.
+#[pyclass(frozen, module = "krewlyzer._core")]
 #[derive(Debug)]
-pub struct Targets(Intervals);
+pub struct Targets(RegionFile);
 
-/// The largest coordinate accepted: `COITree` stores `i32`, and a larger value would wrap.
-const MAX_COORD: u64 = i32::MAX as u64;
+region_file_class!(Targets);
 
 impl Targets {
-    pub fn read(path: &Path) -> Result<Targets, TargetsError> {
-        let file = bed::shown(path);
-        let reader = bed::get_reader(path).map_err(|e| TargetsError::Open(e.to_string()))?;
-        let mut read: Vec<(String, u64, u64)> = Vec::new();
-        for (i, line) in reader.lines().enumerate() {
-            let line_no = i + 1;
-            let line = line.map_err(|source| TargetsError::Read { file: file.clone(), line: line_no, source })?;
-            let line = line.trim();
-            let head = line.split_whitespace().next().unwrap_or("");
-            if head.is_empty() || head.starts_with('#') || head == "track" || head == "browser" {
-                continue;
-            }
-            let malformed = |reason| TargetsError::Malformed { file: file.clone(), line: line_no, reason };
-            let mut fields = line.split('\t');
-            let (Some(contig), Some(start), Some(end)) = (fields.next(), fields.next(), fields.next()) else {
-                return Err(malformed("fewer than 3 tab-separated fields"));
-            };
-            let coord = |s: &str| s.parse::<u64>().map_err(|_| malformed("a coordinate is not a non-negative integer"));
-            let (start, end) = (coord(start)?, coord(end)?);
-            if end < start {
-                return Err(malformed("the end is before the start"));
-            }
-            if end == start {
-                return Err(malformed("the interval is zero-length (its end equals its start), so it covers no base"));
-            }
-            if end > MAX_COORD {
-                return Err(malformed("a coordinate is larger than 2147483647"));
-            }
-            read.push((contig.to_string(), start, end));
+    fn new(file: RegionFile) -> Result<Targets, RegionFileError> {
+        if file.len() == 0 {
+            return Err(RegionFileError::Empty { file: bed::shown(&file.path) });
         }
-        if read.is_empty() {
-            return Err(TargetsError::Empty { file });
-        }
-        Ok(Targets(read.into_iter().collect()))
+        Ok(Targets(file))
+    }
+
+    pub fn read(path: &Path) -> Result<Targets, RegionFileError> {
+        Self::new(RegionFile::read(path)?)
     }
 
     /// sha256, in hex, of `"{contig}\t{start}\t{end}\n"` for every interval sorted by
     /// (contig, start, end), duplicates kept, contig without `chr`.
     pub fn digest(&self) -> String {
-        let mut hasher = Sha256::new();
-        for (contig, start, end) in self.intervals() {
-            hasher.update(format!("{contig}\t{start}\t{end}\n").as_bytes());
-        }
-        hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+        let lines: String = self.intervals().map(|(contig, start, end)| format!("{contig}\t{start}\t{end}\n")).collect();
+        sha256_hex(lines.as_bytes())
     }
 
     /// Every entry read, duplicate ones included.
-    #[allow(clippy::len_without_is_empty)] // never empty: `read` refuses a file with no interval
+    #[allow(clippy::len_without_is_empty)] // never empty: a file with no interval is refused
     pub fn len(&self) -> usize {
-        self.intervals().count()
+        self.0.len()
     }
 
     /// Whether `[start, end)` on `contig` (with or without `chr`) shares at least one base with a
     /// target. A fragment of length 0 has none to share.
     pub fn overlaps(&self, contig: &str, start: u64, end: u64) -> bool {
-        start < end && self.0.overlaps(contig, start, end)
+        start < end && self.0.intervals.overlaps(contig, start, end)
     }
 
     /// Whether a target base lies in `[start, end)` on `contig` or within `reach` bases of it.
@@ -111,12 +64,12 @@ impl Targets {
     /// The targets keyed by `chrom_map`'s id for each contig, named without `chr` as the fragment
     /// reader names them, for the consumers that see a fragment's contig only as an id.
     pub fn by_id(&self, chrom_map: &mut ChromosomeMap) -> TargetsById {
-        TargetsById(self.0.contigs().map(|(contig, c)| (chrom_map.get_id(contig), c.clone())).collect())
+        TargetsById(self.0.intervals.contigs().map(|(contig, c)| (chrom_map.get_id(contig), c.clone())).collect())
     }
 
     /// Every interval, duplicates kept, as `(contig without chr, start, end)`, sorted.
     pub fn intervals(&self) -> impl Iterator<Item = (&str, u64, u64)> + '_ {
-        self.0.iter()
+        self.0.intervals.iter()
     }
 }
 
@@ -136,14 +89,13 @@ impl TargetsById {
 /// `(digest, number of entries)` of a targets file, or `ValueError` naming the file and line.
 #[pyfunction]
 pub fn summary(path: &str) -> PyResult<(String, usize)> {
-    let t = Targets::read(Path::new(path)).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let t = Targets::read(Path::new(path))?;
     Ok((t.digest(), t.len()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bed::test_beds::{self, N_REGIONS};
     use std::io::Write;
 
     /// A targets file named `panel.bed` in a fresh directory, and that directory.
@@ -160,27 +112,9 @@ mod tests {
     }
 
     #[test]
-    fn refuses_malformed_lines() {
-        for bad in ["chr1\t5", "chr1\tx\t9", "chr1\t9\t5", "chr1\t5\t5", "chr1\t1\t3000000000"] {
-            let (dir, path) = file(&format!("chr1\t1\t2\n{bad}\n"));
-            let err = Targets::read(&path).unwrap_err();
-            assert!(matches!(err, TargetsError::Malformed { line: 2, .. }), "{bad:?}: {err:?}");
-            let msg = err.to_string();
-            assert!(msg.contains("panel.bed"), "{bad:?}: {msg}");
-            assert!(!msg.contains(&*dir.path().to_string_lossy()), "{bad:?} names the directory: {msg}");
-        }
-    }
-
-    #[test]
     fn refuses_a_file_with_no_interval() {
         let (_dir, path) = file("# header only\ntrack name=x\n\n");
-        assert!(matches!(Targets::read(&path), Err(TargetsError::Empty { .. })));
-    }
-
-    #[test]
-    fn skips_comments_and_headers() {
-        let t = targets("# comment\ntrack name=panel\nbrowser position chr1\n\nchr1\t10\t20\n");
-        assert_eq!(t.len(), 1);
+        assert!(matches!(Targets::read(&path), Err(RegionFileError::Empty { .. })));
     }
 
     #[test]
@@ -268,33 +202,5 @@ mod tests {
             })
             .collect();
         assert!(missed.is_empty(), "no fragment on-target on {missed:?}");
-    }
-
-    #[test]
-    fn reads_every_line_of_a_plain_gzip_or_bgzf_file() {
-        let dir = tempfile::tempdir().unwrap();
-        for path in test_beds::valid(dir.path()) {
-            let name = test_beds::name(&path);
-            let t = Targets::read(&path).unwrap();
-            assert_eq!(t.len(), N_REGIONS, "{name}");
-            assert!(t.overlaps("1", 0, 150) && !t.overlaps("chr1", 150, 2000), "{name}");
-        }
-    }
-
-    /// A targets file read short put the fragments of the intervals it lost off-target, in every
-    /// on/off-target table; one that could not be opened did the same to all of them. Neither said
-    /// so.
-    #[test]
-    fn refuses_a_file_it_cannot_read_to_the_end() {
-        let dir = tempfile::tempdir().unwrap();
-        let wrong: Vec<String> = test_beds::damaged(dir.path()).iter().filter_map(|path| {
-            let name = test_beds::name(path);
-            match Targets::read(path) {
-                Ok(t) => Some(format!("{name}: read as {} of {N_REGIONS} intervals, without an error", t.len())),
-                Err(e) if !e.to_string().contains(name) => Some(format!("{name}: the error does not name the file: {e}")),
-                Err(_) => None,
-            }
-        }).collect();
-        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
 }

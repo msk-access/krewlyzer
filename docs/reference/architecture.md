@@ -53,6 +53,9 @@ The performance-critical functions are implemented in Rust and exposed to Python
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
 | `fragment.rs` | 17KB | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
 | `intervals.rs` | 5KB | The one overlap rule, a sorted search, for the targets and the blacklist |
+| `region_file.rs` | 10KB | The one reader of a targets file and a blacklist, and what one read of it gave: path, bytes and intervals |
+| `targets.rs` | 8KB | `Targets`: the one on-target check every route uses, and a digest of the intervals |
+| `blacklist.rs` | 3KB | `Blacklist`: the regions a run leaves out, and the digest of the file |
 | `extract_motif.rs` | 37KB | BAM parsing, fragment extraction and motif counting from `fragment.rs`'s records |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |
 | `region_mds.rs` | 18KB | Per-region MDS analysis (Helzer et al.) |

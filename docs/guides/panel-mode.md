@@ -212,7 +212,7 @@ chr1    27022522    27022622    ARID1A_exon1
 - Standard BED format (0-based, half-open)
 - Optional 4th column for region names
 
-Every route reads the file with one reader (`rust/src/targets.rs`), before any work:
+Every route reads the file with one reader (`rust/src/region_file.rs`), before any work:
 
 - A line needs at least 3 tab-separated fields, with non-negative integer coordinates and an end
   larger than its start: a zero-length entry (`start == end`) covers no base. Anything else is an
