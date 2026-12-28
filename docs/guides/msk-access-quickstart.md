@@ -96,6 +96,10 @@ This creates `sample.features.json` with all features. See [JSON Output](../feat
 | `xs1` | MSK-ACCESS v1 | 128 |
 | `xs2` | MSK-ACCESS v2 | 146 |
 
+XS1's consensus reads lack 3 bases at both ends, which krewlyzer
+[puts back](../features/core/extract.md#reads-that-marianas-trimmed-xs1) whatever `--assay` says: it
+goes by the reads' names. Do not compare XS1 end motifs with XS2's.
+
 ---
 
 ## Standalone Tool Examples

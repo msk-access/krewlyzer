@@ -33,7 +33,15 @@ import pytest
 from krewlyzer import _core
 
 from .synth import Contig, _header
-from .truth import ABSENT, CHUNK, CHUNK_CONTIG, MAIN, make_truth_reference, revcomp
+from .truth import (
+    ABSENT,
+    CHUNK,
+    CHUNK_CONTIG,
+    MAIN,
+    MARIANAS_TRIM,
+    make_truth_reference,
+    revcomp,
+)
 
 pytestmark = [pytest.mark.invariant, pytest.mark.rust]
 
@@ -71,6 +79,7 @@ class Settings:
     targets: bool = True
     blacklist: bool = True
     prefix: str = "chr"  # how the region files name a contig
+    names: str = ""  # what every read's name starts with
 
 
 SETTINGS = (
@@ -78,6 +87,7 @@ SETTINGS = (
     Settings("cli", require_proper_pair=True, targets=False, blacklist=False),
     Settings("duplicates_kept", skip_duplicates=False, kmer=5, targets=False),
     Settings("regions_without_chr", prefix=""),
+    Settings("marianas", names="Marianas:"),
 )
 
 
@@ -216,15 +226,18 @@ def _reads(rng: random.Random, name: str) -> List[pysam.AlignedSegment]:
     return reads
 
 
-def random_bam(directory: Path, seed: int, n_fragments: int = 4_000) -> Path:
-    """A sorted, indexed BAM of ``n_fragments`` random fragments on ``CONTIGS``."""
+def random_bam(
+    directory: Path, seed: int, n_fragments: int = 4_000, names: str = ""
+) -> Path:
+    """A sorted, indexed BAM of ``n_fragments`` random fragments on ``CONTIGS``. Every read's name
+    starts with ``names``; nothing else depends on it."""
     rng = random.Random(seed)
     unsorted, path = directory / "unsorted.bam", directory / f"seed{seed}.bam"
     with pysam.AlignmentFile(str(unsorted), "wb", header=_header(CONTIGS)) as bam:
         name = ""
         for i in range(n_fragments):
             if i == 0 or rng.random() >= 0.01:  # 1% share the name before them
-                name = f"fragment{i}"
+                name = f"{names}fragment{i}"
             for read in _reads(rng, name):
                 bam.write(read)
     pysam.sort("-o", str(path), str(unsorted))
@@ -246,6 +259,7 @@ class _Read(NamedTuple):
     """What joining asks of a read."""
 
     is_read1: bool
+    position: int  # in the BAM
     start: int
     end: int
     fragment: Tuple[int, int]  # as this read alone places it
@@ -262,7 +276,8 @@ def _fragments(reads: List[_Read]) -> Iterator[Dict[bool, _Read]]:
         if waiting is None:
             waiting = read
         elif (
-            waiting.is_read1 != read.is_read1 and read.start - waiting.start <= MAX_LEN
+            waiting.is_read1 != read.is_read1
+            and read.position - waiting.position <= MAX_LEN
         ):
             yield {waiting.is_read1: waiting, read.is_read1: read}
             waiting = None
@@ -291,7 +306,7 @@ def _how_joined(first: Optional[_Read], second: Optional[_Read]) -> Optional[str
 def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extraction:
     """What the extractor should give, one read at a time in the BAM's order."""
     out = Extraction()
-    n_absent = 0
+    n_absent = n_restored = 0
     context = math.ceil(settings.kmer / 2)
     rows: Dict[str, List[Tuple[str, int, int, str]]] = {c.name: [] for c in CONTIGS}
     named: Dict[Tuple[str, int, str], List[_Read]] = defaultdict(list)
@@ -304,13 +319,37 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
 
             # The fragment is this read's outer end and the aligner's template length.
             length = abs(read.template_length)
+            contig = read.reference_name
+            first, last = read.reference_start, read.reference_end
+            if read.template_length >= 0:
+                start, end = first, first + length
+            else:
+                start, end = max(0, last - length), last
+
+            # Marianas deleted 3 bases from both ends of every read it wrote. The fragment, and the
+            # read, reach that much further, as far as the contig goes.
+            trimmed = read.query_name.startswith("Marianas:")
+            cut_short = (
+                False  # whether the contig ends before the end this read was read from
+            )
+            if trimmed:
+                size = handle.get_reference_length(contig)
+                before = min(MARIANAS_TRIM, start)
+                after = min(MARIANAS_TRIM, max(0, size - end))
+                start, end, length = (
+                    start - before,
+                    end + after,
+                    length + before + after,
+                )
+                cut_short = (
+                    last + MARIANAS_TRIM > size
+                    if read.is_reverse
+                    else first < MARIANAS_TRIM
+                )
+                first = max(0, first - MARIANAS_TRIM)
+                last = min(size, last + MARIANAS_TRIM)
             if not MIN_LEN <= length <= MAX_LEN:
                 continue
-            contig = read.reference_name
-            if read.template_length >= 0:
-                start, end = read.reference_start, read.reference_start + length
-            else:
-                start, end = max(0, read.reference_end - length), read.reference_end
             passes = (
                 read.mapping_quality >= MIN_MAPQ
                 and not (settings.skip_duplicates and read.is_duplicate)
@@ -327,7 +366,8 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
                 _Read(
                     read.is_read1,
                     read.reference_start,
-                    read.reference_end,
+                    first,
+                    last,
                     (start, end),
                     passes,
                     blacklisted,
@@ -341,6 +381,7 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
             # One row, one count and one GC observation per fragment, from read 1.
             if read.is_read1:
                 out.count += 1
+                n_restored += trimmed
                 gc = 0.0
                 if seq is None:
                     n_absent += 1
@@ -353,8 +394,11 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
                     out.gc[on][length_bin, math.floor(gc * 100 + 0.5)] += 1
                 rows[contig].append((contig, start, end, f"{gc:.4f}"))
 
-            # One end motif and one breakpoint motif per read, from its 5' end.
+            # One end motif and one breakpoint motif per read, from its 5' end. A trimmed read no
+            # longer holds the fragment's end: there the reference says what it was.
             bases = read.query_sequence
+            if trimmed:
+                bases = "" if cut_short or seq is None else seq[first:last]
             if len(bases) < settings.kmer:
                 continue
             if read.is_reverse:
@@ -365,10 +409,10 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
             if seq is None:
                 continue
             if read.is_reverse:
-                at = read.reference_end
+                at = last
                 breakpoint_motif = motif[:context] + seq[at : at + context]
             else:
-                at = read.reference_start
+                at = first
                 # Nothing lies before a contig's first base; that base is taken instead.
                 before = seq[max(0, at - context) : at] or seq[0]
                 breakpoint_motif = before + motif[:context]
@@ -382,7 +426,11 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
         for fragment in _fragments(reads)
     )
     out.counts = {how: joined[how] for how in JOINED}
-    out.counts.update(fragments_on_missing_contig=n_absent, gc_fetch_failed=0)
+    out.counts.update(
+        fragments_on_missing_contig=n_absent,
+        gc_fetch_failed=0,
+        ends_restored=n_restored,
+    )
     return out
 
 
@@ -453,13 +501,18 @@ def reference(tmp_path_factory) -> Tuple[Path, Dict[str, str]]:
 
 
 @pytest.fixture(scope="module", params=[1, 2, 3], ids="seed{}".format)
-def bam(request, tmp_path_factory) -> Path:
-    return random_bam(tmp_path_factory.mktemp("bam"), request.param)
+def bams(request, tmp_path_factory) -> Dict[str, Path]:
+    """By what its read names start with."""
+    return {
+        names: random_bam(tmp_path_factory.mktemp("bam"), request.param, names=names)
+        for names in {s.names for s in SETTINGS}
+    }
 
 
 @pytest.mark.parametrize("settings", SETTINGS, ids=lambda s: s.name)
-def test_extraction_does_what_its_rules_say(settings, bam, reference, tmp_path):
+def test_extraction_does_what_its_rules_say(settings, bams, reference, tmp_path):
     fasta, seqs = reference
+    bam = bams[settings.names]
     want = by_the_rules(bam, seqs, settings)
     assert len(want.rows) > 500, "the random BAM holds too few usable fragments"
     assert min(want.counts[how] for how in JOINED) > 0, "it lacks a way to join"
@@ -474,10 +527,11 @@ def _apart(function, *args):
         return pool.apply_async(function, args).get(timeout=60)
 
 
-def test_threads_change_nothing(bam, reference, tmp_path):
+def test_threads_change_nothing(bams, reference, tmp_path):
     """On several threads the chunks finish in any order."""
     fasta, _ = reference
     settings, apart = SETTINGS[0], tmp_path / "apart"
+    bam = bams[settings.names]
     apart.mkdir()
     several = _apart(extracted, bam, fasta, settings, apart, 8)
     assert several == extracted(bam, fasta, settings, tmp_path)

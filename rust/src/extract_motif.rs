@@ -28,7 +28,7 @@ use noodles::bgzf;
 use crate::motif_utils::{reverse_complement, calculate_gc};
 use crate::contigs::ContigNames;
 use crate::filters::FilterPolicy;
-use crate::fragment::{owner_position, FragmentRecord, Joined, Mate, MatePairer};
+use crate::fragment::{owner_position, FragmentRecord, Joined, Mate, MatePairer, OwnEnd, Placement, MARIANAS_TRIM};
 use crate::intervals::Intervals;
 use crate::targets::Targets;
 use crate::inputs::{open_bam, open_reference, undecodable_read, Reference};
@@ -48,6 +48,7 @@ struct Chunk {
     end: u64,
     /// Past `end` by the longest fragment, where the last of its fragments' reads can start.
     fetch_end: u64,
+    contig_len: u64,
 }
 
 /// One line of the fragment BED. Its contig is the chunk's.
@@ -79,6 +80,10 @@ struct ChunkResult {
     // whose GC fetch failed on a contig it has. Neither enters the GC observations.
     n_missing_contig: u64,
     n_gc_fetch_failed: u64,
+    // Fragments written whose ends their reads were trimmed of, and the ends of such fragments that
+    // have no motif, because the contig or the reference does not reach them.
+    n_restored: u64,
+    n_restored_without_motif: u64,
 }
 
 fn add_counts<K: std::hash::Hash + Eq>(into: &mut HashMap<K, u64>, from: HashMap<K, u64>) {
@@ -103,6 +108,8 @@ impl ChunkResult {
         add_counts(&mut self.joined, other.joined);
         self.n_missing_contig += other.n_missing_contig;
         self.n_gc_fetch_failed += other.n_gc_fetch_failed;
+        self.n_restored += other.n_restored;
+        self.n_restored_without_motif += other.n_restored_without_motif;
     }
 }
 
@@ -264,17 +271,26 @@ fn end_motif(read: &Record, k: usize) -> Option<Vec<u8>> {
     Some(if read.is_reverse() { reverse_complement(&take(len - k..len)) } else { take(0..k) })
 }
 
+/// The first `k` bases of the fragment at its end `own_end`, 5' to 3', from the reference: the motif of
+/// an end whose own bases were deleted from its read. `None` when the reference has fewer there.
+pub(crate) fn reference_motif(fasta: &Reference, name: &str, own_end: u64, reverse: bool, k: usize)
+    -> Option<Vec<u8>> {
+    let from = if reverse { (own_end as usize).checked_sub(k)? } else { own_end as usize };
+    let bases = fasta.fetch_seq(name, from, from + k - 1).ok().filter(|bases| bases.len() == k)?;
+    Some(if reverse { reverse_complement(&bases) } else { bases })
+}
+
 /// The breakpoint motif of the fragment end `mate` was read from: the `p` reference bases outside
-/// the fragment and the first `p` bases of the read's end motif. The reference's come first at a
+/// the fragment and the first `p` bases of its end motif. The reference's come first at a
 /// forward read, last at a reverse one.
 fn breakpoint_motif(fasta: &Reference, fasta_name: &str, mate: &Mate, motif: &[u8], p: usize) -> String {
     let inside = &motif[..p.min(motif.len())];
     let full = if mate.reverse {
-        let end = mate.end as usize;
+        let end = mate.at.end as usize;
         [inside, &fasta.fetch_seq(fasta_name, end, end + p - 1).unwrap_or_default()].concat()
     } else {
         // `fetch_seq` takes its last base inclusive: at a contig's first base this fetches that base.
-        let pos = mate.pos as usize;
+        let pos = mate.at.pos as usize;
         [&fasta.fetch_seq(fasta_name, pos.saturating_sub(p), pos.saturating_sub(1)).unwrap_or_default(), inside]
             .concat()
     };
@@ -323,17 +339,27 @@ impl Extraction<'_> {
             last_pos = read.pos();
 
             let owned = (chunk.start..chunk.end).contains(&(owner_position(&read, self.filter.max_len) as u64));
-            if !owned || !self.filter.takes(&read) {
+            if !owned {
                 continue;
             }
+            let at = Placement::of(&read, chunk.contig_len);
+            if !self.filter.takes(&read, at.length()) {
+                continue;
+            }
+            let end_motif = match at.own_end {
+                _ if !self.count_motifs => None,
+                OwnEnd::AsRead => end_motif(&read, self.kmer),
+                OwnEnd::Restored(own_end) => fasta.as_ref().zip(chunk.fasta_name.as_deref())
+                    .and_then(|(fa, name)| reference_motif(fa, name, own_end, read.is_reverse(), self.kmer)),
+                OwnEnd::OffContig => None,
+            };
             let mate = Mate {
                 pos: read.pos(),
-                end: read.cigar().end_pos(),
-                tlen: read.insert_size(),
+                at,
                 reverse: read.is_reverse(),
                 passes: self.filter.passes(&read),
                 nth_at_pos,
-                end_motif: if self.count_motifs { end_motif(&read, self.kmer) } else { None },
+                end_motif,
             };
             pairer.push(read.qname(), read.is_first_in_template(), mate, &mut complete);
             for record in complete.drain(..) {
@@ -350,7 +376,7 @@ impl Extraction<'_> {
     /// Whether the fragment, where `mate` places it, is on-target; `None` when the blacklist
     /// excludes it.
     fn on_target(&self, chrom: &str, mate: &Mate) -> Option<bool> {
-        let (start, end) = mate.span();
+        let (start, end) = mate.at.span();
         if self.exclude.overlaps(chrom, start, end) {
             return None;
         }
@@ -364,14 +390,19 @@ impl Extraction<'_> {
             if let Some(on_target) = self.on_target(&chunk.chrom, mate) {
                 *result.joined.entry(joined).or_default() += 1;
                 if joined.has_row() {
+                    result.n_restored += u64::from(mate.at.is_restored());
                     self.count_row(mate, on_target, chunk, fasta, result);
                 }
             }
         }
 
+        if !self.count_motifs { return; }
         for mate in record.mates().filter(|m| m.passes) {
-            let Some(motif) = &mate.end_motif else { continue };
             let Some(on_target) = self.on_target(&chunk.chrom, mate) else { continue };
+            let Some(motif) = &mate.end_motif else {
+                result.n_restored_without_motif += u64::from(mate.at.is_restored());
+                continue;
+            };
             let tallies = if on_target { &mut result.on_target } else { &mut result.off_target };
             *tallies.end_motifs.entry(String::from_utf8_lossy(motif).into_owned()).or_default() += 1;
             if let (Some(name), Some(fa)) = (chunk.fasta_name.as_deref(), fasta) {
@@ -390,7 +421,7 @@ impl Extraction<'_> {
         // None when the reference lacks the contig or the fetch fails. Such a fragment is still
         // written (GC 0.0 in the BED, as before) but enters no GC observation: counted at 0% it
         // would bias the model's lowest bin.
-        let (start, end) = first.span();
+        let (start, end) = first.at.span();
         let gc = match (chunk.fasta_name.as_deref(), fasta) {
             (Some(name), Some(fa)) => {
                 let gc = fragment_gc(fa, name, start, end);
@@ -406,7 +437,7 @@ impl Extraction<'_> {
         // GC observation for correction factor computation, in the bins and at the GC percent
         // `on_target_expected` counts its fragments in.
         if let Some(gc) = gc {
-            let length = first.tlen.unsigned_abs();
+            let length = first.at.length();
             let length_bin = (length.saturating_sub(60) / 5).min(u64::from(GC_LENGTH_BINS - 1)) as u8;
             let tallies = if on_target { &mut result.on_target } else { &mut result.off_target };
             *tallies.gc_observations.entry((length_bin, gc_percent(gc))).or_default() += 1;
@@ -527,7 +558,7 @@ pub fn process_bam_parallel(
     HashMap<String, u64>,     // end_motifs_on (on-target)
     HashMap<String, u64>,     // bp_motifs_on (on-target)
     HashMap<(u8, u8), u64>,   // gc_observations_ontarget (on-target)
-    HashMap<String, u64>,     // counts: fragments_on_missing_contig, gc_fetch_failed, and Joined's
+    HashMap<String, u64>,     // counts: fragments_on_missing_contig, gc_fetch_failed, ends_restored, and Joined's
     HashMap<(u8, u8), u64>,   // gc_expected_ontarget: what the on-target model is fitted against
 )> {
     
@@ -620,6 +651,7 @@ pub fn process_bam_parallel(
                 start,
                 end,
                 fetch_end: (end + u64::from(max_len)).min(*len),
+                contig_len: *len,
             });
             start = end;
         }
@@ -660,6 +692,11 @@ pub fn process_bam_parallel(
            read 1: {} with no read 1 joined to them and {} with one that the filter refuses",
           joined(Joined::PairsAgree), joined(Joined::PairsDisagree), joined(Joined::MateAbsent),
           joined(Joined::MateRejected), joined(Joined::FirstAbsent), joined(Joined::FirstRejected));
+    if total.n_restored > 0 {
+        info!("Marianas consensus reads: {MARIANAS_TRIM} bases put back at each end of {} fragments. The motifs of \
+               their ends are the reference's; {} ends have none, where the contig or the reference stops short",
+              total.n_restored, total.n_restored_without_motif);
+    }
     let on_count: u64 = total.on_target.end_motifs.values().sum();
     if on_count > 0 {
         info!("Motif: {} off-target, {} on-target fragment ends",
@@ -671,7 +708,11 @@ pub fn process_bam_parallel(
           total.n_missing_contig, total.n_gc_fetch_failed);
     let counts: HashMap<String, u64> = Joined::ALL.iter()
         .map(|&(how, name)| (name, joined(how)))
-        .chain([("fragments_on_missing_contig", total.n_missing_contig), ("gc_fetch_failed", total.n_gc_fetch_failed)])
+        .chain([
+            ("fragments_on_missing_contig", total.n_missing_contig),
+            ("gc_fetch_failed", total.n_gc_fetch_failed),
+            ("ends_restored", total.n_restored),
+        ])
         .map(|(name, n)| (name.to_string(), n))
         .collect();
     let (off, on) = (total.off_target, total.on_target);

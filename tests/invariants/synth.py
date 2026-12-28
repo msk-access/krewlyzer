@@ -187,12 +187,17 @@ def write_bam(
     contigs: Sequence[Contig],
     reference: Path,
     read_len: int = DEFAULT_READ_LEN,
+    name: str = "frag",
+    trim: int = 0,
 ) -> Path:
     """Write a coordinate-sorted, indexed PE BAM.
 
     Both mates are emitted for every fragment. Which mate is R1 is decided by
     ``FragmentSpec.r1_reverse``; the fragment occupies the *same* interval
     either way, which is what makes the placement test meaningful.
+
+    Each read is named ``name`` and its fragment's number. ``trim`` bases are missing from both
+    ends of each, which is what Marianas does to its consensus reads.
     """
     contig_ids = {c.name: i for i, c in enumerate(contigs)}
     unsorted = path.with_suffix(".unsorted.bam")
@@ -200,41 +205,38 @@ def write_bam(
 
     with pysam.AlignmentFile(str(unsorted), "wb", header=_header(contigs)) as bam:
         for i, frag in enumerate(fragments):
-            left_start = frag.start
-            right_start = frag.end - read_len
-            left_seq = fasta.fetch(
-                frag.chrom, left_start, left_start + read_len
-            ).upper()
-            right_seq = fasta.fetch(
-                frag.chrom, right_start, right_start + read_len
-            ).upper()
+            span, length = read_len - 2 * trim, frag.length - 2 * trim
+            left_start = frag.start + trim
+            right_start = frag.end - trim - span
+            left_seq = fasta.fetch(frag.chrom, left_start, left_start + span).upper()
+            right_seq = fasta.fetch(frag.chrom, right_start, right_start + span).upper()
 
             # The leftmost mate is R1 unless the spec says otherwise.
             if frag.r1_reverse:
                 mates = [
-                    (right_start, right_seq, R1_REV, True, -frag.length),
-                    (left_start, left_seq, R2_FWD, False, frag.length),
+                    (right_start, right_seq, R1_REV, True, -length),
+                    (left_start, left_seq, R2_FWD, False, length),
                 ]
             else:
                 mates = [
-                    (left_start, left_seq, R1_FWD, False, frag.length),
-                    (right_start, right_seq, R2_REV, True, -frag.length),
+                    (left_start, left_seq, R1_FWD, False, length),
+                    (right_start, right_seq, R2_REV, True, -length),
                 ]
 
             for pos, seq, flag, _is_rev, tlen in mates:
                 mate_pos = right_start if pos == left_start else left_start
                 rec = pysam.AlignedSegment()
-                rec.query_name = f"frag{i}"
+                rec.query_name = f"{name}{i}"
                 rec.query_sequence = seq
                 rec.flag = flag
                 rec.reference_id = contig_ids[frag.chrom]
                 rec.reference_start = pos
                 rec.mapping_quality = 60
-                rec.cigartuples = [(0, read_len)]
+                rec.cigartuples = [(0, span)]
                 rec.next_reference_id = contig_ids[frag.chrom]
                 rec.next_reference_start = mate_pos
                 rec.template_length = tlen
-                rec.query_qualities = pysam.qualitystring_to_array("I" * read_len)
+                rec.query_qualities = pysam.qualitystring_to_array("I" * span)
                 if frag.xm is not None:
                     rec.set_tag("XM", frag.xm)
                 bam.write(rec)

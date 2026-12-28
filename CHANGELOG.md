@@ -220,6 +220,15 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **XS1: the 3 bases that Marianas trims from each end of a fragment are put back (#92). Every XS1
+  value that depends on a fragment's ends or length changes.** Marianas deletes 3 bases from both
+  ends of each consensus read it writes, after it has removed the UMI. XS1 fragments were therefore
+  written 6 bases too short, and their end motif was bases 4 to 7. Extraction now places a read whose
+  name starts with `Marianas:`, and its fragment, 3 bases further out at both ends, as far as the
+  contig goes. The length limits apply to the restored length. The motifs of those ends come from the
+  reference, for the reads no longer hold the bases, so a variant there is not seen. The UMI is not
+  used. BAMs of other callers give the same output as before. XS1 and XS2 motif tables still differ
+  for other reasons and are not comparable.
 - **The fragment BED is written while the BAM is read.** Every fragment of the sample was held until
   the last read was in, then sorted and written. A contig is now written as soon as its reads are
   in. The file is the same. On a generated BAM of 4.7 million fragments, on 8 threads, extraction
