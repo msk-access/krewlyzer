@@ -3026,8 +3026,7 @@ retries go there instead:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>--partition<span class="w"> </span><span class="s2">"short_queue,long_queue"</span><span class="w"> </span>--long_partition<span class="w"> </span>long_queue
 </code></pre></div>
 <p>Leave it unset and nothing changes: attempt 1 and every retry use <code>--partition</code>
-as given. Check your scheduler with <code>scontrol show config | grep -i
-EnforcePartLimits</code> — under <code>ANY</code> this does not apply.</p>
+as given. Check your scheduler with <code>scontrol show config | grep -i EnforcePartLimits</code> — under <code>ANY</code> this does not apply.</p>
 <div class="admonition warning">
 <p class="admonition-title">Selecting <code>tsv</code> produces a cohort the downstream consumer cannot read</p>
 <p>kreview reads <strong>Parquet only</strong>. A tsv-only run additionally <strong>skips output

@@ -494,6 +494,15 @@
 </a>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="#reads-that-marianas-trimmed-xs1">
+<span class="md-ellipsis">
+      
+        Reads That Marianas Trimmed (XS1)
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="#gc-correction-factors-format">
 <span class="md-ellipsis">
       
@@ -1220,6 +1229,15 @@
 </a>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="#reads-that-marianas-trimmed-xs1">
+<span class="md-ellipsis">
+      
+        Reads That Marianas Trimmed (XS1)
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="#gc-correction-factors-format">
 <span class="md-ellipsis">
       
@@ -1698,7 +1716,24 @@ within the maximum length of one of the 10 Mb borders between the parts that thr
 pass, each is then counted in its own row and nothing is lost: the fragment is written from its read 1.</p>
 <p>Fragments that the blacklist excludes are in none of the counts. The end motifs come from every read
 that passes and is at least as long as a motif, so a lost fragment still gives one unless its read is
-shorter.</p>
+shorter. XS1's come from the reference instead, whatever the read's length: see the next section.</p>
+<h3 id="reads-that-marianas-trimmed-xs1">Reads That Marianas Trimmed (XS1)</h3>
+<p>Marianas, which makes XS1's consensus reads, deletes 3 bases from both ends of each one it writes,
+after it has removed the UMI. Its reads therefore place a fragment 3 bases inside its own ends: 6
+bases too short, with bases 4 to 7 where its end motif should be. Extraction puts the 3 bases back
+at each end of every read whose name starts with <code>Marianas:</code>. No other read changes.</p>
+<ul>
+<li><strong>Position and length</strong> reach 3 bases further at both ends. The length limits, the blacklist, the
+  targets and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> all use the fragment as restored.</li>
+<li><strong>Motifs</strong> come from the reference, because the reads no longer hold those bases. A variant in the
+  last bases of a fragment is therefore not seen in its motif.</li>
+<li><strong>At a contig's end</strong> a fragment is restored only as far as the contig goes, and an end that lies
+  past it gives no motif. Nor does any end on a contig that the reference lacks. A warning says how
+  many there are.</li>
+</ul>
+<p>The UMI is not used, nor the positions in the read's name. XS2's reads (fgbio) are not trimmed. XS1
+and XS2 end-motif tables still differ for reasons other than the trim, so do not compare one with
+the other.</p>
 <h3 id="gc-correction-factors-format"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Correction Factors Format</h3>
 <table>
 <thead>
@@ -1903,7 +1938,7 @@ them itself.</p>
 <span class="md-icon" title="Last update">
 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
 </span>
-<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 05:42:28 UTC"><span class="timeago" datetime="2026-12-28T05:42:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 05:42:28 UTC">2026-12-28</span>
+<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 22:44:24 UTC"><span class="timeago" datetime="2026-12-28T22:44:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 22:44:24 UTC">2026-12-28</span>
 </span>
 <span class="md-source-file__fact">
 <span class="md-icon" title="Created">

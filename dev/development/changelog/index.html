@@ -3250,6 +3250,11 @@
 <h2 id="unreleased">[Unreleased]</h2>
 <h3 id="added">Added</h3>
 <ul>
+<li><strong>The extraction record says whose ends were restored, and where the motif letters come from.</strong>
+<code>{sample}.metadata</code> gains <code>ends_restored</code>, the number of fragments placed as they were before
+  Marianas trimmed their reads, and <code>end_motif_source</code>: <code>reads</code>, <code>reference</code>, <code>mixed</code> when the
+  EndMotif tables hold letters of both, or <code>none</code> when they hold no motif. <code>validate-output</code>
+  reports a sample where only some fragments were restored, or where the two disagree.</li>
 <li><strong>A <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model by exact fragment length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count, which no feature uses yet (#92).</strong> No output
   changes. <code>gc_model.rs</code> fits one weight per length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count, against every window of the
   regions the fragments were counted over (<code>gc_reference.rs</code>, <code>ExpectedTable</code>), smoothed over
@@ -3469,24 +3474,41 @@
   CLI's app is now the only one, and <code>tests/unit/test_cli_tracebacks.py</code> covers it.</p>
 <h3 id="changed">Changed</h3>
 <ul>
-<li><strong>The fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is written while the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> is read.</strong> Every fragment of the sample was held until
+<li><strong>XS1: the 3 bases that Marianas trims from each end of a fragment are put back (#92). Every XS1
+  value that depends on a fragment's ends or length changes.</strong> Marianas deletes 3 bases from both
+  ends of each consensus read it writes, after it has removed the UMI. XS1 fragments were therefore
+  written 6 bases too short, and their end motif was bases 4 to 7. Extraction now places a read whose
+  name starts with <code>Marianas:</code>, and its fragment, 3 bases further out at both ends, as far as the
+  contig goes. The length limits apply to the restored length. The motifs of those ends come from the
+  reference, for the reads no longer hold the bases, so a variant there is not seen. The UMI is not
+  used. BAMs of other callers give the same output as before. XS1 and XS2 motif tables still differ
+  for other reasons and are not comparable. <code>region-mds</code> does the same. It took a reference and never
+  opened it; it now refuses one that cannot be read, or that is not the assembly of the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>. <code>mfsd</code>
+  adds the 6 bases to the size of each such fragment, and still reads REF and ALT only from bases
+  that are in the read.</li>
+</ul>
+<blockquote>
+<p><strong>Output change (XS1).</strong> Do not compare XS1 tables made before this with tables made after it, and
+rebuild an XS1 <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> before scoring against it: its donors' fragments are 6 bases shorter and their
+motifs start 3 bases further in. No check refuses a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> for this.
+- <strong>The fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is written while the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> is read.</strong> Every fragment of the sample was held until
   the last read was in, then sorted and written. A contig is now written as soon as its reads are
   in. The file is the same. On a generated <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> of 4.7 million fragments, on 8 threads, extraction
   took 4.8 s instead of 12.7 and at most 255 MB of memory instead of 411. A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> that cannot be
   written (a full disk) ends the run at once, with an error that names the file: it gave only the
   system's reason. A pass over the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> that fails once it has begun the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> removes it, or its error
-  says that it cannot.</li>
-<li><strong>Extraction joins both reads of a fragment, and logs how they compare.</strong> Each read was used by
+  says that it cannot.
+- <strong>Extraction joins both reads of a fragment, and logs how they compare.</strong> Each read was used by
   itself, so nothing could tell a fragment whose second read is missing from one whose reads
   disagree. The two are now joined by name into one record as the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> is read, and the log counts
   the pairs that agree on the fragment, those that do not, the fragments with no read 2 joined to
   them or one that the filters refuse, and those not written because that holds for their read 1.
   The rows, motifs and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> counts follow the same rules as before, and no output changes:
-  <code>test_extraction_rules.py</code> compares them with those rules written a second time.</li>
-<li><strong>The blacklist is searched as the targets are.</strong> Extraction compared the fragment of every read
+  <code>test_extraction_rules.py</code> compares them with those rules written a second time.
+- <strong>The blacklist is searched as the targets are.</strong> Extraction compared the fragment of every read
   with every region of the blacklist, one after another. It now finds the regions near it with the
-  sorted search the targets already used, which both share (<code>intervals.rs</code>). No output changes.</li>
-<li><strong>A data folder of another krewlyzer version is refused.</strong> <code>KREWLYZER_DATA_DIR</code> names a clone
+  sorted search the targets already used, which both share (<code>intervals.rs</code>). No output changes.
+- <strong>A data folder of another krewlyzer version is refused.</strong> <code>KREWLYZER_DATA_DIR</code> names a clone
   that upgrading the package leaves as it was, and the runs went on with its earlier files: another
   release's targets, for one, with no message. The folder now holds a <code>DIGEST</code> of its data files,
   compared with the code's own before anything is read from it, and the refusal prints the command
@@ -3497,8 +3519,8 @@
   folder first, even when given every input; the others still run. Ten commands let a wrong
   <code>KREWLYZER_DATA_DIR</code> end in a traceback (<code>motif</code>, <code>fsc</code>, <code>fsd</code>, <code>fsr</code>, <code>ocf</code>, <code>wps</code>,
   <code>region-entropy</code>, <code>build-pon</code>, <code>build-gc-reference</code> and <code>validate</code>), and the others each reported
-  it their own way. One report now covers them all.</li>
-<li><strong>The bundled XS1 and XS2 targets are the capture probes.</strong> <code>xs2.targets.bed.gz</code> held the
+  it their own way. One report now covers them all.
+- <strong>The bundled XS1 and XS2 targets are the capture probes.</strong> <code>xs2.targets.bed.gz</code> held the
   regions the panel was designed to cover, so a fragment caught by the part of a probe that reaches
   past them counted as off-target. It now holds the 3,547 probes, 427,925 bases against 308,257:
   137,935 bases are new, and 18,267 that no probe covers are gone, 5 whole regions among them, so
@@ -3507,15 +3529,15 @@
   fingerprint probes a length. The probe lists are bundled beside them, and
   <code>scripts/build_targets.py</code> builds both files. They have 3 columns: the region names are gone, and
   nothing read them. On- and off-target tables change, most for XS2, and a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built on the earlier
-  targets is refused: build it again.</li>
-<li><strong>CI tests a branch whose bundled data is newer than the last release's.</strong> CI takes
+  targets is refused: build it again.
+- <strong>CI tests a branch whose bundled data is newer than the last release's.</strong> CI takes
   <code>src/krewlyzer/data</code> from the pinned release image, so once a change to that data was merged, its
   check would have failed every later pull request until the next release. It now takes from the
   image only the files that are the same as this commit's (<code>scripts/restore_lfs_objects.py</code>), and
   downloads the others from LFS; a notice on the run names them and their size. A file removed
   since the release no longer comes back with the image's copy, where a test of code that still
-  read it would have passed.</li>
-<li><strong>Every record gains <code>motif_status</code> and <code>motif_error</code> (#110).</strong> The <code>motif</code> stage is the
+  read it would have passed.
+- <strong>Every record gains <code>motif_status</code> and <code>motif_error</code> (#110).</strong> The <code>motif</code> stage is the
   genome-wide motif tables (<code>EndMotif</code>, <code>EndMotif1mer</code>, <code>BreakPointMotif</code>, <code>MDS</code>): <code>ran</code> when they
   are written, <code>unavailable</code> for a <code>build-pon</code> donor given as a fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, which has no reads to
   count motifs from, and <code>failed</code> for a <code>build-pon</code> donor whose motif tables could not be written.
@@ -3526,8 +3548,8 @@
   names the build's assay, which the donor's features are made with, not its extraction's: a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
   extracted without <code>--assay</code> was refused by the rebuild as made for none. A run-all rerun
   that reuses its cached motif tables keeps the status the run that wrote them recorded, as it
-  does for <code>mds_z</code>. <code>validate-output</code>'s message for a failed stage no longer names run-all.</li>
-<li><strong>The command that rebuilds a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> from its kept cache rebuilds that <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> (#110).</strong> The
+  does for <code>mds_z</code>. <code>validate-output</code>'s message for a failed stage no longer names run-all.
+- <strong>The command that rebuilds a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> from its kept cache rebuilds that <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> (#110).</strong> The
   <code>--from-outputs</code> command a build with <code>--keep-sample-outputs</code> prints left out <code>--cohort-label</code>, so
   the rebuild recorded none, and it judged the kept folders itself, by checks the build had not
   applied. It now carries <code>--cohort-label</code>, <code>--allow-failures</code> when the build left a donor out
@@ -3543,11 +3565,10 @@
   no command, since a rebuild would leave them out without saying so. Printed after a stop, the
   command writes beside the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> the build was to write, named for its donors
   (<code>pon.4-of-5-donors.parquet</code>), never over it: the stopped build wrote nothing there, and run as
-  printed the command replaced the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> already there with one built from fewer donors than asked.</li>
-<li><strong>The Rust floor is 1.88 (was 1.87).</strong> <code>sha2</code> 0.11, which <code>rust/build.rs</code> uses to hash the
-  sources the extension is built from (#99), requires it; <code>rust/Cargo.toml</code> declared 1.87.</li>
-<li>
-<p><strong><code>AGENTS.md</code> has testing rules.</strong> One test per behaviour, with input variations parametrized
+  printed the command replaced the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> already there with one built from fewer donors than asked.
+- <strong>The Rust floor is 1.88 (was 1.87).</strong> <code>sha2</code> 0.11, which <code>rust/build.rs</code> uses to hash the
+  sources the extension is built from (#99), requires it; <code>rust/Cargo.toml</code> declared 1.87.
+- <strong><code>AGENTS.md</code> has testing rules.</strong> One test per behaviour, with input variations parametrized
   (pytest's <code>parametrize</code>, <code>rstest</code> in Rust). An existing test of the same behaviour is extended
   before a new one is added, and no new test file is added where one already covers the module.
   Tests cover public behaviour only, a failing test is fixed or replaced rather than joined by a
@@ -3556,9 +3577,9 @@
   about 1.5 times its source in lines (a guide, not a limit); no test is deleted on unchanged
   coverage alone, only once mutation testing (<code>mutmut</code>, <code>cargo-mutants</code>) shows the kill rate
   does not drop.</p>
-</li>
-<li>
-<p><strong>The Nextflow pipeline requires Nextflow 26.04.0 or later</strong> (it said 22.10.1; nothing below
+</blockquote>
+<ul>
+<li><strong>The Nextflow pipeline requires Nextflow 26.04.0 or later</strong> (it said 22.10.1; nothing below
   25.10 was tested). Its typed params (see <em>Fixed</em>) need 26.04's parser: 25.10's default
   parser refuses a command-line param as not declared, and its strict parser reads the types
   in <code>main.nf</code> but not in the modules, which would still read <code>--skip_pon false</code> as true.
@@ -3568,8 +3589,7 @@
   (<code>docs/nextflow/index.md</code> gives each message and the remedy). <code>scripts/run_krewlyzer_iris.sh</code>
   sets no <code>NXF_VER</code>: it runs the Nextflow its <code>nf-env</code> environment runs -- the release it
   installs, or the <code>NXF_VER</code> set in it -- so the version is set in one place. The local Nextflow
-  gate runs on 26.04.0, the floor, and on the release that environment runs.</p>
-</li>
+  gate runs on 26.04.0, the floor, and on the release that environment runs.</li>
 <li><strong>On a Slurm cluster, run the pipeline on Nextflow 26.11.0-edge or later.</strong> On 26.04 and
   26.10 a run never ends once Slurm refuses a task that is then ignored, as <code>-profile iris</code>
   does after three retries: the ignored task never closes its outputs, so every task after it
@@ -3599,8 +3619,7 @@
   setting to <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> (<code>mfsd_stage(require_proper_pair=)</code>), for the main <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> and <code>--mfsd-bam</code> alike,
   and samples a <code>--mfsd-bam</code> as it samples the main <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>: a consensus <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> under the filter, which
   would count no fragment, is refused before any work, naming <code>--no-require-proper-pair</code>. <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>
-  reads the flag as extraction does: an unpaired read is no proper pair. <code>krewlyzer mfsd
-  --require-proper-pair</code> is honoured and is now the default, as in run-all; <code>mfsd</code> compares it
+  reads the flag as extraction does: an unpaired read is no proper pair. <code>krewlyzer mfsd --require-proper-pair</code> is honoured and is now the default, as in run-all; <code>mfsd</code> compares it
   with the record's <code>filters_require_proper_pair</code>, and samples its <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> the same way. run-all,
   <code>extract</code>, <code>motif</code> and <code>mfsd</code> print that check's warning through one function
   (<code>bam_utils.refuse_filters_the_bam_cannot_pass</code>); <code>motif</code> gains the note the others printed when
@@ -3926,6 +3945,10 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>Breakpoint motifs on a soft-masked reference are counted (#92).</strong> A FASTA with its repeats in
+  lower case gave motifs such as <code>AAaa</code>, and the tables, which hold only A, C, G and T, dropped
+  them without a word. Reference bases are now read in upper case. A FASTA that is all upper case
+  gives the same tables as before; <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> and end motifs were not affected.</li>
 <li><strong><abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> count each fragment in one population's table, and <code>region-entropy</code> writes
   what run-all writes (#100).</strong> In panel mode the main <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> tables counted every
   fragment, on-target ones included, so they moved with each sample's on-target share.
@@ -4308,9 +4331,7 @@ counts.
   wrote every table and exited 0. A BGZF file cut between two blocks raised no error at all,
   in any reader: every line it holds decompresses, and only its missing end-of-file marker shows
   the rest is gone (<code>bgzip -t</code> only warns). A <code>.gz</code> of 0 bytes read as an empty file. Each now
-  stops before writing a table, naming the file: <code>S.bed.gz is cut short: it has no BGZF
-  end-of-file marker ...</code>, <code>S.bed.gz is empty (0 bytes) ...</code>, or <code>S.bed.gz cannot be read past
-  its first N fragments (InvalidData) ...</code>. The same check refuses a bin, region, target or
+  stops before writing a table, naming the file: <code>S.bed.gz is cut short: it has no BGZF end-of-file marker ...</code>, <code>S.bed.gz is empty (0 bytes) ...</code>, or <code>S.bed.gz cannot be read past its first N fragments (InvalidData) ...</code>. The same check refuses a bin, region, target or
   marker <code>.bed.gz</code> cut between blocks.</li>
 <li><strong>A <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference regions or an mfsd variant file cut short is an error too.</strong>
   Each had its own decoder, and none checked the BGZF end-of-file marker: a <code>bgzip</code>ped table or
@@ -4343,8 +4364,7 @@ counts.
   a traceback, and a donor's failure was reported with the error's message. An operating
   system's error names the whole path of the file, and sample folders are named for the
   patient. Each now ends in one error line and exit 1. The line names a file by its name only,
-  and a donor that failed for another reason by the error's class (<code>{sample}: failed
-  (OSError)</code>); <code>--verbose</code> adds the traceback. The same holds for the per-donor line when its
+  and a donor that failed for another reason by the error's class (<code>{sample}: failed (OSError)</code>); <code>--verbose</code> adds the traceback. The same holds for the per-donor line when its
   motif tables cannot be written. The Region-<abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> baseline no longer turns every error into a
   <code>RuntimeError</code> holding its message: a bug keeps its own traceback, without local variables.
   A parallel build names each donor that fails, and the line saying why it stopped comes last:
@@ -4431,8 +4451,7 @@ where it wrote a <abbr title="Panel of Normals - Reference model from healthy pl
   the gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> tables, must be named and agreed on by every <code>--from-outputs</code> donor, or the build
   stops, even with <code>--allow-failures</code>, as for two blacklists without <code>-x</code>. The <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> records the
   target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s digest (<code>target_regions_sha256</code>) beside its name.</li>
-<li><strong>A donor enters a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> baseline only through a stage its record says ran (#99).</strong> <code>build-pon
-  --from-outputs</code> read every table it found, and ignored <code>{stage}_status</code>: a stage that failed
+<li><strong>A donor enters a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> baseline only through a stage its record says ran (#99).</strong> <code>build-pon --from-outputs</code> read every table it found, and ignored <code>{stage}_status</code>: a stage that failed
   left an earlier run's table in the folder, and that table went into the baseline as this
   run's (a donor recorded <code>gene_fsc=failed</code> with an old <code>FSC.gene</code> entered the gene-<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>
   baseline). A stage's tables are now read only from a donor whose record says it ran. A donor
@@ -4460,8 +4479,7 @@ where it wrote a <abbr title="Panel of Normals - Reference model from healthy pl
 naming <code>--output-format parquet</code>; Nextflow writes Parquet by default. The in-process build
 writes its donors' tables as Parquet, so a <code>--keep-sample-outputs</code> cache is one
 <code>--from-outputs</code> reads; it wrote <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>. A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> donor's record beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is read in either
-format, Parquet first. <code>scripts/build_pon_array.sh</code> runs run-all with <code>--output-format
-parquet</code>, and takes a donor as finished only by its <code>.MDS.gene.parquet</code>: at run-all's default
+format, Parquet first. <code>scripts/build_pon_array.sh</code> runs run-all with <code>--output-format parquet</code>, and takes a donor as finished only by its <code>.MDS.gene.parquet</code>: at run-all's default
 the rebuild it prints refused every donor. Resubmitted over folders an earlier array run
 wrote as <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>, it reruns each donor, and run-all refuses each as another table format: give it
 fresh folders.</p>
@@ -4484,10 +4502,8 @@ fresh folders.</p>
 <p>Each family of these tables is now a stage in <code>{sample}.metadata</code>: <code>fsc_ontarget</code>,
   <code>fsr_ontarget</code>, <code>fsd_ontarget</code>, <code>ocf_ontarget</code>, <code>ocf_offtarget</code> and <code>motif_ontarget</code>.
   <code>validate-output</code> reports one present beside a record that says this run wrote none as
-  <code>STAGE.UNEXPECTED_TABLE</code> (ERROR), and an absent one, still an ERROR, now says why: <code>no on-target
-  fragment of this run was counted</code> (each feature counts only its own fragments: <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr> in
-  their bins, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> within an arm and in <code>[65, 400)</code> bp), or for <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> <code>no on-target (off-target)
-  fragment of this run overlapped an OCF region</code>.
+  <code>STAGE.UNEXPECTED_TABLE</code> (ERROR), and an absent one, still an ERROR, now says why: <code>no on-target fragment of this run was counted</code> (each feature counts only its own fragments: <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr> in
+  their bins, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> within an arm and in <code>[65, 400)</code> bp), or for <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> <code>no on-target (off-target) fragment of this run overlapped an OCF region</code>.
   The <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr> and <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> writers now remove, after a pass that succeeded, each on-target (and <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>
   off-target) file they would have written and did not, and an earlier run's file that cannot be
   removed fails the run with exit status 1, naming it in the log with any copy removed before
@@ -4922,8 +4938,7 @@ fresh folders.</p>
   above). Files from 0.8.3 still read (<code>tests/unit/test_read_table_comments.py</code>).
 - <strong>A <code>.tsv</code> or <code>.tsv.gz</code> that cannot be read names the file.</strong> pandas, gzip and zlib say what is
   wrong with the bytes and never which file holds them, so a run that met a damaged table
-  stopped with <code>CRC check failed</code>, <code>Error -3 while decompressing data</code>, <code>No columns to parse from
-  file</code> or a <code>UnicodeDecodeError</code>, and nothing to say which of its tables it was.
+  stopped with <code>CRC check failed</code>, <code>Error -3 while decompressing data</code>, <code>No columns to parse from file</code> or a <code>UnicodeDecodeError</code>, and nothing to say which of its tables it was.
   <code>read_table</code> and <code>read_exact_table</code> now put the file's name in the message. The exception type
   is unchanged, because callers catch by it: <code>BadGzipFile</code> for a bad CRC, <code>zlib.error</code> for corrupt
   data, <code>EmptyDataError</code> for an empty file, <code>EOFError</code> for a truncated one (which
@@ -5147,10 +5162,8 @@ fresh folders.</p>
   (<code>tests/invariants/test_gc_table_consumers.py</code>).</li>
 <li><strong>A sample's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> record is extraction's, and no later tool changes it.</strong> The record's
   <code>gc_factors_*</code> and <code>gc_correction_applied_*</code> were written by the first <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-correcting tool to reach
-  it, and every later single tool kept them, whatever it did itself. <code>fsd</code> then <code>wps
-  --no-gc-correct</code> left an uncorrected <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> recorded as corrected, and <code>build-pon --from-outputs</code>
-  accepted the donor; so did <code>fsd</code>, then <code>wps</code> once the off-target table was gone. <code>fsd
-  --no-gc-correct</code> then <code>fsc</code> left a corrected <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> recorded as uncorrected. A folder whose first
+  it, and every later single tool kept them, whatever it did itself. <code>fsd</code> then <code>wps --no-gc-correct</code> left an uncorrected <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> recorded as corrected, and <code>build-pon --from-outputs</code>
+  accepted the donor; so did <code>fsd</code>, then <code>wps</code> once the off-target table was gone. <code>fsd --no-gc-correct</code> then <code>fsc</code> left a corrected <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> recorded as uncorrected. A folder whose first
   tool corrects nothing (<code>motif</code>) or records nothing (<code>region-entropy</code>) never got the columns, and
   <code>--from-outputs</code> refused it as written before the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-lookup fix. Extraction (<code>extract</code>, run-all,
   <code>build-pon</code> from a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>) now records the choice before any feature is computed, through the
@@ -5435,8 +5448,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
 <li>
 <p><strong><abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr> leave only the run's formats.</strong> Rust writes each as <code>.tsv</code>; both stages converted
   it and never removed it, so every Parquet run left a <code>.mFSD.tsv</code> / <code>.UXM.tsv</code> beside the
-  <code>.parquet</code> (and <code>both --compress</code> a plain <code>.tsv</code> beside the <code>.tsv.gz</code>), and <code>--output-format tsv
-  --compress</code> never gzipped <code>mFSD.distributions</code>. A stray format is what <code>resolve_table_path</code>
+  <code>.parquet</code> (and <code>both --compress</code> a plain <code>.tsv</code> beside the <code>.tsv.gz</code>), and <code>--output-format tsv --compress</code> never gzipped <code>mFSD.distributions</code>. A stray format is what <code>resolve_table_path</code>
   readers pick first and what <code>validate-output</code> now reports (<code>FORMAT.MIXED</code>). One helper,
   <code>output_utils.convert_rust_tsv</code>, converts and removes the raw <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr> unless it is an output, and
   raises when Rust wrote nothing: the stage used to log a warning and be recorded as <code>ran</code> with no
@@ -5798,8 +5810,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   htslib's FFI bindings against the host libclang. The bindgen pinned by
   <code>hts-sys 2.2.0</code> (0.69.5) predates libclang 21 and, rather than failing,
   emitted <em>opaque</em> structs -- so the error landed in rust-htslib's own source
-  as <code>no field 'n_targets' on type 'sam_hdr_t' ... available field is:
-  '_address'</code>. <code>hts-sys 2.2.1</code> moves bindgen to 0.72.1; this is a
+  as <code>no field 'n_targets' on type 'sam_hdr_t' ... available field is: '_address'</code>. <code>hts-sys 2.2.1</code> moves bindgen to 0.72.1; this is a
   <code>rust/Cargo.lock</code> change only. Both hts-sys releases vendor htslib 1.19.1
   byte-identically, with the same feature set, so no C library, API or
   generated-binding semantics change.</p>
@@ -5820,8 +5831,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   arrays — <code>add_range</code> writes <code>+w</code> at a fragment's start and <code>-w</code> one past its
   end — so the running sum over positions is the coverage <em>at</em> that position,
   and a mean needs the sum of those running sums. The per-base path in
-  <code>rust/src/wps.rs</code> already did that (<code>total_cov += curr_cov_long +
-  curr_cov_short</code>). The binned path, which writes the Parquet product, kept only
+  <code>rust/src/wps.rs</code> already did that (<code>total_cov += curr_cov_long + curr_cov_short</code>). The binned path, which writes the Parquet product, kept only
   the running value and divided <em>it</em> by the length.</li>
 </ul>
 <p>Every fragment that closes before the window ends telescopes out of that
@@ -5833,8 +5843,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   by the window length recovered plausible per-base coverage (an xs2 maximum of
   29.95 becomes 59,900 reads at one base), which is what confirmed the
   mechanism.</p>
-<p>The same expression guarded region emptiness: <code>if curr_cov == 0.0 { return
-  None }</code>, under a comment reading "Skip empty regions (no coverage)". The
+<p>The same expression guarded region emptiness: <code>if curr_cov == 0.0 { return None }</code>, under a comment reading "Skip empty regions (no coverage)". The
   quantity tested was the final base's coverage, so a region whose fragments all
   closed early was discarded whenever that cancellation landed on exactly zero —
   an exact float comparison on an accumulated sum, the same class of defect as
@@ -7698,8 +7707,7 @@ anything, so a rerun of <code>scripts/build_pon.sh</code> needs a new <code>KEEP
   dropped. Both empty-result paths raise and name an input file.</p>
 <ul>
 <li>
-<p><strong><code>region_mds</code> fell back to a standard normal.</strong> <code>data.get("mds_mean", 0.0),
-  data.get("mds_std", 1.0)</code> makes z equal the raw <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> — about 0.95, an
+<p><strong><code>region_mds</code> fell back to a standard normal.</strong> <code>data.get("mds_mean", 0.0), data.get("mds_std", 1.0)</code> makes z equal the raw <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> — about 0.95, an
   ordinary-looking number for a statistic that was never computed. Third
   instance after <code>_compute_mds_baseline</code> and <code>get_periodicity_stats</code>.</p>
 </li>
@@ -8154,8 +8162,7 @@ compared.</p>
   <code>methy_threshold = unmethy_threshold = 0.5</code>. Because the backend evaluates
   <code>ratio &gt;= methy_threshold</code> first, every fragment collapsed into <code>M</code> or <code>U</code>
   and the published <code>X</code> column was identically <code>0.0</code> for every region of every
-  sample. Thresholds are now <code>METHY_THRESHOLD = 0.75</code> / <code>UNMETHY_THRESHOLD =
-  0.25</code>, matching the documented Loyfer et al. (2022) definition.</li>
+  sample. Thresholds are now <code>METHY_THRESHOLD = 0.75</code> / <code>UNMETHY_THRESHOLD = 0.25</code>, matching the documented Loyfer et al. (2022) definition.</li>
 </ul>
 <blockquote>
 <p><strong>Output change:</strong> <code>{sample}.UXM.tsv</code> <code>X</code> becomes non-zero and <code>U</code>/<code>M</code>
@@ -8180,8 +8187,7 @@ all minus-strand genes. Earlier values are not comparable.</p>
 <p><strong>region-entropy crashed when the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> lacked a matching baseline.</strong> The Rust
   <code>apply_pon_zscore</code> returns early <em>without writing an output file</em> if the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>
   has no <code>tfbs_baseline</code> / <code>atac_baseline</code> table. The Python caller then ran
-  <code>load_entropy_tsv()</code> on the missing file, tripping its <code>assert df is not
-  None</code>, and the raw Rust output was unlinked afterwards — losing the entropy
+  <code>load_entropy_tsv()</code> on the missing file, tripping its <code>assert df is not None</code>, and the raw Rust output was unlinked afterwards — losing the entropy
   results entirely. It now degrades to the documented no-<abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> behaviour
   (<code>z_score = 0</code>) with a warning.</p>
 </li>

@@ -2893,8 +2893,7 @@ one a single tool wrote after it. Under Nextflow, a rerun published over a used
 <p>A stage that was not requested gives no finding when kreview reads none of its
 tables (<abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>, <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>); a consumed table such as <code>MDS.gene</code> is still reported absent.
 An absent table whose stage the record says was <code>unavailable</code> keeps its severity
-and says why: <code>FSD.ontarget.parquet is absent: no on-target fragment of this run was counted
-(fsd_ontarget=unavailable)</code>.
+and says why: <code>FSD.ontarget.parquet is absent: no on-target fragment of this run was counted (fsd_ontarget=unavailable)</code>.
 The z-score columns other stages add — <code>mds_z</code> in <code>MDS</code> and <code>MDS.ontarget</code>,
 <code>mds_z</code> / <code>mds_e1_z</code> in <code>MDS.gene</code> — are required where the record says that
 z-scoring ran, and not otherwise. A directory written before these columns

@@ -5612,9 +5612,7 @@ each counts only its own fragments (<abbr title="Fragment Size Coverage - Covera
 counts a fragment only at an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region it starts or ends in, so it writes <code>OCF.ontarget</code> only
 when some on-target fragment did: fragments can reach the targets and still leave it
 empty. When none did, the run writes none,
-logs a WARNING saying why (<code>FSD.ontarget not written for S: no on-target fragment of this run
-was counted</code>; <code>OCF.ontarget, OCF.ontarget.sync not written for S: its OCF regions file is
-missing, or no on-target fragment of this run started or ended in an OCF region</code>) and naming each file it
+logs a WARNING saying why (<code>FSD.ontarget not written for S: no on-target fragment of this run was counted</code>; <code>OCF.ontarget, OCF.ontarget.sync not written for S: its OCF regions file is missing, or no on-target fragment of this run started or ended in an OCF region</code>) and naming each file it
 removed, removes the copy an
 earlier run left in the folder, in every format, and records the stage as <code>unavailable</code>
 (<a href="#metadata-tsv">Optional stages</a>). Before, that copy stayed and was read as this run's. A table
@@ -7126,6 +7124,16 @@ no warning, no error. Never delete it to "clean up" a directory.</p>
 <td>Fragments whose reference sequence could not be fetched; they enter no <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model, and any is warned about</td>
 </tr>
 <tr>
+<td><code>ends_restored</code></td>
+<td>int</td>
+<td>Fragments written whose reads Marianas (XS1) had trimmed by 3 bases at both ends, and which are placed as before the trim (<a href="../../features/core/extract/#reads-that-marianas-trimmed-xs1">extract</a>): <code>total_fragments</code> for a Marianas <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>, 0 for any other. New in this release: an XS1 record without it has fragments 6 bases too short</td>
+</tr>
+<tr>
+<td><code>end_motif_source</code></td>
+<td>str</td>
+<td>Where the letters of the motifs in the EndMotif tables come from: <code>reads</code>, or <code>reference</code> where the ends were restored, for the reads no longer hold those bases. <code>mixed</code> when the motif tables hold both, which takes a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> with the reads of Marianas and of another caller, and <code>none</code> when they hold no motif. <code>validate-output</code> reports a record where some fragments were restored and others not, or where the two fields disagree. New in this release</td>
+</tr>
+<tr>
 <td><code>timestamp</code></td>
 <td>str</td>
 <td>ISO timestamp of the run</td>
@@ -7291,8 +7299,7 @@ stage and the error's class (<code>gene_fsc failed (BadGzipFile) for S</code>).<
 <p>A stage run-all's record says did not run (<code>failed</code>, <code>unavailable</code>, <code>no_variants</code> or
 <code>not_requested</code>) keeps no table an earlier run left: run-all notes the stage tables in the folder
 before it writes anything and, once the record is written, removes, in every format, those still
-unchanged, with a WARNING naming each (<code>mfsd: no_variants in this run, so removed S.mFSD.parquet,
-which an earlier run left</code>). Before, they stayed and were read as this run's: by <code>features.json</code>,
+unchanged, with a WARNING naming each (<code>mfsd: no_variants in this run, so removed S.mFSD.parquet, which an earlier run left</code>). Before, they stayed and were read as this run's: by <code>features.json</code>,
 and by downstream for a table it reads. What a stage wrote in this run before it failed stays,
 and <code>validate-output</code> reports it (<code>STAGE.STALE_TABLE</code>). A table that cannot be removed stops the
 run, naming it.</p>
@@ -7428,7 +7435,7 @@ produced by one build against one baseline.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 20:52:22 UTC"><span class="timeago" datetime="2026-12-22T20:52:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 20:52:22 UTC">2026-12-22</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 22:44:24 UTC"><span class="timeago" datetime="2026-12-28T22:44:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 22:44:24 UTC">2026-12-28</span>
   </span>
 
     

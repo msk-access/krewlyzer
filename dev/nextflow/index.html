@@ -1155,8 +1155,7 @@ enough of its submissions have been refused.</p>
 <a href="#__codelineno-5-3" id="__codelineno-5-3" name="__codelineno-5-3"></a>[f6/d3502f] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Execution is retried (3)
 <a href="#__codelineno-5-4" id="__codelineno-5-4" name="__codelineno-5-4"></a>[94/058f4f] NOTE: Error submitting process 'NFCORE_KREWLYZER:KREWLYZER:FILTER_MAF (SAMPLE_A)' for execution -- Error is ignored
 </code></pre></div>
-<p>and some minutes later <code>.nextflow.log</code> says <code>No more task to compute -- The following nodes are
-still active</code>. Neither log gives Slurm's reason. <code>sbatch --test-only .command.run</code> prints it
+<p>and some minutes later <code>.nextflow.log</code> says <code>No more task to compute -- The following nodes are still active</code>. Neither log gives Slurm's reason. <code>sbatch --test-only .command.run</code> prints it
 without queuing a job, run in the last attempt's work directory: the one in brackets on the
 <code>Error is ignored</code> line (<code>work/94/058f4f...</code> above). An earlier attempt may have asked for
 less, and pass. On 26.11.0-edge every attempt shows the same hash, and the last attempt's
