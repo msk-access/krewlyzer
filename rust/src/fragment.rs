@@ -10,33 +10,103 @@ use std::collections::HashMap;
 
 use rust_htslib::bam::Record;
 
-/// What a fragment's record keeps of one read.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Mate {
-    /// The reference bases its alignment covers, `[pos, end)`.
+/// How many bases Marianas deletes from each end of every consensus read it writes, after it has
+/// removed the UMI, so that a fragment's ends lie this much outside its reads'.
+pub const MARIANAS_TRIM: u64 = 3;
+
+/// Whether Marianas wrote the read of this name.
+pub fn is_marianas(name: &[u8]) -> bool {
+    name.starts_with(b"Marianas:")
+}
+
+/// Where the fragment end that a read was read from lies: its 5' end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnEnd {
+    /// At the read's own first base, so the read holds the end's motif.
+    AsRead,
+    /// Outside the read, whose first bases were deleted: at this reference position, the start of a
+    /// forward read's fragment and the end of a reverse one's. The reference holds the motif.
+    Restored(u64),
+    /// Likewise, but the contig ends before it.
+    OffContig,
+}
+
+/// Where a read lies, and what it says of its fragment: as aligned, or, for a read whose ends were
+/// trimmed, as it was before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placement {
+    /// The reference bases it covers, `[pos, end)`.
     pub pos: i64,
     pub end: i64,
     pub tlen: i64,
+    pub own_end: OwnEnd,
+}
+
+impl Placement {
+    /// Of `read`, on a contig of `contig_len` bases. A Marianas read, and the fragment its TLEN
+    /// gives, reach [`MARIANAS_TRIM`] bases further at both ends, or as far as the contig goes. A
+    /// TLEN of 0 names no fragment, and stays 0.
+    pub fn of(read: &Record, contig_len: u64) -> Self {
+        let (pos, end, tlen) = (read.pos(), read.cigar().end_pos(), read.insert_size());
+        if !is_marianas(read.qname()) {
+            return Self { pos, end, tlen, own_end: OwnEnd::AsRead };
+        }
+        let before = |start: u64| start.min(MARIANAS_TRIM) as i64;
+        let after = |end: u64| contig_len.saturating_sub(end).min(MARIANAS_TRIM) as i64;
+        let (start, stop) = tlen_span(pos, end, tlen, tlen.unsigned_abs());
+        let own_end = if read.is_reverse() {
+            Some(end as u64 + MARIANAS_TRIM).filter(|&at| at <= contig_len)
+        } else {
+            (pos as u64).checked_sub(MARIANAS_TRIM)
+        };
+        Self {
+            pos: pos - before(pos as u64),
+            end: end + after(end as u64),
+            tlen: tlen + tlen.signum() * (before(start) + after(stop)),
+            own_end: own_end.map_or(OwnEnd::OffContig, OwnEnd::Restored),
+        }
+    }
+
+    /// The fragment as this read alone places it: see [`tlen_span`].
+    pub fn span(&self) -> (u64, u64) {
+        tlen_span(self.pos, self.end, self.tlen, self.length())
+    }
+
+    /// The fragment's length; 0 when the read names none.
+    pub fn length(&self) -> u64 {
+        self.tlen.unsigned_abs()
+    }
+
+    /// How many bases further than `read`, whose placement this is, it reaches in all.
+    pub fn bases_put_back(&self, read: &Record) -> i64 {
+        (self.end - self.pos) - (read.cigar().end_pos() - read.pos())
+    }
+
+    /// Whether the ends were trimmed, and are given as they were before.
+    pub fn is_restored(&self) -> bool {
+        self.own_end != OwnEnd::AsRead
+    }
+}
+
+/// What a fragment's record keeps of one read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mate {
+    /// Its position in the BAM, which orders reads and pairs them. Where it lies is `at`.
+    pub pos: i64,
+    pub at: Placement,
     pub reverse: bool,
     /// Whether the filter passes it. One that it refuses only shows that the mate was there.
     pub passes: bool,
     /// How many reads before it in the BAM start at `pos`, whatever they are. With `pos`, its place
     /// in the BAM, which is the same seen from any chunk.
     pub nth_at_pos: u32,
-    /// Its first bases, 5' to 3': the fragment's end motif. `None` when motifs are not counted, or
-    /// the read is shorter than one.
+    /// The first bases of the fragment at its own end, 5' to 3'. `None` when motifs are not counted,
+    /// or neither the read nor, for a trimmed one, the reference holds them.
     pub end_motif: Option<Vec<u8>>,
 }
 
-impl Mate {
-    /// The fragment as this read alone places it: see [`tlen_span`].
-    pub fn span(&self) -> (u64, u64) {
-        tlen_span(self.pos, self.end, self.tlen, self.tlen.unsigned_abs())
-    }
-}
-
 /// The reference interval `[start, end)` of a fragment `length` bases long, from one read of it, at
-/// `[pos, end)` with template length `tlen`: extraction's definition, which mFSD shares.
+/// `[pos, end)` with template length `tlen`: extraction's definition, which region MDS and mFSD share.
 ///
 /// The fragment spans the outermost bases of the pair, which is not `pos + length` when this
 /// read is the rightmost one: there `pos` is near the fragment's 3' end and the interval lands
@@ -111,9 +181,14 @@ impl FragmentRecord {
         self.first.iter().chain(&self.second)
     }
 
+    /// Whether its reads are at `position` in the BAM or after it.
+    fn starts_from(&self, position: i64) -> bool {
+        self.mates().all(|m| m.pos >= position)
+    }
+
     /// The outermost reference bases of its reads.
     fn outermost(&self) -> (i64, i64) {
-        self.mates().fold((i64::MAX, 0), |(start, end), m| (start.min(m.pos), end.max(m.end)))
+        self.mates().fold((i64::MAX, 0), |(start, end), m| (start.min(m.at.pos), end.max(m.at.end)))
     }
 
     /// The read its count goes by, and how its reads joined: read 1 when it passes, else read 2.
@@ -125,7 +200,7 @@ impl FragmentRecord {
                 let joined = match second {
                     None => Joined::MateAbsent,
                     Some(m) if !m.passes => Joined::MateRejected,
-                    Some(_) if (start as u64, end as u64) == first.span() => Joined::PairsAgree,
+                    Some(_) if (start as u64, end as u64) == first.at.span() => Joined::PairsAgree,
                     Some(_) => Joined::PairsDisagree,
                 };
                 Some((first, joined))
@@ -175,7 +250,7 @@ impl MatePairer {
         let reach = mate.pos - self.max_len;
         if self.waiting.len() >= self.sweep_at {
             self.waiting.retain(|_, waited| {
-                let may_join = waited.outermost().0 >= reach;
+                let may_join = waited.starts_from(reach);
                 if !may_join {
                     out.push(std::mem::take(waited));
                 }
@@ -186,7 +261,7 @@ impl MatePairer {
         }
         let one = FragmentRecord::of_one(is_first, mate);
         match self.waiting.remove(name) {
-            Some(waited) if waited.first.is_some() != is_first && waited.outermost().0 >= reach => {
+            Some(waited) if waited.first.is_some() != is_first && waited.starts_from(reach) => {
                 out.push(FragmentRecord {
                     first: waited.first.or(one.first),
                     second: waited.second.or(one.second),
@@ -208,12 +283,14 @@ impl MatePairer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rust_htslib::bam::record::{Cigar, CigarString};
 
     const MAX_LEN: u32 = 1_000;
 
     /// A read at `[pos, end)` that passes the filter. `nth_at_pos` names it in these tests.
     fn mate(id: u32, pos: i64, end: i64, tlen: i64) -> Mate {
-        Mate { pos, end, tlen, reverse: tlen < 0, passes: true, nth_at_pos: id, end_motif: None }
+        let at = Placement { pos, end, tlen, own_end: OwnEnd::AsRead };
+        Mate { pos, at, reverse: tlen < 0, passes: true, nth_at_pos: id, end_motif: None }
     }
 
     fn refused(mate: Mate) -> Mate {
@@ -226,6 +303,36 @@ mod tests {
         let mut ids: Vec<_> = records.iter().map(|r| (id(&r.first), id(&r.second))).collect();
         ids.sort_unstable();
         ids
+    }
+
+    #[test]
+    fn a_trimmed_read_is_placed_where_it_lay_before_the_trim() {
+        use OwnEnd::{AsRead, OffContig, Restored};
+        const M: &str = "Marianas:ACG+TTA:1:101:2:1:1:168:1:2";
+        for (what, name, reverse, (pos, end, tlen), placed, own_end, span) in [
+            ("left read", M, false, (103, 197, 161), (100, 200, 167), Restored(100), (100, 267)),
+            ("right read", M, true, (170, 264, -161), (167, 267, -167), Restored(267), (100, 267)),
+            ("another caller's", "read1", false, (103, 197, 161), (103, 197, 161), AsRead, (103, 264)),
+            ("3 bases from the contig's start", M, false, (3, 97, 161), (0, 100, 167), Restored(0), (0, 167)),
+            ("1 base from it", M, false, (1, 95, 161), (0, 98, 165), OffContig, (0, 165)),
+            ("3 bases from its end", M, true, (903, 997, -161), (900, 1_000, -167), Restored(1_000), (833, 1_000)),
+            ("1 base from it", M, true, (905, 999, -161), (902, 1_000, -165), OffContig, (835, 1_000)),
+            ("no TLEN", M, false, (103, 197, 0), (100, 200, 0), Restored(100), (100, 100)),
+        ] {
+            let mut read = Record::new();
+            let aligned = CigarString(vec![Cigar::Match((end - pos) as u32)]);
+            let bases = vec![b'A'; (end - pos) as usize];
+            read.set(name.as_bytes(), Some(&aligned), &bases, &bases);
+            read.set_pos(pos);
+            read.set_insert_size(tlen);
+            if reverse {
+                read.set_reverse();
+            }
+            let at = Placement::of(&read, 1_000);
+            assert_eq!((at.pos, at.end, at.tlen), placed, "{what}");
+            assert_eq!(at.own_end, own_end, "{what}");
+            assert_eq!(at.span(), span, "{what}");
+        }
     }
 
     #[test]

@@ -59,11 +59,11 @@ def test_coordinates_spans_and_indels_match_the_alignments(sample, reads):
         recs = sorted(primaries[t["qname"]], key=lambda r: r.reference_start)
         assert len(recs) == (2 if t["mate_seen"] else 1), t["case"]
         left = recs[0]
-        assert left.reference_start == t["start"], t["case"]
+        trim = t["trim"]
+        assert left.reference_start == t["start"] + trim, t["case"]
         assert left.reference_length == t["left_span"], t["case"]
-        assert (
-            abs(left.template_length) == t["tlen_reported"] == t["end"] - t["start"]
-        ), t["case"]
+        assert abs(left.template_length) == t["tlen_reported"], t["case"]
+        assert t["tlen_reported"] == t["end"] - t["start"] - 2 * trim, t["case"]
         ins = sum(n for op, n in left.cigartuples if op == 1)
         dele = sum(n for op, n in left.cigartuples if op == 2)
         assert (ins, dele) == (t["ins_bp_left"], t["del_bp_left"]), t["case"]
@@ -73,7 +73,7 @@ def test_coordinates_spans_and_indels_match_the_alignments(sample, reads):
         assert left.get_tag("NM") == t["nm_left"], t["case"]
         if t["mate_seen"]:
             right = recs[1]
-            assert right.reference_end == t["end"], t["case"]
+            assert right.reference_end == t["end"] - trim, t["case"]
             assert right.reference_length == t["right_span"], t["case"]
             assert right.is_reverse == t["right_reverse"], t["case"]
             ins = sum(n for op, n in right.cigartuples if op == 1)
@@ -115,7 +115,8 @@ def test_end_kmers_and_mismatches_match_reads_and_reference(sample, reads):
         recs = sorted(primaries[t["qname"]], key=lambda r: r.reference_start)
         lk = _aligned_bases(recs[0])[:8]
         assert lk == t["kmer_left_ref"], t["case"]
-        ref_l = fasta.fetch(t_chrom(t), t["start"], t["start"] + 8)
+        first, last = t["start"] + t["trim"], t["end"] - t["trim"]
+        ref_l = fasta.fetch(t_chrom(t), first, first + 8).upper()
         if "N" not in lk:
             assert sum(a != b for a, b in zip(lk, ref_l)) == t["end_mismatch_left"], t[
                 "case"
@@ -127,7 +128,7 @@ def test_end_kmers_and_mismatches_match_reads_and_reference(sample, reads):
             rk = _aligned_bases(recs[1])[-8:]
             assert rk == t["kmer_right_ref"], t["case"]
             if "N" not in rk:
-                ref_r = fasta.fetch(t_chrom(t), t["end"] - 8, t["end"])
+                ref_r = fasta.fetch(t_chrom(t), last - 8, last).upper()
                 assert (
                     sum(a != b for a, b in zip(rk, ref_r)) == t["end_mismatch_right"]
                 ), t["case"]
@@ -171,12 +172,10 @@ def test_quality_tags_and_families_match(sample, reads):
             assert (int(w[4]), int(w[5])) == (t["family_pos"], t["family_neg"]), t[
                 "case"
             ]
-            assert int(w[3]) - 1 == t["name_start_left"] == recs[0].reference_start, t[
-                "case"
-            ]
-            assert int(w[7]) - 1 == t["name_start_right"] == recs[1].reference_start, t[
-                "case"
-            ]
+            named = t["name_start_left"], t["name_start_right"]
+            assert (int(w[3]) - 1, int(w[7]) - 1) == named, t["case"]
+            # The reads start where the trim left them, 3 bases after the name's position.
+            assert tuple(r.reference_start - 3 for r in recs) == named, t["case"]
         if t["mate_seen"]:
             assert recs[1].mapping_quality == t["mapq_right"], t["case"]
             assert set(recs[1].query_qualities) == {t["mean_bq_right"]}, t["case"]
@@ -191,7 +190,7 @@ def test_gc_and_target_relation_recomputed_independently(sample):
     targets = [line.split("\t") for line in sample.targets.read_text().splitlines()]
     for t in sample.truth:
         if t["reference_available"]:
-            s = fasta.fetch(t_chrom(t), t["start"], t["end"])
+            s = fasta.fetch(t_chrom(t), t["start"], t["end"]).upper()
             acgt = sum(s.count(b) for b in "ACGT")
             want = None if acgt == 0 else (s.count("G") + s.count("C")) / acgt
             assert t["gc"] == want, t["case"]

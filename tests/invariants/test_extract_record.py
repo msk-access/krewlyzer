@@ -13,6 +13,7 @@ different runs and asserting two different records (invariant #1).
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 import pandas as pd
 import pysam
@@ -23,9 +24,13 @@ from conftest import own_data_dir, requires_data
 from krewlyzer.cli import app
 
 from .runall import SAMPLE, record, synth_run_all, write_vcf
-from .synth import BASELINE, make_sample
+from .synth import BASELINE, make_sample, write_bam
+from .truth import MARIANAS_TRIM
 
 pytestmark = [pytest.mark.invariant, requires_data]
+
+#: What the names of Marianas's reads start with.
+MARIANAS = "Marianas:ACG+TTA:1:101:2:1:1:168:1:2:"
 
 
 @pytest.fixture(scope="module")
@@ -60,6 +65,28 @@ def _extract(sample, out, *extra):
         "parquet",
         *extra,
     )
+
+
+def _hand_fragment_7_to(caller, bam, path):
+    """The BAM, but for one fragment: its reads have the caller's name, and its read 1 MAPQ 0."""
+    with (
+        pysam.AlignmentFile(str(bam)) as reads,
+        pysam.AlignmentFile(str(path), "wb", template=reads) as out,
+    ):
+        for read in reads:
+            if read.query_name in ("frag7", f"{MARIANAS}7"):
+                read.query_name = f"{caller}7"
+                read.mapping_quality = 0 if read.is_read1 else 60
+            out.write(read)
+    pysam.index(str(path))
+    return path
+
+
+def _all_n(sample, path):
+    """The sample's reference with every base an N."""
+    path.write_text("".join(f">{c.name}\n{'N' * c.length}\n" for c in sample.contigs))
+    pysam.faidx(str(path))
+    return path
 
 
 # ── 1. A record another stage wrote into is not replaced ─────────────────────────────────────
@@ -175,6 +202,45 @@ def test_recorded_filters_are_the_ones_the_run_used(sample, tmp_path):
     for given, written in recorded.items():
         assert written == given
     assert len(set(recorded.values())) == 2, "two runs, one record"
+
+
+@pytest.mark.parametrize(
+    "name, trim, stray, all_n, source",
+    [
+        (MARIANAS, MARIANAS_TRIM, None, False, "reference"),
+        ("frag", 0, None, False, "reads"),
+        (MARIANAS, MARIANAS_TRIM, "frag", False, "mixed"),
+        ("frag", 0, MARIANAS, False, "mixed"),
+        (MARIANAS, MARIANAS_TRIM, None, True, "none"),
+        (MARIANAS, MARIANAS_TRIM, "frag", True, "reads"),
+    ],
+)
+def test_the_record_says_whose_ends_were_restored(
+    sample, tmp_path, name, trim, stray, all_n, source
+):
+    """Marianas trims the ends off its reads. Extraction puts them back and takes their motifs from
+    the reference, which a reader of the motif tables must be able to see: also when the only reads
+    of another caller are read 2s, which give a motif, whose read 1 is refused, so that no fragment
+    is written for them. A motif with an N is in no table, so where the reference is all N the
+    tables hold the reads' motifs, or none."""
+    bam = write_bam(
+        tmp_path / "in.bam",
+        sample.fragments,
+        sample.contigs,
+        sample.reference,
+        read_len=sample.profile.read_len,
+        name=name,
+        trim=trim,
+    )
+    if stray:
+        bam = _hand_fragment_7_to(stray, bam, tmp_path / "two_callers.bam")
+    reference = _all_n(sample, tmp_path / "n.fa") if all_n else sample.reference
+    result = _extract(replace(sample, bam=bam, reference=reference), tmp_path / "out")
+    assert result.exit_code == 0, result.output
+    row = record(tmp_path / "out")
+    assert row["total_fragments"] > 0
+    assert row["ends_restored"] == (row["total_fragments"] if trim else 0)
+    assert row["end_motif_source"] == source
 
 
 @pytest.mark.parametrize("commit, dirty", [("a" * 40, False), ("b" * 40, True)])

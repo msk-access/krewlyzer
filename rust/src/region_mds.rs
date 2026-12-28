@@ -28,9 +28,11 @@ use indicatif::{ProgressBar, ProgressStyle};
 use std::time::Duration;
 use log::{info, debug, warn};
 
-use crate::motif_utils::{reverse_complement, kmer4_to_index, calculate_mds};
-use crate::inputs::{open_bam, undecodable_read};
-use crate::contigs::norm_chrom;
+use crate::motif_utils::{kmer4_to_index, calculate_mds};
+use crate::extract_motif::own_end_motif;
+use crate::fragment::Placement;
+use crate::inputs::{open_bam, open_reference, undecodable_read};
+use crate::contigs::{norm_chrom, ContigNames};
 
 // =============================================================================
 // DATA STRUCTURES
@@ -320,43 +322,32 @@ fn build_interval_trees(regions: &[RegionInfo]) -> HashMap<u32, COITree<usize, u
     trees
 }
 
-/// Extract 4-mer from fragment end (strand-aware)
-fn extract_end_motif(seq: &[u8], is_reverse: bool) -> Option<usize> {
-    if seq.len() < 4 {
-        return None;
-    }
-
-    let kmer = if is_reverse {
-        // Reverse strand: take last 4 bases and reverse complement
-        let end_seq = &seq[seq.len() - 4..];
-        reverse_complement(end_seq)
-    } else {
-        // Forward strand: take first 4 bases
-        seq[0..4].to_vec()
-    };
-
-    kmer4_to_index(&kmer)
-}
-
 /// Chunk definition for parallel BAM processing
 #[allow(dead_code)]
 struct BamChunk {
     tid: u32,
     chrom: String,
+    /// The reference FASTA's name for `chrom`; `None` when the reference lacks it.
+    fasta_name: Option<String>,
     chrom_id: u32,
     start: u64,
     end: u64,
+    contig_len: u64,
 }
 
 /// Result from processing one chunk
 struct ChunkResult {
     stats: Vec<RegionMdsStats>,
+    /// Fragments that a region would have counted, had the contig or the reference reached the end
+    /// that Marianas trimmed off the read: without it they have no motif.
+    n_restored_without_motif: u64,
 }
 
 impl ChunkResult {
     fn new(n_regions: usize) -> Self {
         Self {
             stats: vec![RegionMdsStats::new(); n_regions],
+            n_restored_without_motif: 0,
         }
     }
 }
@@ -369,7 +360,8 @@ impl ChunkResult {
 ///
 /// # Arguments
 /// * `bam_path` - Path to indexed BAM file
-/// * `fasta_path` - Path to reference FASTA (unused, kept for API consistency)
+/// * `fasta_path` - Path to the indexed reference FASTA: the motifs of fragment ends that were trimmed
+///   off their reads come from it. One that cannot serve the BAM is refused, whatever its reads.
 /// * `gene_bed_path` - Path to gene BED file (panel or WGS format)
 /// * `output_exon_path` - Path for per-exon output TSV
 /// * `output_gene_path` - Path for gene-level output TSV
@@ -385,11 +377,11 @@ impl ChunkResult {
 /// Tuple of (n_regions, n_genes) processed
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (bam_path, _fasta_path, gene_bed_path, output_exon_path, output_gene_path, e1_only=false, mapq=20, min_len=65, max_len=400, silent=false, target_regions_path=None))]
+#[pyo3(signature = (bam_path, fasta_path, gene_bed_path, output_exon_path, output_gene_path, e1_only=false, mapq=20, min_len=65, max_len=400, silent=false, target_regions_path=None))]
 pub fn run_region_mds(
     py: Python,
     bam_path: String,
-    _fasta_path: String,  // Reserved for future GC-aware processing
+    fasta_path: String,
     gene_bed_path: String,
     output_exon_path: String,
     output_gene_path: String,
@@ -455,26 +447,35 @@ pub fn run_region_mds(
         }
     }
 
+    let bam_contigs: Vec<(String, u64)> = header.target_names().iter().enumerate()
+        .map(|(tid, name)| (String::from_utf8_lossy(name).to_string(), header.target_len(tid as u32).unwrap_or(0)))
+        .collect();
+    let fasta_names = open_reference(Path::new(&fasta_path))
+        .map(|fa| ContigNames::from_faidx(&fa))
+        .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?
+        .resolve_header(&bam_contigs)
+        .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(
+            format!("{bam_path} against reference {fasta_path}: {e}")))?;
+
     // Create chunks for parallel processing
     let chunk_size = 10_000_000u64; // 10Mb chunks
     let mut chunks = Vec::new();
 
-    for (tid, name_bytes) in header.target_names().iter().enumerate() {
+    for (tid, ((name, len), fasta_name)) in bam_contigs.into_iter().zip(fasta_names).enumerate() {
         let tid = tid as u32;
-        let name = String::from_utf8_lossy(name_bytes).to_string();
-        let name_stripped = norm_chrom(&name).to_string();
 
-        if let Some(&chrom_id) = chrom_map.get(&name_stripped) {
-            let len = header.target_len(tid).unwrap_or(0);
+        if let Some(&chrom_id) = chrom_map.get(norm_chrom(&name)) {
             let mut start = 0;
             while start < len {
                 let end = (start + chunk_size).min(len);
                 chunks.push(BamChunk {
                     tid,
                     chrom: name.clone(),
+                    fasta_name: fasta_name.clone(),
                     chrom_id,
                     start,
                     end,
+                    contig_len: len,
                 });
                 start = end;
             }
@@ -505,6 +506,8 @@ pub fn run_region_mds(
         // Thread-local BAM reader. The main thread opened it, so a failure here is the file
         // failing under the run: an error, not a chunk of the sample quietly left out.
         let mut local_bam = open_bam(Path::new(&bam_path))?;
+        let fasta = open_reference(Path::new(&fasta_path))?;
+        let reference = chunk.fasta_name.as_deref().map(|name| (&fasta, name));
 
         // Fetch region
         local_bam.fetch((chunk.tid, chunk.start, chunk.end)).map_err(|e| {
@@ -535,9 +538,8 @@ pub fn run_region_mds(
             }
 
             // Fragment length filter
-            let tlen_signed = record.insert_size();
-            let tlen = tlen_signed.unsigned_abs();
-            if tlen < min_len as u64 || tlen > max_len as u64 {
+            let at = Placement::of(&record, chunk.contig_len);
+            if at.length() < min_len as u64 || at.length() > max_len as u64 {
                 continue;
             }
 
@@ -556,34 +558,21 @@ pub fn run_region_mds(
                 continue;
             }
 
-            // Fragment coordinates span the outermost bases of the pair, so
-            // pos() + |tlen| is wrong when R1 is the rightmost mate -- see the
-            // same correction in extract_motif.rs. These feed the interval
-            // query below, so a shifted fragment is attributed to the wrong
-            // exon.
-            let (frag_start, frag_end) = if tlen_signed >= 0 {
-                let s = record.pos() as i32;
-                (s, s + tlen as i32)
-            } else {
-                let e = record.cigar().end_pos() as i32;
-                (e - tlen as i32, e)
-            };
+            let (frag_start, frag_end) = at.span();
             // On target means the fragment, not the read, shares a base with a target.
-            if targets.as_ref().is_some_and(|t| {
-                !t.overlaps(&chunk.chrom, frag_start.max(0) as u64, frag_end.max(0) as u64)
-            }) {
+            if targets.as_ref().is_some_and(|t| !t.overlaps(&chunk.chrom, frag_start, frag_end)) {
                 continue;
             }
 
-            // Get sequence and extract motif
-            let seq = record.seq().as_bytes();
-            let motif_idx = match extract_end_motif(&seq, record.is_reverse()) {
-                Some(idx) => idx,
-                None => continue,
+            let Some(motif) = own_end_motif(&record, &at, reference, 4) else {
+                let in_a_region = tree.query_count(frag_start as i32, frag_end as i32) > 0;
+                result.n_restored_without_motif += u64::from(at.is_restored() && in_a_region);
+                continue;
             };
+            let Some(motif_idx) = kmer4_to_index(&motif) else { continue };
 
             // Find overlapping regions
-            tree.query(frag_start, frag_end, |node| {
+            tree.query(frag_start as i32, frag_end as i32, |node| {
                 let region_idx = node.metadata.to_owned();
                 result.stats[region_idx].add_motif(motif_idx, 1.0);
             });
@@ -599,6 +588,11 @@ pub fn run_region_mds(
 
     // Merge results from all chunks
     info!("Merging results from {} chunks...", results.len());
+    let without_motif: u64 = results.iter().map(|r| r.n_restored_without_motif).sum();
+    if without_motif > 0 {
+        warn!("Region-MDS leaves out {without_motif} fragments: Marianas trimmed their ends off the reads, \
+               and the contig or the reference stops short of them");
+    }
     let mut final_stats: Vec<RegionMdsStats> = vec![RegionMdsStats::new(); n_regions];
 
     for chunk_result in results {

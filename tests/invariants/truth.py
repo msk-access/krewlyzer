@@ -18,9 +18,11 @@ Conventions decided here:
 * ``read_kmer_right`` is the reverse complement of the right mate's last 8
   aligned bases: the end motif as read 5'->3' on the reverse strand.
   ``kmer_*_ref`` keep the reference orientation.
-* Marianas names (``makeReadName``) are taken to hold each mate's start
-  **1-based**, which has not been checked against a BAM Marianas wrote;
-  ``name_start_*`` are the 0-based starts they give.
+* Marianas names (``makeReadName``) hold each mate's start **1-based**, as aligned
+  before Marianas deletes ``MARIANAS_TRIM`` bases from both ends of the consensus
+  read; ``name_start_*`` are the 0-based starts they give. ``start`` and ``end`` are
+  the fragment's before that, ``left_span``, ``tlen_reported`` and the k-mers the
+  trimmed reads'; ``trim`` is what lies between.
 * ``target_distance`` is the gap in bases to the nearest target, so an abutting
   fragment has distance 0 and overlap 0.
 * ``gc`` is G+C over the A/C/G/T bases of the reference insert, and None, never
@@ -35,7 +37,7 @@ from __future__ import annotations
 
 import gzip
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -46,6 +48,7 @@ from krewlyzer import _core
 from .synth import R1_FWD, R1_REV, R2_FWD, R2_REV, Contig, _header
 
 READ_LEN = 50
+MARIANAS_TRIM = 3  # what Marianas deletes from each end of a consensus read
 QUAL = 40  # 'I'
 
 #: The extractor reads a contig in chunks of this many bases; CHUNK_CONTIG is
@@ -114,6 +117,11 @@ class Case:
     def end(self) -> int:
         return self.start + self.length
 
+    @property
+    def trim(self) -> int:
+        """Bases missing from each end of its reads."""
+        return MARIANAS_TRIM if self.family and self.family[0] == "marianas" else 0
+
 
 def _cases() -> List[Case]:
     """Positions are spread so that no two cases interact unless the case is
@@ -144,6 +152,11 @@ def _cases() -> List[Case]:
         at("marianas_duplex", family=("marianas", "ACG+TTA", 2, 1, 1, 2)),
         at("marianas_simplex", family=("marianas", "CCA+GTT", 3, 0, 3, 0)),
         at("marianas_singleton", family=("marianas", "GAT+CAG", 1, 0, 1, 0)),
+        at(
+            "marianas_r1_right",
+            r1_left=False,
+            family=("marianas", "TTC+GGA", 2, 2, 2, 2),
+        ),
         # mate_missing and mate_low_mapq with the mates' roles exchanged: here R1 is
         # the one absent or of low MAPQ.
         at("r1_missing", r1_left=False, right=Mate(present=False)),
@@ -193,7 +206,8 @@ CASES: Tuple[Case, ...] = tuple(_cases())
 
 
 def make_truth_reference(path: Path, seed: int = 11) -> Dict[str, str]:
-    """FASTA for chr1 and chr2 (not chrZ). Returns the sequences."""
+    """FASTA for chr1 and chr2 (not chrZ), every second kilobase in lower case, as a soft-masked
+    reference has its repeats. Returns the sequences, in upper case."""
     rng = random.Random(seed)
     seqs: Dict[str, str] = {}
     for contig in (MAIN, CHUNK_CONTIG):
@@ -204,8 +218,12 @@ def make_truth_reference(path: Path, seed: int = 11) -> Dict[str, str]:
     with open(path, "w") as fh:
         for name, seq in seqs.items():
             fh.write(f">{name}\n")
-            for i in range(0, len(seq), 60):
-                fh.write(seq[i : i + 60] + "\n")
+            masked = "".join(
+                seq[i : i + 1_000].lower() if i % 2_000 else seq[i : i + 1_000]
+                for i in range(0, len(seq), 1_000)
+            )
+            for i in range(0, len(masked), 60):
+                fh.write(masked[i : i + 60] + "\n")
     pysam.faidx(str(path))
     return seqs
 
@@ -329,8 +347,9 @@ def _kmer(bases: str) -> Optional[str]:
 def _truth(case: Case, left: _Built, right: _Built, seqs: Dict[str, str]) -> Dict:
     lk_ref = left.aligned_ref_orient[:8]
     rk_ref = right.aligned_ref_orient[-8:]
-    ref_l = _ref(seqs, case.chrom, case.start, case.start + 8)
-    ref_r = _ref(seqs, case.chrom, case.end - 8, case.end)
+    first, last = case.start + case.trim, case.end - case.trim
+    ref_l = _ref(seqs, case.chrom, first, first + 8)
+    ref_r = _ref(seqs, case.chrom, last - 8, last)
     overlap, distance = _target_relation(case.chrom, case.start, case.end)
     fam = case.family or ()
     seen = case.right.present  # every case that drops a mate drops the right one
@@ -339,15 +358,16 @@ def _truth(case: Case, left: _Built, right: _Built, seqs: Dict[str, str]) -> Dic
         "chrom": case.chrom.removeprefix("chr"),
         "start": case.start,
         "end": case.end,
-        "left_span": case.left.ref_span,
-        "right_span": case.right.ref_span if seen else None,
+        "trim": case.trim,
+        "left_span": case.left.ref_span - 2 * case.trim,
+        "right_span": case.right.ref_span - 2 * case.trim if seen else None,
         "ins_bp_left": case.left.ins[1] if case.left.ins else 0,
         "del_bp_left": case.left.dele[1] if case.left.dele else 0,
         "ins_bp_right": (case.right.ins[1] if case.right.ins else 0) if seen else None,
         "del_bp_right": (
             (case.right.dele[1] if case.right.dele else 0) if seen else None
         ),
-        "tlen_reported": case.length,
+        "tlen_reported": case.length - 2 * case.trim,
         "mate_seen": case.left.present and seen,
         "r1_is_left": case.r1_left,
         "left_reverse": False,
@@ -405,7 +425,7 @@ def _qname(case: Case, i: int) -> str:
         _, umi, ps1, ns1, ps2, ns2 = case.family
         right_start = case.end - case.right.ref_span
         # Marianas DuplexUMIBamToCollapsedFastqSecondPass.makeReadName layout;
-        # positions 1-based (convention, see module docstring).
+        # positions 1-based, before the trim (see module docstring).
         return f"Marianas:{umi}:{case.chrom}:{case.start + 1}:{ps1}:{ns1}:{case.chrom}:{right_start + 1}:{ps2}:{ns2}"
     return f"truth{i}_{case.name}"
 
@@ -431,10 +451,14 @@ def make_truth_sample(directory: Path) -> TruthSample:
     rows: List[Dict] = []
     with pysam.AlignmentFile(str(unsorted), "wb", header=_header(CONTIGS)) as bam:
         for i, case in enumerate(CASES):
-            left = _build(case.left, case.start, False, seqs, case.chrom)
-            right = _build(
-                case.right, case.end - case.right.ref_span, True, seqs, case.chrom
+            left_mate, right_mate = (
+                replace(m, aligned=m.aligned - 2 * case.trim)
+                for m in (case.left, case.right)
             )
+            left = _build(left_mate, case.start + case.trim, False, seqs, case.chrom)
+            right_start = case.end - case.trim - right_mate.ref_span
+            right = _build(right_mate, right_start, True, seqs, case.chrom)
+            tlen = case.length - 2 * case.trim
             name = _qname(case, i)
             rows.append({**_truth(case, left, right, seqs), "qname": name})
             mates = [(left, case.left, False), (right, case.right, True)]
@@ -461,7 +485,7 @@ def make_truth_sample(directory: Path) -> TruthSample:
                 )
                 rec.next_reference_id = tid[case.chrom]
                 rec.next_reference_start = other.ref_start
-                rec.template_length = case.length if not is_right else -case.length
+                rec.template_length = tlen if not is_right else -tlen
                 rec.set_tag("NM", built.nm)
                 rec.set_tag("AS", len(built.aligned_ref_orient) - 4 * built.nm)
                 other_spec = case.right if not is_right else case.left

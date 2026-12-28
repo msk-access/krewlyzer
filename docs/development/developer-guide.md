@@ -86,7 +86,7 @@ lib.rs
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
-| `fragment.rs` | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
+| `fragment.rs` | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
 | `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
 | `extract_motif.rs` | BAM parsing, fragment + motif extraction from `fragment.rs`'s records |

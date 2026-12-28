@@ -10,6 +10,7 @@ Tests the new mFSD implementation with:
 
 import pysam
 import pandas as pd
+import pytest
 from rich.text import Text
 from krewlyzer.cli import app
 from typer.testing import CliRunner
@@ -877,11 +878,11 @@ def test_mfsd_maf_with_comment_lines(tmp_path):
 # =============================================================================
 
 
-def _run_mfsd(tmp_path, name, reads, *extra):
+def _run_mfsd(tmp_path, name, reads, *extra, variants=None):
     bam_file = tmp_path / f"{name}.bam"
     create_mock_bam(bam_file, reads)
     vcf_file = tmp_path / f"{name}.vcf"
-    create_mock_vcf(vcf_file)
+    create_mock_vcf(vcf_file, variants)
     output_dir = tmp_path / name
     result = CliRunner().invoke(
         app,
@@ -1006,3 +1007,48 @@ def test_mfsd_checks_the_bam_against_the_proper_pair_filter_as_run_all_does(tmp_
     )
     assert result.exit_code == 0, result.output
     assert (output_dir / "test.mFSD.tsv").exists()
+
+
+def test_mfsd_a_base_marianas_trimmed_supports_no_allele(tmp_path):
+    """A Marianas read's fragment is placed 3 bases further out at both ends. Those bases are not in
+    the read, so no read saw them: they count for no class, not even REF. The outermost bases that
+    are in the read count. The read covers 1004-1008 (1-based) and once covered 1001-1011.
+    """
+    read = {
+        "name": "Marianas:ACG+TTA:1:1001:2:1:1:1151:1:2",
+        "query_sequence": "AAAAA",
+        "reference_start": 1003,
+        "template_length": 150,
+    }
+    positions = (1003, 1004, 1008, 1009)
+    result, output_dir = _run_mfsd(
+        tmp_path, "trimmed", [read], variants=[("chr1", p, "A", "T") for p in positions]
+    )
+    assert result.exit_code == 0, result.output
+    table = pd.read_csv(output_dir / "test.mFSD.tsv", sep="\t").set_index("Pos")
+    assert table["Total_Count"].to_dict() == {1003: 0, 1004: 1, 1008: 1, 1009: 0}
+    assert table["REF_Count"].to_dict() == {1003: 0, 1004: 1, 1008: 1, 1009: 0}
+
+
+@pytest.mark.parametrize("start, size", [(0, 62), (100, 65), (9_941, 62)])
+def test_mfsd_a_trimmed_read_alone_is_sized_within_its_contig(tmp_path, start, size):
+    """A read with a template length of 0 is its own fragment. One that Marianas trimmed gets back
+    the 3 bases at each end, but none from before its contig's start or past its end: this read of
+    59 bases touches either, on a contig of 10,000, or neither."""
+    read = {
+        "name": "Marianas:ACG+TTA:1:1001:2:1:1:1151:1:2",
+        "query_sequence": "A" * 59,
+        "reference_start": start,
+        "template_length": 0,
+    }
+    result, output_dir = _run_mfsd(
+        tmp_path,
+        "alone",
+        [read],
+        "--minlen",
+        "50",
+        variants=[("chr1", start + 10, "A", "T")],
+    )
+    assert result.exit_code == 0, result.output
+    table = pd.read_csv(output_dir / "test.mFSD.tsv", sep="\t")
+    assert table["REF_MeanSize"].tolist() == [size]

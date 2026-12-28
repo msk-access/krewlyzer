@@ -146,6 +146,14 @@ CLAIMS: Tuple[Claim, ...] = (
         "300bp of Alu body alone admitted exactly one period inside the "
         "nucleosomal band, pinning nrl_bp at 150.0 for every sample",
     ),
+    # -- Fragment ends ------------------------------------------------------
+    Claim(
+        "fragment.marianas_trim",
+        "3",
+        RustConst("fragment.rs", "MARIANAS_TRIM"),
+        "the bases put back at each end of an XS1 fragment, which the extract, mFSD, quickstart "
+        "and output-files pages quote",
+    ),
     # -- WPS protection windows ---------------------------------------------
     # The half-width p of the protection window. The window itself is the
     # 2p + 1 bases [x - p, x + p] (#83), so docs/features/core/wps.md quotes
