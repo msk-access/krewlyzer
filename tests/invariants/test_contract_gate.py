@@ -561,6 +561,10 @@ def _uxm_errors(result) -> list:
         pytest.param(999_999, "reference", "999999 of 1000000", id="some"),
         pytest.param(0, "reference", "'reference'", id="none-from-the-reference"),
         pytest.param(1_000_000, "reads", "'reads'", id="all-from-the-reads"),
+        pytest.param(1_000_000, "mixed", "'mixed'", id="a-motif-from-a-read"),
+        pytest.param(0, "mixed", "'mixed'", id="a-motif-from-the-reference"),
+        pytest.param("many", "reference", "not a count", id="a-word"),
+        pytest.param(None, "reference", "not a count", id="no-value"),
     ],
 )
 def test_a_record_restores_every_fragments_ends_or_none(
@@ -568,6 +572,7 @@ def test_a_record_restores_every_fragments_ends_or_none(
 ):
     """One caller makes a BAM: all its reads are Marianas's or none is. A record in between comes
     from a BAM of two callers, whose motif tables mix letters of the reads and of the reference.
+    A record that cannot be read is reported, and does not end the check of the cohort.
     """
     (name,) = write_cohort(tmp_path, n_samples=1)
     path = tmp_path / name / f"{name}.metadata.parquet"

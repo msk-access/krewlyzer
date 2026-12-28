@@ -1448,11 +1448,11 @@ pub fn calculate_mfsd(
                     None => {}
                 }
                 
-                // Get fragment length first to apply size filter early
+                // Get fragment length first to apply size filter early. A read with a TLEN of 0 is
+                // its own fragment: its bases, and those put back at its ends.
                 let at = Placement::of(&record, contig_len);
                 let frag_len = match at.length() as i64 {
-                    0 if at.is_restored() => record.seq().len() as i64 + 2 * MARIANAS_TRIM as i64,
-                    0 => record.seq().len() as i64,
+                    0 => record.seq().len() as i64 + at.bases_put_back(&record),
                     length => length,
                 };
                 

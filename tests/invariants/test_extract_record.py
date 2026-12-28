@@ -29,6 +29,9 @@ from .truth import MARIANAS_TRIM
 
 pytestmark = [pytest.mark.invariant, requires_data]
 
+#: What the names of Marianas's reads start with.
+MARIANAS = "Marianas:ACG+TTA:1:101:2:1:1:168:1:2:"
+
 
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
@@ -62,6 +65,21 @@ def _extract(sample, out, *extra):
         "parquet",
         *extra,
     )
+
+
+def _hand_fragment_7_to(caller, bam, path):
+    """The BAM, but for one fragment: its reads have the caller's name, and its read 1 MAPQ 0."""
+    with (
+        pysam.AlignmentFile(str(bam)) as reads,
+        pysam.AlignmentFile(str(path), "wb", template=reads) as out,
+    ):
+        for read in reads:
+            if read.query_name in ("frag7", f"{MARIANAS}7"):
+                read.query_name = f"{caller}7"
+                read.mapping_quality = 0 if read.is_read1 else 60
+            out.write(read)
+    pysam.index(str(path))
+    return path
 
 
 # ── 1. A record another stage wrote into is not replaced ─────────────────────────────────────
@@ -180,15 +198,21 @@ def test_recorded_filters_are_the_ones_the_run_used(sample, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "name, trim, source",
+    "name, trim, stray, source",
     [
-        ("Marianas:ACG+TTA:1:101:2:1:1:168:1:2:", MARIANAS_TRIM, "reference"),
-        ("frag", 0, "reads"),
+        (MARIANAS, MARIANAS_TRIM, None, "reference"),
+        ("frag", 0, None, "reads"),
+        (MARIANAS, MARIANAS_TRIM, "frag", "mixed"),
+        ("frag", 0, MARIANAS, "mixed"),
     ],
 )
-def test_the_record_says_whose_ends_were_restored(sample, tmp_path, name, trim, source):
+def test_the_record_says_whose_ends_were_restored(
+    sample, tmp_path, name, trim, stray, source
+):
     """Marianas trims the ends off its reads. Extraction puts them back and takes their motifs from
-    the reference, which a reader of the motif tables must be able to see."""
+    the reference, which a reader of the motif tables must be able to see: also when the only reads
+    of another caller are read 2s, which give a motif, whose read 1 is refused, so that no fragment
+    is written for them."""
     bam = write_bam(
         tmp_path / "in.bam",
         sample.fragments,
@@ -198,6 +222,8 @@ def test_the_record_says_whose_ends_were_restored(sample, tmp_path, name, trim, 
         name=name,
         trim=trim,
     )
+    if stray:
+        bam = _hand_fragment_7_to(stray, bam, tmp_path / "two_callers.bam")
     result = _extract(replace(sample, bam=bam), tmp_path / "out")
     assert result.exit_code == 0, result.output
     row = record(tmp_path / "out")

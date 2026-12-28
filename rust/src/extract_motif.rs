@@ -84,6 +84,8 @@ struct ChunkResult {
     // have no motif, because the contig or the reference does not reach them.
     n_restored: u64,
     n_restored_without_motif: u64,
+    /// End motifs counted whose letters are the reference's, for a trimmed read lacks them.
+    n_motifs_from_reference: u64,
 }
 
 fn add_counts<K: std::hash::Hash + Eq>(into: &mut HashMap<K, u64>, from: HashMap<K, u64>) {
@@ -110,6 +112,7 @@ impl ChunkResult {
         self.n_gc_fetch_failed += other.n_gc_fetch_failed;
         self.n_restored += other.n_restored;
         self.n_restored_without_motif += other.n_restored_without_motif;
+        self.n_motifs_from_reference += other.n_motifs_from_reference;
     }
 }
 
@@ -414,6 +417,7 @@ impl Extraction<'_> {
                 result.n_restored_without_motif += u64::from(mate.at.is_restored());
                 continue;
             };
+            result.n_motifs_from_reference += u64::from(mate.at.is_restored());
             let tallies = if on_target { &mut result.on_target } else { &mut result.off_target };
             *tallies.end_motifs.entry(String::from_utf8_lossy(motif).into_owned()).or_default() += 1;
             if let (Some(name), Some(fa)) = (chunk.fasta_name.as_deref(), fasta) {
@@ -569,7 +573,7 @@ pub fn process_bam_parallel(
     HashMap<String, u64>,     // end_motifs_on (on-target)
     HashMap<String, u64>,     // bp_motifs_on (on-target)
     HashMap<(u8, u8), u64>,   // gc_observations_ontarget (on-target)
-    HashMap<String, u64>,     // counts: fragments_on_missing_contig, gc_fetch_failed, ends_restored, and Joined's
+    HashMap<String, u64>,     // counts: fragments_on_missing_contig, gc_fetch_failed, ends_restored, end_motifs_from_reference, and Joined's
     HashMap<(u8, u8), u64>,   // gc_expected_ontarget: what the on-target model is fitted against
 )> {
     
@@ -726,6 +730,7 @@ pub fn process_bam_parallel(
             ("fragments_on_missing_contig", total.n_missing_contig),
             ("gc_fetch_failed", total.n_gc_fetch_failed),
             ("ends_restored", total.n_restored),
+            ("end_motifs_from_reference", total.n_motifs_from_reference),
         ])
         .map(|(name, n)| (name.to_string(), n))
         .collect();

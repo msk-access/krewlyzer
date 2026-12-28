@@ -306,7 +306,7 @@ def _how_joined(first: Optional[_Read], second: Optional[_Read]) -> Optional[str
 def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extraction:
     """What the extractor should give, one read at a time in the BAM's order."""
     out = Extraction()
-    n_absent = n_restored = 0
+    n_absent = n_restored = n_from_reference = 0
     context = math.ceil(settings.kmer / 2)
     rows: Dict[str, List[Tuple[str, int, int, str]]] = {c.name: [] for c in CONTIGS}
     named: Dict[Tuple[str, int, str], List[_Read]] = defaultdict(list)
@@ -406,6 +406,7 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
             else:
                 motif = bases[: settings.kmer]
             out.end_motifs[on][motif] += 1
+            n_from_reference += trimmed
             if seq is None:
                 continue
             if read.is_reverse:
@@ -430,6 +431,7 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
         fragments_on_missing_contig=n_absent,
         gc_fetch_failed=0,
         ends_restored=n_restored,
+        end_motifs_from_reference=n_from_reference,
     )
     return out
 

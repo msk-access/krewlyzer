@@ -10,6 +10,7 @@ Tests the new mFSD implementation with:
 
 import pysam
 import pandas as pd
+import pytest
 from rich.text import Text
 from krewlyzer.cli import app
 from typer.testing import CliRunner
@@ -1027,3 +1028,27 @@ def test_mfsd_a_base_marianas_trimmed_supports_no_allele(tmp_path):
     table = pd.read_csv(output_dir / "test.mFSD.tsv", sep="\t").set_index("Pos")
     assert table["Total_Count"].to_dict() == {1003: 0, 1004: 1, 1008: 1, 1009: 0}
     assert table["REF_Count"].to_dict() == {1003: 0, 1004: 1, 1008: 1, 1009: 0}
+
+
+@pytest.mark.parametrize("start, size", [(0, 62), (100, 65), (9_941, 62)])
+def test_mfsd_a_trimmed_read_alone_is_sized_within_its_contig(tmp_path, start, size):
+    """A read with a template length of 0 is its own fragment. One that Marianas trimmed gets back
+    the 3 bases at each end, but none from before its contig's start or past its end: this read of
+    59 bases touches either, on a contig of 10,000, or neither."""
+    read = {
+        "name": "Marianas:ACG+TTA:1:1001:2:1:1:1151:1:2",
+        "query_sequence": "A" * 59,
+        "reference_start": start,
+        "template_length": 0,
+    }
+    result, output_dir = _run_mfsd(
+        tmp_path,
+        "alone",
+        [read],
+        "--minlen",
+        "50",
+        variants=[("chr1", start + 10, "A", "T")],
+    )
+    assert result.exit_code == 0, result.output
+    table = pd.read_csv(output_dir / "test.mFSD.tsv", sep="\t")
+    assert table["REF_MeanSize"].tolist() == [size]

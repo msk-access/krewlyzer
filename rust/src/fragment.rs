@@ -77,6 +77,11 @@ impl Placement {
         self.tlen.unsigned_abs()
     }
 
+    /// How many bases further than `read`, whose placement this is, it reaches in all.
+    pub fn bases_put_back(&self, read: &Record) -> i64 {
+        (self.end - self.pos) - (read.cigar().end_pos() - read.pos())
+    }
+
     /// Whether the ends were trimmed, and are given as they were before.
     pub fn is_restored(&self) -> bool {
         self.own_end != OwnEnd::AsRead

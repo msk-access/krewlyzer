@@ -460,28 +460,36 @@ def ends_restored_all_or_none(df: pd.DataFrame) -> List[str]:
     """What extraction's record says of trimmed ends: one caller makes a BAM, so every fragment had
     its ends restored (Marianas) or none had, and the motifs come from the reference or the reads.
 
-    A record written before the fields were lacks them, and is not judged.
+    A record written before the fields were lacks them, and is not judged. A count that is no number
+    is a problem, never an error: that would end the check of the whole cohort.
     """
     if df.empty or not {"total_fragments", "ends_restored", "end_motif_source"} <= set(
         df.columns
     ):
         return []
     row = df.iloc[0]
-    restored, total = int(row["ends_restored"]), int(row["total_fragments"])
-    problems = []
+    restored, total = (
+        pd.to_numeric(row[name], errors="coerce")
+        for name in ("ends_restored", "total_fragments")
+    )
+    if pd.isna(restored) or pd.isna(total):
+        return [
+            f"ends_restored ({row['ends_restored']!r}) or total_fragments "
+            f"({row['total_fragments']!r}) is not a count, so nothing says whose ends were restored"
+        ]
     if restored not in (0, total):
-        problems.append(
+        return [
             f"the ends of {restored} of {total} fragments were restored: the BAM holds reads of "
             "Marianas and of another caller, and its motif tables mix the reference's letters "
             "with the reads'"
-        )
+        ]
     source = "reference" if restored else "reads"
     if row["end_motif_source"] != source:
-        problems.append(
-            f"end_motif_source is {row['end_motif_source']!r} where ends_restored ({restored}) "
-            f"means {source!r}"
-        )
-    return problems
+        return [
+            f"end_motif_source is {row['end_motif_source']!r} where ends_restored ({restored} of "
+            f"{total}) means {source!r}: the motif tables hold ends of another caller's reads"
+        ]
+    return []
 
 
 REGISTRY: Dict[str, Callable[[pd.DataFrame], List[str]]] = {

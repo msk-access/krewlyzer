@@ -945,7 +945,14 @@ def write_extraction_outputs(
         outputs["tbi"] = tbi_path
         logger.debug(f"  Created tabix index: {tbi_path.name}")
 
-    ends_restored = int(result.fragment_counts.get("ends_restored", 0))
+    # Whose letters the end motifs are. Counted over the ends in the motif tables, not over the
+    # fragments written: a read 2 whose read 1 is refused gives a motif and no fragment.
+    n_motifs = sum(result.em_counts.values()) + sum(result.em_counts_ontarget.values())
+    from_reference = result.fragment_counts.get("end_motifs_from_reference", 0)
+    if not from_reference:
+        end_motif_source = "reads"
+    else:
+        end_motif_source = "reference" if from_reference == n_motifs else "mixed"
 
     # Write metadata as flat TSV/Parquet row (replaces legacy .metadata.json)
     # Using a flat dict so write_table can produce TSV or Parquet at source
@@ -975,8 +982,8 @@ def write_extraction_outputs(
         ),
         "gc_fetch_failed": int(result.fragment_counts.get("gc_fetch_failed", 0)),
         # Marianas trims the ends off its reads, so their motifs are the reference's letters.
-        "ends_restored": ends_restored,
-        "end_motif_source": "reference" if ends_restored else "reads",
+        "ends_restored": int(result.fragment_counts.get("ends_restored", 0)),
+        "end_motif_source": end_motif_source,
         "timestamp": datetime.now().isoformat(),
         # Which code made the folder: a folder extracted from a BED holds this record alone, and
         # build-pon reads its donors' code from it (#99).
