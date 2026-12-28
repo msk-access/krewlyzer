@@ -597,7 +597,7 @@ CLAIMS: Tuple[Claim, ...] = (
         "targets.max_coord",
         "i32::MAX as u64",
         RustConst("region_file.rs", "MAX_COORD"),
-        "COITree stores i32, so a larger coordinate would wrap; the reader's "
+        "a position in a BAM is an i32, so no base lies past it; the reader's "
         "error, the CHANGELOG and _core.pyi quote it as "
         "2147483647 (targets.max_coord_in_error)",
     ),

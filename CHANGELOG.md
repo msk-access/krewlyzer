@@ -689,7 +689,8 @@ All notable changes to this project will be documented in this file.
   12,731, 9 tables were missing, and the record still said `panel_mode: True`. `build-pon` built all
   22 of its baselines on the second file and named the first in the PON. The targets are now
   read once, checked, and handed to every step, worker processes included; no step takes their path.
-  Every tool's banner now shows how many intervals they hold, as run-all's and build-pon's did.
+  Every banner that names the targets now shows how many intervals they hold, as run-all's and
+  build-pon's did.
   Tables and records are the same as before when the file does not change.
 - **The blacklist applied is the one recorded, and one krewlyzer cannot read is refused.**
   Extraction read the file to apply it and again for the record. On a synthetic panel sample whose
@@ -699,9 +700,9 @@ All notable changes to this project will be documented in this file.
   could not read was skipped without a word: a blacklist with spaces for tabs removed nothing (4,000
   fragments kept instead of 2,000) and was recorded as applied. `extract`, `motif`, `run-all` and
   `build-pon` now stop before any work on a line with fewer than 3 tab-separated fields, a coordinate
-  that is not a whole number, or an end not past its start, and name the file and the line. Both
-  bundled blacklists pass, and an empty file or `/dev/null` still excludes nothing. The log says how
-  many regions the blacklist holds.
+  that is not a whole number or is above 2147483647, or an end not past its start, and name the file
+  and the line. Both bundled blacklists pass, and an empty file or `/dev/null` still excludes
+  nothing. The log says how many regions the blacklist holds.
 - **Breakpoint motifs on a soft-masked reference are counted (#92).** A FASTA with its repeats in
   lower case gave motifs such as `AAaa`, and the tables, which hold only A, C, G and T, dropped
   them without a word. Reference bases are now read in upper case. A FASTA that is all upper case
@@ -885,7 +886,7 @@ All notable changes to this project will be documented in this file.
   not at all; `build-gc-reference` read its `--target-regions` only after its genome-wide steps,
   minutes in; `krewlyzer validate --genome ... --assay ...` recorded a bundled gene or targets
   file that failed its check as not available. Every route now resolves its targets through one
-  check, by the one targets reader (`rust/src/targets.rs`) that the digest uses: a line with fewer
+  check, by the one reader (`rust/src/region_file.rs`) that the digest uses: a line with fewer
   than 3 tab-separated fields, a coordinate that is not a non-negative integer or is above
   2147483647, an end before its start, an end equal to it (a zero-length entry covers no base, so
   no fragment could be on-target by it), or a file with no interval is an error naming the file and
@@ -1410,11 +1411,8 @@ All notable changes to this project will be documented in this file.
   damaged copies of a 20,000-region BED (missing, zero bytes, gzip cut mid-stream and inside its
   trailer, BGZF cut mid-block, a line that is not UTF-8), which the old loaders read as 0, 0,
   9,938, 20,000, 9,826 and 10,555 regions; and in Python by `tests/test_asset_resolution.py` and
-  `tests/invariants/test_region_bed_reads.py`. One gap is left: a BGZF file cut exactly at a
-  block boundary, or inside a block's 18-byte header, reads as complete, because
-  `noodles::bgzf` takes either as the end of the file and `bed::get_reader` does not check for
-  the end-of-file marker. This affects every BED read in the Rust core, the
-  fragment BED included.
+  `tests/invariants/test_region_bed_reads.py`. A BGZF file
+  cut exactly at a block boundary is refused by the check of its end-of-file marker (above).
 - **A GC factor table in several gzip members loads every row.** `CorrectionFactors::load_tsv`
   read a `.tsv.gz` with flate2's `GzDecoder`, which ends quietly after the first gzip member. krewlyzer's own writer (`write_tsv`) writes one member, so
   no table it wrote was read short. But a table recompressed with `bgzip` is still a valid `.gz`,

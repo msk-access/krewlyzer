@@ -106,6 +106,9 @@ flowchart LR
 
 The file must be seekable: a pipe or FIFO is an error.
 
+The targets file and the blacklist are read whole, once, by `region_file.rs`, which decodes what it
+read with the same rules (`reader_over()`).
+
 ### Shared Utilities: `motif_utils.rs`
 
 The `motif_utils.rs` module provides shared DNA sequence manipulation functions used across multiple feature modules:

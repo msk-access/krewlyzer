@@ -164,7 +164,8 @@ Open every file the Rust core reads from a user or an asset (BED, fragment file,
 GC factor table, GC reference regions, variant file) through `bed::get_reader()`,
 never a decoder of your own: four readers once had one each, and none checked the
 marker below. (The feature tables a run has just written, read back for PON scoring,
-are opened directly.) Pass its errors on unwrapped, or format them with `{:#}`: a
+are opened directly. The targets and the blacklist are read once, whole, by
+`region_file.rs`, which decodes the bytes with `bed::reader_over()`, the same rules.) Pass its errors on unwrapped, or format them with `{:#}`: a
 context such as "Failed to open X: <path>" shown with `{}` hides the reason under it
 and prints the sample's folders, which `get_reader` keeps out by naming the file
 alone. It

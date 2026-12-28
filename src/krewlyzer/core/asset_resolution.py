@@ -156,31 +156,30 @@ def resolve_target_regions(
 
 
 def read_explicit_targets(path: Path) -> Targets:
-    """The targets in a file given with `--target-regions`. Raises ValueError for one that is
-    missing, a directory, a Git LFS pointer, or malformed (`Targets.read`). The resolver calls
+    """The targets in a file given with `--target-regions`. Raises ValueError for one that is no
+    file (`_require_a_file`) or that cannot be read exactly (`Targets.read`). The resolver calls
     it, before any work, on every route that takes targets.
     """
     # One that does not exist is an error. It was warned about and returned for the caller to
     # check, and every caller took `path.exists()` as panel mode: a typo in -T ran the sample
     # as WGS, exit 0.
-    if not path.exists():
-        raise ValueError(f"Target regions file not found: {path}")
-    if path.is_dir():
-        raise ValueError(f"Target regions {path} is a directory, not a BED file")
-    _refuse_an_lfs_pointer(path, "--target-regions")
+    _require_a_file(path, "Target regions")
     return Targets.read(path)
 
 
-def _refuse_an_lfs_pointer(path: Path, option: str) -> None:
-    """An explicit file that is a Git LFS pointer, as one taken from a clone that skipped
-    `git lfs pull` is: it exists, and the reader could only say that its first line is not a
-    region."""
-    from krewlyzer.assets import is_lfs_pointer
-
-    if is_lfs_pointer(path):
+def _require_a_file(path: Path, what: str) -> None:
+    """The one rule for what may be given as targets or blacklist: a regular file, because a pipe
+    may wait for a writer and a device may never end. `/dev/null` reads as an empty file, so it is
+    one. The file is not opened here: that is the reader's, which reads it once.
+    """
+    if not path.exists():
+        raise ValueError(f"{what} file not found: {path}")
+    if path.is_dir():
+        raise ValueError(f"{what} {path} is a directory, not a BED file")
+    if not (path.is_file() or os.path.samefile(path, os.devnull)):
         raise ValueError(
-            f"{option} {path} is a Git LFS pointer, not the file: run `git lfs pull` in "
-            f"the clone it came from"
+            f"{what} {path} is not a regular file (a pipe, as process substitution gives, a "
+            "socket or a device), which may never end. Pass a file."
         )
 
 
@@ -301,28 +300,12 @@ def resolve_pon_model(
 
 def read_blacklist(path: Path) -> Blacklist:
     """The blacklist in the file ``path``, by the one rule for a blacklist that was asked for: a
-    file, not a Git LFS pointer, whose every line can be read (`Blacklist.read`). A line the
-    filter could not read was skipped without a word, so a blacklist with spaces for tabs removed
-    nothing, under a record that named it as applied.
-
-    A regular file, because a device may never end. `/dev/null` reads as an empty file, so it is
-    one, and is the usual "exclude nothing".
-
-    Raises:
-        ValueError: the path does not exist, is a directory, is not a regular file other than
-            `/dev/null`, is a Git LFS pointer, or holds a line that cannot be read.
+    file (`_require_a_file`) whose every line can be read (`Blacklist.read`), else a ValueError.
+    A line the filter could not read was skipped without a word, so a blacklist with spaces for
+    tabs removed nothing, under a record that named it as applied. `/dev/null` is the usual
+    "exclude nothing".
     """
-    if not path.exists():
-        raise ValueError(f"Exclude regions file not found: {path}")
-    if path.is_dir():
-        raise ValueError(f"Exclude regions {path} is a directory, not a BED file")
-    if not (path.is_file() or os.path.samefile(path, os.devnull)):
-        raise ValueError(
-            f"Exclude regions {path} is not a regular file (a pipe, as process "
-            "substitution gives, a socket or a device), which may never end. Pass a file, or "
-            "/dev/null to exclude nothing."
-        )
-    _refuse_an_lfs_pointer(path, "Exclude regions")
+    _require_a_file(path, "Exclude regions")
     return Blacklist.read(path)
 
 

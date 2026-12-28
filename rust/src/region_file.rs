@@ -9,8 +9,8 @@
 //!
 //! The file is refused, with its name (never its directory) and the line, when a line has fewer
 //! than three fields, a coordinate that is not a non-negative integer, an end before its start, or
-//! an end equal to it (a zero-length entry covers no base). Blank, `#`, `track` and `browser` lines
-//! are skipped.
+//! an end equal to it (a zero-length entry covers no base), or when the file is a Git LFS pointer.
+//! Blank, `#`, `track` and `browser` lines are skipped.
 //!
 //! [`Targets`]: crate::targets::Targets
 //! [`Blacklist`]: crate::blacklist::Blacklist
@@ -34,6 +34,8 @@ pub enum RegionFileError {
     Read { file: String, line: usize, #[source] source: std::io::Error },
     #[error("{file} line {line}: {reason}")]
     Malformed { file: String, line: usize, reason: &'static str },
+    #[error("{file} is a Git LFS pointer, not the file: run `git lfs pull` in the clone it came from")]
+    LfsPointer { file: String },
     #[error("{file} holds no target interval")]
     Empty { file: String },
 }
@@ -44,8 +46,13 @@ impl From<RegionFileError> for PyErr {
     }
 }
 
-/// The largest coordinate accepted: `COITree` stores `i32`, and a larger value would wrap.
+/// The largest coordinate accepted: a position in a BAM is an `i32`, so no base lies past it.
 const MAX_COORD: u64 = i32::MAX as u64;
+
+/// How the file begins that a clone without `git lfs pull` holds in place of the regions. Looked
+/// for in what was read: a check that opened the file first left the reader the end of it when
+/// both openings shared one position, as they do for `/dev/stdin` on macOS.
+const LFS_POINTER_PREFIX: &[u8] = b"version https://git-lfs.github.com/spec/v1";
 
 /// A file of regions as it was read: where, its bytes, and the intervals in them.
 #[derive(Debug)]
@@ -68,6 +75,9 @@ impl RegionFile {
     /// The regions in `data`, the content of the file `path`.
     pub fn parse(path: &Path, data: Vec<u8>) -> Result<RegionFile, RegionFileError> {
         let file = bed::shown(path);
+        if data.starts_with(LFS_POINTER_PREFIX) {
+            return Err(RegionFileError::LfsPointer { file });
+        }
         let reader = bed::reader_over(Cursor::new(&data[..]), path)
             .map_err(|e| RegionFileError::Open(e.to_string()))?;
         let mut read: Vec<(String, u64, u64)> = Vec::new();

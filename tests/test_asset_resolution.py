@@ -8,6 +8,7 @@ Tests the centralized asset resolution functions:
 """
 
 import gzip
+import os
 import pytest
 from pathlib import Path
 from unittest.mock import Mock
@@ -46,6 +47,83 @@ def mock_logger():
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# The one rule for a file given with --target-regions or --exclude-regions
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+@pytest.fixture(params=["--target-regions", "--exclude-regions"])
+def read_explicit(request, mock_assets, mock_logger):
+    """What a run reads from a file given with each of the two options."""
+    if request.param == "--target-regions":
+        return lambda path: resolve_target_regions(
+            path, "xs1", False, mock_assets, mock_logger
+        )[0]
+    return lambda path: resolve_exclude_regions(path, mock_assets, mock_logger)[0]
+
+
+def _folder(path):
+    path.mkdir()
+    return path
+
+
+def _pipe(path):
+    os.mkfifo(path)
+    return path
+
+
+def _cut_short(path):
+    """The lines before the cut decompress: read as a shorter file."""
+    path.write_bytes(gzip.compress(b"chr1\t100\t200\n" * 9999)[:-60])
+    return path
+
+
+class TestAnExplicitRegionFile:
+    @pytest.mark.parametrize(
+        "make, reason",
+        [
+            pytest.param(
+                lambda d: d / "typo.bed", "not found: .*typo.bed", id="missing"
+            ),
+            pytest.param(lambda d: _folder(d / "dir"), "is a directory", id="folder"),
+            # What process substitution gives: reading it can wait for a writer.
+            pytest.param(lambda d: _pipe(d / "p"), "is not a regular file", id="pipe"),
+            # It was read without end, and a terminal waited for input.
+            pytest.param(
+                lambda d: Path("/dev/zero"), "is not a regular file", id="device"
+            ),
+            pytest.param(
+                lambda d: _cut_short(d / "r.bed.gz"),
+                r"^r\.bed\.gz cannot be ",
+                id="cut",
+            ),
+            # From a clone that skipped `git lfs pull`.
+            pytest.param(
+                lambda d: _lfs_pointer(d / "r.bed"), "git lfs pull", id="lfs-pointer"
+            ),
+        ],
+    )
+    def test_one_that_is_not_a_whole_file_is_an_error(
+        self, read_explicit, tmp_path, make, reason
+    ):
+        """Taken for a file of fewer regions, or none, it ran a panel sample as WGS, or left
+        blacklisted fragments in."""
+        with pytest.raises(ValueError, match=reason):
+            read_explicit(make(tmp_path))
+
+    def test_one_given_as_an_open_file_is_read_from_its_start(
+        self, read_explicit, tmp_path
+    ):
+        """`-x /dev/stdin < regions.bed`. On macOS every opening of it shares one position, so a
+        check that opened it first left the reader the end of the file: no region, exit 0.
+        """
+        bed = tmp_path / "regions.bed"
+        bed.write_text("chr1\t0\t10\nchr1\t20\t30\n")
+        with bed.open() as opened:
+            path = Path(f"/dev/fd/{opened.fileno()}")
+            assert read_explicit(path).n_intervals == 2
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # resolve_target_regions tests
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -69,28 +147,6 @@ class TestResolveTargetRegions:
         assert targets.path == str(explicit_file)
         assert source == "explicit"
         mock_assets.get_target_bed.assert_not_called()
-
-    def test_an_explicit_path_that_does_not_exist_is_an_error(
-        self, mock_assets, mock_logger, tmp_path
-    ):
-        """It was warned about and returned, and every caller then ran WGS (`exists()`)."""
-        with pytest.raises(ValueError, match="typo.bed"):
-            resolve_target_regions(
-                tmp_path / "typo.bed", "xs1", False, mock_assets, mock_logger
-            )
-
-    def test_an_explicit_path_that_is_an_lfs_pointer_is_an_error(
-        self, mock_assets, mock_logger, tmp_path
-    ):
-        """`-T` pointed into a clone that skipped `git lfs pull`: a panel of nothing."""
-        with pytest.raises(ValueError, match="git lfs pull"):
-            resolve_target_regions(
-                _lfs_pointer(tmp_path / "xs1.targets.bed"),
-                "xs1",
-                False,
-                mock_assets,
-                mock_logger,
-            )
 
     def test_skip_flag_returns_none(self, mock_assets, mock_logger):
         """--skip-target-regions should return (None, 'skipped')."""
@@ -418,39 +474,8 @@ class TestResolveExcludeRegions:
         assert (blacklist.path, source) == (str(bed), "explicit")
         assert blacklist.n_intervals == 1
 
-    def test_an_explicit_file_that_does_not_exist_is_an_error(
-        self, mock_assets, mock_logger, tmp_path
-    ):
-        with pytest.raises(ValueError, match="nope.bed"):
-            resolve_exclude_regions(tmp_path / "nope.bed", mock_assets, mock_logger)
-
-    def test_a_file_cut_short_is_an_error(self, mock_assets, mock_logger, tmp_path):
-        """The lines before the cut decompress: read as a shorter blacklist, it left in the
-        fragments of the regions after it."""
-        bed = tmp_path / "blacklist.bed.gz"
-        bed.write_bytes(gzip.compress(b"chr1\t100\t200\n" * 9999)[:-60])
-        with pytest.raises(ValueError, match=r"^blacklist\.bed\.gz cannot be "):
-            resolve_exclude_regions(bed, mock_assets, mock_logger)
-
-    def test_an_explicit_pipe_is_an_error(self, mock_assets, mock_logger, tmp_path):
-        """What process substitution gives. Refused before anything reads it: a run that read it
-        would wait for a writer."""
-        import os
-
-        pipe = tmp_path / "regions.pipe"
-        os.mkfifo(pipe)
-        with pytest.raises(ValueError, match="is not a regular file"):
-            resolve_exclude_regions(pipe, mock_assets, mock_logger)
-
-    def test_an_explicit_device_is_an_error(self, mock_assets, mock_logger):
-        """`/dev/zero` was read without end, and a terminal waited for input."""
-        with pytest.raises(ValueError, match="is not a regular file"):
-            resolve_exclude_regions(Path("/dev/zero"), mock_assets, mock_logger)
-
     def test_dev_null_is_taken_as_excluding_nothing(self, mock_assets, mock_logger):
         """The one device taken: it reads as an empty file."""
-        import os
-
         blacklist, _ = resolve_exclude_regions(
             Path(os.devnull), mock_assets, mock_logger
         )
@@ -498,18 +523,6 @@ class TestResolveExcludeRegions:
             resolve_exclude_regions(None, mock_assets, mock_logger)
         message = str(exc.value)
         assert "bundled" in message and "KREWLYZER_DATA_DIR" in message, message
-
-    def test_an_explicit_file_that_is_an_lfs_pointer_is_an_error(
-        self, mock_assets, mock_logger, tmp_path
-    ):
-        """`-x` pointed into a clone that skipped `git lfs pull`: it excluded nothing. Not named
-        `.gz`, which the reader says this of itself."""
-        with pytest.raises(ValueError, match="git lfs pull"):
-            resolve_exclude_regions(
-                _lfs_pointer(tmp_path / "hg19-blacklist.v2.bed"),
-                mock_assets,
-                mock_logger,
-            )
 
     def test_an_explicit_file_needs_no_bundled_blacklist(
         self, mock_assets, mock_logger, tmp_path

@@ -115,6 +115,15 @@ mod tests {
         assert!(matches!(Targets::read(&path), Err(RegionFileError::Empty { .. })));
     }
 
+    /// Every PON and every folder extracted earlier holds this value for its targets: another one
+    /// would refuse them all. It is the intervals', whatever their order and contig spelling.
+    #[test]
+    fn digest_is_of_the_sorted_intervals() {
+        for body in ["chr1\t10\t20\nchr1\t5\t8\nchrX\t0\t7\n", "X\t0\t7\tname\n1\t5\t8\n1\t10\t20\n"] {
+            assert_eq!(targets(body).digest(), "2a0e2d69f33f32638143b3cc39c9d023ab473a0ac61af79a898d0b5a37de608d");
+        }
+    }
+
     #[test]
     fn keeps_every_contig() {
         let t = targets("chrUn_gl000220\t100\t200\nMT\t5\t9\n");
