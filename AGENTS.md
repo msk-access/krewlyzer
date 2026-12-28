@@ -90,11 +90,12 @@ symbols at link time on Linux.
 
 ## Testing rules
 
-- One test per behavior, not per input. Use parametrize
-  (pytest) / rstest (Rust) for input variations.
-- Before adding a test, search existing tests for the same
-  behavior. Extend or parametrize those first. No new test
-  file if one already covers the module.
+- Search existing tests first; add a row there if one fits.
+- A pull request's description starts with each kind of fault it
+  guards against: one line, one test function, new or with a new
+  row in its file. Every other case is a row in a table. A new
+  test that fits no line is retired before merge. CI checks this
+  for tests added to `develop` (`scripts/check_fault_list.py`).
 - Test public behavior only. No tests of private helpers,
   and no tests whose only assertion is that a mock was called.
 - When a test fails, fix or replace it. Do not add a second
