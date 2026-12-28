@@ -338,8 +338,8 @@ struct BamChunk {
 /// Result from processing one chunk
 struct ChunkResult {
     stats: Vec<RegionMdsStats>,
-    /// Trimmed fragment ends in the regions' population that the contig or the reference does not
-    /// reach, so that they have no motif.
+    /// Fragments that a region would have counted, had the contig or the reference reached the end
+    /// that Marianas trimmed off the read: without it they have no motif.
     n_restored_without_motif: u64,
 }
 
@@ -565,7 +565,8 @@ pub fn run_region_mds(
             }
 
             let Some(motif) = own_end_motif(&record, &at, reference, 4) else {
-                result.n_restored_without_motif += u64::from(at.is_restored());
+                let in_a_region = tree.query_count(frag_start as i32, frag_end as i32) > 0;
+                result.n_restored_without_motif += u64::from(at.is_restored() && in_a_region);
                 continue;
             };
             let Some(motif_idx) = kmer4_to_index(&motif) else { continue };

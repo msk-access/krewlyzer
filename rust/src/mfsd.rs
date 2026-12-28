@@ -139,7 +139,7 @@ struct VariantResult {
     skipped_size: usize,
     skipped_extreme: usize,  // Discordant reads with TLEN > 10000
     skipped_low_bq: usize,   // Fragments with base quality below min_baseq
-    n_restored: usize,       // Fragments counted whose size includes the bases Marianas trimmed
+    n_restored: usize,       // Of the fragments counted, those whose size includes the bases Marianas trimmed
     // Duplex tag tracking (for --duplex warning)
     duplex_tags_found: usize,
     // Diagnostics: BAM I/O monitoring (added for mFSD hang investigation)
@@ -1632,8 +1632,8 @@ pub fn calculate_mfsd(
     
     let total_restored: usize = results.iter().map(|(_, r)| r.n_restored).sum();
     if total_restored > 0 {
-        info!("Marianas consensus reads: the sizes of {total_restored} fragments include the {MARIANAS_TRIM} bases \
-               trimmed at each end; no allele is read from those bases");
+        info!("Marianas consensus reads: {total_restored} of these sizes, one per fragment and variant, include \
+               the {MARIANAS_TRIM} bases trimmed at each end; no allele is read from those bases");
     }
 
     // Log filter statistics

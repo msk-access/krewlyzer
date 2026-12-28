@@ -236,6 +236,10 @@ All notable changes to this project will be documented in this file.
   opened it; it now refuses one that cannot be read, or that is not the assembly of the BAM. `mfsd`
   adds the 6 bases to the size of each such fragment, and still reads REF and ALT only from bases
   that are in the read.
+
+  > **Output change (XS1).** Do not compare XS1 tables made before this with tables made after it, and
+  > rebuild an XS1 PON before scoring against it: its donors' fragments are 6 bases shorter and their
+  > motifs start 3 bases further in. No check refuses a PON for this.
 - **The fragment BED is written while the BAM is read.** Every fragment of the sample was held until
   the last read was in, then sorted and written. A contig is now written as soon as its reads are
   in. The file is the same. On a generated BAM of 4.7 million fragments, on 8 threads, extraction

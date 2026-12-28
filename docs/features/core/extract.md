@@ -166,7 +166,7 @@ pass, each is then counted in its own row and nothing is lost: the fragment is w
 
 Fragments that the blacklist excludes are in none of the counts. The end motifs come from every read
 that passes and is at least as long as a motif, so a lost fragment still gives one unless its read is
-shorter.
+shorter. XS1's come from the reference instead, whatever the read's length: see the next section.
 
 ### Reads That Marianas Trimmed (XS1)
 
@@ -180,7 +180,8 @@ at each end of every read whose name starts with `Marianas:`. No other read chan
 - **Motifs** come from the reference, because the reads no longer hold those bases. A variant in the
   last bases of a fragment is therefore not seen in its motif.
 - **At a contig's end** a fragment is restored only as far as the contig goes, and an end that lies
-  past it gives no motif. Nor does any end on a contig that the reference lacks. The log counts them.
+  past it gives no motif. Nor does any end on a contig that the reference lacks. A warning says how
+  many there are.
 
 The UMI is not used, nor the positions in the read's name. XS2's reads (fgbio) are not trimmed. XS1
 and XS2 end-motif tables still differ for reasons other than the trim, so do not compare one with

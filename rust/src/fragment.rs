@@ -101,7 +101,7 @@ pub struct Mate {
 }
 
 /// The reference interval `[start, end)` of a fragment `length` bases long, from one read of it, at
-/// `[pos, end)` with template length `tlen`: extraction's definition, which mFSD shares.
+/// `[pos, end)` with template length `tlen`: extraction's definition, which region MDS and mFSD share.
 ///
 /// The fragment spans the outermost bases of the pair, which is not `pos + length` when this
 /// read is the rightmost one: there `pos` is near the fragment's 3' end and the interval lands

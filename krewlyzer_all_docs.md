@@ -893,7 +893,7 @@ lib.rs
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
-| `fragment.rs` | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
+| `fragment.rs` | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
 | `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
 | `extract_motif.rs` | BAM parsing, fragment + motif extraction from `fragment.rs`'s records |
@@ -2119,7 +2119,7 @@ pass, each is then counted in its own row and nothing is lost: the fragment is w
 
 Fragments that the blacklist excludes are in none of the counts. The end motifs come from every read
 that passes and is at least as long as a motif, so a lost fragment still gives one unless its read is
-shorter.
+shorter. XS1's come from the reference instead, whatever the read's length: see the next section.
 
 ### Reads That Marianas Trimmed (XS1)
 
@@ -2133,7 +2133,8 @@ at each end of every read whose name starts with `Marianas:`. No other read chan
 - **Motifs** come from the reference, because the reads no longer hold those bases. A variant in the
   last bases of a fragment is therefore not seen in its motif.
 - **At a contig's end** a fragment is restored only as far as the contig goes, and an end that lies
-  past it gives no motif. Nor does any end on a contig that the reference lacks. The log counts them.
+  past it gives no motif. Nor does any end on a contig that the reference lacks. A warning says how
+  many there are.
 
 The UMI is not used, nor the positions in the read's name. XS2's reads (fgbio) are not trimmed. XS1
 and XS2 end-motif tables still differ for reasons other than the trim, so do not compare one with
@@ -9465,7 +9466,7 @@ The performance-critical functions are implemented in Rust and exposed to Python
 |--------|------|---------|
 | `lib.rs` | 4KB | PyO3 module definition, thread config |
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
-| `fragment.rs` | 17KB | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
+| `fragment.rs` | 17KB | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
 | `intervals.rs` | 5KB | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `extract_motif.rs` | 37KB | BAM parsing, fragment extraction and motif counting from `fragment.rs`'s records |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |

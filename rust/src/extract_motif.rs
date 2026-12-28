@@ -21,7 +21,7 @@ use std::sync::mpsc::sync_channel;
 use rayon::prelude::*;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::time::Duration;
-use log::{info, debug};
+use log::{info, debug, warn};
 use noodles::bgzf;
 
 // Use shared utilities to avoid code duplication
@@ -705,8 +705,11 @@ pub fn process_bam_parallel(
           joined(Joined::MateRejected), joined(Joined::FirstAbsent), joined(Joined::FirstRejected));
     if total.n_restored > 0 {
         info!("Marianas consensus reads: {MARIANAS_TRIM} bases put back at each end of {} fragments. The motifs of \
-               their ends are the reference's; {} ends have none, where the contig or the reference stops short",
-              total.n_restored, total.n_restored_without_motif);
+               their ends are the reference's", total.n_restored);
+    }
+    if total.n_restored_without_motif > 0 {
+        warn!("{} fragment ends have no motif: Marianas trimmed them off the reads, and the contig or the \
+               reference stops short of them", total.n_restored_without_motif);
     }
     let on_count: u64 = total.on_target.end_motifs.values().sum();
     if on_count > 0 {
