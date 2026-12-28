@@ -1,7 +1,7 @@
 name: Fault list
 
 # A pull request's description starts with the kinds of fault it guards against, one line and one
-# new test function for each (AGENTS.md, "Testing rules"). A workflow of its own, because it runs
+# test function for each (AGENTS.md, "Testing rules"). A workflow of its own, because it runs
 # again when the description is edited, and an edit must not start the test suite.
 
 on:

@@ -12,12 +12,26 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_fault_list.py"
 PY, RS = "tests/test_a.py", "rust/src/a.rs"
 OLD_PY = "def test_old():\n    assert f(1)\n"
 OLD_RS = "#[test]\nfn old_rust() { assert!(f(1)); }\n"
-NEW_PY = OLD_PY + "\n\nclass TestB:\n    def test_new(self):\n        assert f(2)\n"
-NEWER_PY = NEW_PY + "\n\nasync def test_newer():\n    assert f(3)\n"
-NEW_RS = (
-    OLD_RS
-    + '#[rstest]\n#[case(2,\n  3)]\n// why\nfn new_rust(#[case] a: u8) { g("fn no_test()"); }\n'
+NEW_PY = (
+    OLD_PY
+    + "\n\nclass Helper:\n    def test_uncollected(self):\n        pass\n"
+    + "\n\nclass TestB:\n    def test_new(self):\n        assert f(2)\n"
 )
+NEWER_PY = (
+    NEW_PY
+    + "\n\nclass B(unittest.IsolatedAsyncioTestCase):\n"
+    + "    async def test_newer(self):\n        assert f(3)\n"
+)
+NEW_RS = OLD_RS + r"""const QUOTE: char = '"';
+/* was:
+#[test] fn no_test() {} */
+mod tests { #[rstest]
+#[case(2,
+  3)]
+// this fn was slow
+fn new_rust(#[case] a: u8) {
+    g("\" #[test] fn no_test() {}", r#"" #[test] fn no_test() {}"#); } }
+"""
 
 pytestmark = pytest.mark.skipif(
     shutil.which("git") is None, reason="git is not installed"
@@ -75,7 +89,10 @@ def _check(repo, description, changes):
             "- a: `test_new`", {PY: NEWER_PY}, "test_newer is on no line", id="left out"
         ),
         pytest.param(
-            "", {RS: NEW_RS}, "new_rust is on no line", id="a Rust test left out"
+            "",
+            {"rust/src/b.rs": OLD_RS},
+            "old_rust is on no line",
+            id="a Rust test left out",
         ),
         pytest.param(
             "Why.\n\n- a: `test_new`",
@@ -130,7 +147,8 @@ def test_a_branch_that_breaks_the_rule_fails(tmp_path, description, changes, say
             id="one line for each new test",
         ),
         pytest.param(
-            "- a fault that\n  wraps: `test_new`\n  - more on it\n\n- b: `test_newer`\n",
+            "- a fault that\n  wraps: `test_new`\n\n  - more on it\n"
+            "- b that\nwraps: `test_newer`\n## Not `test_old`\n",
             {PY: NEWER_PY},
             id="lines that wrap",
         ),

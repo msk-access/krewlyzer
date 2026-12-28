@@ -27,9 +27,10 @@ from collections import Counter
 from pathlib import Path
 
 TEST_FILES = (":(top,glob)tests/**/test_*.py", ":(top,glob)rust/**/*.rs")
-RUST_TEST = re.compile(
-    r"^\s*#\[(?:test|rstest)\b.*?\bfn\s+(\w+)", re.MULTILINE | re.DOTALL
+RUST_TEXT = re.compile(  # comments, strings and characters: no code is in them
+    r"""//[^\n]*|/\*.*?\*/|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'""", re.DOTALL
 )
+RUST_TEST = re.compile(r"#\[(?:test|rstest)\b.*?\bfn\s+(\w+)", re.DOTALL)
 QUOTED = re.compile(r"`(?:[^`]*::)?(\w+)(?:\[[^`]*\])?`")
 
 
@@ -39,13 +40,24 @@ def git(*args: str) -> str:
     ).stdout
 
 
+def collected(scope: ast.AST) -> bool:
+    """Whether pytest looks for tests in it: a module, a Test* class, a unittest TestCase."""
+    return isinstance(scope, ast.Module) or (
+        isinstance(scope, ast.ClassDef)
+        and (
+            scope.name.startswith("Test")
+            or any(ast.unparse(base).endswith("TestCase") for base in scope.bases)
+        )
+    )
+
+
 def test_names(path: str, source: str) -> list[str]:
     if path.endswith(".rs"):
-        return RUST_TEST.findall(source)
+        return RUST_TEST.findall(RUST_TEXT.sub(" ", source))
     return [
         node.name
         for scope in ast.walk(ast.parse(source))
-        if isinstance(scope, (ast.Module, ast.ClassDef))
+        if collected(scope)
         for node in scope.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         and node.name[:5] == "test_"
@@ -69,15 +81,19 @@ def changed_tests(base: str, head: str) -> tuple[Counter[str], Counter[str]]:
 
 
 def fault_lines(description: str) -> list[str]:
-    """The bullets at the top, each with the indented lines under it."""
+    """The bullets at the top, each with the lines that continue it: indented, or right under it."""
     lines: list[str] = []
-    for line in filter(str.strip, description.splitlines()):
+    after_blank = True
+    for line in description.splitlines():
         if line.startswith(("- ", "* ")):
             lines.append(line)
-        elif lines and line.startswith("  "):
+        elif lines and (
+            line.startswith("  ") or not (after_blank or line.startswith("#"))
+        ):
             lines[-1] += f" {line.strip()}"
-        else:
+        elif line.strip():
             break
+        after_blank = not line.strip()
     return lines
 
 
