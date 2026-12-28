@@ -4,7 +4,7 @@
 #
 # Submodule namespaces correspond to sub-PyModules registered in lib.rs:
 #   gc, mfsd, fsd, ocf, wps, region_entropy, region_mds, pon_builder,
-#   extract_motif, uxm, targets
+#   extract_motif, uxm
 #
 # Keep in sync with Rust signatures in rust/src/*.rs when updating.
 #
@@ -104,7 +104,7 @@ def run_unified_pipeline(
     fsd_output: str | None,
     ocf_regions: str | None,
     ocf_output: str | None,
-    target_regions_path: str | None,
+    targets: Targets | None,
     output_format: str,
     compress: bool,
     silent: bool,
@@ -125,10 +125,10 @@ def aggregate_by_gene(
     output_path: str,
     gc_factors_path: str | None = None,
     aggregate_by: str = "gene",
-    target_regions_path: str | None = None,
+    targets: Targets | None = None,
 ) -> int:
     """Aggregate fragment counts by gene region from FSC BED output. With
-    ``target_regions_path`` (a panel run), only fragments that share a base with a target are
+    ``targets`` (a panel run), only fragments that share a base with a target are
     counted, normalization included.
 
     Returns:
@@ -155,7 +155,7 @@ class extract_motif:
         output_bed_path: str | None,
         output_motif_prefix: str | None,
         exclude_path: str | None,
-        target_regions_path: str | None,
+        targets: Targets | None,
         skip_duplicates: bool,
         require_proper_pair: bool,
         silent: bool,
@@ -286,7 +286,7 @@ class mfsd:
         reference_path: str | None = None,
         correction_factors_path: str | None = None,
         correction_ontarget_path: str | None = None,
-        target_regions_path: str | None = None,
+        targets: Targets | None = None,
         require_proper_pair: bool = False,
         duplex_mode: bool = False,
         silent: bool = False,
@@ -297,7 +297,7 @@ class mfsd:
 
         Each fragment's GC weight is its own population's factor at the fragment's GC, both from
         the fragment's span as extraction computes them: on-target (sharing a base with a target
-        in ``target_regions_path``) from ``correction_ontarget_path``, any other from
+        in ``targets``) from ``correction_ontarget_path``, any other from
         ``correction_factors_path``. A population without its table weighs 1.0, never the other's.
         """
         ...
@@ -386,12 +386,12 @@ class region_entropy:
         output_path: str,
         gc_offtarget_path: str | None = None,
         gc_ontarget_path: str | None = None,
-        target_regions_path: str | None = None,
+        targets: Targets | None = None,
         silent: bool = False,
     ) -> tuple[int, int]:
         """Compute per-label entropy from a fragment BED file, one population per table.
 
-        WGS: every fragment in the main table. Panel (``target_regions_path``): off-target
+        WGS: every fragment in the main table. Panel (``targets``): off-target
         fragments at every site in the main table, on-target fragments at the sites a target
         overlaps in the ``.ontarget`` table. A table with no row is not written.
 
@@ -431,9 +431,9 @@ class region_mds:
         min_len: int,
         max_len: int,
         silent: bool,
-        target_regions_path: str | None = None,
+        targets: Targets | None = None,
     ) -> tuple[int, int]:
-        """Compute per-region Motif Diversity Score. With ``target_regions_path`` (a panel
+        """Compute per-region Motif Diversity Score. With ``targets`` (a panel
         run), only fragments that share a base with a target are counted.
 
         Returns:
@@ -526,20 +526,5 @@ class uxm:
 
         Raises `OSError` when the BAM or its index cannot be read and `ValueError` when the
         markers are malformed or no marker has a classified read; it then writes nothing.
-        """
-        ...
-
-# ---------------------------------------------------------------------------
-# krewlyzer._core.targets
-# ---------------------------------------------------------------------------
-
-class targets:
-    @staticmethod
-    def summary(path: str) -> tuple[str, int]:
-        """`(digest, entries)` of a targets file: the sha256 of its sorted intervals, not its bytes.
-
-        Raises `ValueError` naming the file (not its directory) and, for a malformed line, the
-        line: fewer than 3 fields, a coordinate that is not a non-negative integer or is larger
-        than 2147483647, an end not past its start, or a file with no interval.
         """
         ...

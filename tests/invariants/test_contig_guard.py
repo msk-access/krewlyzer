@@ -45,7 +45,7 @@ def _extract(sample, reference, out=None, targets=None, exclude=None):
         str(out) if out else None,
         "enable",  # end and breakpoint motifs: the breakpoint context is a FASTA fetch too
         str(exclude) if exclude else None,
-        str(targets) if targets else None,
+        _core.Targets.read(targets) if targets else None,
         True,
         True,
         True,

@@ -44,6 +44,11 @@ impl Targets {
         sha256_hex(lines.as_bytes())
     }
 
+    /// The file's name, for a message.
+    pub fn name(&self) -> String {
+        bed::shown(&self.0.path)
+    }
+
     /// Every entry read, duplicate ones included.
     #[allow(clippy::len_without_is_empty)] // never empty: a file with no interval is refused
     pub fn len(&self) -> usize {
@@ -84,13 +89,6 @@ impl TargetsById {
         fragment.start < fragment.end
             && self.0.get(&fragment.chrom_id).is_some_and(|c| c.overlaps(fragment.start, fragment.end))
     }
-}
-
-/// `(digest, number of entries)` of a targets file, or `ValueError` naming the file and line.
-#[pyfunction]
-pub fn summary(path: &str) -> PyResult<(String, usize)> {
-    let t = Targets::read(Path::new(path))?;
-    Ok((t.digest(), t.len()))
 }
 
 #[cfg(test)]

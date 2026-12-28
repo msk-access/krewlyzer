@@ -401,7 +401,7 @@ def run_all(
     # Resolve target regions
     resolved_skip_target = _resolve_bool(skip_target_regions, False)
     try:
-        resolved_target_path, target_source = resolve_target_regions(
+        targets, target_source = resolve_target_regions(
             explicit_path=resolved_target_regions,
             assay=resolved_assay,
             skip_target_regions=resolved_skip_target,
@@ -422,8 +422,8 @@ def run_all(
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
 
-    # Panel mode detection (based on resolved targets, not raw CLI arg)
-    is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
+    # By the targets resolved above, not the option
+    is_panel_mode = targets is not None
 
     # Before anything is written: a rerun with other settings than the folder's record would
     # leave the first run's extra tables looking current (Greptile on #98).
@@ -432,7 +432,7 @@ def run_all(
         filter_settings,
         refuse_a_different_configuration,
         refuse_links_where_extraction_writes,
-        target_regions_digest,
+        target_settings,
     )
 
     try:
@@ -444,8 +444,7 @@ def run_all(
             {
                 "genome": genome,
                 "assay": resolved_assay,
-                "target_regions": resolved_target_path,
-                "target_regions_sha256": target_regions_digest(resolved_target_path),
+                **target_settings(targets),
                 # The filters and the blacklist, so a BED another run extracted is reused only
                 # if it holds the fragments this run's would.
                 **filter_settings(
@@ -489,13 +488,6 @@ def run_all(
     if resolved_bisulfite_bam and resolved_bisulfite_bam.exists():
         enabled_features.append("UXM")
 
-    # The targets' interval count for the banner, by the reader the resolver checked them with
-    target_count_detail = ""
-    if resolved_target_path:
-        from .core.asset_validation import validate_targets
-
-        target_count_detail = f"{validate_targets(resolved_target_path)} intervals"
-
     # Log startup banner
     inputs_dict = {
         "BAM/CRAM": str(bam_input),
@@ -516,9 +508,7 @@ def run_all(
         },
         assets=[
             ResolvedAsset("PON", resolved_pon_path, pon_source),
-            ResolvedAsset(
-                "Targets", resolved_target_path, target_source, target_count_detail
-            ),
+            ResolvedAsset.of_regions("Targets", targets, target_source),
         ],
         features=enabled_features,
         logger=logger,
@@ -538,7 +528,7 @@ def run_all(
 
         try:  # before any work, as run_features checks again after extraction
             pon = load_pon_model(
-                resolved_pon_path, assay=resolved_assay, targets=resolved_target_path
+                resolved_pon_path, assay=resolved_assay, targets=targets
             )
             refuse_uncorrected_scoring(
                 pon,
@@ -566,9 +556,7 @@ def run_all(
         # PON/sample panel mode validation
         from .pon.validation import validate_panel_config, print_validation_warnings
 
-        validation = validate_panel_config(
-            pon_model=pon, target_regions=resolved_target_path
-        )
+        validation = validate_panel_config(pon_model=pon, targets=targets)
         if validation.warnings:
             print_validation_warnings(validation, console)
 
@@ -602,11 +590,10 @@ def run_all(
         logger.info(
             "GC correction off (--no-gc-correct): no factor tables, no stage corrected"
         )
-    elif is_panel_mode:
-        # resolved_target_path is guaranteed non-None when is_panel_mode=True
-        assert resolved_target_path is not None
+    elif targets is not None:
         logger.info(
-            f"Panel mode: one GC model per population (targets: {resolved_target_path.name})"
+            "Panel mode: one GC model per population "
+            f"(targets: {Path(targets.path).name})"
         )
 
     # Determine which optional tools will run, and record what each optional stage did.
@@ -916,7 +903,7 @@ def run_all(
                         threads=threads,
                         skip_duplicates=skip_duplicates,
                         require_proper_pair=require_proper_pair,
-                        target_regions=resolved_target_path,
+                        targets=targets,
                         exclude_regions=resolved_exclude_regions,
                         genome=genome,
                         assay=assay if isinstance(assay, str) else None,
@@ -936,7 +923,7 @@ def run_all(
                         threads=threads,
                         skip_duplicates=skip_duplicates,
                         require_proper_pair=require_proper_pair,
-                        target_regions=resolved_target_path,
+                        targets=targets,
                         exclude_regions=resolved_exclude_regions,
                         write_bed=False,
                         sample_name=sample,
@@ -1040,7 +1027,7 @@ def run_all(
                 enable_ocf=True,  # OCF regions ship for GRCh37 only
                 enable_tfbs=not no_tfbs,  # TFBS size entropy (--no-tfbs to disable)
                 enable_atac=not no_atac,  # ATAC size entropy (--no-atac to disable)
-                target_regions=resolved_target_path,
+                targets=targets,
                 assay=resolved_assay,
                 pon_model=resolved_pon_path,
                 skip_pon_zscore=skip_pon,  # --skip-pon: skip PON z-score normalization
@@ -1185,7 +1172,7 @@ def run_all(
                     reference=reference,
                     correction_factors=tables["off_target"].path,
                     correction_factors_ontarget=tables["on_target"].path,
-                    target_regions=resolved_target_path,
+                    targets=targets,
                     mapq=mapq,
                     minlen=minlen,
                     maxlen=maxlen,
@@ -1246,7 +1233,7 @@ def run_all(
                     threads=threads,
                     verbose=debug,
                     silent=not debug,
-                    target_regions=resolved_target_path,
+                    targets=targets,
                     output_format=resolved_output_format,
                     compress=resolved_compress,
                 )

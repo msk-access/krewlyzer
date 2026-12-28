@@ -97,7 +97,7 @@ def extract(bam: Path, reference: Path, directory: Path):
         max_len=1000,
         output_bed_path=str(bed),
         output_motif_prefix="enable",
-        target_regions_path=str(targets),
+        targets=_core.Targets.read(targets),
         silent=True,
     )
     with gzip.open(bed, "rt") as fh:
@@ -120,7 +120,7 @@ def region_mds(bam: Path, reference: Path, directory: Path):
         min_len=100,
         max_len=300,
         silent=True,
-        target_regions_path=str(targets),
+        targets=_core.Targets.read(targets),
     )
     return exon.read_text(), gene.read_text()
 
@@ -152,7 +152,7 @@ def mfsd(bam: Path, reference: Path, directory: Path):
         reference_path=str(reference),
         correction_factors_path=str(write_factor_table(directory / "off.tsv")),
         correction_ontarget_path=str(write_factor_table(directory / "on.tsv", 2.0)),
-        target_regions_path=str(targets),
+        targets=_core.Targets.read(targets),
         silent=True,
     )
     sizes = table.with_suffix(".distributions.tsv").read_text().splitlines()

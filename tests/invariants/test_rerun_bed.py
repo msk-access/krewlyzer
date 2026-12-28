@@ -1558,7 +1558,8 @@ def test_target_digests_follow_the_intervals(sample, tmp_path, variant, same):
     """Invariant #1: the recorded digest varies with the intervals, and only with them. The
     pipeline stages a `.bed` and the package ships a `.bed.gz`; a byte digest called the same
     targets two panels. It is empty without targets."""
-    from krewlyzer.core.output_provenance import target_regions_digest
+    from krewlyzer._core import Targets
+    from krewlyzer.core.output_provenance import regions_digest
 
     a, b = _targets_named_alike(sample, tmp_path)
     lines = a.read_text().splitlines(keepends=True)
@@ -1573,11 +1574,12 @@ def test_target_digests_follow_the_intervals(sample, tmp_path, variant, same):
     else:
         v.write_text("".join(_flip_chr(line) for line in lines))
 
-    assert (target_regions_digest(v) == target_regions_digest(a)) is same
-    assert target_regions_digest(None) == ""
+    given = Targets.read(v)
+    assert (given.sha256 == Targets.read(a).sha256) is same
+    assert regions_digest(None) == ""
     out = tmp_path / "out"
     assert _with_targets(sample, out, v) is None
-    assert record(out)["target_regions_sha256"] == target_regions_digest(v)
+    assert record(out)["target_regions_sha256"] == given.sha256
 
 
 #: The target-split stages, which a record from before #143's fix does not hold.
@@ -1615,7 +1617,7 @@ def test_a_record_without_the_digest_is_extracted_again_only_with_targets(
     the one beside a BED from another folder. Without targets there is nothing to show and the
     BED is reused -- judged as a TSV record reads back, where an empty field is NaN.
     """
-    from krewlyzer.core.output_provenance import target_regions_digest
+    from krewlyzer._core import Targets
 
     out = tmp_path / "out"
     bed = out / f"{SAMPLE}.bed.gz"
@@ -1663,7 +1665,7 @@ def test_a_record_without_the_digest_is_extracted_again_only_with_targets(
     assert not _same_file(before, bed.stat()), "the BED split by A was reused under B"
     assert "predates the target BED's digest" in caplog.text
     row = record(out)
-    assert row["target_regions_sha256"] == target_regions_digest(b)
+    assert row["target_regions_sha256"] == Targets.read(b).sha256
     assert row["motif_ontarget_status"] == "unavailable"
     left = [
         s for s in STAGE_TABLES["motif_ontarget"] if (out / f"{SAMPLE}{s}").exists()

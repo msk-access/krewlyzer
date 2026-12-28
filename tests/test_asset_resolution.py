@@ -58,7 +58,7 @@ class TestResolveTargetRegions:
         explicit_file = tmp_path / "explicit.bed"
         explicit_file.write_text("chr1\t100\t200\n")
 
-        path, source = resolve_target_regions(
+        targets, source = resolve_target_regions(
             explicit_path=explicit_file,
             assay="xs2",  # Should be ignored
             skip_target_regions=False,
@@ -66,7 +66,7 @@ class TestResolveTargetRegions:
             log=mock_logger,
         )
 
-        assert path == explicit_file
+        assert targets.path == str(explicit_file)
         assert source == "explicit"
         mock_assets.get_target_bed.assert_not_called()
 
@@ -107,17 +107,33 @@ class TestResolveTargetRegions:
         mock_assets.get_target_bed.assert_not_called()
 
     @pytest.mark.parametrize("source", ["explicit", "bundled"])
-    def test_a_malformed_targets_file_is_refused(
-        self, mock_assets, mock_logger, tmp_path, source
+    @pytest.mark.parametrize(
+        "name, content, said",
+        [
+            (
+                "xs2.targets.bed",
+                b"chr1\t100\t200\nchr1\t300\n",
+                r"xs2\.targets\.bed line 2: ",
+            ),
+            (  # cut in half: the lines before the cut decompress
+                "xs2.targets.bed.gz",
+                gzip.compress(b"chr1\t100\t200\n" * 9999)[:-60],
+                r"xs2\.targets\.bed\.gz cannot be ",
+            ),
+        ],
+        ids=["malformed", "truncated"],
+    )
+    def test_a_targets_file_it_cannot_use_is_refused(
+        self, mock_assets, mock_logger, tmp_path, source, name, content, said
     ):
         """Every route resolves its targets here, so every route refuses them here, before any
         work: an explicit file was checked by its first 10 lines, and a bundled one not at all.
         """
-        targets = tmp_path / "xs2.targets.bed"
-        targets.write_text("chr1\t100\t200\nchr1\t300\n")
+        targets = tmp_path / name
+        targets.write_bytes(content)
         mock_assets.get_target_bed.return_value = targets
 
-        with pytest.raises(ValueError, match=r"^xs2\.targets\.bed line 2: "):
+        with pytest.raises(ValueError, match=f"^{said}"):
             resolve_target_regions(
                 targets if source == "explicit" else None,
                 "xs2",
@@ -132,7 +148,7 @@ class TestResolveTargetRegions:
         bundled_file.write_bytes(gzip.compress(b"chr1\t100\t200\n"))
         mock_assets.get_target_bed.return_value = bundled_file
 
-        path, source = resolve_target_regions(
+        targets, source = resolve_target_regions(
             explicit_path=None,
             assay="xs2",
             skip_target_regions=False,
@@ -140,7 +156,7 @@ class TestResolveTargetRegions:
             log=mock_logger,
         )
 
-        assert path == bundled_file
+        assert targets.path == str(bundled_file)
         assert source == "bundled"
         mock_assets.get_target_bed.assert_called_once_with("xs2")
 

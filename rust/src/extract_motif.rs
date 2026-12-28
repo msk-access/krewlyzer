@@ -321,7 +321,7 @@ struct Extraction<'a> {
     filter: FilterPolicy,
     exclude: Intervals,
     /// For the off-target GC model and motifs (panel data like MSK-ACCESS).
-    targets: Option<Targets>,
+    targets: Option<&'a Targets>,
     kmer: usize,
     count_motifs: bool,
     output_bed: bool,
@@ -395,7 +395,7 @@ impl Extraction<'_> {
         if self.exclude.overlaps(chrom, start, end) {
             return None;
         }
-        Some(self.targets.as_ref().is_some_and(|t| t.overlaps(chrom, start, end)))
+        Some(self.targets.is_some_and(|t| t.overlaps(chrom, start, end)))
     }
 
     /// Count one fragment. Its row, GC and contig are read 1's alone, so that each pair counts
@@ -548,7 +548,7 @@ fn extract(extraction: &Extraction, chunks: &[Chunk], bed_path: Option<&Path>, p
 /// Unified Parallel Engine
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (bam_path, fasta_path, mapq=20, min_len=65, max_len=400, kmer=4, threads=0, output_bed_path=None, output_motif_prefix=None, exclude_path=None, target_regions_path=None, skip_duplicates=true, require_proper_pair=true, silent=false, gc_correct=true))]
+#[pyo3(signature = (bam_path, fasta_path, mapq=20, min_len=65, max_len=400, kmer=4, threads=0, output_bed_path=None, output_motif_prefix=None, exclude_path=None, targets=None, skip_duplicates=true, require_proper_pair=true, silent=false, gc_correct=true))]
 pub fn process_bam_parallel(
     py: Python<'_>,
     bam_path: String,
@@ -561,7 +561,7 @@ pub fn process_bam_parallel(
     output_bed_path: Option<String>,
     output_motif_prefix: Option<String>,
     exclude_path: Option<String>,
-    target_regions_path: Option<String>,
+    targets: Option<Py<Targets>>,
     skip_duplicates: bool,
     require_proper_pair: bool,
     silent: bool,
@@ -593,15 +593,10 @@ pub fn process_bam_parallel(
         Some(p) => load(&p)?,
         None => Intervals::default(),
     };
-    let targets = match target_regions_path {
-        Some(ref p) => {
-            let targets = Targets::read(Path::new(p))
-                .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(e.to_string()))?;
-            info!("Panel mode: fragments split on- and off-target by {} target intervals", targets.len());
-            Some(targets)
-        },
-        None => None,
-    };
+    let targets = targets.as_ref().map(Py::get);
+    if let Some(t) = targets {
+        info!("Panel mode: fragments split on- and off-target by {} target intervals", t.len());
+    }
 
     // The reference's contigs (names and lengths), for the one BAM-to-FASTA rule in contigs.rs.
     // A reference that cannot be opened is an error: it used to leave every fragment at GC 0.
@@ -612,7 +607,7 @@ pub fn process_bam_parallel(
     // The fragments these targets could yield, under this extraction's blacklist and GC: what the
     // on-target model is fitted against. Only with the BED, the one way GC is observed, and only
     // when the model is to be fitted (`gc_correct`).
-    let gc_expected_ontarget = match targets.as_ref() {
+    let gc_expected_ontarget = match targets {
         Some(t) if gc_correct && output_bed_path.is_some() => {
             let fa = open_reference(Path::new(&fasta_path)).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
             on_target_expected(&fa, &contig_names, t, &exclude_regions).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?

@@ -13,7 +13,7 @@ Usage:
     from krewlyzer.core.asset_resolution import resolve_target_regions, resolve_pon_model
 
     # In any CLI tool:
-    target_path, target_source = resolve_target_regions(
+    targets, target_source = resolve_target_regions(
         explicit_path=target_regions,
         assay=assay,
         skip_target_regions=skip_target_regions,
@@ -26,7 +26,7 @@ import os
 from pathlib import Path
 from typing import Optional, Tuple, TYPE_CHECKING
 
-from .asset_validation import validate_targets
+from krewlyzer._core import Targets
 
 if TYPE_CHECKING:
     from krewlyzer.assets import AssetManager
@@ -52,9 +52,13 @@ def resolve_target_regions(
     skip_target_regions: bool,
     assets: "AssetManager",
     log: Optional[logging.Logger] = None,
-) -> Tuple[Optional[Path], str]:
+) -> Tuple[Optional[Targets], str]:
     """
-    Resolve target regions from CLI arguments and bundled assets.
+    Resolve and read the targets from CLI arguments and bundled assets.
+
+    The one read of the targets a run makes. Every step then uses what was read and none
+    opens the file again: one replaced or deleted during a run split the later steps by
+    other targets than the first, or by none, under a record that named only one of them.
 
     Implements the following priority:
     1. Explicit --target-regions path (if valid) → "explicit"
@@ -77,20 +81,19 @@ def resolve_target_regions(
         log: Optional logger for debug output (defaults to module logger)
 
     Returns:
-        Tuple of (resolved_path, source) where:
-        - resolved_path: Path to target BED file, or None for WGS mode
+        Tuple of (targets, source) where:
+        - targets: The targets read, or None for WGS mode
         - source: One of "explicit", "bundled", "skipped", or "none"
 
     Raises:
         ValueError: If both --target-regions and --skip-target-regions are
             provided, if an explicit path does not exist or is a directory, if
             a named assay other than ``wgs`` has no bundled targets, or if the
-            targets, explicit or bundled, are refused by the targets reader
-            (``validate_targets``)
+            targets, explicit or bundled, cannot be read (``Targets.read``)
 
     Example:
-        >>> path, source = resolve_target_regions(None, "xs2", False, assets)
-        >>> print(f"{path.name} ({source})")
+        >>> targets, source = resolve_target_regions(None, "xs2", False, assets)
+        >>> print(f"{Path(targets.path).name} ({source})")
         xs2.targets.bed.gz (bundled)
     """
     log = log or logger
@@ -109,9 +112,9 @@ def resolve_target_regions(
     # PRIORITY 1: Explicit --target-regions path
     # ==========================================================================
     if explicit_path:
-        check_explicit_targets(explicit_path)
+        targets = read_explicit_targets(explicit_path)
         log.debug(f"Target resolution: Using explicit path: {explicit_path}")
-        return explicit_path, "explicit"
+        return targets, "explicit"
 
     # ==========================================================================
     # PRIORITY 2: --skip-target-regions flag
@@ -132,8 +135,7 @@ def resolve_target_regions(
                 f"Target resolution: Auto-loaded bundled targets for assay '{assay}': {bundled_path}"
             )
 
-            validate_targets(bundled_path)
-            return bundled_path, "bundled"
+            return Targets.read(bundled_path), "bundled"
 
         except FileNotFoundError as e:
             if is_wgs_assay(assay):
@@ -153,22 +155,20 @@ def resolve_target_regions(
     return None, "none"
 
 
-def check_explicit_targets(path: Path) -> None:
-    """Refuse a targets file given with `--target-regions` that the one targets reader cannot
-    use: missing, a directory, a Git LFS pointer, or malformed (`validate_targets`). Raises
-    ValueError. The resolver calls it, before any work, on every route that reads them.
+def read_explicit_targets(path: Path) -> Targets:
+    """The targets in a file given with `--target-regions`. Raises ValueError for one that is
+    missing, a directory, a Git LFS pointer, or malformed (`Targets.read`). The resolver calls
+    it, before any work, on every route that takes targets.
     """
     # One that does not exist is an error. It was warned about and returned for the caller to
     # check, and every caller took `path.exists()` as panel mode: a typo in -T ran the sample
     # as WGS, exit 0.
     if not path.exists():
         raise ValueError(f"Target regions file not found: {path}")
-    # Its intervals are digested into the record's `target_regions_sha256` before any tool's
-    # handler runs: a directory raised IsADirectoryError there, as the blacklist's did.
     if path.is_dir():
         raise ValueError(f"Target regions {path} is a directory, not a BED file")
     _refuse_an_lfs_pointer(path, "--target-regions")
-    validate_targets(path)
+    return Targets.read(path)
 
 
 def _refuse_an_lfs_pointer(path: Path, option: str) -> None:

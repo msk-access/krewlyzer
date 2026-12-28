@@ -10,7 +10,7 @@ NO z-scores - the plan specifies GC-weighting (Rust) + PoN log-ratios (Python).
 """
 
 from pathlib import Path
-from typing import Optional, Union
+from typing import TYPE_CHECKING, Optional, Union
 import pandas as pd
 import numpy as np
 import logging
@@ -21,6 +21,9 @@ from .output_utils import (
     written_table,
     cleanup_intermediate_tsv,
 )
+
+if TYPE_CHECKING:
+    from krewlyzer._core import Targets
 
 logger = logging.getLogger("core.fsc_processor")
 
@@ -261,7 +264,7 @@ def aggregate_by_gene(
     gene_bed_path: Optional[Path] = None,
     output_format: str = "tsv",
     compress: bool = False,
-    target_regions: Optional[Path] = None,
+    targets: Optional["Targets"] = None,
 ) -> Path:
     """
     Aggregate fragment counts for panel-specific FSC using Rust implementation.
@@ -282,7 +285,7 @@ def aggregate_by_gene(
         gene_bed_path: Path to gene BED file (if provided, used directly by Rust)
         output_format: "tsv", "parquet", or "both" (default: "tsv")
         compress: Gzip TSV output (only when output_format is tsv or both)
-        target_regions: A panel run's targets BED; None counts every fragment (WGS)
+        targets: A panel run's targets; None counts every fragment (WGS)
 
     Returns:
         Path to output file
@@ -343,7 +346,7 @@ def aggregate_by_gene(
         str(tsv_path),
         gc_factors_path,
         aggregate_by,
-        str(target_regions) if target_regions else None,
+        targets,
     )
 
     # Cleanup temp files if we created them

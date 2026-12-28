@@ -130,7 +130,7 @@ pub fn run_unified_pipeline(
     // OCF
     ocf_regions: Option<PathBuf>, ocf_output: Option<PathBuf>,
     // Target regions for on/off-target split (panel mode)
-    target_regions_path: Option<PathBuf>,
+    targets: Option<Py<Targets>>,
     // Output format: "tsv", "parquet", or "both"
     output_format: &str,
     // Gzip-compress TSV outputs

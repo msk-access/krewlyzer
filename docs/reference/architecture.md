@@ -156,7 +156,7 @@ _core.run_unified_pipeline(
     wps_background_regions, wps_background_output, wps_empty,
     fsd_arms, fsd_output,
     ocf_regions, ocf_output,
-    target_regions_path,
+    targets,
     output_format, compress, silent
 )
 
@@ -182,7 +182,7 @@ _core.gc.compute_and_write_gc_factors(...)
 | `fsd_output` | Option<PathBuf> | FSD output TSV path |
 | `ocf_regions` | Option<PathBuf> | Open chromatin regions for OCF |
 | `ocf_output` | Option<PathBuf> | OCF output directory |
-| `target_regions_path` | Option<PathBuf> | Panel target BED (on/off split) |
+| `targets` | Option<Targets> | The panel's targets, as `_core.Targets.read(path)` gives them (on/off split; `None`: WGS) |
 | `silent` | bool | Suppress progress output |
 
 ---

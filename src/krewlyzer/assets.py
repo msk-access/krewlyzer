@@ -457,7 +457,9 @@ class AssetManager:
         Raises:
             ValueError: If any bundled file has invalid format (with details)
         """
-        from .core.asset_validation import FileSchema, validate_file, validate_targets
+        from krewlyzer import _core
+
+        from .core.asset_validation import FileSchema, validate_file
 
         results: Dict[str, Optional[bool]] = {}
 
@@ -489,13 +491,17 @@ class AssetManager:
         # does not have; one it has that fails its check is an error, as the genome's are. It
         # was recorded as not available, so a malformed bundled targets file passed.
         if assay:
-            assay_checks: List[Tuple[str, Path, Callable[[Path], int]]] = [
+            assay_checks: List[Tuple[str, Path, Callable[[Path], object]]] = [
                 (
                     f"gene_bed_{assay}",
                     self.get_gene_bed(assay),
                     lambda p: validate_file(p, FileSchema.GENE_BED),
                 ),
-                (f"target_bed_{assay}", self.get_target_bed(assay), validate_targets),
+                (
+                    f"target_bed_{assay}",
+                    self.get_target_bed(assay),
+                    _core.Targets.read,
+                ),
             ]
 
             for name, path, check in assay_checks:

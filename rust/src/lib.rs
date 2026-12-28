@@ -111,11 +111,6 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<targets::Targets>()?;
     m.add_class::<blacklist::Blacklist>()?;
 
-    // Targets: digest and entry count of a targets file
-    let targets_mod = PyModule::new(m.py(), "targets")?;
-    targets_mod.add_function(wrap_pyfunction!(targets::summary, &targets_mod)?)?;
-    m.add_submodule(&targets_mod)?;
-
     // Unified Pipeline (FSC/FSD/WPS/OCF)
     m.add_function(wrap_pyfunction!(pipeline::run_unified_pipeline, m)?)?;
     

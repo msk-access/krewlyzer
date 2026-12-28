@@ -937,7 +937,7 @@ pub fn run_unified_pipeline(
     // OCF
     ocf_regions: Option<PathBuf>, ocf_output: Option<PathBuf>,
     // Target regions for on/off-target split (panel mode)
-    target_regions_path: Option<PathBuf>,
+    targets: Option<Py<Targets>>,
     // Output format: "tsv", "parquet", or "both"
     output_format: &str,
     // Gzip-compress TSV outputs
@@ -8279,6 +8279,10 @@ looked; pass `--target-regions`, or `--skip-target-regions` if WGS is meant.
 The genome's bundled blacklist is required the same way unless
 `--exclude-regions` is given.
 
+A run reads its targets file once, at its start, and every step uses what was read: a file
+replaced or deleted while the run is going changes nothing in it, and the record names the
+targets every table was split by. A PON build does the same for all of its donors.
+
 
 ## How It Works
 
@@ -9573,7 +9577,7 @@ _core.run_unified_pipeline(
     wps_background_regions, wps_background_output, wps_empty,
     fsd_arms, fsd_output,
     ocf_regions, ocf_output,
-    target_regions_path,
+    targets,
     output_format, compress, silent
 )
 
@@ -9599,7 +9603,7 @@ _core.gc.compute_and_write_gc_factors(...)
 | `fsd_output` | Option<PathBuf> | FSD output TSV path |
 | `ocf_regions` | Option<PathBuf> | Open chromatin regions for OCF |
 | `ocf_output` | Option<PathBuf> | OCF output directory |
-| `target_regions_path` | Option<PathBuf> | Panel target BED (on/off split) |
+| `targets` | Option<Targets> | The panel's targets, as `_core.Targets.read(path)` gives them (on/off split; `None`: WGS) |
 | `silent` | bool | Suppress progress output |
 
 ---

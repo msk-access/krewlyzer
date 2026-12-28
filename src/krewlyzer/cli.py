@@ -131,11 +131,8 @@ def validate(
         krewlyzer validate --genome hg19
         krewlyzer validate --genome hg19 --assay xs2
     """
-    from krewlyzer.core.asset_validation import (
-        FileSchema,
-        validate_file,
-        validate_targets,
-    )
+    from krewlyzer import _core
+    from krewlyzer.core.asset_validation import FileSchema, validate_file
 
     validated_count = 0
 
@@ -152,7 +149,7 @@ def validate(
         validate_file(gene_bed, FileSchema.GENE_BED)
         validated_count += 1
     if targets_bed:
-        validate_targets(targets_bed)
+        _core.Targets.read(targets_bed)
         validated_count += 1
     if arms_bed:
         validate_file(arms_bed, FileSchema.ARMS_BED)

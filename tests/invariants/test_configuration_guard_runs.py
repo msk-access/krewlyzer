@@ -445,7 +445,7 @@ def test_a_tool_into_a_folder_another_commit_made_is_refused(
 
 def _pon_on(targets: Path, path: Path) -> Path:
     """A PON the loader accepts, built in panel mode on ``targets``, with no baselines."""
-    from krewlyzer.core.output_provenance import target_regions_digest
+    from krewlyzer._core import Targets
 
     row = {
         "table": "metadata",
@@ -455,7 +455,7 @@ def _pon_on(targets: Path, path: Path) -> Path:
         "krewlyzer_version": format_version(MIN_PON_VERSION),
         "panel_mode": True,
         "target_regions_file": targets.name,
-        "target_regions_sha256": target_regions_digest(targets),
+        "target_regions_sha256": Targets.read(targets).sha256,
     }
     pd.DataFrame([row]).to_parquet(path)
     return path

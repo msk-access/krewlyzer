@@ -4,9 +4,13 @@ Unit tests for PON validation module.
 Tests panel configuration validation.
 """
 
+from krewlyzer._core import Targets
 from krewlyzer.pon.validation import (
     validate_panel_config,
 )
+
+#: A run's targets.
+TARGETS = Targets("targets.bed", b"chr1\t100\t200\n")
 
 # =============================================================================
 # Mock PON Model for testing
@@ -33,30 +37,26 @@ class TestValidatePanelConfig:
     def test_wgs_pon_wgs_sample_valid(self):
         """WGS PON + WGS sample = valid, no warnings."""
         pon = MockPonModel(panel_mode=False)
-        result = validate_panel_config(pon, target_regions=None)
+        result = validate_panel_config(pon, targets=None)
 
         assert result.valid
         assert len(result.warnings) == 0
         assert len(result.errors) == 0
 
-    def test_panel_pon_panel_sample_valid(self, tmp_path):
+    def test_panel_pon_panel_sample_valid(self):
         """Panel PON + panel sample = valid."""
         pon = MockPonModel(panel_mode=True, gc_bias_ontarget="mock")
-        target = tmp_path / "targets.bed"
-        target.touch()
 
-        result = validate_panel_config(pon, target_regions=target)
+        result = validate_panel_config(pon, targets=TARGETS)
 
         assert result.valid
         assert len(result.errors) == 0
 
-    def test_missing_ontarget_gc_warns(self, tmp_path):
+    def test_missing_ontarget_gc_warns(self):
         """Panel PON without gc_bias_ontarget = warning."""
         pon = MockPonModel(panel_mode=True, gc_bias_ontarget=None)
-        target = tmp_path / "targets.bed"
-        target.touch()
 
-        result = validate_panel_config(pon, target_regions=target)
+        result = validate_panel_config(pon, targets=TARGETS)
 
         assert result.valid
         assert any("gc_bias_ontarget" in w for w in result.warnings)

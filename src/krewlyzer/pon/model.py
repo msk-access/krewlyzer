@@ -917,7 +917,7 @@ class PonModel:
     reference: str = ""  # e.g., "hg19"
     panel_mode: bool = False  # True if built with --target-regions
     target_regions_file: str = ""  # Original target regions BED file name
-    # The target BED by its intervals (`output_provenance.target_regions_digest`), "" without one:
+    # The target BED by its intervals (`output_provenance.regions_digest`), "" without one:
     # the BED every donor was run with. Scoring refuses a sample run on others
     # (`refuse_other_targets`).
     target_regions_sha256: str = ""

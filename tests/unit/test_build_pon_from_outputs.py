@@ -24,7 +24,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -34,7 +33,7 @@ import pytest
 from conftest import OWN_COMMIT
 from damaged_tables import damage
 from krewlyzer import identity
-from krewlyzer.core.output_provenance import target_regions_digest
+from krewlyzer._core import Targets
 from krewlyzer.identity import CodeIdentity
 from krewlyzer.pon import build, from_outputs
 from krewlyzer.validate.contract import STAGE_TABLES, STAGES
@@ -58,10 +57,7 @@ TARGETS = b"17\t7000000\t7010000\tTP53\n"
 
 def _targets_digest(data: bytes) -> str:
     """The record's `target_regions_sha256` of a targets file holding `data`."""
-    with tempfile.TemporaryDirectory() as d:
-        path = Path(d) / "targets.bed"
-        path.write_bytes(data)
-        return target_regions_digest(path)
+    return Targets("targets.bed", data).sha256
 
 
 TARGETS_SHA = _targets_digest(TARGETS)

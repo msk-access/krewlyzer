@@ -108,8 +108,11 @@ def set_verbose(logger: logging.Logger, verbose: bool = True) -> None:
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Dict, List
+from typing import TYPE_CHECKING, Optional, Dict, List
 import sys
+
+if TYPE_CHECKING:
+    from krewlyzer._core import Targets
 
 
 @dataclass
@@ -135,6 +138,17 @@ class ResolvedAsset:
     path: Optional[Path]
     source: str  # "explicit", "bundled", "skipped", "none"
     detail: str = ""
+
+    @classmethod
+    def of_regions(
+        cls, name: str, regions: Optional["Targets"], source: str
+    ) -> "ResolvedAsset":
+        """The asset of a region file the run has read, with its number of intervals."""
+        if regions is None:
+            return cls(name, None, source)
+        return cls(
+            name, Path(regions.path), source, f"{regions.n_intervals:,} intervals"
+        )
 
 
 def log_startup_banner(

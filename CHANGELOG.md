@@ -681,6 +681,16 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Every step of a run uses the targets the run read at its start.** Each step opened the
+  targets file again, and the record's digest was a read of its own. On a synthetic panel sample
+  whose file was replaced after extraction, `run-all` exited 0 with 9 of 29 tables split by the
+  first file and 20 by the second, under a record that named only the second. With the file deleted
+  it exited 0 as if there were no panel: the total of the genome-wide FSC rose from 6,539 to
+  12,731, 9 tables were missing, and the record still said `panel_mode: True`. `build-pon` built all
+  22 of its baselines on the second file and named the first in the PON. The targets are now
+  read once, checked, and handed to every step, worker processes included; no step takes their path.
+  Every tool's banner now shows how many intervals they hold, as run-all's and build-pon's did.
+  Tables and records are the same as before when the file does not change.
 - **Breakpoint motifs on a soft-masked reference are counted (#92).** A FASTA with its repeats in
   lower case gave motifs such as `AAaa`, and the tables, which hold only A, C, G and T, dropped
   them without a word. Reference bases are now read in upper case. A FASTA that is all upper case

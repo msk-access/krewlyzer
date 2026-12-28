@@ -34,7 +34,7 @@ def sample_pon_parquet(tmp_path):
     compares it with its own targets' (`refuse_other_targets`), and refuses a panel PON
     without one. The targets are `xs1.targets.bed.gz` beside it.
     """
-    from krewlyzer.core.output_provenance import target_regions_digest
+    from krewlyzer._core import Targets
 
     targets = tmp_path / "xs1.targets.bed.gz"
     with gzip.open(targets, "wt") as fh:
@@ -49,7 +49,7 @@ def sample_pon_parquet(tmp_path):
             "reference": ["Homo_sapiens_assembly19"],
             "panel_mode": [True],
             "target_regions_file": [targets.name],
-            "target_regions_sha256": [target_regions_digest(targets)],
+            "target_regions_sha256": [Targets.read(targets).sha256],
             # `load_pon_model` refuses anything below MIN_PON_VERSION, so a
             # fixture standing in for a *valid* PON has to carry a version.
             # Recording one is now part of what valid means.
@@ -118,12 +118,13 @@ def test_pon_integration_load_model(tmp_path, sample_pon_parquet):
     every baseline `None`, `n_samples` 0 -- would have passed, and an empty
     model is exactly what a schema change or a renamed table produces.
     """
+    from krewlyzer._core import Targets
     from krewlyzer.core.pon_integration import load_pon_model
 
     model = load_pon_model(
         sample_pon_parquet,
         assay=None,
-        targets=sample_pon_parquet.parent / "xs1.targets.bed.gz",
+        targets=Targets.read(sample_pon_parquet.parent / "xs1.targets.bed.gz"),
     )
 
     assert model is not None

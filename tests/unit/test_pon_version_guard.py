@@ -966,14 +966,14 @@ def _targets(directory, name, text=_TARGETS_A):
 def _panel_pon(tmp_path, targets, *, digest=True):
     """`_pon` built in panel mode on ``targets``; with ``digest=False`` it records no targets
     digest, as a PON built before the digest existed."""
-    from krewlyzer.core.output_provenance import target_regions_digest
+    from krewlyzer._core import Targets
 
     return _pon(
         tmp_path,
         CURRENT,
         panel_mode=True,
         target_regions_file=targets.name,
-        target_regions_sha256=target_regions_digest(targets) if digest else "",
+        target_regions_sha256=Targets.read(targets).sha256 if digest else "",
     )
 
 
@@ -1003,6 +1003,7 @@ def test_a_pon_scores_only_a_run_on_its_own_targets(tmp_path, pon_on, run_on, re
     targets it names; the message opens with that cause. Every bundled PON records none and
     names the run's own file, so an opening that compared the two names read as a contradiction.
     """
+    from krewlyzer._core import Targets
     from krewlyzer.core.output_provenance import ConfigurationMismatch
     from krewlyzer.core.pon_integration import load_requested_pon
 
@@ -1017,7 +1018,7 @@ def test_a_pon_scores_only_a_run_on_its_own_targets(tmp_path, pon_on, run_on, re
         pon = _pon(tmp_path, CURRENT)
     else:
         pon = _panel_pon(tmp_path, files[pon_on], digest=pon_on != "a-without-digest")
-    run_targets = files.get(run_on)
+    run_targets = Targets.read(files[run_on]) if run_on else None
 
     def load():
         return load_requested_pon(

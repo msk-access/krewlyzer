@@ -54,7 +54,7 @@ from .output_provenance import (
     feature_tables,
     gc_fields,
     record_stage_outcomes,
-    target_regions_digest,
+    target_settings,
     uxm_tables_of_other_code,
 )
 from .motif_processor import compute_mds
@@ -164,7 +164,7 @@ class ExtractionResult:
         kmer_frequencies: Dict of k-mer -> frequency
 
         # Metadata
-        is_panel_mode: Whether target_regions was provided
+        is_panel_mode: Whether it was given targets
         extraction_time_seconds: Performance metric
         kmer: K-mer size used for motif extraction
     """
@@ -196,7 +196,7 @@ class ExtractionResult:
     is_panel_mode: bool = False
     extraction_time_seconds: float = 0.0
     kmer: int = 4
-    target_regions_path: Optional[str] = None  # For metadata output
+    targets: Optional[_core.Targets] = None  # those it split by, which the record names
     # The read filters this extraction applied, which the record repeats. No default: the record
     # once wrote 20/65/1000 whatever the run used (`write_extraction_outputs` refuses a None).
     mapq: Optional[int] = None
@@ -297,7 +297,7 @@ def extract_sample(
     skip_duplicates: bool = True,
     require_proper_pair: bool = True,
     # Panel mode
-    target_regions: Optional[Path] = None,
+    targets: Optional[_core.Targets] = None,
     exclude_regions: Optional[Path] = None,
     # Output control
     write_bed: bool = True,
@@ -323,9 +323,8 @@ def extract_sample(
     - Breakpoint motif k-mer counts
     - GC content observations for bias correction
 
-    For panel data (when target_regions is provided), the function
-    separates on-target and off-target data: each population's GC
-    observations fit its own model.
+    For panel data (when targets are given), the function separates on-target and off-target
+    data: each population's GC observations fit its own model.
 
     Args:
         input_path: BAM or CRAM file (sorted, indexed)
@@ -337,7 +336,7 @@ def extract_sample(
         threads: Number of threads, 0=auto (default: 4)
         skip_duplicates: Skip PCR duplicate reads (default: True)
         require_proper_pair: Require proper read pairs (default: True)
-        target_regions: BED file for panel mode (splits fragments on- and off-target)
+        targets: The panel's targets (splits fragments on- and off-target); None for WGS
         exclude_regions: BED file for excluded regions (blacklist)
         write_bed: Whether to write BED.gz output (default: True)
         output_dir: Directory for BED.gz (required if write_bed=True). The engine writes
@@ -367,7 +366,7 @@ def extract_sample(
         >>> result = extract_sample(
         ...     Path("sample.bam"),
         ...     Path("hg19.fa"),
-        ...     target_regions=Path("targets.bed"),
+        ...     targets=_core.Targets.read("targets.bed"),
         ...     write_bed=True,
         ...     output_dir=Path("./output")
         ... )
@@ -404,7 +403,7 @@ def extract_sample(
         sample_name = input_path.stem.replace(".bam", "").replace(".cram", "")
 
     # Determine panel mode
-    is_panel_mode = target_regions is not None and target_regions.exists()
+    is_panel_mode = targets is not None
 
     # Log extraction start
     logger.info(f"Extracting: {input_path.name}")
@@ -414,11 +413,10 @@ def extract_sample(
         f"  Filters: skip_dup={skip_duplicates}, proper_pair={require_proper_pair}"
     )
 
-    if is_panel_mode:
-        # target_regions is guaranteed non-None when is_panel_mode=True:
-        # is_panel_mode = target_regions is not None and target_regions.exists()
-        assert target_regions is not None  # narrows Optional[Path] → Path for mypy
-        logger.info(f"  Panel mode: on- and off-target split by {target_regions.name}")
+    if targets is not None:
+        logger.info(
+            f"  Panel mode: on- and off-target split by {Path(targets.path).name}"
+        )
 
     # Note: exclude_regions is NOT auto-resolved here.
     # The caller (wrapper.py, extract.py) should pass it explicitly.
@@ -453,7 +451,7 @@ def extract_sample(
             bed_output_arg,
             "enable",  # Enable motif counting
             str(applied_blacklist) if applied_blacklist else None,
-            str(target_regions) if is_panel_mode else None,
+            targets,
             skip_duplicates,
             require_proper_pair,
             True,  # silent=True (no Rust progress bar)
@@ -537,7 +535,7 @@ def extract_sample(
         is_panel_mode=is_panel_mode,
         extraction_time_seconds=elapsed,
         kmer=kmer,
-        target_regions_path=str(target_regions) if target_regions else None,
+        targets=targets,
         mapq=mapq,
         minlen=minlen,
         maxlen=maxlen,
@@ -971,11 +969,7 @@ def write_extraction_outputs(
         "genome": genome,
         "assay": str(assay or ""),
         "panel_mode": result.is_panel_mode,
-        "target_regions": str(result.target_regions_path or ""),
-        # By content too: another BED of the same name is another configuration (#143).
-        "target_regions_sha256": target_regions_digest(
-            Path(result.target_regions_path) if result.target_regions_path else None
-        ),
+        **target_settings(result.targets),
         "extraction_time_seconds": round(result.extraction_time_seconds, 2),
         "mds_score": round(result.mds_score, 6),
         "filters_mapq": result.mapq,
@@ -1101,7 +1095,7 @@ def extract_to_folder(
     threads: int = 4,
     skip_duplicates: bool = True,
     require_proper_pair: bool = True,
-    target_regions: Optional[Path] = None,
+    targets: Optional[_core.Targets] = None,
     exclude_regions: Optional[Path] = None,
     genome: str = "hg19",
     assay: Optional[str] = None,
@@ -1162,7 +1156,7 @@ def extract_to_folder(
             threads=threads,
             skip_duplicates=skip_duplicates,
             require_proper_pair=require_proper_pair,
-            target_regions=target_regions,
+            targets=targets,
             exclude_regions=exclude_regions,
             write_bed=True,
             output_dir=stage,
@@ -1313,7 +1307,7 @@ def process_sample(
     *,
     reference: Optional[Path] = None,
     params: Optional[SampleParams] = None,
-    target_regions: Optional[Path] = None,
+    targets: Optional[_core.Targets] = None,
     # Feature toggles
     enable_fsc: bool = True,
     enable_fsr: bool = True,
@@ -1353,7 +1347,7 @@ def process_sample(
         sample_name: Sample identifier
         reference: Reference FASTA (required for BAM/CRAM)
         params: Extraction parameters (defaults used if None)
-        target_regions: Panel target BED for on/off-target split
+        targets: The panel's targets, for the on/off-target split; None for WGS
         enable_*: Feature toggles
         pon_mode: Skip PON normalization (for PON building)
         pon_model: PON model for normalization (ignored if pon_mode=True)
@@ -1419,7 +1413,7 @@ def process_sample(
             threads=params.threads,
             skip_duplicates=params.skip_duplicates,
             require_proper_pair=params.require_proper_pair,
-            target_regions=target_regions,
+            targets=targets,
             exclude_regions=params.exclude_regions,
             genome=params.genome,
             assay=assay,
@@ -1516,7 +1510,7 @@ def process_sample(
         # No extraction result, so no motif table can be written from a BED, and the record says
         # why (`STAGE_UNAVAILABLE["motif"]`): `--from-outputs` reads the donor's folder by it.
         if write_motif_files:
-            unwritten = Outcome("unavailable" if target_regions else "not_requested")
+            unwritten = Outcome("not_requested" if targets is None else "unavailable")
             motif_outcomes = {
                 "motif": Outcome("unavailable"),
                 **{stage: unwritten for stage in ONTARGET_MOTIF_STAGES},
@@ -1543,7 +1537,7 @@ def process_sample(
         enable_ocf=enable_ocf,
         enable_tfbs=enable_tfbs,
         enable_atac=enable_atac,
-        target_regions=target_regions,
+        targets=targets,
         assay=assay,
         pon_model=None if pon_mode else pon_model,
         fsc_bins=params.bin_file,

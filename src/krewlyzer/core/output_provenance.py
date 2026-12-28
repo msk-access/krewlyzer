@@ -63,6 +63,7 @@ from .output_utils import (
 if TYPE_CHECKING:  # pandas is imported where it is used, as everywhere in this module
     import pandas as pd
 
+    from krewlyzer._core import Targets
     from krewlyzer.identity import CodeIdentity
 
 logger = logging.getLogger("core.output_provenance")
@@ -300,7 +301,7 @@ FILTER_FIELDS = (
 #: rewrites `TFBS` but not `TFBS.ontarget`, which then reads as its own (Greptile on #98). `genome`,
 #: `assay`, `target_regions`, `target_regions_sha256` and the filters are written at extraction;
 #: `fsc_e1_aggregation` by run-all's own stamp. The target BED is compared by name and by its
-#: intervals (`target_regions_digest`): by name alone, another `targets.bed` passed as the same
+#: intervals (`regions_digest`): by name alone, another `targets.bed` passed as the same
 #: one, and a rerun it gave no on-target fragment kept the first run's on-target tables (#143). A
 #: record from before the digest is compared by name, with a WARNING, and run-all extracts its BED
 #: again (`targets_vouched`).
@@ -327,17 +328,20 @@ def blacklist_digest(path: Optional[Path]) -> str:
     return "" if path is None else _file_sha256(path)
 
 
-def target_regions_digest(path: Optional[Path]) -> str:
-    """The `target_regions_sha256` of a target BED, or "" for none (WGS): the digest of its
-    intervals from the one targets reader (`_core.targets`), so the same targets plain or
-    gzipped, `chr`-prefixed or not, in any order, are one. Raises `ValueError` for a file that
-    reader refuses."""
-    if path is None:
-        return ""
-    from krewlyzer import _core
+def regions_digest(regions: Optional[Targets]) -> str:
+    """The digest a record holds of the targets a run read, or "" for none (WGS). It is of their
+    intervals: the same targets plain or gzipped, `chr`-prefixed or not, in any order, are one.
+    """
+    return "" if regions is None else regions.sha256
 
-    digest, _ = _core.targets.summary(str(path))
-    return digest
+
+def target_settings(targets: Optional[Targets]) -> Dict[str, str]:
+    """The two `CONFIGURATION_FIELDS` that say which targets a run read, each "" for none (WGS).
+    By content too: another BED of the same name is another configuration (#143)."""
+    return {
+        "target_regions": "" if targets is None else targets.path,
+        "target_regions_sha256": regions_digest(targets),
+    }
 
 
 def filter_settings(

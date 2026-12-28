@@ -472,7 +472,7 @@ def extracted(
             str(bed),
             "enable",  # count motifs
             blacklist,
-            targets,
+            _core.Targets.read(targets) if targets else None,
             settings.skip_duplicates,
             settings.require_proper_pair,
             True,  # silent
