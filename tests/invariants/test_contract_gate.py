@@ -554,6 +554,37 @@ def _uxm_errors(result) -> list:
 
 
 @pytest.mark.parametrize(
+    "restored, source, problem",
+    [
+        pytest.param(0, "reads", None, id="another-caller"),
+        pytest.param(1_000_000, "reference", None, id="marianas"),
+        pytest.param(999_999, "reference", "999999 of 1000000", id="some"),
+        pytest.param(0, "reference", "'reference'", id="none-from-the-reference"),
+        pytest.param(1_000_000, "reads", "'reads'", id="all-from-the-reads"),
+    ],
+)
+def test_a_record_restores_every_fragments_ends_or_none(
+    tmp_path, restored, source, problem
+):
+    """One caller makes a BAM: all its reads are Marianas's or none is. A record in between comes
+    from a BAM of two callers, whose motif tables mix letters of the reads and of the reference.
+    """
+    (name,) = write_cohort(tmp_path, n_samples=1)
+    path = tmp_path / name / f"{name}.metadata.parquet"
+    row = pd.read_parquet(path).assign(
+        total_fragments=1_000_000, ends_restored=restored, end_motif_source=source
+    )
+    row.to_parquet(path, index=False)
+
+    findings, _ = check_sample(name, tmp_path / name)
+
+    found = [f for f in findings if f.id == "metadata.ENDS_RESTORED_ALL_OR_NONE"]
+    assert [f.severity for f in found] == ([Severity.ERROR] if problem else [])
+    if problem:
+        assert problem in found[0].message and found[0].samples == [name]
+
+
+@pytest.mark.parametrize(
     "columns",
     [
         pytest.param(

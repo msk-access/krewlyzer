@@ -456,10 +456,39 @@ def uxm_shares_follow_total(df: pd.DataFrame) -> List[str]:
     return problems
 
 
+def ends_restored_all_or_none(df: pd.DataFrame) -> List[str]:
+    """What extraction's record says of trimmed ends: one caller makes a BAM, so every fragment had
+    its ends restored (Marianas) or none had, and the motifs come from the reference or the reads.
+
+    A record written before the fields were lacks them, and is not judged.
+    """
+    if df.empty or not {"total_fragments", "ends_restored", "end_motif_source"} <= set(
+        df.columns
+    ):
+        return []
+    row = df.iloc[0]
+    restored, total = int(row["ends_restored"]), int(row["total_fragments"])
+    problems = []
+    if restored not in (0, total):
+        problems.append(
+            f"the ends of {restored} of {total} fragments were restored: the BAM holds reads of "
+            "Marianas and of another caller, and its motif tables mix the reference's letters "
+            "with the reads'"
+        )
+    source = "reference" if restored else "reads"
+    if row["end_motif_source"] != source:
+        problems.append(
+            f"end_motif_source is {row['end_motif_source']!r} where ends_restored ({restored}) "
+            f"means {source!r}"
+        )
+    return problems
+
+
 REGISTRY: Dict[str, Callable[[pd.DataFrame], List[str]]] = {
     "acgt_4mers": acgt_4mers,
     "acgt_bases": acgt_bases,
     "chr_prefixed": chr_prefixed,
+    "ends_restored_all_or_none": ends_restored_all_or_none,
     "fraction_sums_to_one": fraction_sums_to_one,
     "frequency_sums_to_one": frequency_sums_to_one,
     "fsc_channels_sum_to_total": fsc_channels_sum_to_total,

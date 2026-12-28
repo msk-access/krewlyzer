@@ -816,6 +816,21 @@ CONTRACT: Tuple[TableRule, ...] = (
                 )
                 for name in ("fragments_on_missing_contig", "gc_fetch_failed")
             ),
+            # Not required: a record written before this release lacks them.
+            ColumnRule(
+                "ends_restored",
+                Kind.NUMERIC,
+                Vary.NEVER,
+                required=False,
+                constant_reason="0 in every sample of a caller other than Marianas",
+            ),
+            ColumnRule(
+                "end_motif_source",
+                Kind.STRING,
+                Vary.NEVER,
+                required=False,
+                constant_reason="one caller makes a cohort's BAMs",
+            ),
             # What each optional stage did (`STAGE_TABLES`, `COLUMN_STAGES`). Not required:
             # directories from builds before this release lack them, and a single tool run into
             # an empty directory records nothing.
@@ -832,6 +847,7 @@ CONTRACT: Tuple[TableRule, ...] = (
             ),
         ),
         rows=Rows(exactly=1),
+        checks=("ends_restored_all_or_none",),
     ),
 )
 

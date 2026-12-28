@@ -13,6 +13,7 @@ different runs and asserting two different records (invariant #1).
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 import pandas as pd
 import pysam
@@ -23,7 +24,8 @@ from conftest import own_data_dir, requires_data
 from krewlyzer.cli import app
 
 from .runall import SAMPLE, record, synth_run_all, write_vcf
-from .synth import BASELINE, make_sample
+from .synth import BASELINE, make_sample, write_bam
+from .truth import MARIANAS_TRIM
 
 pytestmark = [pytest.mark.invariant, requires_data]
 
@@ -175,6 +177,33 @@ def test_recorded_filters_are_the_ones_the_run_used(sample, tmp_path):
     for given, written in recorded.items():
         assert written == given
     assert len(set(recorded.values())) == 2, "two runs, one record"
+
+
+@pytest.mark.parametrize(
+    "name, trim, source",
+    [
+        ("Marianas:ACG+TTA:1:101:2:1:1:168:1:2:", MARIANAS_TRIM, "reference"),
+        ("frag", 0, "reads"),
+    ],
+)
+def test_the_record_says_whose_ends_were_restored(sample, tmp_path, name, trim, source):
+    """Marianas trims the ends off its reads. Extraction puts them back and takes their motifs from
+    the reference, which a reader of the motif tables must be able to see."""
+    bam = write_bam(
+        tmp_path / "in.bam",
+        sample.fragments,
+        sample.contigs,
+        sample.reference,
+        read_len=sample.profile.read_len,
+        name=name,
+        trim=trim,
+    )
+    result = _extract(replace(sample, bam=bam), tmp_path / "out")
+    assert result.exit_code == 0, result.output
+    row = record(tmp_path / "out")
+    assert row["total_fragments"] > 0
+    assert row["ends_restored"] == (row["total_fragments"] if trim else 0)
+    assert row["end_motif_source"] == source
 
 
 @pytest.mark.parametrize("commit, dirty", [("a" * 40, False), ("b" * 40, True)])
