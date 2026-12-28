@@ -660,6 +660,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Breakpoint motifs on a soft-masked reference are counted (#92).** A FASTA with its repeats in
+  lower case gave motifs such as `AAaa`, and the tables, which hold only A, C, G and T, dropped
+  them without a word. Reference bases are now read in upper case. A FASTA that is all upper case
+  gives the same tables as before; GC and end motifs were not affected.
 - **TFBS and ATAC count each fragment in one population's table, and `region-entropy` writes
   what run-all writes (#100).** In panel mode the main TFBS and ATAC tables counted every
   fragment, on-target ones included, so they moved with each sample's on-target share.

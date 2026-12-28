@@ -193,7 +193,8 @@ CASES: Tuple[Case, ...] = tuple(_cases())
 
 
 def make_truth_reference(path: Path, seed: int = 11) -> Dict[str, str]:
-    """FASTA for chr1 and chr2 (not chrZ). Returns the sequences."""
+    """FASTA for chr1 and chr2 (not chrZ), every second kilobase in lower case, as a soft-masked
+    reference has its repeats. Returns the sequences, in upper case."""
     rng = random.Random(seed)
     seqs: Dict[str, str] = {}
     for contig in (MAIN, CHUNK_CONTIG):
@@ -204,8 +205,12 @@ def make_truth_reference(path: Path, seed: int = 11) -> Dict[str, str]:
     with open(path, "w") as fh:
         for name, seq in seqs.items():
             fh.write(f">{name}\n")
-            for i in range(0, len(seq), 60):
-                fh.write(seq[i : i + 60] + "\n")
+            masked = "".join(
+                seq[i : i + 1_000].lower() if i % 2_000 else seq[i : i + 1_000]
+                for i in range(0, len(seq), 1_000)
+            )
+            for i in range(0, len(masked), 60):
+                fh.write(masked[i : i + 60] + "\n")
     pysam.faidx(str(path))
     return seqs
 

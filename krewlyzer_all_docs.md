@@ -4836,6 +4836,8 @@ krewlyzer motif -i /path/to/input.bam -r /path/to/reference.fa -o /path/to/outpu
 | `{sample}.MDS.tsv` | Motif Diversity Score |
 | `{sample}.EndMotif1mer.tsv` | 1-mer frequencies with C-end fraction (Jagged Index) |
 
+The bases outside the fragment come from the reference FASTA, upper or lower case alike.
+
 ---
 
 ## Jagged Index (1-mer End Motifs)

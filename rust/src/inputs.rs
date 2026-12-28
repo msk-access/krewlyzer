@@ -134,7 +134,8 @@ impl Reference {
         unsafe { htslib::faidx_seq_len64(self.inner.as_ptr(), c_name.as_ptr()) }.max(0) as u64
     }
 
-    /// Bases `begin..=end` (0-based, both ends included, as htslib counts them) of `name`.
+    /// Bases `begin..=end` (0-based, both ends included, as htslib counts them) of `name`, in upper
+    /// case: a soft-masked reference has its repeats in lower case, and a motif is counted as ACGT.
     /// htslib clips the range to the sequence; a name the index lacks, or a read that fails, is
     /// an error naming the file.
     pub fn fetch_seq<N: AsRef<str>>(&self, name: N, begin: usize, end: usize) -> Result<Vec<u8>, String> {
@@ -162,7 +163,7 @@ impl Reference {
             });
         }
         // SAFETY: htslib returned `len` bases it allocated, which are ours to free once copied.
-        let bases = unsafe { std::slice::from_raw_parts(seq as *const u8, len.max(0) as usize) }.to_vec();
+        let bases = unsafe { std::slice::from_raw_parts(seq as *const u8, len.max(0) as usize) }.to_ascii_uppercase();
         unsafe { htslib::hts_free(seq as *mut c_void) };
         Ok(bases)
     }

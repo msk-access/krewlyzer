@@ -115,7 +115,7 @@ def test_end_kmers_and_mismatches_match_reads_and_reference(sample, reads):
         recs = sorted(primaries[t["qname"]], key=lambda r: r.reference_start)
         lk = _aligned_bases(recs[0])[:8]
         assert lk == t["kmer_left_ref"], t["case"]
-        ref_l = fasta.fetch(t_chrom(t), t["start"], t["start"] + 8)
+        ref_l = fasta.fetch(t_chrom(t), t["start"], t["start"] + 8).upper()
         if "N" not in lk:
             assert sum(a != b for a, b in zip(lk, ref_l)) == t["end_mismatch_left"], t[
                 "case"
@@ -127,7 +127,7 @@ def test_end_kmers_and_mismatches_match_reads_and_reference(sample, reads):
             rk = _aligned_bases(recs[1])[-8:]
             assert rk == t["kmer_right_ref"], t["case"]
             if "N" not in rk:
-                ref_r = fasta.fetch(t_chrom(t), t["end"] - 8, t["end"])
+                ref_r = fasta.fetch(t_chrom(t), t["end"] - 8, t["end"]).upper()
                 assert (
                     sum(a != b for a, b in zip(rk, ref_r)) == t["end_mismatch_right"]
                 ), t["case"]
@@ -191,7 +191,7 @@ def test_gc_and_target_relation_recomputed_independently(sample):
     targets = [line.split("\t") for line in sample.targets.read_text().splitlines()]
     for t in sample.truth:
         if t["reference_available"]:
-            s = fasta.fetch(t_chrom(t), t["start"], t["end"])
+            s = fasta.fetch(t_chrom(t), t["start"], t["end"]).upper()
             acgt = sum(s.count(b) for b in "ACGT")
             want = None if acgt == 0 else (s.count("G") + s.count("C")) / acgt
             assert t["gc"] == want, t["case"]
