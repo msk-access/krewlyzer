@@ -166,7 +166,26 @@ pass, each is then counted in its own row and nothing is lost: the fragment is w
 
 Fragments that the blacklist excludes are in none of the counts. The end motifs come from every read
 that passes and is at least as long as a motif, so a lost fragment still gives one unless its read is
-shorter.
+shorter. XS1's come from the reference instead, whatever the read's length: see the next section.
+
+### Reads That Marianas Trimmed (XS1)
+
+Marianas, which makes XS1's consensus reads, deletes 3 bases from both ends of each one it writes,
+after it has removed the UMI. Its reads therefore place a fragment 3 bases inside its own ends: 6
+bases too short, with bases 4 to 7 where its end motif should be. Extraction puts the 3 bases back
+at each end of every read whose name starts with `Marianas:`. No other read changes.
+
+- **Position and length** reach 3 bases further at both ends. The length limits, the blacklist, the
+  targets and GC all use the fragment as restored.
+- **Motifs** come from the reference, because the reads no longer hold those bases. A variant in the
+  last bases of a fragment is therefore not seen in its motif.
+- **At a contig's end** a fragment is restored only as far as the contig goes, and an end that lies
+  past it gives no motif. Nor does any end on a contig that the reference lacks. A warning says how
+  many there are.
+
+The UMI is not used, nor the positions in the read's name. XS2's reads (fgbio) are not trimmed. XS1
+and XS2 end-motif tables still differ for reasons other than the trim, so do not compare one with
+the other.
 
 ### GC Correction Factors Format
 

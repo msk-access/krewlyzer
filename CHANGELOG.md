@@ -12,6 +12,11 @@ All notable changes to this project will be documented in this file.
   description, or when a line names no test of a changed test file, or two. It is on trial for 20
   merged pull requests, against a baseline of a median of 10 new test functions per code pull
   request.
+- **The extraction record says whose ends were restored, and where the motif letters come from.**
+  `{sample}.metadata` gains `ends_restored`, the number of fragments placed as they were before
+  Marianas trimmed their reads, and `end_motif_source`: `reads`, `reference`, `mixed` when the
+  EndMotif tables hold letters of both, or `none` when they hold no motif. `validate-output`
+  reports a sample where only some fragments were restored, or where the two disagree.
 - **A GC model by exact fragment length and GC count, which no feature uses yet (#92).** No output
   changes. `gc_model.rs` fits one weight per length and GC count, against every window of the
   regions the fragments were counted over (`gc_reference.rs`, `ExpectedTable`), smoothed over
@@ -226,6 +231,22 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **XS1: the 3 bases that Marianas trims from each end of a fragment are put back (#92). Every XS1
+  value that depends on a fragment's ends or length changes.** Marianas deletes 3 bases from both
+  ends of each consensus read it writes, after it has removed the UMI. XS1 fragments were therefore
+  written 6 bases too short, and their end motif was bases 4 to 7. Extraction now places a read whose
+  name starts with `Marianas:`, and its fragment, 3 bases further out at both ends, as far as the
+  contig goes. The length limits apply to the restored length. The motifs of those ends come from the
+  reference, for the reads no longer hold the bases, so a variant there is not seen. The UMI is not
+  used. BAMs of other callers give the same output as before. XS1 and XS2 motif tables still differ
+  for other reasons and are not comparable. `region-mds` does the same. It took a reference and never
+  opened it; it now refuses one that cannot be read, or that is not the assembly of the BAM. `mfsd`
+  adds the 6 bases to the size of each such fragment, and still reads REF and ALT only from bases
+  that are in the read.
+
+  > **Output change (XS1).** Do not compare XS1 tables made before this with tables made after it, and
+  > rebuild an XS1 PON before scoring against it: its donors' fragments are 6 bases shorter and their
+  > motifs start 3 bases further in. No check refuses a PON for this.
 - **The fragment BED is written while the BAM is read.** Every fragment of the sample was held until
   the last read was in, then sorted and written. A contig is now written as soon as its reads are
   in. The file is the same. On a generated BAM of 4.7 million fragments, on 8 threads, extraction
@@ -667,6 +688,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Breakpoint motifs on a soft-masked reference are counted (#92).** A FASTA with its repeats in
+  lower case gave motifs such as `AAaa`, and the tables, which hold only A, C, G and T, dropped
+  them without a word. Reference bases are now read in upper case. A FASTA that is all upper case
+  gives the same tables as before; GC and end motifs were not affected.
 - **TFBS and ATAC count each fragment in one population's table, and `region-entropy` writes
   what run-all writes (#100).** In panel mode the main TFBS and ATAC tables counted every
   fragment, on-target ones included, so they moved with each sample's on-target share.

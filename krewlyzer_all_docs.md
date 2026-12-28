@@ -893,7 +893,7 @@ lib.rs
 | `engine.rs` | Core engine utilities |
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
-| `fragment.rs` | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
+| `fragment.rs` | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
 | `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
 | `extract_motif.rs` | BAM parsing, fragment + motif extraction from `fragment.rs`'s records |
@@ -2119,7 +2119,26 @@ pass, each is then counted in its own row and nothing is lost: the fragment is w
 
 Fragments that the blacklist excludes are in none of the counts. The end motifs come from every read
 that passes and is at least as long as a motif, so a lost fragment still gives one unless its read is
-shorter.
+shorter. XS1's come from the reference instead, whatever the read's length: see the next section.
+
+### Reads That Marianas Trimmed (XS1)
+
+Marianas, which makes XS1's consensus reads, deletes 3 bases from both ends of each one it writes,
+after it has removed the UMI. Its reads therefore place a fragment 3 bases inside its own ends: 6
+bases too short, with bases 4 to 7 where its end motif should be. Extraction puts the 3 bases back
+at each end of every read whose name starts with `Marianas:`. No other read changes.
+
+- **Position and length** reach 3 bases further at both ends. The length limits, the blacklist, the
+  targets and GC all use the fragment as restored.
+- **Motifs** come from the reference, because the reads no longer hold those bases. A variant in the
+  last bases of a fragment is therefore not seen in its motif.
+- **At a contig's end** a fragment is restored only as far as the contig goes, and an end that lies
+  past it gives no motif. Nor does any end on a contig that the reference lacks. A warning says how
+  many there are.
+
+The UMI is not used, nor the positions in the read's name. XS2's reads (fgbio) are not trimmed. XS1
+and XS2 end-motif tables still differ for reasons other than the trim, so do not compare one with
+the other.
 
 ### GC Correction Factors Format
 
@@ -4836,6 +4855,10 @@ krewlyzer motif -i /path/to/input.bam -r /path/to/reference.fa -o /path/to/outpu
 | `{sample}.MDS.tsv` | Motif Diversity Score |
 | `{sample}.EndMotif1mer.tsv` | 1-mer frequencies with C-end fraction (Jagged Index) |
 
+The bases outside the fragment come from the reference FASTA, upper or lower case alike. So do all
+the bases of an XS1 motif, whose reads were
+[trimmed at both ends](../core/extract.md#reads-that-marianas-trimmed-xs1).
+
 ---
 
 ## Jagged Index (1-mer End Motifs)
@@ -5696,7 +5719,7 @@ krewlyzer region-mds sample.bam ref.fa output/ --gene-bed custom.bed
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
 | `bam_input` | | PATH | *required* | Input BAM file (indexed) |
-| `reference` | | PATH | *required* | Reference genome FASTA |
+| `reference` | | PATH | *required* | Reference genome FASTA, the one the BAM was aligned to: another assembly is refused. XS1 motifs come from it, whose reads were [trimmed at both ends](../core/extract.md#reads-that-marianas-trimmed-xs1) |
 | `output` | | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name (default: derived from BAM filename) |
 | `--gene-bed` | `-g` | PATH | | Custom gene/exon BED file |
@@ -6189,6 +6212,12 @@ Marianas:UMI1+UMI2:contig:start:posCount:negCount:contig2:start2:pos2:neg2
 | 5 | Read1 (-) count | 3 |
 
 **Family size = posCount + negCount** (e.g., 4 + 3 = 7)
+
+Marianas also trims 3 bases from both ends of each read, so its reads give a fragment 6 bases too
+short. mFSD adds them to the fragment's size, as
+[extraction does](../core/extract.md#reads-that-marianas-trimmed-xs1), with or without `--duplex`. It
+reads REF and ALT only from bases that are in the read: a variant in the 3 trimmed bases is counted
+in no class.
 
 ### Duplex Weighting Formula
 
@@ -7986,6 +8015,10 @@ This creates `sample.features.json` with all features. See [JSON Output](../feat
 | `xs1` | MSK-ACCESS v1 | 128 |
 | `xs2` | MSK-ACCESS v2 | 146 |
 
+XS1's consensus reads lack 3 bases at both ends, which krewlyzer
+[puts back](../features/core/extract.md#reads-that-marianas-trimmed-xs1) whatever `--assay` says: it
+goes by the reads' names. Do not compare XS1 end motifs with XS2's.
+
 ---
 
 ## Standalone Tool Examples
@@ -9433,7 +9466,7 @@ The performance-critical functions are implemented in Rust and exposed to Python
 |--------|------|---------|
 | `lib.rs` | 4KB | PyO3 module definition, thread config |
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
-| `fragment.rs` | 17KB | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
+| `fragment.rs` | 17KB | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
 | `intervals.rs` | 5KB | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `extract_motif.rs` | 37KB | BAM parsing, fragment extraction and motif counting from `fragment.rs`'s records |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |
@@ -11672,6 +11705,8 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `gc_correction_applied_offtarget` / `gc_correction_applied_ontarget` | bool | Whether that population's GC-weighted features are corrected, with the three exceptions the [GC correction](../guides/gc-correction.md) guide names |
 | `fragments_on_missing_contig` | int | Fragments on contigs the reference FASTA lacks under either `chr` spelling, such as decoys and alts; their GC is unresolved and they enter no GC model. A non-primary contig at another length counts here too. Warned about above 1% of fragments. A primary contig the reference lacks, or has at another length, is refused before extraction |
 | `gc_fetch_failed` | int | Fragments whose reference sequence could not be fetched; they enter no GC model, and any is warned about |
+| `ends_restored` | int | Fragments written whose reads Marianas (XS1) had trimmed by 3 bases at both ends, and which are placed as before the trim ([extract](../features/core/extract.md#reads-that-marianas-trimmed-xs1)): `total_fragments` for a Marianas BAM, 0 for any other. New in this release: an XS1 record without it has fragments 6 bases too short |
+| `end_motif_source` | str | Where the letters of the motifs in the EndMotif tables come from: `reads`, or `reference` where the ends were restored, for the reads no longer hold those bases. `mixed` when the motif tables hold both, which takes a BAM with the reads of Marianas and of another caller, and `none` when they hold no motif. `validate-output` reports a record where some fragments were restored and others not, or where the two fields disagree. New in this release |
 | `timestamp` | str | ISO timestamp of the run |
 | `extraction_krewlyzer_version` | str | The release that extracted the sample: its BED, and the GC factor tables fitted with it. A run scored against a PON refuses tables whose extraction recorded no release, or one below the PON's floor ([Version compatibility](pon-models.md#version-compatibility)). Absent from a record written before it was recorded |
 

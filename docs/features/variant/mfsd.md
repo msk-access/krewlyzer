@@ -195,6 +195,12 @@ Marianas:UMI1+UMI2:contig:start:posCount:negCount:contig2:start2:pos2:neg2
 
 **Family size = posCount + negCount** (e.g., 4 + 3 = 7)
 
+Marianas also trims 3 bases from both ends of each read, so its reads give a fragment 6 bases too
+short. mFSD adds them to the fragment's size, as
+[extraction does](../core/extract.md#reads-that-marianas-trimmed-xs1), with or without `--duplex`. It
+reads REF and ALT only from bases that are in the read: a variant in the 3 trimmed bases is counted
+in no class.
+
 ### Duplex Weighting Formula
 
 When `--duplex` is enabled, each fragment receives a weight based on its duplex family size:
