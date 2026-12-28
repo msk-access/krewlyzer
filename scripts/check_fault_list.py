@@ -13,8 +13,8 @@ the reader does.
 
 On trial for the 20 pull requests merged into develop after the one that added it; then the
 operator keeps or drops it. The baseline: a median of 10 new test functions per code pull request
-(one that changes src/, rust/src/, nextflow/ or scripts/), over the 26 merged from 2026-12-10 to
-2026-12-28.
+(one that changes src/, rust/src/, nextflow/ or scripts/), over the 26 merged from 2026-12-10 up to
+#174.
 
 usage: check_fault_list.py <description file> <base commit> <head commit>
 """
