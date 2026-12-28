@@ -57,6 +57,7 @@ class FragmentSpec:
     xm: Optional[str] = (
         None  # Bismark methylation tag, on both mates: see `bisulfite_fragments`
     )
+    no_tlen: bool = False  # both reads give a template length of 0
 
     @property
     def end(self) -> int:
@@ -205,7 +206,8 @@ def write_bam(
 
     with pysam.AlignmentFile(str(unsorted), "wb", header=_header(contigs)) as bam:
         for i, frag in enumerate(fragments):
-            span, length = read_len - 2 * trim, frag.length - 2 * trim
+            span = read_len - 2 * trim
+            length = 0 if frag.no_tlen else frag.length - 2 * trim
             left_start = frag.start + trim
             right_start = frag.end - trim - span
             left_seq = fasta.fetch(frag.chrom, left_start, left_start + span).upper()

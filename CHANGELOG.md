@@ -229,7 +229,9 @@ All notable changes to this project will be documented in this file.
   reference, for the reads no longer hold the bases, so a variant there is not seen. The UMI is not
   used. BAMs of other callers give the same output as before. XS1 and XS2 motif tables still differ
   for other reasons and are not comparable. `region-mds` does the same. It took a reference and never
-  opened it; it now refuses one that cannot be read, or that is not the assembly of the BAM.
+  opened it; it now refuses one that cannot be read, or that is not the assembly of the BAM. `mfsd`
+  adds the 6 bases to the size of each such fragment, and still reads REF and ALT only from bases
+  that are in the read.
 - **The fragment BED is written while the BAM is read.** Every fragment of the sample was held until
   the last read was in, then sorted and written. A contig is now written as soon as its reads are
   in. The file is the same. On a generated BAM of 4.7 million fragments, on 8 threads, extraction

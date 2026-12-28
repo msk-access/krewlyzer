@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use log::{info, warn, debug};
 use crate::contigs::ContigNames;
+use crate::fragment::{is_marianas, tlen_span, Placement, MARIANAS_TRIM};
 use crate::inputs::{open_bam, open_reference, Reference};
 
 // ============================================================================
@@ -138,6 +139,7 @@ struct VariantResult {
     skipped_size: usize,
     skipped_extreme: usize,  // Discordant reads with TLEN > 10000
     skipped_low_bq: usize,   // Fragments with base quality below min_baseq
+    n_restored: usize,       // Fragments counted whose size includes the bases Marianas trimmed
     // Duplex tag tracking (for --duplex warning)
     duplex_tags_found: usize,
     // Diagnostics: BAM I/O monitoring (added for mFSD hang investigation)
@@ -264,12 +266,10 @@ fn get_duplex_weight(record: &bam::Record) -> f64 {
     
     // Method 2: Marianas read name format
     // Format: Marianas:UMI:chr:start:posCount:negCount:chr2:start2:pos2:neg2
-    if let Ok(qname) = std::str::from_utf8(record.qname()) {
-        if qname.starts_with("Marianas:") {
-            if let Some(family_size) = parse_marianas_family(qname) {
-                if family_size > 0 {
-                    return (family_size as f64).ln().max(1.0);
-                }
+    if is_marianas(record.qname()) {
+        if let Some(family_size) = std::str::from_utf8(record.qname()).ok().and_then(parse_marianas_family) {
+            if family_size > 0 {
+                return (family_size as f64).ln().max(1.0);
             }
         }
     }
@@ -1375,6 +1375,7 @@ pub fn calculate_mfsd(
                 }
             };
             let fasta_name = fasta_names.as_ref().and_then(|names| names[tid as usize].as_deref());
+            let contig_len = bam_contigs[tid as usize].1;
             
             // Fetch reads overlapping the variant anchor position only.
             // For indels, any read carrying the variant in its CIGAR must
@@ -1448,8 +1449,12 @@ pub fn calculate_mfsd(
                 }
                 
                 // Get fragment length first to apply size filter early
-                let tlen = record.insert_size().abs();
-                let frag_len = if tlen == 0 { record.seq().len() as i64 } else { tlen };
+                let at = Placement::of(&record, contig_len);
+                let frag_len = match at.length() as i64 {
+                    0 if at.is_restored() => record.seq().len() as i64 + 2 * MARIANAS_TRIM as i64,
+                    0 => record.seq().len() as i64,
+                    length => length,
+                };
                 
                 // Fragment size filter - skip discordant/chimeric reads with extreme TLEN
                 if frag_len < min_frag_len || frag_len > max_frag_len {
@@ -1484,8 +1489,7 @@ pub fn calculate_mfsd(
                 // reference could not be opened), or for a contig the reference lacks.
                 let gc_weight = match (&thread_fasta, fasta_name) {
                     (Some(fasta), Some(fasta_name)) => {
-                        let (frag_start, frag_end) = crate::fragment::tlen_span(
-                            record.pos(), record.cigar().end_pos(), record.insert_size(), frag_len as u64);
+                        let (frag_start, frag_end) = tlen_span(at.pos, at.end, at.tlen, frag_len as u64);
                         let on_target = targets.as_ref().is_some_and(|t| t.overlaps(&var.chrom, frag_start, frag_end));
                         crate::extract_motif::fragment_gc(fasta, fasta_name, frag_start, frag_end)
                             .map_or(1.0, |gc| models.factor(on_target, frag_len as u64, gc))
@@ -1521,6 +1525,7 @@ pub fn calculate_mfsd(
                 let qname_hash = hash_qname(record.qname());
                 match fragment_evidence.entry(qname_hash) {
                     std::collections::hash_map::Entry::Vacant(e) => {
+                        result.n_restored += usize::from(at.is_restored());
                         e.insert(FragmentMfsdEvidence {
                             best_class: class,
                             best_qual: base_qual,
@@ -1625,6 +1630,12 @@ pub fn calculate_mfsd(
         variants_with_alt, results.len(), 
         if !results.is_empty() { variants_with_alt as f64 / results.len() as f64 * 100.0 } else { 0.0 });
     
+    let total_restored: usize = results.iter().map(|(_, r)| r.n_restored).sum();
+    if total_restored > 0 {
+        info!("Marianas consensus reads: the sizes of {total_restored} fragments include the {MARIANAS_TRIM} bases \
+               trimmed at each end; no allele is read from those bases");
+    }
+
     // Log filter statistics
     if total_skipped_proper_pair > 0 || total_skipped_size > 0 || total_skipped_low_bq > 0 {
         info!("Filtered: {} improper-pair, {} out-of-size-range ({}-{}bp), {} low-baseq (<{})", 
