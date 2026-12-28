@@ -142,6 +142,32 @@ PON build's for each donor, work the same way.
 wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:
 to lower memory, lower `--threads`.
 
+### How a Fragment's Two Reads Are Used
+
+A fragment is written once, from its read 1: that read's outer end and the aligner's template
+length give the interval. Its two reads are joined by name as the BAM is read, and the log says how
+they compare:
+
+| In the log | The fragment is written | Meaning |
+|------------|:---:|---------|
+| pairs agree | yes | Both reads pass the filters, and their outermost bases are the interval written |
+| pairs that do not | yes | Both pass, and their outermost bases are another interval |
+| no read 2 joined | yes | Read 1 passes and no read 2 was joined to it |
+| read 2 refused | yes | Read 2 fails MAPQ, or the duplicate or proper-pair filter |
+| no read 1 joined | **no** | Read 2 passes and no read 1 was joined to it |
+| read 1 refused | **no** | Read 2 passes; read 1 fails MAPQ, or the duplicate or proper-pair filter |
+
+A read is joined to none when the BAM lacks its mate, or holds it unmapped, QC-fail or with a template
+length outside the limits. Such a read 2 is a fragment that `extract` loses today, as is one whose
+read 1 is refused. A read can also miss a mate that the BAM does hold: when the two start further
+apart than the maximum length, when several fragments share one name, or when a mate position is wrong
+within the maximum length of one of the 10 Mb borders between the parts that threads read. If both
+pass, each is then counted in its own row and nothing is lost: the fragment is written from its read 1.
+
+Fragments that the blacklist excludes are in none of the counts. The end motifs come from every read
+that passes and is at least as long as a motif, so a lost fragment still gives one unless its read is
+shorter.
+
 ### GC Correction Factors Format
 
 | Column | Description |

@@ -185,8 +185,8 @@ class ExtractionResult:
     gc_observations_ontarget: Dict[Any, Any] = field(default_factory=dict)
     gc_expected_ontarget: Dict[Any, Any] = field(default_factory=dict)
 
-    # Contig guard counts from extract (fragments_on_missing_contig, gc_fetch_failed)
-    contig_guard: Dict[str, int] = field(default_factory=dict)
+    # Fragments without GC, and how each fragment's two reads joined: named in _core.pyi
+    fragment_counts: Dict[str, int] = field(default_factory=dict)
 
     # Derived data
     mds_score: float = 0.0
@@ -341,8 +341,11 @@ def extract_sample(
         exclude_regions: BED file for excluded regions (blacklist)
         write_bed: Whether to write BED.gz output (default: True)
         output_dir: Directory for BED.gz (required if write_bed=True). The engine writes
-            `{sample}.bed.gz` there and nothing else, over any BED already there: a sample's
-            folder gets its BED from `extract_to_folder`, which passes a staging folder here
+            `{sample}.bed.gz` there and nothing else, over any BED already there. After an error,
+            use no BED found there: it can be an earlier one, or one this call wrote. Two calls
+            for one sample must not share the folder, since one that fails can remove the other's
+            BED. A sample's folder gets its BED from `extract_to_folder`, which passes a new
+            staging folder here
         sample_name: Sample ID (derived from input filename if None)
         genome: Genome build for asset resolution (default: hg19)
         gc_correct: Whether this extraction's GC models will be fitted (default: True). Only
@@ -469,16 +472,16 @@ def extract_sample(
         em_counts_on_raw,
         bpm_counts_on_raw,
         gc_obs_on,
-        contig_guard,
+        fragment_counts,
         gc_expected_on,
     ) = result
 
     # Fragments on contigs the reference lacks (decoys, alts) and failed fetches have no GC and
     # enter no GC model; a wrong reference was already refused by extract.
-    contig_guard = dict(contig_guard or {})
+    fragment_counts = dict(fragment_counts or {})
     check_reference_contigs(
-        contig_guard.get("fragments_on_missing_contig", 0),
-        contig_guard.get("gc_fetch_failed", 0),
+        fragment_counts.get("fragments_on_missing_contig", 0),
+        fragment_counts.get("gc_fetch_failed", 0),
         fragment_count,
     )
 
@@ -528,7 +531,7 @@ def extract_sample(
         bpm_counts_ontarget=bpm_counts_ontarget,
         gc_observations_ontarget=gc_observations_ontarget,
         gc_expected_ontarget=dict(gc_expected_on),
-        contig_guard=contig_guard,
+        fragment_counts=fragment_counts,
         mds_score=mds_score,
         kmer_frequencies=kmer_frequencies,
         is_panel_mode=is_panel_mode,
@@ -966,9 +969,9 @@ def write_extraction_outputs(
         "filters_blacklist_sha256": result.blacklist_sha256,
         "gc_correction_computed": False,  # True below only if a table was written
         "fragments_on_missing_contig": int(
-            result.contig_guard.get("fragments_on_missing_contig", 0)
+            result.fragment_counts.get("fragments_on_missing_contig", 0)
         ),
-        "gc_fetch_failed": int(result.contig_guard.get("gc_fetch_failed", 0)),
+        "gc_fetch_failed": int(result.fragment_counts.get("gc_fetch_failed", 0)),
         "timestamp": datetime.now().isoformat(),
         # Which code made the folder: a folder extracted from a BED holds this record alone, and
         # build-pon reads its donors' code from it (#99).

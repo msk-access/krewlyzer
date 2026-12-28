@@ -260,7 +260,7 @@ CLAIMS: Tuple[Claim, ...] = (
         "60",
         RustPattern(
             "extract_motif.rs",
-            r"\(\(tlen\.saturating_sub\((\d+)\)\) / \d+\)",
+            r"\(length\.saturating_sub\((\d+)\) / \d+\)",
             "GC observation length-bin floor",
         ),
         "the GC guide's first observed length bin starts here",
@@ -270,7 +270,7 @@ CLAIMS: Tuple[Claim, ...] = (
         "5",
         RustPattern(
             "extract_motif.rs",
-            r"\(\(tlen\.saturating_sub\(\d+\)\) / (\d+)\)",
+            r"\(length\.saturating_sub\(\d+\) / (\d+)\)",
             "GC observation length-bin width",
         ),
         "the GC guide's observed length bins are this wide",

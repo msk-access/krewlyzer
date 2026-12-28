@@ -51,7 +51,9 @@ The performance-critical functions are implemented in Rust and exposed to Python
 |--------|------|---------|
 | `lib.rs` | 4KB | PyO3 module definition, thread config |
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
-| `extract_motif.rs` | 17KB | BAM parsing, fragment extraction, motif counting |
+| `fragment.rs` | 17KB | One fragment, joined from both its reads, and the span rule extraction and mFSD share |
+| `intervals.rs` | 5KB | The one overlap rule, a sorted search, for the targets and the blacklist |
+| `extract_motif.rs` | 37KB | BAM parsing, fragment extraction and motif counting from `fragment.rs`'s records |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |
 | `region_mds.rs` | 18KB | Per-region MDS analysis (Helzer et al.) |
 | `region_entropy.rs` | 15KB | TFBS/ATAC region entropy with panel support |
@@ -64,7 +66,7 @@ The performance-critical functions are implemented in Rust and exposed to Python
 | `gc_correction.rs` | 20KB | LOESS-based GC bias correction |
 | `pon_model.rs` | 7KB | PON model loading and hybrid correction |
 | `gc_reference.rs` | 20KB | Pre-computed GC reference generation |
-| `filters.rs` | 3KB | Fragment filtering logic |
+| `filters.rs` | 3KB | Which reads extraction uses |
 | `pon_builder.rs` | 15KB | PON model construction |
 | `uxm.rs` | 12KB | Fragment-level methylation (UXM) |
 

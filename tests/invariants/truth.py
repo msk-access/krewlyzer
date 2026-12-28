@@ -27,7 +27,7 @@ Conventions decided here:
   0.0, when the insert has none.
 
 ``make_reference`` in ``synth.py`` is not reused: these cases need an N block, a
-contig past the extractor's 10 Mb chunk and a contig absent from the FASTA, and
+contig past the extractor's first chunk and a contig absent from the FASTA, and
 changing its random sequence would change the fixtures of every test built on it.
 """
 
@@ -41,14 +41,16 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import pysam
 
+from krewlyzer import _core
+
 from .synth import R1_FWD, R1_REV, R2_FWD, R2_REV, Contig, _header
 
 READ_LEN = 50
 QUAL = 40  # 'I'
 
-#: The extractor fetches in 10 Mb chunks (extract_motif.rs); CHUNK_CONTIG is
+#: The extractor reads a contig in chunks of this many bases; CHUNK_CONTIG is
 #: long enough to put a fragment's mates on either side of that boundary.
-CHUNK = 10_000_000
+CHUNK = _core.extract_motif.CHUNK_BP
 MAIN = Contig("chr1", 200_000)
 CHUNK_CONTIG = Contig("chr2", CHUNK + 1_000)
 ABSENT = Contig("chrZ", 10_000)  # in the BAM header, not in the FASTA
