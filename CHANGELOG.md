@@ -327,7 +327,7 @@ All notable changes to this project will be documented in this file.
 - **`AGENTS.md` has testing rules.** An existing test of the same behaviour gets a new row before a
   new test is added. A pull request's description starts with its fault list: one line for each
   kind of fault it guards against, naming the one test function that guards it, new or with a new
-  row. Any other case is a row in a table, and a new test on no line is retired before merge.
+  row in its file. Any other case is a row in a table, and a new test on no line is retired.
   Tests cover public behaviour only, a failing test is fixed or replaced rather than joined by a
   second, and every PR summary lists the tests added, modified and deleted, with a line of
   justification for each new one. A test audit is due on request, or when a module's tests pass

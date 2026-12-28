@@ -93,9 +93,9 @@ symbols at link time on Linux.
 - Search existing tests first; add a row there if one fits.
 - A pull request's description starts with each kind of fault it
   guards against: one line, one test function, new or with a new
-  row. Every other case is a row in a table. A new test that fits
-  no line is retired before merge. CI checks this where a pull
-  request into `develop` adds tests (`scripts/check_fault_list.py`).
+  row in its file. Every other case is a row in a table. A new
+  test that fits no line is retired before merge. CI checks this
+  for tests added to `develop` (`scripts/check_fault_list.py`).
 - Test public behavior only. No tests of private helpers,
   and no tests whose only assertion is that a mock was called.
 - When a test fails, fix or replace it. Do not add a second

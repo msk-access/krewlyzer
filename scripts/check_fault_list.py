@@ -8,8 +8,8 @@ request guards against, with the one test function that guards it, in backticks:
 
 Where there are new test functions, it fails when one is on no line, when a line names no test of a
 changed test file, and when a line names two. A test that moved is not new, a renamed one is, and a
-line may name an old test that got a new row. It cannot tell when two lines are really one fault:
-the reader does.
+line may name an old test that got a new row in its file. It cannot tell when two lines are really
+one fault: the reader does.
 
 On trial for the 20 pull requests merged into develop after the one that added it; then the
 operator keeps or drops it. The baseline: a median of 10 new test functions per code pull request
@@ -28,7 +28,8 @@ from pathlib import Path
 
 TEST_FILES = (":(top,glob)tests/**/test_*.py", ":(top,glob)rust/**/*.rs")
 RUST_TEXT = re.compile(  # comments, strings and characters: no code is in them
-    r"""//[^\n]*|/\*.*?\*/|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'""", re.DOTALL
+    r"""//[^\n]*|/\*.*?\*/|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.[^']*|[^'\\])'""",
+    re.DOTALL,
 )
 RUST_TEST = re.compile(r"#\[(?:test|rstest)\b.*?\bfn\s+(\w+)", re.DOTALL)
 QUOTED = re.compile(r"`(?:[^`]*::)?(\w+)(?:\[[^`]*\])?`")
@@ -40,24 +41,14 @@ def git(*args: str) -> str:
     ).stdout
 
 
-def collected(scope: ast.AST) -> bool:
-    """Whether pytest looks for tests in it: a module, a Test* class, a unittest TestCase."""
-    return isinstance(scope, ast.Module) or (
-        isinstance(scope, ast.ClassDef)
-        and (
-            scope.name.startswith("Test")
-            or any(ast.unparse(base).endswith("TestCase") for base in scope.bases)
-        )
-    )
-
-
 def test_names(path: str, source: str) -> list[str]:
     if path.endswith(".rs"):
         return RUST_TEST.findall(RUST_TEXT.sub(" ", source))
     return [
         node.name
         for scope in ast.walk(ast.parse(source))
-        if collected(scope)
+        # Any class: one that is not Test* may be the base of one that is.
+        if isinstance(scope, (ast.Module, ast.ClassDef))
         for node in scope.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         and node.name[:5] == "test_"
@@ -88,7 +79,7 @@ def fault_lines(description: str) -> list[str]:
         if line.startswith(("- ", "* ")):
             lines.append(line)
         elif lines and (
-            line.startswith("  ") or not (after_blank or line.startswith("#"))
+            line.startswith("  ") or not (after_blank or re.match("#+ ", line))
         ):
             lines[-1] += f" {line.strip()}"
         elif line.strip():

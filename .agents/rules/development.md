@@ -103,7 +103,7 @@ Two consequences worth knowing before you lose an hour to either:
 
 ### Which CI runs on which change
 
-Two workflows, split by cost rather than by topic:
+Four workflows, split by cost rather than by topic:
 
 | workflow | path filter | runs |
 |---|---|---|
