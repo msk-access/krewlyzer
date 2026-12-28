@@ -110,6 +110,7 @@ Two workflows, split by cost rather than by topic:
 | `quick-checks.yml` | **none** | PHI / secret scan; the tests that read markdown |
 | `test.yml` | skips `docs/**`, `**.md`, `mkdocs.yml` | maturin build, full pytest, wheel, Docker, `cargo test`, lint, `nextflow lint` |
 | `docs.yml` | docs paths on PRs | aggregate check, `mkdocs build --strict` |
+| `fault-list.yml` | none, but only PRs into `develop`; again when the description is edited | the PR's fault list against its new tests (`AGENTS.md`, "Testing rules") |
 
 The filter on `test.yml` is only safe because `quick-checks.yml` runs everything
 a markdown-only change can break. Two consequences:
