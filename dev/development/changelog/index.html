@@ -3250,6 +3250,12 @@
 <h2 id="unreleased">[Unreleased]</h2>
 <h3 id="added">Added</h3>
 <ul>
+<li><strong>CI checks a pull request's fault list.</strong> <code>fault-list.yml</code> runs <code>scripts/check_fault_list.py</code> on
+  every pull request into <code>develop</code>, and again when its description is edited. Where there are new
+  test functions, Python or Rust, it fails when one is on no line of the list at the top of the
+  description, or when a line names no test of a changed test file, or two. It is on trial for 20
+  merged pull requests, against a baseline of a median of 10 new test functions per code pull
+  request.</li>
 <li><strong>The extraction record says whose ends were restored, and where the motif letters come from.</strong>
 <code>{sample}.metadata</code> gains <code>ends_restored</code>, the number of fragments placed as they were before
   Marianas trimmed their reads, and <code>end_motif_source</code>: <code>reads</code>, <code>reference</code>, <code>mixed</code> when the
@@ -3568,9 +3574,10 @@ motifs start 3 bases further in. No check refuses a <abbr title="Panel of Normal
   printed the command replaced the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> already there with one built from fewer donors than asked.
 - <strong>The Rust floor is 1.88 (was 1.87).</strong> <code>sha2</code> 0.11, which <code>rust/build.rs</code> uses to hash the
   sources the extension is built from (#99), requires it; <code>rust/Cargo.toml</code> declared 1.87.
-- <strong><code>AGENTS.md</code> has testing rules.</strong> One test per behaviour, with input variations parametrized
-  (pytest's <code>parametrize</code>, <code>rstest</code> in Rust). An existing test of the same behaviour is extended
-  before a new one is added, and no new test file is added where one already covers the module.
+- <strong><code>AGENTS.md</code> has testing rules.</strong> An existing test of the same behaviour gets a new row before a
+  new test is added. A pull request's description starts with its fault list: one line for each
+  kind of fault it guards against, naming the one test function that guards it, new or with a new
+  row in its file. Any other case is a row in a table, and a new test on no line is retired.
   Tests cover public behaviour only, a failing test is fixed or replaced rather than joined by a
   second, and every PR summary lists the tests added, modified and deleted, with a line of
   justification for each new one. A test audit is due on request, or when a module's tests pass
