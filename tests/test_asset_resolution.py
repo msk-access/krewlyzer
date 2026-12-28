@@ -414,10 +414,9 @@ class TestResolveExcludeRegions:
         bed = tmp_path / "mine.bed"
         bed.write_text("chr1\t0\t10\n")
         mock_assets.exclude_regions = tmp_path / "bundled.bed.gz"
-        assert resolve_exclude_regions(bed, mock_assets, mock_logger) == (
-            bed,
-            "explicit",
-        )
+        blacklist, source = resolve_exclude_regions(bed, mock_assets, mock_logger)
+        assert (blacklist.path, source) == (str(bed), "explicit")
+        assert blacklist.n_intervals == 1
 
     def test_an_explicit_file_that_does_not_exist_is_an_error(
         self, mock_assets, mock_logger, tmp_path
@@ -425,10 +424,17 @@ class TestResolveExcludeRegions:
         with pytest.raises(ValueError, match="nope.bed"):
             resolve_exclude_regions(tmp_path / "nope.bed", mock_assets, mock_logger)
 
+    def test_a_file_cut_short_is_an_error(self, mock_assets, mock_logger, tmp_path):
+        """The lines before the cut decompress: read as a shorter blacklist, it left in the
+        fragments of the regions after it."""
+        bed = tmp_path / "blacklist.bed.gz"
+        bed.write_bytes(gzip.compress(b"chr1\t100\t200\n" * 9999)[:-60])
+        with pytest.raises(ValueError, match=r"^blacklist\.bed\.gz cannot be "):
+            resolve_exclude_regions(bed, mock_assets, mock_logger)
+
     def test_an_explicit_pipe_is_an_error(self, mock_assets, mock_logger, tmp_path):
-        """A pipe, as process substitution gives, would be read once for the record's digest
-        and the filter would get nothing. Refused here, before anything reads it: a run that
-        read it would wait for a writer."""
+        """What process substitution gives. Refused before anything reads it: a run that read it
+        would wait for a writer."""
         import os
 
         pipe = tmp_path / "regions.pipe"
@@ -437,8 +443,7 @@ class TestResolveExcludeRegions:
             resolve_exclude_regions(pipe, mock_assets, mock_logger)
 
     def test_an_explicit_device_is_an_error(self, mock_assets, mock_logger):
-        """`/dev/zero` was read without end for the record's digest, and a terminal waited for
-        input (seventh review)."""
+        """`/dev/zero` was read without end, and a terminal waited for input."""
         with pytest.raises(ValueError, match="is not a regular file"):
             resolve_exclude_regions(Path("/dev/zero"), mock_assets, mock_logger)
 
@@ -446,21 +451,19 @@ class TestResolveExcludeRegions:
         """The one device taken: it reads as an empty file."""
         import os
 
-        assert resolve_exclude_regions(Path(os.devnull), mock_assets, mock_logger) == (
-            Path(os.devnull),
-            "explicit",
+        blacklist, _ = resolve_exclude_regions(
+            Path(os.devnull), mock_assets, mock_logger
         )
+        assert (blacklist.path, blacklist.n_intervals) == (os.devnull, 0)
 
     def test_the_genomes_bundled_blacklist_by_default(
         self, mock_assets, mock_logger, tmp_path
     ):
         bundled = tmp_path / "hg19-blacklist.v2.bed.gz"
-        bundled.write_bytes(b"")
+        bundled.write_bytes(gzip.compress(b"chr1\t0\t10\n"))
         mock_assets.exclude_regions = bundled
-        assert resolve_exclude_regions(None, mock_assets, mock_logger) == (
-            bundled,
-            "bundled",
-        )
+        blacklist, source = resolve_exclude_regions(None, mock_assets, mock_logger)
+        assert (blacklist.path, source) == (str(bundled), "bundled")
 
     def test_no_bundled_blacklist_is_an_error(self, mock_assets, mock_logger, tmp_path):
         """It was a warning, and the run went on keeping blacklisted fragments, exit 0."""
@@ -513,7 +516,5 @@ class TestResolveExcludeRegions:
         empty = tmp_path / "nothing.bed"
         empty.write_text("")
         mock_assets.exclude_regions = tmp_path / "absent.bed.gz"
-        assert resolve_exclude_regions(empty, mock_assets, mock_logger) == (
-            empty,
-            "explicit",
-        )
+        blacklist, source = resolve_exclude_regions(empty, mock_assets, mock_logger)
+        assert (blacklist.path, source) == (str(empty), "explicit")

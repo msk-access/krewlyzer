@@ -112,7 +112,7 @@ from typing import TYPE_CHECKING, Optional, Dict, List
 import sys
 
 if TYPE_CHECKING:
-    from krewlyzer._core import Targets
+    from krewlyzer._core import Blacklist, Targets
 
 
 @dataclass
@@ -141,7 +141,7 @@ class ResolvedAsset:
 
     @classmethod
     def of_regions(
-        cls, name: str, regions: Optional["Targets"], source: str
+        cls, name: str, regions: Optional["Targets | Blacklist"], source: str
     ) -> "ResolvedAsset":
         """The asset of a region file the run has read, with its number of intervals."""
         if regions is None:

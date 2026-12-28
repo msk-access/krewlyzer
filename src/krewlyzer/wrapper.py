@@ -264,7 +264,6 @@ def run_all(
     # When called directly (not via CLI), typer.Option defaults remain as
     # OptionInfo objects. Resolve them to their intended values.
     resolved_target_regions = _resolve_path(target_regions)
-    resolved_exclude_regions = _resolve_path(exclude_regions)
     resolved_bisulfite_bam = _resolve_path(bisulfite_bam)
     resolved_variants = _resolve_path(variants)
     resolved_mfsd_bam = _resolve_path(mfsd_bam)
@@ -415,8 +414,8 @@ def run_all(
 
     # The blacklist, by the rule extract and motif use
     try:
-        resolved_exclude_regions, _ = resolve_exclude_regions(
-            resolved_exclude_regions, assets, logger
+        blacklist, _ = resolve_exclude_regions(
+            _resolve_path(exclude_regions), assets, logger
         )
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
@@ -453,7 +452,7 @@ def run_all(
                     maxlen=maxlen,
                     skip_duplicates=skip_duplicates,
                     require_proper_pair=require_proper_pair,
-                    blacklist=resolved_exclude_regions,
+                    blacklist=blacklist,
                 ),
                 # E1 decides a table only gene FSC writes, which needs an assay: as run_features.
                 **(
@@ -904,7 +903,7 @@ def run_all(
                         skip_duplicates=skip_duplicates,
                         require_proper_pair=require_proper_pair,
                         targets=targets,
-                        exclude_regions=resolved_exclude_regions,
+                        blacklist=blacklist,
                         genome=genome,
                         assay=assay if isinstance(assay, str) else None,
                         compute_gc_factors=resolved_gc_correct,
@@ -924,7 +923,7 @@ def run_all(
                         skip_duplicates=skip_duplicates,
                         require_proper_pair=require_proper_pair,
                         targets=targets,
-                        exclude_regions=resolved_exclude_regions,
+                        blacklist=blacklist,
                         write_bed=False,
                         sample_name=sample,
                         genome=genome,

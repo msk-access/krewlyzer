@@ -51,7 +51,7 @@ This model is used for bias correction and z-score normalization during sample p
 | `-G, --genome` | hg19 | Genome build (hg19/GRCh37/hg38/GRCh38) |
 | `-T, --target-regions` | None | BED file with target regions (panel mode) |
 | `--skip-target-regions` | False | Force WGS mode (ignore bundled targets from --assay) |
-| `-x, --exclude-regions` | Bundled blacklist | Blacklist BED applied when extracting BAM donors: the genome's bundled one by default, as `run-all` applies to every sample scored against the PON, and an error if it is missing. A BED.gz donor is not extracted: the record beside it must name this blacklist. To exclude nothing, pass an empty file. With `--from-outputs`, nothing is extracted: `-x` names the blacklist every donor's record must carry, and without it the donors' records must agree |
+| `-x, --exclude-regions` | Bundled blacklist | Blacklist BED applied when extracting BAM donors: the genome's bundled one by default, as `run-all` applies to every sample scored against the PON, and an error if it is missing. A BED.gz donor is not extracted: the record beside it must name this blacklist. To exclude nothing, pass an empty file. A line that cannot be read is an error, as for [`extract`](../features/core/extract.md). With `--from-outputs`, nothing is extracted: `-x` names the blacklist every donor's record must carry, and without it the donors' records must agree |
 | `-W, --wps-anchors` | Built-in | WPS anchors BED.gz (merged TSS+CTCF) |
 | `-b, --bin-file` | Built-in | Bin file for FSC/FSR |
 | `--temp-dir` | System temp | Directory for temporary files |
@@ -406,10 +406,9 @@ models as arguments:
     `validate-pon` only says the install has the PON rebuild work, not the
     fixes since. `scripts/check_pon_env.py` asks the code itself, running each
     fix on input whose answer is known, and exits 1 naming the one missing:
-    among them, that extraction refuses a blacklist that is not there and that
-    `build-pon` applies one to its donors. An install without those extracts
-    every donor with no blacklist, while `run-all` scores samples with one, and
-    still exits 0.
+    among them, that a blacklist line it cannot read is refused and that
+    `build-pon` applies a blacklist to its donors. An install without those
+    extracts donors with none of it, or only part, and still exits 0.
 
     The script runs both checks and refuses in either case, but check anyway.
     It finds `check_pon_env.py` in the checkout it was submitted from

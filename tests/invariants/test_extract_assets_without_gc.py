@@ -45,7 +45,7 @@ def extraction_inputs(monkeypatch):
         seen.append(
             {
                 "targets": kwargs["targets"] and kwargs["targets"].path,
-                "exclude_regions": kwargs.get("exclude_regions"),
+                "blacklist": kwargs["blacklist"].path,
             }
         )
         return real(*args, **kwargs)
@@ -86,7 +86,7 @@ def test_extract_applies_the_assays_targets_and_blacklist(
     assert extraction_inputs == [
         {
             "targets": str(assets.get_target_bed(ASSAY)),
-            "exclude_regions": assets.exclude_regions,
+            "blacklist": str(assets.exclude_regions),
         }
     ], f"extract {gc_flag} did not resolve the assay's targets and the blacklist"
 

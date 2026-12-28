@@ -35,7 +35,8 @@ impl Blacklist {
         self.0.len()
     }
 
-    /// Whether a region overlaps `[start, end)` on `contig` (with or without `chr`).
+    /// Whether a region overlaps `[start, end)` on `contig` (with or without `chr`). A fragment of
+    /// length 0 inside a region does.
     pub fn overlaps(&self, contig: &str, start: u64, end: u64) -> bool {
         self.0.intervals.overlaps(contig, start, end)
     }

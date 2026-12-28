@@ -93,8 +93,8 @@ def _extract_bed(tmp_path: Path, sample) -> List[Tuple[str, int, int]]:
         1,  # threads
         str(bed_out),  # <- the writer under test; previously passed None
         None,  # motif prefix
-        None,  # exclude
-        None,  # target regions
+        None,  # blacklist
+        None,  # targets
         True,  # skip duplicates
         True,  # require proper pair
         True,  # silent

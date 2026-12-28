@@ -20,7 +20,6 @@ fails loudly with the remedy. Run it before any PON build:
 
 from __future__ import annotations
 
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -216,51 +215,23 @@ def probe_fsd_accepts_any_format() -> tuple[bool, str]:
     return True, "FSD reads parquet as well as TSV"
 
 
-_EXTRACT_WITH_A_MISSING_BLACKLIST = """
-import sys
-from pathlib import Path
-from krewlyzer.core.sample_processor import extract_sample
-bam, reference, missing = map(Path, sys.argv[1:])
-try:
-    extract_sample(bam, reference, exclude_regions=missing, write_bed=False)
-except ValueError as exc:
-    sys.exit(0 if missing.name in str(exc) else f"refused, not for the blacklist: {exc}")
-sys.exit("a missing blacklist was run as none")
-"""
+def probe_blacklist_line_it_cannot_read() -> tuple[bool, str]:
+    """A line of the blacklist that cannot be read must be an error naming it.
 
-
-def probe_extraction_refuses_a_missing_blacklist() -> tuple[bool, str]:
-    """`extract_sample` must refuse a blacklist path that is not there.
-
-    It used to treat one as no blacklist: every blacklisted fragment kept, the
-    record saying none applied, exit 0. build-pon reaches it without the CLI's
-    resolver, so this is the only check on that path. The input and reference
-    only need to exist: the refusal comes before either is read. Run in a child
-    process, because an install without the fix goes on to hand the empty input
-    to the extractor, which crashes rather than raising.
+    It was skipped: a blacklist with spaces for tabs removed nothing, under a
+    record that named it as applied. An install from before the fix has no
+    `Blacklist`: it read the file once to apply it and again to record it.
     """
+    from krewlyzer._core import Blacklist
+
     with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        bam, reference = root / "probe.bam", root / "probe.fa"
-        bam.touch()
-        reference.touch()
-        missing = root / "no_such_blacklist.bed"
-        child = subprocess.run(
-            [sys.executable, "-c", _EXTRACT_WITH_A_MISSING_BLACKLIST]
-            + [str(bam), str(reference), str(missing)],
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-    if child.returncode == 0:
-        return True, "a blacklist that is not there is an error"
-    if child.returncode < 0:
-        return False, (
-            f"went on to extract (killed by signal {-child.returncode}): a missing "
-            "blacklist is still run as none"
-        )
-    lines = child.stderr.strip().splitlines()
-    return False, lines[-1] if lines else f"exit {child.returncode}"
+        bed = Path(directory) / "blacklist.bed"
+        bed.write_text("chr1 145000 155000\n")
+        try:
+            Blacklist.read(bed)
+        except ValueError as exc:
+            return f"{bed.name} line 1: " in str(exc), str(exc)
+    return False, "a line with spaces for tabs was skipped"
 
 
 def probe_build_pon_resolves_a_blacklist() -> tuple[bool, str]:
@@ -310,8 +281,8 @@ PROBES = (
     ("entropy z-score (region_entropy.rs)", probe_entropy_zscore),
     ("FSD format normalisation", probe_fsd_accepts_any_format),
     (
-        "blacklist refused when missing (extract_sample)",
-        probe_extraction_refuses_a_missing_blacklist,
+        "blacklist line that cannot be read (_core.Blacklist)",
+        probe_blacklist_line_it_cannot_read,
     ),
     ("blacklist applied to donors (build-pon)", probe_build_pon_resolves_a_blacklist),
 )

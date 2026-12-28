@@ -554,7 +554,7 @@ BLACKLIST_COLUMN = "filters_blacklist_sha256"
 
 
 def recorded_blacklist(record: Path) -> Optional[str]:
-    """The blacklist an extraction applied, by `blacklist_digest` ("" for none), as the record at
+    """The blacklist an extraction applied, by `regions_digest` ("" for none), as the record at
     ``record`` (a path without its extension) says; None when there is none or it does not say.
     Raises `UnreadableTableError` when the record exists and cannot be read: it may say.
     """

@@ -26,7 +26,7 @@ import os
 from pathlib import Path
 from typing import Optional, Tuple, TYPE_CHECKING
 
-from krewlyzer._core import Targets
+from krewlyzer._core import Blacklist, Targets
 
 if TYPE_CHECKING:
     from krewlyzer.assets import AssetManager
@@ -298,26 +298,18 @@ def resolve_pon_model(
 # =============================================================================
 
 
-def require_blacklist_file(path: Path) -> None:
-    """The one rule for a blacklist that was asked for: it must be a file, not a Git LFS pointer.
+def read_blacklist(path: Path) -> Blacklist:
+    """The blacklist in the file ``path``, by the one rule for a blacklist that was asked for: a
+    file, not a Git LFS pointer, whose every line can be read (`Blacklist.read`). A line the
+    filter could not read was skipped without a word, so a blacklist with spaces for tabs removed
+    nothing, under a record that named it as applied.
 
-    Applied by `resolve_exclude_regions`, to the file given and to the bundled one, and again by
-    `extract_sample`, which every fragment reader reaches -- `build-pon` too, through
-    `process_sample`, without the resolver. Either
-    failure used to run as "no blacklist": every blacklisted fragment kept, a record saying
-    none applied, exit 0.
-
-    Its bytes are the blacklist's digest in the record (`blacklist_digest`), read before the
-    filter reads them, so it must read the same twice, and end: a regular file. `/dev/null`
-    reads as an empty file, so it is one, and is the usual "exclude nothing". A directory
-    raised IsADirectoryError; a pipe is drained by the digest; a socket raised, a terminal
-    hung and /dev/zero read without end. Not caught, on macOS only: `/dev/stdin` or
-    `/dev/fd/N` open on a regular file pass as that file, but share its read position, so the
-    filter reads nothing after the digest (Linux opens it anew).
+    A regular file, because a device may never end. `/dev/null` reads as an empty file, so it is
+    one, and is the usual "exclude nothing".
 
     Raises:
         ValueError: the path does not exist, is a directory, is not a regular file other than
-            `/dev/null`, or is a Git LFS pointer.
+            `/dev/null`, is a Git LFS pointer, or holds a line that cannot be read.
     """
     if not path.exists():
         raise ValueError(f"Exclude regions file not found: {path}")
@@ -326,39 +318,45 @@ def require_blacklist_file(path: Path) -> None:
     if not (path.is_file() or os.path.samefile(path, os.devnull)):
         raise ValueError(
             f"Exclude regions {path} is not a regular file (a pipe, as process "
-            "substitution gives, a socket or a device): it is read once for the record's "
-            "digest and again by the filter, which a pipe cannot serve and a device may "
-            "never end. Pass a file, or /dev/null to exclude nothing."
+            "substitution gives, a socket or a device), which may never end. Pass a file, or "
+            "/dev/null to exclude nothing."
         )
     _refuse_an_lfs_pointer(path, "Exclude regions")
+    return Blacklist.read(path)
 
 
 def resolve_exclude_regions(
     explicit_path: Optional[Path],
     assets: "AssetManager",
     log: Optional[logging.Logger] = None,
-) -> Tuple[Optional[Path], str]:
+) -> Tuple[Blacklist, str]:
     """The blacklist every fragment reader applies: the one given, else the genome's bundled one.
+    The one read of it a run makes, as `resolve_target_regions` is of the targets.
 
     Shared by `extract`, `run-all` and `motif`, so one sample's tables all exclude the same
     fragments. `motif` excluded none, so its motif tables counted fragments run-all's dropped.
 
-    Returns ``(path, source)``, source ``explicit`` or ``bundled``.
-
-    The file given or the bundled one, each is held to `require_blacklist_file`.
+    Returns ``(blacklist, source)``, source ``explicit`` or ``bundled``.
 
     Raises:
-        ValueError: an explicit file that does not exist (it used to be used as given); no
-            explicit file and no bundled blacklist for the genome (it used to be a warning,
-            and the run kept the blacklisted fragments and exited 0); or either file failing
-            `require_blacklist_file`: a directory, not a regular file other than `/dev/null`,
-            or a Git LFS pointer.
+        ValueError: no explicit file and no bundled blacklist for the genome (it used to be a
+            warning, and the run kept the blacklisted fragments and exited 0), or a file
+            `read_blacklist` refuses, explicit or bundled.
     """
     log = log or logger
     if explicit_path is not None:
-        require_blacklist_file(Path(explicit_path))
-        log.info(f"Exclude regions: {Path(explicit_path).name} (explicit)")
-        return Path(explicit_path), "explicit"
+        blacklist, source = read_blacklist(Path(explicit_path)), "explicit"
+    else:
+        blacklist, source = _read_bundled_blacklist(assets), "bundled"
+    log.info(
+        f"Exclude regions: {Path(blacklist.path).name} ({source}), "
+        f"{blacklist.n_intervals:,} regions"
+    )
+    return blacklist, source
+
+
+def _read_bundled_blacklist(assets: "AssetManager") -> Blacklist:
+    """The genome's bundled blacklist, or a ValueError that says how to do without it."""
     bundled = assets.exclude_regions
     ways_out = (
         "Pass one with --exclude-regions (an empty file excludes nothing), or point "
@@ -372,13 +370,11 @@ def resolve_exclude_regions(
             + f": without it blacklisted fragments would be kept. {ways_out}"
         )
     try:
-        require_blacklist_file(bundled)
+        return read_blacklist(bundled)
     except ValueError as e:
         raise ValueError(
             f"The bundled blacklist is not usable. {e}. {ways_out}"
         ) from None
-    log.info(f"Exclude regions: {bundled.name} (bundled)")
-    return bundled, "bundled"
 
 
 # =============================================================================

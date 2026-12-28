@@ -1,27 +1,23 @@
-"""A blacklist that was asked for and is not there is an error on every path into extraction.
+"""A blacklist that was asked for is the one applied and the one recorded, or the run is refused.
 
-`extract_sample` used to apply `exclude_regions` only when the file existed: a path that did not
-was treated as no blacklist, so the run kept every blacklisted fragment, recorded
-`filters_blacklist_sha256=""` ("none applied") and exited 0. The CLI tools resolve the blacklist
-first (`resolve_exclude_regions`, which refuses a missing file), but `process_sample` -- the path
-`build-pon` takes -- and any direct caller handed the path straight through. The refusal now
-lives in `extract_sample` itself, which every one of them reaches, so there is one rule.
+A file that did not exist was once treated as no blacklist, and a line that could not be read as no
+region: the run kept the fragments the blacklist should remove and exited 0. The resolver
+(`resolve_exclude_regions`) refuses both, for every command; what else it refuses is tested in
+`test_asset_resolution.py`.
 
-`None` -- no blacklist asked for -- is still a run with none applied, recorded as such.
+`None`, no blacklist asked for, is a run with none applied, recorded as such.
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
-import subprocess
-import sys
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
-from conftest import requires_data
-from krewlyzer.core.sample_processor import SampleParams, extract_sample, process_sample
+from conftest import plain, requires_data
 
 from .buildpon import (
     bed_donor,
@@ -30,16 +26,11 @@ from .buildpon import (
     kept_bed,
     synth_build_pon,
 )
+from .runall import synth_run_all
 from .synth import BASELINE, BLACKLIST_WINDOW, make_sample
 
 #: Every donor here is made by `OWN_COMMIT`, and every build here runs as it.
 pytestmark = [pytest.mark.invariant, pytest.mark.usefixtures("one_commit")]
-
-LFS_POINTER = (
-    "version https://git-lfs.github.com/spec/v1\n"
-    "oid sha256:" + "0" * 64 + "\n"
-    "size 12345\n"
-)
 
 
 @pytest.fixture(scope="module")
@@ -47,173 +38,56 @@ def sample(tmp_path_factory):
     return make_sample(tmp_path_factory.mktemp("missing_blacklist_in"), BASELINE)
 
 
-def _extract(sample, out, exclude_regions):
-    return extract_sample(
-        sample.bam,
-        sample.reference,
-        threads=1,
-        exclude_regions=exclude_regions,
-        write_bed=True,
-        output_dir=out,
-        sample_name="S",
-    )
-
-
-def test_extract_sample_refuses_a_blacklist_that_does_not_exist(sample, tmp_path):
-    missing = tmp_path / "no_such_blacklist.bed"
+@pytest.mark.parametrize(
+    "line", ["chr1 145000 155000", "chr1\t145000.0\t155000"], ids=["spaces", "decimal"]
+)
+def test_run_all_refuses_a_blacklist_with_a_line_it_cannot_use(
+    sample, tmp_path, capsys, line
+):
+    """Each was skipped without a word: the fragments of the region it names stayed in every table,
+    under a record that named the blacklist as applied."""
+    blacklist = tmp_path / "blacklist.bed"
+    blacklist.write_text(f"chr2\t0\t10\n{line}\n")
     out = tmp_path / "out"
 
-    with pytest.raises(ValueError, match="no_such_blacklist.bed"):
-        _extract(sample, out, missing)
+    assert synth_run_all(sample, out, exclude_regions=blacklist) == 1
 
-    assert not (out / "S.bed.gz").exists(), "a refused run wrote a BED"
-
-
-def test_extract_sample_refuses_a_blacklist_that_is_an_lfs_pointer(sample, tmp_path):
-    """A pointer exists and reads as a blacklist of nothing: the same failure as a missing file."""
-    pointer = tmp_path / "blacklist.bed"
-    pointer.write_text(LFS_POINTER)
-
-    with pytest.raises(ValueError, match="LFS pointer"):
-        _extract(sample, tmp_path / "out", pointer)
+    said = plain(capsys.readouterr().err)
+    assert "blacklist.bed line 2: " in said, said
+    assert not any(out.glob("S*")), "a refused run wrote into the folder"
 
 
-def test_extract_sample_refuses_a_blacklist_that_is_a_directory(sample, tmp_path):
-    """A directory exists, so an existence check passed it, and reading it for the record's
-    digest raised IsADirectoryError: a crash, not the refusal every other bad path gets.
-    """
-    folder = tmp_path / "blacklists"
-    folder.mkdir()
-    out = tmp_path / "out"
-
-    with pytest.raises(ValueError, match="is a directory, not a BED file"):
-        _extract(sample, out, folder)
-
-    assert not (out / "S.bed.gz").exists(), "a refused run wrote a BED"
-
-
-#: How long a child extraction may take to refuse a blacklist. A refusal comes before any read,
-#: so this is mostly the child's imports; without the check the digest blocks on these paths.
-REFUSAL_DEADLINE_SECONDS = 30
-
-_EXTRACT_IN_A_CHILD = """
-import sys
-from pathlib import Path
-from krewlyzer.core.sample_processor import extract_sample
-bam, reference, blacklist, out = map(Path, sys.argv[1:])
-try:
-    extract_sample(bam, reference, threads=1, exclude_regions=blacklist, write_bed=True,
-                   output_dir=out, sample_name="S")
-except ValueError as e:
-    sys.exit(f"ValueError: {e}")
-"""
-
-
-def _refusal_in_a_child(sample, out, blacklist) -> str:
-    """`extract_sample` on ``blacklist`` in a child process with a deadline, returning what it
-    printed. These paths are ones the record's digest read without end: run in-process, a
-    reverted check hung the suite until CI killed the job. Here the child is killed and the test
-    fails, naming the path."""
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
-    argv = [sample.bam, sample.reference, blacklist, out]
-    try:
-        child = subprocess.run(
-            [sys.executable, "-c", _EXTRACT_IN_A_CHILD, *map(str, argv)],
-            capture_output=True,
-            text=True,
-            timeout=REFUSAL_DEADLINE_SECONDS,
-            env=env,
-        )
-    except subprocess.TimeoutExpired:
-        pytest.fail(
-            f"extract_sample did not refuse {blacklist} in {REFUSAL_DEADLINE_SECONDS} s: "
-            "it read it instead"
-        )
-    assert child.returncode != 0, f"extract_sample took {blacklist}: {child.stderr}"
-    return child.stderr
-
-
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
-def test_extract_sample_refuses_a_blacklist_that_is_a_pipe(sample, tmp_path):
-    """What process substitution gives: read once for the record's digest, the filter would
-    then get nothing, and the record would name a blacklist that was not applied. With no
-    writer, the digest's open waited for one."""
-    pipe = tmp_path / "blacklist.fifo"
-    os.mkfifo(pipe)
-
-    assert "is not a regular file" in _refusal_in_a_child(
-        sample, tmp_path / "out", pipe
-    )
-
-
-@pytest.mark.skipif(not hasattr(os, "openpty"), reason="no pseudo-terminals here")
-def test_extract_sample_refuses_a_blacklist_that_is_a_device(sample, tmp_path):
-    """A device other than /dev/null may never end: /dev/zero read without end for the
-    record's digest, and a terminal waited for input. A terminal here: without the check it
-    blocks, where /dev/zero would fill memory until the deadline (the resolver's own test
-    refuses /dev/zero without reading it)."""
-    leader, follower = os.openpty()
-    try:
-        terminal = Path(os.ttyname(follower))
-        printed = _refusal_in_a_child(sample, tmp_path / "out", terminal)
-    finally:
-        os.close(follower)
-        os.close(leader)
-
-    assert "is not a regular file" in printed
-
-
-@pytest.mark.skipif(not Path("/dev/null").exists(), reason="no /dev/null here")
-def test_dev_null_as_the_blacklist_excludes_nothing(sample, tmp_path):
-    """`-x /dev/null` is the usual way to say "exclude nothing": a device, not a regular file,
-    and not to be refused as one. It keeps every fragment no blacklist keeps."""
-    none = _extract(sample, tmp_path / "none", None)
-    dev_null = _extract(sample, tmp_path / "dev_null", Path("/dev/null"))
-
-    assert dev_null.fragment_count == none.fragment_count
-
-
-# Without the bundled GC reference, the GC check refuses the run before the blacklist is read.
-@requires_data
-def test_process_sample_refuses_a_blacklist_that_does_not_exist(sample, tmp_path):
-    """The build-pon path: `SampleParams.exclude_regions` reaches `extract_sample` unresolved."""
-    params = SampleParams(threads=1, exclude_regions=tmp_path / "no_such_blacklist.bed")
-
-    with pytest.raises(ValueError, match="no_such_blacklist.bed"):
-        process_sample(
-            sample.bam,
-            tmp_path / "out",
-            "S",
-            reference=sample.reference,
-            params=params,
-            pon_mode=True,
-            output_format="tsv",
-            compress=False,
-        )
-
-
-def test_no_blacklist_asked_for_is_recorded_as_none_applied(sample, tmp_path):
-    result = _extract(sample, tmp_path / "out", None)
-
-    assert result.fragment_count > 0
-    assert result.blacklist_sha256 == ""
+def _extracted(sample, folder, blacklist):
+    """The fragments an extraction with ``blacklist`` keeps, and the blacklist its record names."""
+    bed = bed_donor(sample, folder, blacklist)
+    row = pd.read_csv(folder / "BEDDONOR.metadata.tsv", sep="\t", keep_default_na=False)
+    return fragments(bed), row["filters_blacklist_sha256"].iloc[0]
 
 
 def test_the_blacklist_applied_is_the_one_recorded(sample, tmp_path):
     """Two different inputs, two different records (invariant #1): an applied blacklist is
-    recorded by its content and drops the fragments it covers."""
-    none = _extract(sample, tmp_path / "none", None)
-    applied = _extract(sample, tmp_path / "applied", sample.assets.blacklist)
+    recorded by its content and drops the fragments it covers, and one of no region, which
+    `-x /dev/null` is the usual way to ask for, drops none and is recorded as applied.
+    """
+    everything, none = _extracted(sample, tmp_path / "none", None)
+    kept, applied = _extracted(sample, tmp_path / "applied", sample.assets.blacklist)
+    kept_by_empty, empty = _extracted(sample, tmp_path / "empty", Path(os.devnull))
 
-    expected = hashlib.sha256(sample.assets.blacklist.read_bytes()).hexdigest()
-    assert applied.blacklist_sha256 == expected
-    assert applied.fragment_count < none.fragment_count
+    assert _in_window(everything, BLACKLIST_WINDOW)
+    assert kept == [f for f in everything if not _in_window([f], BLACKLIST_WINDOW)]
+    assert kept_by_empty == everything
+    content = sample.assets.blacklist.read_bytes()
+    assert (none, applied, empty) == (
+        "",
+        hashlib.sha256(content).hexdigest(),
+        hashlib.sha256(b"").hexdigest(),
+    )
 
 
 # ── build-pon: the donors are extracted with the blacklist samples are scored with ─────────────
 #
-# build-pon never set `SampleParams.exclude_regions`, so every PON was fitted on donors with
-# no blacklist applied, while run-all scores each sample with the genome's blacklist applied.
+# build-pon once gave its donors' extraction no blacklist, so every PON was fitted on donors with
+# none applied, while run-all scores each sample with the genome's blacklist applied.
 # It now resolves one by run-all's rule (`resolve_exclude_regions`: `-x`, else the bundled one,
 # else an error); the bundled-blacklist case is in test_missing_bundled_assets.py.
 

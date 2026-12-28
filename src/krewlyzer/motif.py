@@ -219,7 +219,7 @@ def motif(
             compress=compress,
         )
         # The blacklist before the check, which compares it with the one the BED was made with.
-        resolved_exclude_path, exclude_source = resolve_exclude_regions(
+        blacklist, exclude_source = resolve_exclude_regions(
             exclude_regions, assets, logger
         )
         # Before any work: other settings than the folder's record would leave the first run's
@@ -246,7 +246,7 @@ def motif(
                     maxlen=maxlen,
                     skip_duplicates=skip_duplicates,
                     require_proper_pair=require_proper_pair,
-                    blacklist=resolved_exclude_path,
+                    blacklist=blacklist,
                 ),
             },
             output_format=output_format,
@@ -291,7 +291,7 @@ def motif(
         assets=[
             ResolvedAsset("PON", resolved_pon_path, pon_source),
             ResolvedAsset.of_regions("Targets", targets, target_source),
-            ResolvedAsset("Exclude regions", resolved_exclude_path, exclude_source),
+            ResolvedAsset.of_regions("Exclude regions", blacklist, exclude_source),
         ],
         logger=logger,
     )
@@ -326,7 +326,7 @@ def motif(
             skip_duplicates=skip_duplicates,
             require_proper_pair=require_proper_pair,
             targets=targets,
-            exclude_regions=resolved_exclude_path,
+            blacklist=blacklist,
             write_bed=False,  # Motif command doesn't write BED
             output_dir=None,
             sample_name=sample_name,

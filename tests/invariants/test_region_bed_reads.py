@@ -1,16 +1,15 @@
-"""A run reads its targets once, at its start, and every step uses what was read.
+"""A run reads its targets and its blacklist once, at its start, and every step uses what was read.
 
-Each step once opened the file again: one replaced or deleted during a run split the later steps by
-other targets, or by none, under a record that named only one of them. And every route that splits
+Each step once opened the targets again: a file replaced or deleted during a run split the later steps
+by other targets, or by none, under a record that named only one of them. And every route that splits
 fragments on- and off-target, and the on-target GC regions, once had its own reader, and they
 disagreed on a contig outside 1-22, X and Y and on a fragment that only touches a target. There is
 one reader and one rule: half-open, every contig kept.
 
-A region BED that cannot be read to the end is an error naming it, not a shorter region set: a
-truncated blacklist once left in the fragments it should remove, and said nothing. The Rust tests
-(`cargo test --lib -- load_regions targets::`) cover each kind of damage; these check that the
-error reaches Python with the file's name in it (for the targets, `test_asset_resolution.py` does).
-Region entropy's GC factor tables too, named without their folders, which are named for the sample.
+A region BED that cannot be read to the end is an error naming it, not a shorter region set. The Rust
+tests cover each kind of damage; these check that region entropy's error reaches Python with the
+file's name in it (for the targets and the blacklist, `test_asset_resolution.py` does), and that of its
+GC factor tables, named without their folders, which are named for the sample.
 """
 
 import dataclasses
@@ -44,56 +43,6 @@ def _truncated_copy(bed, path):
     blob = gzip.compress(bed.read_bytes() * 200)  # long enough to cut mid-stream
     path.write_bytes(blob[: len(blob) // 2])
     return path
-
-
-def _extract(sample, exclude):
-    return _core.extract_motif.process_bam_parallel(
-        str(sample.bam),
-        str(sample.reference),
-        20,
-        65,
-        1000,
-        4,
-        1,
-        None,
-        None,
-        str(exclude),
-        None,
-        True,
-        True,
-        True,
-    )
-
-
-def test_extract_refuses_a_truncated_blacklist(tmp_path):
-    sample = make_sample(tmp_path / "s")
-    bed = _truncated_copy(sample.assets.targets, tmp_path / "exclude.bed.gz")
-    with pytest.raises(OSError, match=re.escape(bed.name)):
-        _extract(sample, bed)
-
-
-def test_extract_sample_refuses_a_truncated_blacklist(tmp_path):
-    """Through `extract_sample`, which extract, motif, run-all and build-pon call: it re-raises
-    the engine's error as a RuntimeError, and the file's name must survive that."""
-    from krewlyzer.core.sample_processor import extract_sample
-
-    sample = make_sample(tmp_path / "s")
-    bed = _truncated_copy(sample.assets.targets, tmp_path / "exclude.bed.gz")
-    with pytest.raises(RuntimeError, match=re.escape(bed.name)):
-        extract_sample(
-            sample.bam,
-            sample.reference,
-            threads=1,
-            write_bed=False,
-            exclude_regions=bed,
-        )
-
-
-def test_extract_refuses_a_blacklist_it_cannot_open(tmp_path):
-    sample = make_sample(tmp_path / "s")
-    bed = tmp_path / "missing-exclude.bed.gz"
-    with pytest.raises(OSError, match=re.escape(bed.name)):
-        _extract(sample, bed)
 
 
 def _region_entropy(tmp_path, sample, regions, off_target=None, on_target=None):
@@ -361,20 +310,34 @@ def test_every_route_classifies_a_fragment_alike(
 # ── A run uses the files it started with ──────────────────────────────────────────────────────
 
 
-def _once_resolved(mp, command, path, how):
-    """Do to ``path`` what may become of a file somebody else owns, as soon as the module
-    ``command`` has resolved the run's region files: it resolves the blacklist last."""
+#: What a record says each region file held.
+_DIGESTS = {
+    "targets": "target_regions_sha256",
+    "blacklist": "filters_blacklist_sha256",
+}
+
+
+def _region_files(mp, command, folder, originals, change=None):
+    """Copies in ``folder`` of the region files a run is given. ``change``, if given, is a file and
+    what becomes of it as soon as the module ``command`` has resolved both (the blacklist last), as
+    may happen to a file somebody else owns."""
+    copies = {name: folder / f"{name}.bed" for name in originals}
+    for name, copy in copies.items():
+        copy.write_bytes(originals[name].read_bytes())
     resolve = command.resolve_exclude_regions
 
     def resolve_then_change(*args, **kwargs):
         resolved = resolve(*args, **kwargs)
-        if how == "deleted":
-            path.unlink()
-        elif how == "replaced":
-            path.write_text("chr2\t0\t300000\n")
+        if change is not None:
+            name, how = change
+            if how == "deleted":
+                copies[name].unlink()
+            else:
+                copies[name].write_text("chr2\t0\t300000\n")
         return resolved
 
     mp.setattr(command, "resolve_exclude_regions", resolve_then_change)
+    return copies
 
 
 def _tables(folder):
@@ -398,19 +361,19 @@ def panel_sample(tmp_path_factory):
     return make_sample(tmp_path_factory.mktemp("panel"), profile)
 
 
-def _run_all_whose_targets_are(how, sample, folder):
-    """run-all with every stage that takes targets, whose targets file is ``how`` once the run has
-    resolved it. Returns the output folder."""
+def _run_all(sample, folder, change=None):
+    """run-all with every stage that takes targets, on `_region_files`. Returns its folder."""
     folder.mkdir()
     with (
         panel_layout(sample, "panel") as (panel, options),
         pytest.MonkeyPatch.context() as mp,
     ):
-        targets = folder / "targets.bed"
-        targets.write_bytes(panel.assets.targets.read_bytes())
-        _once_resolved(mp, wrapper, targets, how)
+        assets = panel.assets
+        given = {"targets": assets.targets, "blacklist": assets.blacklist}
+        files = _region_files(mp, wrapper, folder, given, change)
         options.update(
-            target_regions=targets,
+            target_regions=files["targets"],
+            exclude_regions=files["blacklist"],
             variants=write_vcf(folder / "variants.vcf", n_variants=5),
             no_tfbs=False,
             no_atac=False,
@@ -421,9 +384,7 @@ def _run_all_whose_targets_are(how, sample, folder):
 
 @pytest.fixture(scope="module")
 def untouched_run(panel_sample, tmp_path_factory):
-    out = _run_all_whose_targets_are(
-        "untouched", panel_sample, tmp_path_factory.mktemp("untouched") / "run"
-    )
+    out = _run_all(panel_sample, tmp_path_factory.mktemp("untouched") / "run")
     ran = {stage for stage, (status, _) in outcomes(out).items() if status == "ran"}
     assert {"gene_fsc", "tfbs", "atac", "region_mds", "mfsd"} <= ran
     return out
@@ -431,66 +392,69 @@ def untouched_run(panel_sample, tmp_path_factory):
 
 @requires_data
 @pytest.mark.parametrize("how", ["replaced", "deleted"])
-def test_run_all_uses_the_targets_it_started_with(
-    panel_sample, untouched_run, tmp_path, how
+@pytest.mark.parametrize("which", list(_DIGESTS))
+def test_run_all_uses_the_region_files_it_started_with(
+    panel_sample, untouched_run, tmp_path, which, how
 ):
-    """Each step read the file again: replaced after extraction, 9 of 29 tables followed the first
-    file and 20 the second, under a record that named the second; deleted, the features ran as if
-    there were no panel."""
-    out = _run_all_whose_targets_are(how, panel_sample, tmp_path / "run")
+    """Each step read the targets again: replaced after extraction, 9 of 29 tables followed the
+    first file and 20 the second, under a record that named the second; deleted, the features ran
+    as if there were no panel. The blacklist was read once to be applied and again for the record,
+    which named a file that was not applied."""
+    out = _run_all(panel_sample, tmp_path / "run", (which, how))
     _assert_same_tables(_tables(out), _tables(untouched_run))
-    for field in ("target_regions_sha256", "panel_mode"):
+    for field in (*_DIGESTS.values(), "panel_mode"):
         assert record(out)[field] == record(untouched_run)[field]
 
 
-def _build_whose_targets_are(how, cohort, folder, *extra):
-    """build-pon on the cohort, whose targets file is ``how`` once the build has resolved it.
-    Returns the PON's rows, and what each donor's record and the PON say the targets are.
-    """
+def _build_pon(cohort, folder, *extra, change=None):
+    """build-pon on the cohort and `_region_files`. Returns the PON's rows, and what the donors'
+    records and the PON say the files are."""
     folder.mkdir()
-    targets = folder / "targets.bed"
-    targets.write_bytes(cohort.targets.read_bytes())
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("KREWLYZER_DATA_DIR", str(cohort.data_dir))
-        _once_resolved(mp, build, targets, how)
+        given = {name: getattr(cohort, name) for name in _DIGESTS}
+        files = _region_files(mp, build, folder, given, change)
         result = cohort_build_pon(
-            dataclasses.replace(cohort, targets=targets),
-            folder / "build",
-            *extra,
+            dataclasses.replace(cohort, **files), folder / "build", *extra
         )
     assert result.exit_code == 0, result.output
     pon = pd.read_parquet(folder / "build" / "pon.parquet")
-    named = [
-        pd.read_parquet(p)["target_regions_sha256"].iloc[0]
-        for p in sorted((folder / "build" / "kept").glob("*/*.metadata.parquet"))
-    ]
+    records = sorted((folder / "build" / "kept").glob("*/*.metadata.parquet"))
+    assert len(records) == len(cohort.bams)
+    fields = list(_DIGESTS.values())
+    donors = {tuple(pd.read_parquet(r)[fields].iloc[0]) for r in records}
     about = pon["table"] == "metadata"
-    named.append(pon.loc[about, "target_regions_sha256"].iloc[0])
+    named = donors, pon.loc[about, "target_regions_sha256"].iloc[0]
     return pon[~about].reset_index(drop=True), named
 
 
 @pytest.fixture(scope="module")
 def untouched_build(whole_cohort, tmp_path_factory):
-    folder = tmp_path_factory.mktemp("untouched_build") / "run"
     with pytest.MonkeyPatch.context() as mp:
         pin_own_commit(mp)
-        return _build_whose_targets_are("untouched", whole_cohort, folder)
+        folder = tmp_path_factory.mktemp("untouched_build") / "run"
+        return _build_pon(whole_cohort, folder)
 
 
 @pytest.mark.parametrize("whole_cohort", ["panel"], indirect=True)
 @pytest.mark.parametrize("how, workers", [("replaced", 1), ("deleted", 2)])
-def test_a_pon_build_uses_the_targets_it_started_with(
-    request, whole_cohort, untouched_build, tmp_path, how, workers
+@pytest.mark.parametrize("which", list(_DIGESTS))
+def test_a_pon_build_uses_the_region_files_it_started_with(
+    request, whole_cohort, untouched_build, tmp_path, which, how, workers
 ):
     """In the build's own process, and in the workers it starts, which get what was read. Every
-    donor read the file again: replaced, all 22 baselines were the second file's, in a PON that
-    named the first."""
+    donor read the files again: with the targets replaced, all 22 baselines were the second file's,
+    in a PON that named the first."""
     # No pin reaches a worker.
     request.getfixturevalue("own_code" if workers > 1 else "one_commit")
-    baselines, named = _build_whose_targets_are(
-        how, whole_cohort, tmp_path / "run", "--parallel-samples", workers
+    baselines, named = _build_pon(
+        whole_cohort,
+        tmp_path / "run",
+        "--parallel-samples",
+        workers,
+        change=(which, how),
     )
     expected, expected_named = untouched_build
-    assert len(expected_named) == len(whole_cohort.bams) + 1
-    assert named == expected_named and len(set(named)) == 1
+    assert len(expected_named[0]) == 1, "the donors' records name different files"
+    assert named == expected_named
     pd.testing.assert_frame_equal(baselines, expected)

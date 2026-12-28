@@ -65,7 +65,7 @@ def _extraction(directory, gc_observations):
         maxlen=1000,
         skip_duplicates=True,
         require_proper_pair=True,
-        blacklist_sha256="",  # none applied (`blacklist_digest`)
+        blacklist=None,
     )
 
 

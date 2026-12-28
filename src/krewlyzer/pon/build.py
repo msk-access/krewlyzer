@@ -104,13 +104,12 @@ from krewlyzer.core.sample_processor import process_sample, SampleParams, Sample
 
 # Import asset resolution functions
 from krewlyzer.core.asset_resolution import (
-    require_blacklist_file,
+    read_blacklist,
     resolve_exclude_regions,
     resolve_target_regions,
 )
 from krewlyzer.core.output_provenance import (
     Outcome,
-    blacklist_digest,
     comparable_setting,
     filter_settings,
     record_beside_bed,
@@ -762,6 +761,12 @@ def build_pon(
     # directory fails in seconds, before any setup work.
     from_output_dirs: List[Path] = []
     collected: Optional[CollectedInputs] = None
+    # The blacklist, by run-all's rule: a PON fitted on donors with blacklisted fragments kept is a
+    # baseline for a population no scored sample belongs to, since run-all drops them. Only
+    # extraction applies it: --from-outputs, which reads tables already made, holds each donor's
+    # record of it to the one given, and has none (None) when none is.
+    blacklist: Optional[_core.Blacklist] = None
+    exclude_source = "the donors' records, which agree (--from-outputs)"
     if from_outputs is not None:
         candidates = _from_outputs.discover_samples(from_outputs)
         # By the name each folder's record holds, which its tables are named for: a folder copied
@@ -802,11 +807,12 @@ def build_pon(
                 blacklists[d] = digest
         if exclude_regions is not None:
             try:
-                require_blacklist_file(exclude_regions)
+                blacklist = read_blacklist(exclude_regions)
             except ValueError as e:
                 console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
                 raise typer.Exit(1)
-            wanted = blacklist_digest(exclude_regions)
+            exclude_source = "explicit, every donor's record checked (--from-outputs)"
+            wanted = regions_digest(blacklist)
             for d, digest in blacklists.items():
                 reasons[d] = _from_outputs.blacklist_reason(
                     digest, wanted, exclude_regions.name
@@ -868,35 +874,22 @@ def build_pon(
         samples = [s for s in samples if s not in missing_inputs]
         n_samples = len(samples)
 
-    # The blacklist, by run-all's rule: a PON fitted on donors with blacklisted fragments kept is a
-    # baseline for a population no scored sample belongs to, since run-all drops them. Only
-    # extraction applies it: --from-outputs (which reads tables already made) checked each
-    # donor's record of it above instead.
-    resolved_exclude_path: Optional[Path] = None
-    exclude_source = "the donors' records, which agree (--from-outputs)"
-    if from_outputs is not None and exclude_regions is not None:
-        resolved_exclude_path = exclude_regions
-        exclude_source = "explicit, every donor's record checked (--from-outputs)"
-    elif from_outputs is None:
-        try:
-            resolved_exclude_path, exclude_source = resolve_exclude_regions(
-                exclude_regions, assets, logger
-            )
-        except ValueError as e:
-            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
-            raise typer.Exit(1)
-
-    # A donor given as a BED is not extracted here, so neither the blacklist above nor the read
+    # A donor given as a BED is not extracted here, so neither the blacklist nor the read
     # filters reach it: it is held to the ones its extraction recorded beside it, by the rule
     # --from-outputs holds a donor folder to. A BED filtered with none, or with others, is a donor
     # of another population, and one extracted by other code than this build's (`identity_reason`)
     # a donor of another code. Its GC record is judged too, as a donor folder's is: its features
     # are corrected with the table beside it, which must be one its extraction says it fitted.
     if from_outputs is None:
-        assert (
-            resolved_exclude_path is not None
-        )  # resolve_exclude_regions returns or raises
-        wanted = blacklist_digest(resolved_exclude_path)
+        try:
+            blacklist, exclude_source = resolve_exclude_regions(
+                exclude_regions, assets, logger
+            )
+        except ValueError as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+            raise typer.Exit(1)
+        blacklist_name = Path(blacklist.path).name
+        wanted = regions_digest(blacklist)
         refused_beds = []
         for sample_path in samples:
             if str(sample_path).endswith((".bam", ".cram")):
@@ -909,7 +902,7 @@ def build_pon(
                     _from_outputs.blacklist_reason(
                         _from_outputs.recorded_blacklist(record),
                         wanted,
-                        resolved_exclude_path.name,
+                        blacklist_name,
                     )
                     or _from_outputs.identity_reason(record, identity.code_identity())
                     or _from_outputs.configuration_reason(
@@ -927,7 +920,7 @@ def build_pon(
             logger.error(
                 f"{len(refused_beds)} of {n_samples} donors are BEDs whose records do not "
                 "show them extracted by this build's code, with this PON's blacklist "
-                f"({resolved_exclude_path.name}), read filters, genome and target BED, and "
+                f"({blacklist_name}), read filters, genome and target BED, and "
                 "GC-corrected by extraction's tables (listed above). Use --allow-failures to "
                 "build without them."
             )
@@ -960,7 +953,7 @@ def build_pon(
         },
         assets=[
             ResolvedAsset.of_regions("Targets", targets, target_source),
-            ResolvedAsset("Blacklist", resolved_exclude_path, exclude_source),
+            ResolvedAsset.of_regions("Blacklist", blacklist, exclude_source),
         ],
         logger=logger,
     )
@@ -1072,7 +1065,7 @@ def build_pon(
         bin_file=bin_file,
         wps_anchors=wps_regions,  # Use resolved WPS anchors (modern) or transcript file (legacy)
         wps_background=wps_bg_file,  # Bundled Alu regions for NRL baseline
-        exclude_regions=resolved_exclude_path,
+        blacklist=blacklist,
     )
 
     # Where each sample's features land. Kept when asked for: extraction is

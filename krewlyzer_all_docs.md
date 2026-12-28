@@ -2012,7 +2012,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--target-regions` | `-T` | PATH | | Target BED (panel mode: one GC model per population) |
 | `--skip-target-regions` | | FLAG | | Disable panel mode even when --assay is specified |
 | `--gc-correct` | | FLAG | True | Compute GC correction factors. The genome's GC reference must then be in the data folder (`KREWLYZER_DATA_DIR`, or the copy in the package): a missing one, an unfetched LFS pointer, or a file the fit cannot read, fails the run before the pass over the BAM. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
-| `--exclude-regions` | `-x` | PATH | bundled blacklist | BED file of regions to exclude (default: the genome's bundled blacklist, with or without `--gc-correct`; if it is missing, that is an error). To exclude nothing, pass an empty file or `/dev/null`. A directory is refused, and so is anything else not a regular file (a pipe, as process substitution gives, or a device): its bytes are read for the record's digest and again by the filter |
+| `--exclude-regions` | `-x` | PATH | bundled blacklist | BED file of regions to exclude (default: the genome's bundled blacklist, with or without `--gc-correct`; if it is missing, that is an error). To exclude nothing, pass an empty file or `/dev/null`. A directory is refused, and so is anything else not a regular file (a pipe, as process substitution gives, or a device, which may never end). So is a file with a line that cannot be read (fewer than 3 tab-separated fields, a coordinate that is not a whole number, an end not past its start), named with its line |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
 | `--maxlen` | | INT | 1000 | Maximum fragment length |
@@ -4836,7 +4836,7 @@ krewlyzer motif -i /path/to/input.bam -r /path/to/reference.fa -o /path/to/outpu
 | `--pon-variant` | | TEXT | all_unique | PON variant: `all_unique` or `duplex` |
 | `--skip-pon` | | FLAG | | Skip PON z-score normalization |
 | `--kmer` | `-k` | INT | 4 | K-mer size for motif extraction |
-| `--exclude-regions` | `-x` | PATH | bundled blacklist | Exclude regions BED (the genome's blacklist, as run-all) |
+| `--exclude-regions` | `-x` | PATH | bundled blacklist | Exclude regions BED (the genome's blacklist, as run-all). A line that cannot be read is an error, as for [`extract`](../core/extract.md) |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
 | `--maxlen` | | INT | 1000 | Maximum fragment length |
@@ -7134,7 +7134,7 @@ This model is used for bias correction and z-score normalization during sample p
 | `-G, --genome` | hg19 | Genome build (hg19/GRCh37/hg38/GRCh38) |
 | `-T, --target-regions` | None | BED file with target regions (panel mode) |
 | `--skip-target-regions` | False | Force WGS mode (ignore bundled targets from --assay) |
-| `-x, --exclude-regions` | Bundled blacklist | Blacklist BED applied when extracting BAM donors: the genome's bundled one by default, as `run-all` applies to every sample scored against the PON, and an error if it is missing. A BED.gz donor is not extracted: the record beside it must name this blacklist. To exclude nothing, pass an empty file. With `--from-outputs`, nothing is extracted: `-x` names the blacklist every donor's record must carry, and without it the donors' records must agree |
+| `-x, --exclude-regions` | Bundled blacklist | Blacklist BED applied when extracting BAM donors: the genome's bundled one by default, as `run-all` applies to every sample scored against the PON, and an error if it is missing. A BED.gz donor is not extracted: the record beside it must name this blacklist. To exclude nothing, pass an empty file. A line that cannot be read is an error, as for [`extract`](../features/core/extract.md). With `--from-outputs`, nothing is extracted: `-x` names the blacklist every donor's record must carry, and without it the donors' records must agree |
 | `-W, --wps-anchors` | Built-in | WPS anchors BED.gz (merged TSS+CTCF) |
 | `-b, --bin-file` | Built-in | Bin file for FSC/FSR |
 | `--temp-dir` | System temp | Directory for temporary files |
@@ -7489,10 +7489,9 @@ models as arguments:
     `validate-pon` only says the install has the PON rebuild work, not the
     fixes since. `scripts/check_pon_env.py` asks the code itself, running each
     fix on input whose answer is known, and exits 1 naming the one missing:
-    among them, that extraction refuses a blacklist that is not there and that
-    `build-pon` applies one to its donors. An install without those extracts
-    every donor with no blacklist, while `run-all` scores samples with one, and
-    still exits 0.
+    among them, that a blacklist line it cannot read is refused and that
+    `build-pon` applies a blacklist to its donors. An install without those
+    extracts donors with none of it, or only part, and still exits 0.
 
     The script runs both checks and refuses in either case, but check anyway.
     It finds `check_pon_env.py` in the checkout it was submitted from
@@ -8279,9 +8278,10 @@ looked; pass `--target-regions`, or `--skip-target-regions` if WGS is meant.
 The genome's bundled blacklist is required the same way unless
 `--exclude-regions` is given.
 
-A run reads its targets file once, at its start, and every step uses what was read: a file
-replaced or deleted while the run is going changes nothing in it, and the record names the
-targets every table was split by. A PON build does the same for all of its donors.
+A run reads its targets file and its blacklist once, at its start, and every step uses what was
+read: a file replaced or deleted while the run is going changes nothing in it, and the record names
+the targets every table was split by and the blacklist that was applied. A PON build does the same
+for all of its donors.
 
 
 ## How It Works
@@ -9636,7 +9636,7 @@ The Python layer provides:
 | `feature_serializer.py` | Unified JSON output generation |
 
 > **Architecture Note**: 
-> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`. It does not choose a blacklist (the CLI tools resolve one with `resolve_exclude_regions`), but it refuses one it was given that is not a regular file (or `/dev/null`, which excludes nothing) or is a Git LFS pointer (`asset_resolution.require_blacklist_file`); `None` means none applied, recorded as `filters_blacklist_sha256=""`
+> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`. It takes the targets and the blacklist its caller read (`resolve_target_regions`, `resolve_exclude_regions`), never a path; `blacklist=None` means none applied, recorded as `filters_blacklist_sha256=""`
 > - `unified_processor.py` provides `run_features()` for unified feature extraction used by all CLI tools and `wrapper.py`
 
 ### Recent Improvements (2024-2025)

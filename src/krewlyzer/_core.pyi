@@ -154,7 +154,7 @@ class extract_motif:
         threads: int,
         output_bed_path: str | None,
         output_motif_prefix: str | None,
-        exclude_path: str | None,
+        blacklist: Blacklist | None,
         targets: Targets | None,
         skip_duplicates: bool,
         require_proper_pair: bool,

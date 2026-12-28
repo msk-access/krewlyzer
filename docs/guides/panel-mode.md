@@ -127,9 +127,10 @@ looked; pass `--target-regions`, or `--skip-target-regions` if WGS is meant.
 The genome's bundled blacklist is required the same way unless
 `--exclude-regions` is given.
 
-A run reads its targets file once, at its start, and every step uses what was read: a file
-replaced or deleted while the run is going changes nothing in it, and the record names the
-targets every table was split by. A PON build does the same for all of its donors.
+A run reads its targets file and its blacklist once, at its start, and every step uses what was
+read: a file replaced or deleted while the run is going changes nothing in it, and the record names
+the targets every table was split by and the blacklist that was applied. A PON build does the same
+for all of its donors.
 
 
 ## How It Works

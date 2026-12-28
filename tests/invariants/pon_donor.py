@@ -110,7 +110,7 @@ def build_donor(
     `input_path` is a BED) and its factor tables, every feature off. With the sample's synthetic
     blacklist, as run-all and `extract` are given it. ``out`` may already exist and hold an earlier run's files.
     """
-    from krewlyzer._core import Targets
+    from krewlyzer._core import Blacklist, Targets
     from krewlyzer.core.sample_processor import SampleParams, process_sample
     from krewlyzer.pon.build import CACHE_FORMAT
 
@@ -120,7 +120,9 @@ def build_donor(
         output_dir=out,
         sample_name=SAMPLE,
         reference=sample.reference,
-        params=SampleParams(threads=1, exclude_regions=sample.assets.blacklist),
+        params=SampleParams(
+            threads=1, blacklist=Blacklist.read(sample.assets.blacklist)
+        ),
         targets=Targets.read(targets),
         enable_fsc=False,
         enable_fsr=False,

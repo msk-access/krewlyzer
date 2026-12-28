@@ -210,7 +210,7 @@ def extract(
 
     # The blacklist, by the rule run-all and motif use.
     try:
-        exclude_regions, _ = resolve_exclude_regions(exclude_regions, assets, logger)
+        blacklist, _ = resolve_exclude_regions(exclude_regions, assets, logger)
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
@@ -250,7 +250,7 @@ def extract(
                     maxlen=maxlen,
                     skip_duplicates=skip_duplicates,
                     require_proper_pair=require_proper_pair,
-                    blacklist=exclude_regions,
+                    blacklist=blacklist,
                 ),
             },
             output_format=output_format,
@@ -303,7 +303,7 @@ def extract(
             skip_duplicates=skip_duplicates,
             require_proper_pair=require_proper_pair,
             targets=targets,
-            exclude_regions=exclude_regions,
+            blacklist=blacklist,
             genome=genome,
             assay=assay,
             compute_gc_factors=gc_correct,

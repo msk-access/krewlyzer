@@ -20,6 +20,7 @@ from typing import List, Optional, Sequence, Tuple
 
 from typer.testing import CliRunner
 
+from krewlyzer._core import Blacklist
 from krewlyzer.cli import app
 
 from .pon_donor import Cohort
@@ -130,7 +131,7 @@ def bed_donor(
     sample: SynthSample, folder: Path, blacklist, *, record: bool = True, **filters
 ) -> Path:
     """A donor BED as `extract` leaves it: `{name}.bed.gz` beside its record, extracted with
-    ``blacklist`` (None for none) and the read filters build-pon extracts with, or ``filters``.
+    the file ``blacklist`` (None for none) and the read filters build-pon extracts with, or ``filters``.
 
     Its record says extraction fitted an off-target GC factor table, as a fitted extraction's
     does. The synthetic genome fits none, so none is beside it: the build judges a BED donor's
@@ -144,7 +145,7 @@ def bed_donor(
         sample.bam,
         sample.reference,
         threads=1,
-        exclude_regions=blacklist,
+        blacklist=None if blacklist is None else Blacklist.read(blacklist),
         write_bed=True,
         output_dir=folder,
         sample_name="BEDDONOR",

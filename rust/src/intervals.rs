@@ -1,7 +1,7 @@
 //! Sorted genomic intervals and the one rule for overlapping them: an interval overlaps
 //! `[start, end)` when it starts before `end` and ends after `start`. Where both cover a base, that
-//! is sharing one. The targets and the blacklist are both searched by it, each keeping its own rules
-//! for reading its file and for a fragment without a base (`targets.rs`, `extract_motif.rs`).
+//! is sharing one. The targets and the blacklist are both searched by it; for a fragment without a
+//! base, each has its own rule (`targets.rs`, `blacklist.rs`).
 //!
 //! Contig names go through [`norm_chrom`] on the way in and in every query, so `chr1` and `1` are
 //! one contig.
@@ -43,7 +43,7 @@ impl ContigIntervals {
 }
 
 /// Intervals by contig, duplicates kept.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Intervals {
     /// Keyed by the contig without `chr`; a `BTreeMap`, so [`Intervals::iter`] runs in order.
     contigs: BTreeMap<String, ContigIntervals>,
@@ -88,16 +88,14 @@ mod tests {
     use super::*;
 
     /// Every query on a small contig against a direct scan, for the layouts a search over sorted
-    /// starts can get wrong: nested, repeated, touching, and the zero-length and reversed entries a
-    /// blacklist may hold. A read of template length 0 is a query without a base.
+    /// starts can get wrong: nested, repeated and touching. A read of template length 0 is a query
+    /// without a base.
     #[test]
     fn a_search_finds_what_a_direct_scan_finds() {
-        let layouts: [&[(u64, u64)]; 6] = [
+        let layouts: [&[(u64, u64)]; 4] = [
             &[(10, 20)],
             &[(10, 20), (0, 25), (12, 13), (10, 20)],
             &[(5, 10), (10, 15), (18, 20)],
-            &[(8, 8), (20, 24)],
-            &[(20, 10), (3, 4)],
             &[],
         ];
         for layout in layouts {

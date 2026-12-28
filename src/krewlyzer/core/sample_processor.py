@@ -50,15 +50,14 @@ from .output_provenance import (
     TABLE_FORMATS,
     Outcome,
     adopt_extraction_record,
-    blacklist_digest,
     feature_tables,
     gc_fields,
     record_stage_outcomes,
+    regions_digest,
     target_settings,
     uxm_tables_of_other_code,
 )
 from .motif_processor import compute_mds
-from .asset_resolution import require_blacklist_file
 from .gc_assets import (
     check_reference_contigs,
     factor_table_base,
@@ -204,8 +203,9 @@ class ExtractionResult:
     maxlen: Optional[int] = None
     skip_duplicates: Optional[bool] = None
     require_proper_pair: Optional[bool] = None
-    # The blacklist it applied, by `blacklist_digest` ("" for none).
-    blacklist_sha256: Optional[str] = None
+    # The blacklist it applied, which the record names; None for none. No default, so that a
+    # result which does not say is refused.
+    blacklist: Optional[_core.Blacklist] = field(kw_only=True)
 
 
 @dataclass
@@ -231,7 +231,7 @@ class SampleParams:
         wps_anchors: Custom WPS anchor regions
         wps_background: Custom WPS background (Alu) regions
         ocf_regions: Custom OCF regions
-        exclude_regions: Custom exclusion regions
+        blacklist: The regions to leave out (None = leave none out)
     """
 
     genome: str = "hg19"
@@ -251,7 +251,8 @@ class SampleParams:
     wps_anchors: Optional[Path] = None
     wps_background: Optional[Path] = None
     ocf_regions: Optional[Path] = None
-    exclude_regions: Optional[Path] = None
+
+    blacklist: Optional[_core.Blacklist] = None
 
 
 @dataclass
@@ -298,7 +299,7 @@ def extract_sample(
     require_proper_pair: bool = True,
     # Panel mode
     targets: Optional[_core.Targets] = None,
-    exclude_regions: Optional[Path] = None,
+    blacklist: Optional[_core.Blacklist] = None,
     # Output control
     write_bed: bool = True,
     output_dir: Optional[Path] = None,
@@ -337,7 +338,8 @@ def extract_sample(
         skip_duplicates: Skip PCR duplicate reads (default: True)
         require_proper_pair: Require proper read pairs (default: True)
         targets: The panel's targets (splits fragments on- and off-target); None for WGS
-        exclude_regions: BED file for excluded regions (blacklist)
+        blacklist: The regions whose fragments are left out; None leaves none out. The caller
+            resolves it (`resolve_exclude_regions`)
         write_bed: Whether to write BED.gz output (default: True)
         output_dir: Directory for BED.gz (required if write_bed=True). The engine writes
             `{sample}.bed.gz` there and nothing else, over any BED already there. After an error,
@@ -354,10 +356,7 @@ def extract_sample(
         ExtractionResult containing all extraction data
 
     Raises:
-        ValueError: If output_dir required but not provided, or if exclude_regions is given
-            and fails `require_blacklist_file`: it does not exist, is a directory, is not a
-            regular file other than `/dev/null` (a pipe, a socket or a device), or is a Git LFS
-            pointer (None is no blacklist; a path is never quietly treated as one)
+        ValueError: If output_dir required but not provided
         FileNotFoundError: If input file doesn't exist
         OSError: If the BAM is empty, truncated or otherwise unreadable
         RuntimeError: If Rust extraction fails
@@ -392,12 +391,6 @@ def extract_sample(
     if write_bed and output_dir is None:
         raise ValueError("output_dir required when write_bed=True")
 
-    # A blacklist asked for and not there is an error, not "none applied": checked here, not only
-    # in the CLI resolvers, because build-pon reaches this through process_sample without them.
-    if exclude_regions is not None:
-        exclude_regions = Path(exclude_regions)
-        require_blacklist_file(exclude_regions)
-
     # Derive sample name
     if sample_name is None:
         sample_name = input_path.stem.replace(".bam", "").replace(".cram", "")
@@ -418,11 +411,8 @@ def extract_sample(
             f"  Panel mode: on- and off-target split by {Path(targets.path).name}"
         )
 
-    # Note: exclude_regions is NOT auto-resolved here.
-    # The caller (wrapper.py, extract.py) should pass it explicitly.
-    # This avoids issues with mismatched chromosome naming in tests.
-    if exclude_regions:
-        logger.debug(f"  Exclude regions: {exclude_regions.name}")
+    if blacklist is not None:
+        logger.debug(f"  Blacklist: {Path(blacklist.path).name}")
 
     # Prepare BED output path
     bed_path = None
@@ -433,10 +423,6 @@ def extract_sample(
         output_dir.mkdir(parents=True, exist_ok=True)
         bed_path = output_dir / f"{sample_name}.bed.gz"
         bed_output_arg = str(bed_path)
-
-    # The blacklist the engine applies, so the record names that one: the file given (refused
-    # above if it is not there), or none.
-    applied_blacklist = exclude_regions
 
     # Call Rust extraction engine
     try:
@@ -450,7 +436,7 @@ def extract_sample(
             threads,
             bed_output_arg,
             "enable",  # Enable motif counting
-            str(applied_blacklist) if applied_blacklist else None,
+            blacklist,
             targets,
             skip_duplicates,
             require_proper_pair,
@@ -541,7 +527,7 @@ def extract_sample(
         maxlen=maxlen,
         skip_duplicates=skip_duplicates,
         require_proper_pair=require_proper_pair,
-        blacklist_sha256=blacklist_digest(applied_blacklist),
+        blacklist=blacklist,
     )
 
 
@@ -917,7 +903,6 @@ def write_extraction_outputs(
             "maxlen",
             "skip_duplicates",
             "require_proper_pair",
-            "blacklist_sha256",
         )
         if getattr(result, f) is None
     ]
@@ -977,7 +962,7 @@ def write_extraction_outputs(
         "filters_max_length": result.maxlen,
         "filters_skip_duplicates": bool(result.skip_duplicates),
         "filters_require_proper_pair": bool(result.require_proper_pair),
-        "filters_blacklist_sha256": result.blacklist_sha256,
+        "filters_blacklist_sha256": regions_digest(result.blacklist),
         "gc_correction_computed": False,  # True below only if a table was written
         "fragments_on_missing_contig": int(
             result.fragment_counts.get("fragments_on_missing_contig", 0)
@@ -1096,7 +1081,7 @@ def extract_to_folder(
     skip_duplicates: bool = True,
     require_proper_pair: bool = True,
     targets: Optional[_core.Targets] = None,
-    exclude_regions: Optional[Path] = None,
+    blacklist: Optional[_core.Blacklist] = None,
     genome: str = "hg19",
     assay: Optional[str] = None,
     compute_gc_factors: bool = True,
@@ -1157,7 +1142,7 @@ def extract_to_folder(
             skip_duplicates=skip_duplicates,
             require_proper_pair=require_proper_pair,
             targets=targets,
-            exclude_regions=exclude_regions,
+            blacklist=blacklist,
             write_bed=True,
             output_dir=stage,
             sample_name=sample_name,
@@ -1414,7 +1399,7 @@ def process_sample(
             skip_duplicates=params.skip_duplicates,
             require_proper_pair=params.require_proper_pair,
             targets=targets,
-            exclude_regions=params.exclude_regions,
+            blacklist=params.blacklist,
             genome=params.genome,
             assay=assay,
             output_format=output_format,
