@@ -248,7 +248,9 @@ def probe_build_pon_resolves_a_blacklist() -> tuple[bool, str]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         listing, reference = root / "samples.txt", root / "probe.fa"
-        listing.write_text(f"{root / 'probe.bam'}\n")
+        donor = root / "probe.bam"
+        listing.write_text(f"{donor}\n")
+        donor.touch()  # the build stops first on a donor that is not there
         reference.touch()
         missing = root / "no_such_blacklist.bed"
         result = CliRunner().invoke(
