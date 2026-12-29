@@ -28,7 +28,9 @@ alwaysApply: true
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
 | `fragment.rs` | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
 | `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
-| `targets.rs` | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
+| `region_file.rs` | The one reader of a targets file and a blacklist, and what one read of it gave: path, bytes and intervals |
+| `targets.rs` | `Targets`: the one on-target check every route uses, and a digest of the intervals |
+| `blacklist.rs` | `Blacklist`: the regions a run leaves out, and the digest of the file |
 | `extract_motif.rs` | BAM parsing, fragment extraction from `fragment.rs`'s records |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS calculation, GC content |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
@@ -162,7 +164,8 @@ Open every file the Rust core reads from a user or an asset (BED, fragment file,
 GC factor table, GC reference regions, variant file) through `bed::get_reader()`,
 never a decoder of your own: four readers once had one each, and none checked the
 marker below. (The feature tables a run has just written, read back for PON scoring,
-are opened directly.) Pass its errors on unwrapped, or format them with `{:#}`: a
+are opened directly. The targets and the blacklist are read once, whole, by
+`region_file.rs`, which decodes the bytes with `bed::reader_over()`, the same rules.) Pass its errors on unwrapped, or format them with `{:#}`: a
 context such as "Failed to open X: <path>" shown with `{}` hides the reason under it
 and prints the sample's folders, which `get_reader` keeps out by naming the file
 alone. It

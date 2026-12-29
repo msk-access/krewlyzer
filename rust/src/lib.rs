@@ -22,6 +22,7 @@
 //! - **fragment**: One fragment, joined from both its reads
 //! - **intervals**: The one overlap rule, for the targets and the blacklist
 //! - **bed**: BED file parsing (gzip-compressed)
+//! - **region_file**: The one reader of a targets file and a blacklist, each read once per run
 //! - **inputs**: Opening a BAM or reference FASTA, refusing one htslib cannot read
 
 use pyo3::prelude::*;
@@ -43,7 +44,9 @@ pub mod uxm;
 pub mod extract_motif;
 pub mod contigs;         // One BAM-to-FASTA contig-name rule
 pub mod intervals;       // The one overlap rule, for the targets and the blacklist
-pub mod targets;         // The one reader of a targets file
+pub mod region_file;     // The one reader of a targets file and a blacklist
+pub mod targets;         // The targets a run captures
+pub mod blacklist;       // The regions a run leaves out
 pub mod inputs;          // One way to open a BAM or reference FASTA
 pub mod engine;
 pub mod pipeline;
@@ -104,10 +107,9 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     extract_motif_mod.add("CHUNK_BP", extract_motif::CHUNK_BP)?;
     m.add_submodule(&extract_motif_mod)?;
 
-    // Targets: the one reader of a targets file (digest and entry count)
-    let targets_mod = PyModule::new(m.py(), "targets")?;
-    targets_mod.add_function(wrap_pyfunction!(targets::summary, &targets_mod)?)?;
-    m.add_submodule(&targets_mod)?;
+    // The files of regions a run reads once and hands to every step
+    m.add_class::<targets::Targets>()?;
+    m.add_class::<blacklist::Blacklist>()?;
 
     // Unified Pipeline (FSC/FSD/WPS/OCF)
     m.add_function(wrap_pyfunction!(pipeline::run_unified_pipeline, m)?)?;

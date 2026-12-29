@@ -552,7 +552,7 @@ def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
 def _pon(path: Path, targets: Optional[Path] = None) -> Path:
     """A PON that loads: every PON is built from GC-corrected donors (`from_outputs.gc_reason`).
     With ``targets``, a panel PON built on them."""
-    from krewlyzer.core.output_provenance import target_regions_digest
+    from krewlyzer._core import Targets
 
     row = {
         "table": "metadata",
@@ -565,7 +565,7 @@ def _pon(path: Path, targets: Optional[Path] = None) -> Path:
         row.update(
             panel_mode=True,
             target_regions_file=targets.name,
-            target_regions_sha256=target_regions_digest(targets),
+            target_regions_sha256=Targets.read(targets).sha256,
         )
     pd.DataFrame([row]).to_parquet(path)
     return path

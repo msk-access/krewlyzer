@@ -164,7 +164,7 @@ impl FragmentConsumer for MultiConsumer {
     // OCF Args
     ocf_regions=None, ocf_output=None,
     // Target regions for on/off-target split (panel data)
-    target_regions_path=None,
+    targets=None,
     // Output format control
     output_format="tsv",
     compress=false,
@@ -194,7 +194,7 @@ pub fn run_unified_pipeline(
     // OCF
     ocf_regions: Option<PathBuf>, ocf_output: Option<PathBuf>,
     // Target regions for on/off-target split (panel data like MSK-ACCESS)
-    target_regions_path: Option<PathBuf>,
+    targets: Option<Py<crate::targets::Targets>>,
     // Output format: "tsv", "parquet", or "both"
     output_format: &str,
     // Gzip TSV outputs when true (only for tsv/both format)
@@ -223,15 +223,11 @@ pub fn run_unified_pipeline(
     let mut chrom_map = ChromosomeMap::new();
     
     // 2. Initialize Consumers (with GC correction)
-    // The targets, read once: every consumer that splits on/off-target, and the WPS anchor split and
-    // reach masks, reads these intervals by one rule.
-    let targets = target_regions_path
-        .as_deref()
-        .map(crate::targets::Targets::read)
-        .transpose()
-        .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
-    let targets_by_id = targets.as_ref().map(|t| Arc::new(t.by_id(&mut chrom_map)));
-    if let Some(t) = &targets {
+    // Every consumer that splits on/off-target, and the WPS anchor split and reach masks, uses these
+    // intervals by one rule.
+    let targets = targets.as_ref().map(Py::get);
+    let targets_by_id = targets.map(|t| Arc::new(t.by_id(&mut chrom_map)));
+    if let Some(t) = targets {
         info!("pipeline: {} target intervals; fragments are split on/off-target", t.len());
     }
     // Only extraction fits a table; the caller has warned why one is missing.
@@ -259,7 +255,7 @@ pub fn run_unified_pipeline(
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to parse WPS regions: {}", e)))?;
         
         let config = crate::wps::WpsConfig::default();
-        let (main, panel) = crate::wps::partition_anchors(regions, targets.as_ref(), &config);
+        let (main, panel) = crate::wps::partition_anchors(regions, targets, &config);
         if targets.is_some() {
             info!(
                 "WPS: {} anchors in the main table, {} with a target within {} bp of their window in the panel table",
@@ -308,7 +304,7 @@ pub fn run_unified_pipeline(
         let regions = crate::wps::parse_alu_regions(&bg_regions_path)
              .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
         let consumer = crate::wps::WpsBackgroundConsumer::new(
-            regions, &mut chrom_map, targets.as_ref(), crate::wps::WpsConfig::default(),
+            regions, &mut chrom_map, targets, crate::wps::WpsConfig::default(),
         );
         wps_background_consumer = Some(consumer);
         info!("WPS Background: Enabled hierarchical Alu stacking");
@@ -335,7 +331,7 @@ pub fn run_unified_pipeline(
         wps_empty,
         output_format,
         compress,
-        targets.as_ref(),
+        targets,
     )
     // `{:#}`: the whole context chain. `to_string()` kept only the outermost context ("Writing
     // FSD output") and dropped the path a writer named in its own error.

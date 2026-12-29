@@ -37,15 +37,15 @@ def sample(tmp_path_factory):
 
 @pytest.fixture
 def extraction_inputs(monkeypatch):
-    """The target and exclude regions each call of `extract_sample` received."""
+    """The files of the targets and the blacklist each call of `extract_sample` received."""
     seen = []
     real = sample_processor.extract_sample
 
     def spy(*args, **kwargs):
         seen.append(
             {
-                "target_regions": kwargs.get("target_regions"),
-                "exclude_regions": kwargs.get("exclude_regions"),
+                "targets": kwargs["targets"] and kwargs["targets"].path,
+                "blacklist": kwargs["blacklist"].path,
             }
         )
         return real(*args, **kwargs)
@@ -85,8 +85,8 @@ def test_extract_applies_the_assays_targets_and_blacklist(
     assets = AssetManager("hg19")
     assert extraction_inputs == [
         {
-            "target_regions": assets.get_target_bed(ASSAY),
-            "exclude_regions": assets.exclude_regions,
+            "targets": str(assets.get_target_bed(ASSAY)),
+            "blacklist": str(assets.exclude_regions),
         }
     ], f"extract {gc_flag} did not resolve the assay's targets and the blacklist"
 

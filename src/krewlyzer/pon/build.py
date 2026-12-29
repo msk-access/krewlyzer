@@ -104,18 +104,17 @@ from krewlyzer.core.sample_processor import process_sample, SampleParams, Sample
 
 # Import asset resolution functions
 from krewlyzer.core.asset_resolution import (
-    require_blacklist_file,
+    read_blacklist,
     resolve_exclude_regions,
     resolve_target_regions,
 )
 from krewlyzer.core.output_provenance import (
     Outcome,
-    blacklist_digest,
     comparable_setting,
     filter_settings,
     record_beside_bed,
     record_stage_outcomes,
-    target_regions_digest,
+    regions_digest,
 )
 from krewlyzer.core.output_utils import drop_tables
 
@@ -299,7 +298,7 @@ def _region_mds_for_donor(
     output_dir: Path,
     sample_name: str,
     params: SampleParams,
-    target_regions: Optional[Path],
+    targets: Optional[_core.Targets],
 ) -> None:
     """Region-MDS for one donor, into its folder, and what it did into the donor's record
     (`region_mds`), as run-all records it.
@@ -342,7 +341,7 @@ def _region_mds_for_donor(
                 maxlen=params.maxlen,
                 skip_pon=True,
                 silent=True,
-                target_regions=target_regions,
+                targets=targets,
                 output_format=CACHE_FORMAT,
                 compress=False,
                 owns_sample_record=True,
@@ -375,7 +374,7 @@ def _process_sample_subprocess(
     sample_name: str,
     reference: Path,
     sample_params: "SampleParams",
-    target_regions: Optional[Path],
+    targets: Optional[_core.Targets],
     assay: str,
     threads_per_sample: int,
     gene_bed: Optional[Path] = None,
@@ -395,7 +394,7 @@ def _process_sample_subprocess(
         sample_name: Sample identifier.
         reference: Reference FASTA path.
         sample_params: Sample processing parameters.
-        target_regions: Optional panel target regions.
+        targets: The panel's targets, or None for WGS.
         assay: Assay name for asset resolution.
         threads_per_sample: Threads to allocate to this sample's rayon pool.
         gene_bed: Optional gene BED for region-MDS.
@@ -439,7 +438,7 @@ def _process_sample_subprocess(
         sample_name=sample_name,
         reference=reference,
         params=sample_params,
-        target_regions=target_regions,
+        targets=targets,
         assay=assay,
         enable_fsc=True,
         enable_fsr=False,  # FSR not needed for PON building
@@ -470,7 +469,7 @@ def _process_sample_subprocess(
         output_dir,
         sample_name,
         sample_params,
-        target_regions,
+        targets,
     )
 
     return outputs
@@ -722,7 +721,7 @@ def build_pon(
     # Use shared resolution function for consistent behavior.
     # For build-pon, --assay is required for naming but can also auto-load targets.
     try:
-        resolved_target_path, target_source = resolve_target_regions(
+        targets, target_source = resolve_target_regions(
             explicit_path=target_regions,
             assay=assay,
             skip_target_regions=skip_target_regions,
@@ -743,7 +742,7 @@ def build_pon(
     # (`adopt_extraction_record`), so a rebuild from that folder holds it to the PON's.
     mapq, minlen, maxlen, skip_duplicates = 20, 65, 1000, True
     # The target BED by content, as the PON records it: "" for none (WGS).
-    target_digest = target_regions_digest(resolved_target_path)
+    target_digest = regions_digest(targets)
     donor_settings = {
         "genome": genome,
         "target_regions_sha256": target_digest,
@@ -762,6 +761,12 @@ def build_pon(
     # directory fails in seconds, before any setup work.
     from_output_dirs: List[Path] = []
     collected: Optional[CollectedInputs] = None
+    # The blacklist, by run-all's rule: a PON fitted on donors with blacklisted fragments kept is a
+    # baseline for a population no scored sample belongs to, since run-all drops them. Only
+    # extraction applies it: --from-outputs, which reads tables already made, holds each donor's
+    # record of it to the one given, and has none (None) when none is.
+    blacklist: Optional[_core.Blacklist] = None
+    exclude_source = "the donors' records, which agree (--from-outputs)"
     if from_outputs is not None:
         candidates = _from_outputs.discover_samples(from_outputs)
         # By the name each folder's record holds, which its tables are named for: a folder copied
@@ -802,11 +807,12 @@ def build_pon(
                 blacklists[d] = digest
         if exclude_regions is not None:
             try:
-                require_blacklist_file(exclude_regions)
+                blacklist = read_blacklist(exclude_regions)
             except ValueError as e:
                 console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
                 raise typer.Exit(1)
-            wanted = blacklist_digest(exclude_regions)
+            exclude_source = "explicit, every donor's record checked (--from-outputs)"
+            wanted = regions_digest(blacklist)
             for d, digest in blacklists.items():
                 reasons[d] = _from_outputs.blacklist_reason(
                     digest, wanted, exclude_regions.name
@@ -868,35 +874,22 @@ def build_pon(
         samples = [s for s in samples if s not in missing_inputs]
         n_samples = len(samples)
 
-    # The blacklist, by run-all's rule: a PON fitted on donors with blacklisted fragments kept is a
-    # baseline for a population no scored sample belongs to, since run-all drops them. Only
-    # extraction applies it: --from-outputs (which reads tables already made) checked each
-    # donor's record of it above instead.
-    resolved_exclude_path: Optional[Path] = None
-    exclude_source = "the donors' records, which agree (--from-outputs)"
-    if from_outputs is not None and exclude_regions is not None:
-        resolved_exclude_path = exclude_regions
-        exclude_source = "explicit, every donor's record checked (--from-outputs)"
-    elif from_outputs is None:
-        try:
-            resolved_exclude_path, exclude_source = resolve_exclude_regions(
-                exclude_regions, assets, logger
-            )
-        except ValueError as e:
-            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
-            raise typer.Exit(1)
-
-    # A donor given as a BED is not extracted here, so neither the blacklist above nor the read
+    # A donor given as a BED is not extracted here, so neither the blacklist nor the read
     # filters reach it: it is held to the ones its extraction recorded beside it, by the rule
     # --from-outputs holds a donor folder to. A BED filtered with none, or with others, is a donor
     # of another population, and one extracted by other code than this build's (`identity_reason`)
     # a donor of another code. Its GC record is judged too, as a donor folder's is: its features
     # are corrected with the table beside it, which must be one its extraction says it fitted.
     if from_outputs is None:
-        assert (
-            resolved_exclude_path is not None
-        )  # resolve_exclude_regions returns or raises
-        wanted = blacklist_digest(resolved_exclude_path)
+        try:
+            blacklist, exclude_source = resolve_exclude_regions(
+                exclude_regions, assets, logger
+            )
+        except ValueError as e:
+            console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
+            raise typer.Exit(1)
+        blacklist_name = Path(blacklist.path).name
+        wanted = regions_digest(blacklist)
         refused_beds = []
         for sample_path in samples:
             if str(sample_path).endswith((".bam", ".cram")):
@@ -909,7 +902,7 @@ def build_pon(
                     _from_outputs.blacklist_reason(
                         _from_outputs.recorded_blacklist(record),
                         wanted,
-                        resolved_exclude_path.name,
+                        blacklist_name,
                     )
                     or _from_outputs.identity_reason(record, identity.code_identity())
                     or _from_outputs.configuration_reason(
@@ -927,7 +920,7 @@ def build_pon(
             logger.error(
                 f"{len(refused_beds)} of {n_samples} donors are BEDs whose records do not "
                 "show them extracted by this build's code, with this PON's blacklist "
-                f"({resolved_exclude_path.name}), read filters, genome and target BED, and "
+                f"({blacklist_name}), read filters, genome and target BED, and "
                 "GC-corrected by extraction's tables (listed above). Use --allow-failures to "
                 "build without them."
             )
@@ -939,15 +932,7 @@ def build_pon(
             raise typer.Exit(1)
 
     # Panel mode detection (based on resolved targets)
-    is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
-    str(resolved_target_path) if is_panel_mode else None
-
-    # The targets' interval count for the banner, by the reader the resolver checked them with
-    target_count_detail = ""
-    if resolved_target_path is not None:
-        from krewlyzer.core.asset_validation import validate_targets
-
-        target_count_detail = f"{validate_targets(resolved_target_path)} intervals"
+    is_panel_mode = targets is not None
 
     # ═══════════════════════════════════════════════════════════════════
     # STARTUP BANNER
@@ -967,10 +952,8 @@ def build_pon(
             "Mode": "Panel" if is_panel_mode else "WGS",
         },
         assets=[
-            ResolvedAsset(
-                "Targets", resolved_target_path, target_source, target_count_detail
-            ),
-            ResolvedAsset("Blacklist", resolved_exclude_path, exclude_source),
+            ResolvedAsset.of_regions("Targets", targets, target_source),
+            ResolvedAsset.of_regions("Blacklist", blacklist, exclude_source),
         ],
         logger=logger,
     )
@@ -1082,7 +1065,7 @@ def build_pon(
         bin_file=bin_file,
         wps_anchors=wps_regions,  # Use resolved WPS anchors (modern) or transcript file (legacy)
         wps_background=wps_bg_file,  # Bundled Alu regions for NRL baseline
-        exclude_regions=resolved_exclude_path,
+        blacklist=blacklist,
     )
 
     # Where each sample's features land. Kept when asked for: extraction is
@@ -1108,8 +1091,8 @@ def build_pon(
                 "-G",
                 genome,
                 *(
-                    ["-T", str(resolved_target_path)]
-                    if target_source == "explicit"
+                    ["-T", targets.path]
+                    if targets is not None and target_source == "explicit"
                     else ["--skip-target-regions"] if target_source == "skipped" else []
                 ),
                 *(["--require-proper-pair"] if require_proper_pair else []),
@@ -1167,7 +1150,7 @@ def build_pon(
                         sample_name,
                         reference,
                         sample_params,
-                        resolved_target_path if is_panel_mode else None,
+                        targets,
                         assay,
                         threads_per_sample,
                         gene_bed,
@@ -1222,7 +1205,7 @@ def build_pon(
                         sample_name=sample_name,
                         reference=reference,
                         params=sample_params,
-                        target_regions=resolved_target_path if is_panel_mode else None,
+                        targets=targets,
                         assay=assay,
                         enable_fsc=True,
                         enable_fsr=False,  # FSR not needed for PON building
@@ -1250,7 +1233,7 @@ def build_pon(
                         Path(temp_output_dir) / sample_name,
                         sample_name,
                         sample_params,
-                        resolved_target_path if is_panel_mode else None,
+                        targets,
                     )
                     _check_made_donor(Path(temp_output_dir) / sample_name)
                     # Last, as in the subprocess path, where region-MDS runs in the worker: a
@@ -1553,12 +1536,8 @@ def build_pon(
             n_samples=n_samples,
             reference=reference.name.replace(".fa", "").replace(".fasta", ""),
             panel_mode=is_panel_mode,
-            target_regions_file=(
-                resolved_target_path.name  # type: ignore[union-attr]  # guarded by is_panel_mode
-                if is_panel_mode
-                else ""
-            ),
-            target_regions_sha256=target_digest if is_panel_mode else "",
+            target_regions_file="" if targets is None else Path(targets.path).name,
+            target_regions_sha256=target_digest,
             # Provenance, from the names of the donors the PON is built from
             # (`donor_names`). The four models already in the repo record only n_samples,
             # so none of them can be reproduced or checked against a rebuild.

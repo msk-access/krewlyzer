@@ -52,8 +52,8 @@ def extract_bam_to_bedgz(
         1,  # threads
         str(raw),
         None,  # motif prefix
-        None,  # exclude
-        None,  # target regions
+        None,  # blacklist
+        None,  # targets
         True,  # skip duplicates
         require_proper_pair,
         True,  # silent

@@ -126,7 +126,7 @@ def run_features(
     enable_tfbs: bool = False,
     enable_atac: bool = False,
     # Panel mode
-    target_regions: Optional[Path] = None,
+    targets: Optional[_core.Targets] = None,
     assay: Optional[str] = None,
     # PON normalization
     pon_model: Optional[Path] = None,
@@ -174,7 +174,7 @@ def run_features(
         enable_fsd: Enable Fragment Size Distribution per arm
         enable_wps: Enable Windowed Protection Score
         enable_ocf: Enable Orientation-aware cfDNA Fragmentation
-        target_regions: BED file for panel on/off-target split
+        targets: A panel run's targets, for the on/off-target split; None for WGS
         assay: Assay code (xs1/xs2) for gene-centric and panel features
         pon_model: Path to PON parquet for z-score normalization
         fsc_bins: Custom bin file for FSC/FSR (default: bundled 100kb bins)
@@ -245,7 +245,6 @@ def run_features(
     resolved_fsc_continue_n = _resolve_int(fsc_continue_n, 50)
 
     # Resolve optional Path parameters (handles typer.OptionInfo when called directly)
-    resolved_target_regions = _resolve_path(target_regions)
     resolved_pon_model = _resolve_path(pon_model)
     resolved_assay = _resolve_str(assay)
     gene_fsc_requested = bool(enable_fsc and resolved_assay)
@@ -255,14 +254,13 @@ def run_features(
         from .output_provenance import (
             refuse_a_bed_the_record_does_not_describe,
             refuse_a_different_configuration,
-            target_regions_digest,
+            target_settings,
         )
 
         settings: Dict[str, Any] = {
             "genome": genome,
             "assay": resolved_assay,
-            "target_regions": resolved_target_regions,
-            "target_regions_sha256": target_regions_digest(resolved_target_regions),
+            **target_settings(targets),
         }
         if gene_fsc_requested:  # E1 decides a table only gene FSC writes
             settings["fsc_e1_aggregation"] = not disable_e1_aggregation
@@ -286,7 +284,7 @@ def run_features(
         resolved_pon_model,
         record_dir=None if owns_sample_record else output_dir,
         sample=sample_name,
-        targets=resolved_target_regions,
+        targets=targets,
         assay=resolved_assay,
         output_format=resolved_output_format,
         compress=resolved_compress,
@@ -330,14 +328,10 @@ def run_features(
     logger.info(f"Features: {', '.join(features) or 'None enabled'}")
 
     # Panel mode detection
-    is_panel_mode = (
-        resolved_target_regions is not None and resolved_target_regions.exists()
-    )
-    if is_panel_mode:
-        # resolved_target_regions is guaranteed non-None: is_panel_mode checks it above
-        assert resolved_target_regions is not None
+    is_panel_mode = targets is not None
+    if targets is not None:
         logger.info("Panel mode: on/off-target split enabled")
-        logger.info(f"  Target regions: {resolved_target_regions.name}")
+        logger.info(f"  Target regions: {Path(targets.path).name}")
 
     if resolved_assay:
         enables = "" if is_wgs_assay(resolved_assay) else " (enables gene-centric FSC)"
@@ -542,8 +536,7 @@ def run_features(
                 # OCF
                 str(res_ocf) if res_ocf else None,
                 str(ocf_tmp_dir) if ocf_tmp_dir else None,
-                # Target regions for on/off-target split
-                str(resolved_target_regions) if is_panel_mode else None,
+                targets,  # for the on/off-target split
                 # Output format control — MUST come before silent
                 resolved_output_format,
                 resolved_compress,
@@ -789,7 +782,6 @@ def run_features(
             # Gene regions are on-target: use the on-target table (resolved in section 2). Rust
             # loads it from the path; the Python dict path it replaces loaded zero factors.
             gene_fsc_factors = gc_ontarget_str
-            gene_fsc_targets = resolved_target_regions if is_panel_mode else None
             if gene_fsc_factors:
                 logger.info(
                     f"Gene FSC: on-target GC factors ({Path(gene_fsc_factors).name})"
@@ -804,7 +796,7 @@ def run_features(
                 aggregate_by="gene",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
-                target_regions=gene_fsc_targets,
+                targets=targets,
             )
 
             # Apply FSC gene PON z-score normalization (unless --skip-pon)
@@ -851,7 +843,7 @@ def run_features(
                 aggregate_by="region",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
-                target_regions=gene_fsc_targets,
+                targets=targets,
             )
 
             # Apply FSC region PON z-score normalization (unless --skip-pon)
@@ -1193,7 +1185,7 @@ def run_features(
                 str(raw[name]),
                 gc_str,
                 gc_ontarget_str,  # none: on-target fragments uncorrected, never off-target's
-                str(resolved_target_regions) if is_panel_mode else None,
+                targets,
                 True,  # silent
             )
             for (population, suffix, baseline, sync_field), n in zip(

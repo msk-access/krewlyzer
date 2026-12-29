@@ -688,6 +688,28 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Every step of a run uses the targets the run read at its start.** Each step opened the
+  targets file again, and the record's digest was a read of its own. On a synthetic panel sample
+  whose file was replaced after extraction, `run-all` exited 0 with 9 of 29 tables split by the
+  first file and 20 by the second, under a record that named only the second. With the file deleted
+  it exited 0 as if there were no panel: the total of the genome-wide FSC rose from 6,539 to
+  12,731, 9 tables were missing, and the record still said `panel_mode: True`. `build-pon` built all
+  22 of its baselines on the second file and named the first in the PON. The targets are now
+  read once, checked, and handed to every step, worker processes included; no step takes their path.
+  Every banner that names the targets now shows how many intervals they hold, as run-all's and
+  build-pon's did.
+  Tables and records are the same as before when the file does not change.
+- **The blacklist applied is the one recorded, and one krewlyzer cannot read is refused.**
+  Extraction read the file to apply it and again for the record. On a synthetic panel sample whose
+  blacklist was replaced after extraction, `run-all` exited 0 with the right tables under a record
+  naming a blacklist that was not applied. It is now read once, as the targets are, and what was
+  read goes to extraction, to a PON build's worker processes and to the record. A line extraction
+  could not read was skipped without a word: a blacklist with spaces for tabs removed nothing (4,000
+  fragments kept instead of 2,000) and was recorded as applied. `extract`, `motif`, `run-all` and
+  `build-pon` now stop before any work on a line with fewer than 3 tab-separated fields, a coordinate
+  that is not a whole number or is above 2147483647, or an end not past its start, and name the file
+  and the line. Both bundled blacklists pass, and an empty file or `/dev/null` still excludes
+  nothing. The log says how many regions the blacklist holds.
 - **Breakpoint motifs on a soft-masked reference are counted (#92).** A FASTA with its repeats in
   lower case gave motifs such as `AAaa`, and the tables, which hold only A, C, G and T, dropped
   them without a word. Reference bases are now read in upper case. A FASTA that is all upper case
@@ -871,7 +893,7 @@ All notable changes to this project will be documented in this file.
   not at all; `build-gc-reference` read its `--target-regions` only after its genome-wide steps,
   minutes in; `krewlyzer validate --genome ... --assay ...` recorded a bundled gene or targets
   file that failed its check as not available. Every route now resolves its targets through one
-  check, by the one targets reader (`rust/src/targets.rs`) that the digest uses: a line with fewer
+  check, by the one reader (`rust/src/region_file.rs`) that the digest uses: a line with fewer
   than 3 tab-separated fields, a coordinate that is not a non-negative integer or is above
   2147483647, an end before its start, an end equal to it (a zero-length entry covers no base, so
   no fragment could be on-target by it), or a file with no interval is an error naming the file and
@@ -1387,24 +1409,17 @@ All notable changes to this project will be documented in this file.
   read short put on-target fragments off-target, in extract's GC observations and in every
   TFBS/ATAC on- and off-target table; one that could not be opened turned extract's panel mode
   off and left region entropy's on with no targets at all. A blacklist read short left in the
-  fragments it should have removed. Each now fails with the file's name and the cause. Extract's
-  engine raises `OSError`, which `extract_sample` (behind extract, motif, run-all and build-pon)
-  re-raises as `RuntimeError`; the extract CLI exits 1. A rerun into an earlier run's folder
-  leaves every file of that run byte-identical, its GC factor tables included, as any failed
-  rerun now does (see "A failed `extract` rerun replaces nothing"). Region entropy raises
-  `RuntimeError`. The
+  fragments it should have removed. Each now stops the command before any work, with the file's name
+  and the cause (`ValueError`, exit 1). The
   TFBS/ATAC region BED already stopped at a read error, but its message (`unexpected end of file`) did not say
   which file; it now does. A valid BED loads the same regions as before, plain, gzip or BGZF; an
   empty plain file and `/dev/null` still exclude nothing, but a zero-byte file named `.gz` is not
-  gzip and is now refused. Held by `cargo test --lib -- load_regions target_tests` over six
+  gzip and is now refused. Held by `cargo test --lib -- region_file region_entropy` over six
   damaged copies of a 20,000-region BED (missing, zero bytes, gzip cut mid-stream and inside its
   trailer, BGZF cut mid-block, a line that is not UTF-8), which the old loaders read as 0, 0,
-  9,938, 20,000, 9,826 and 10,555 regions; and through `_core` and `extract_sample` by
-  `tests/invariants/test_region_bed_reads.py`. One gap is left: a BGZF file cut exactly at a
-  block boundary, or inside a block's 18-byte header, reads as complete, because
-  `noodles::bgzf` takes either as the end of the file and `bed::get_reader` does not check for
-  the end-of-file marker. This affects every BED read in the Rust core, the
-  fragment BED included.
+  9,938, 20,000, 9,826 and 10,555 regions; and in Python by `tests/test_asset_resolution.py` and
+  `tests/invariants/test_region_bed_reads.py`. A BGZF file
+  cut exactly at a block boundary is refused by the check of its end-of-file marker (above).
 - **A GC factor table in several gzip members loads every row.** `CorrectionFactors::load_tsv`
   read a `.tsv.gz` with flate2's `GzDecoder`, which ends quietly after the first gzip member. krewlyzer's own writer (`write_tsv`) writes one member, so
   no table it wrote was read short. But a table recompressed with `bgzip` is still a valid `.gz`,
@@ -1729,14 +1744,12 @@ All notable changes to this project will be documented in this file.
   recorded empty, exit 0. `extract`, `run-all` and `motif` refuse a missing file before they get
   there (`resolve_exclude_regions`), but `process_sample`, the path `build-pon` takes, and any
   direct caller passed the path straight through. The rule now lives in one place,
-  `asset_resolution.require_blacklist_file` (the path must be a regular file, or `/dev/null` to
-  exclude nothing, and not a Git LFS pointer: a directory crashed with `IsADirectoryError`, a
-  pipe was drained by the record's digest before the filter read it, and `/dev/zero` read
-  without end), applied by the resolver, to the file given and to the genome's bundled one (whose
-  own checks passed a directory), and again by `extract_sample` before it writes anything;
-  `None` is still a run with no blacklist, recorded as such, so what is recorded is what was
-  applied. Held by
-  `tests/invariants/test_missing_blacklist.py`.
+  `asset_resolution.read_blacklist` (a regular file, or `/dev/null` to exclude nothing, and not a
+  Git LFS pointer: a directory crashed with `IsADirectoryError`, a pipe was drained by the
+  record's digest before the filter read it, and `/dev/zero` read without end), applied to the
+  file given and to the genome's bundled one, whose own checks passed a directory. Extraction
+  takes the blacklist that was read, never a path. `None` is still a run with no blacklist,
+  recorded as such.
 - **`build-pon` extracts its donors with the blacklist `run-all` scores samples with.** It never
   set one: every PON built from BAMs was fitted on donors with blacklisted fragments kept, while
   `run-all` drops them from every sample it scores against that PON. `build-pon` now takes
@@ -1752,8 +1765,8 @@ All notable changes to this project will be documented in this file.
 - **`scripts/build_pon.sh` refuses an install without the blacklist fixes.** Its only check was
   that `validate-pon` exists, which an install from before them passes: it then extracts every
   donor with no blacklist and exits 0. The script now also runs `scripts/check_pon_env.py`,
-  which gains two probes: extraction refuses a blacklist that is not there, and `build-pon`
-  resolves one for its donors. On code from before this release both fail and the build stops
+  which gains two probes: a blacklist line that cannot be read is refused, and `build-pon`
+  resolves a blacklist for its donors. On code from before this release both fail and the build stops
   (exit 3) before reading a donor. The script finds the probes in the checkout it was submitted
   from, or in `KREWLYZER_REPO`.
 - **`build-pon --from-outputs` refuses donors whose blacklist is not the PON's.** It read no

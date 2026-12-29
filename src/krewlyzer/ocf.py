@@ -147,7 +147,7 @@ def ocf(
         raise typer.Exit(1)
 
     try:
-        resolved_target_path, target_source = resolve_target_regions(
+        targets, target_source = resolve_target_regions(
             explicit_path=target_regions,
             assay=assay,
             skip_target_regions=skip_target_regions,
@@ -158,7 +158,7 @@ def ocf(
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
 
-    is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
+    is_panel_mode = targets is not None
 
     # ═══════════════════════════════════════════════════════════════════
     # STARTUP BANNER
@@ -174,7 +174,7 @@ def ocf(
         },
         assets=[
             ResolvedAsset("PON", resolved_pon_path, pon_source),
-            ResolvedAsset("Targets", resolved_target_path, target_source),
+            ResolvedAsset.of_regions("Targets", targets, target_source),
         ],
         logger=logger,
     )
@@ -186,7 +186,7 @@ def ocf(
             sample_name=sample_name,
             genome=genome,
             enable_ocf=True,
-            target_regions=resolved_target_path,
+            targets=targets,
             assay=assay,
             pon_model=resolved_pon_path,
             skip_pon_zscore=skip_pon,

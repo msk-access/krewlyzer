@@ -8,8 +8,11 @@ loaded (`core.pon_integration.load_pon_model`), before this.
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, List
+from typing import TYPE_CHECKING, Optional, List
 import logging
+
+if TYPE_CHECKING:
+    from krewlyzer._core import Targets
 
 logger = logging.getLogger("pon.validation")
 
@@ -28,7 +31,7 @@ class ValidationResult:
 
 def validate_panel_config(
     pon_model,
-    target_regions: Optional[Path] = None,
+    targets: Optional["Targets"] = None,
 ) -> ValidationResult:
     """
     Warn of a panel PON without its on-target GC baseline.
@@ -40,14 +43,14 @@ def validate_panel_config(
 
     Args:
         pon_model: Loaded PonModel instance
-        target_regions: Path to target regions BED (None = WGS mode)
+        targets: The run's targets (None = WGS mode)
 
     Returns:
         ValidationResult with warnings and no errors
     """
     warnings: List[str] = []
 
-    sample_panel_mode = target_regions is not None
+    sample_panel_mode = targets is not None
     pon_panel_mode = getattr(pon_model, "panel_mode", False)
 
     # Check for missing on-target baselines

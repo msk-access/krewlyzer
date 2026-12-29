@@ -863,20 +863,20 @@ impl FragmentConsumer for GeneFscConsumer {
 /// * `output_path` - Path to output TSV
 /// * `gc_factors_path` - Optional path to GC correction factors TSV
 /// * `aggregate_by` - "gene" for gene-level aggregation, "region" for per-exon output
-/// * `target_regions_path` - A panel run's targets: only fragments that share a base with one
+/// * `targets` - A panel run's targets: only fragments that share a base with one
 ///   are counted, normalization included. None counts every fragment.
 /// 
 /// # Returns
 /// Number of rows in output (genes or regions)
 #[pyfunction]
-#[pyo3(signature = (bed_path, gene_bed_path, output_path, gc_factors_path=None, aggregate_by="gene", target_regions_path=None))]
+#[pyo3(signature = (bed_path, gene_bed_path, output_path, gc_factors_path=None, aggregate_by="gene", targets=None))]
 pub fn aggregate_by_gene(
     bed_path: PathBuf,
     gene_bed_path: PathBuf,
     output_path: PathBuf,
     gc_factors_path: Option<PathBuf>,
     aggregate_by: &str,
-    target_regions_path: Option<PathBuf>,
+    targets: Option<Py<crate::targets::Targets>>,
 ) -> PyResult<usize> {
     log::info!("GeneFSC: Starting {} aggregation - {:?}", aggregate_by, bed_path);
     
@@ -913,12 +913,8 @@ pub fn aggregate_by_gene(
     
     // 3. Create consumer and process
     let mut chrom_map = ChromosomeMap::new();
-    let targets = target_regions_path
-        .as_deref()
-        .map(crate::targets::Targets::read)
-        .transpose()
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-    if let Some(t) = &targets {
+    let targets = targets.as_ref().map(Py::get);
+    if let Some(t) = targets {
         log::info!("GeneFSC: on-target fragments only ({} target intervals)", t.len());
     }
     let targets = targets.map(|t| Arc::new(t.by_id(&mut chrom_map)));

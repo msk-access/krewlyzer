@@ -127,6 +127,11 @@ looked; pass `--target-regions`, or `--skip-target-regions` if WGS is meant.
 The genome's bundled blacklist is required the same way unless
 `--exclude-regions` is given.
 
+A run reads its targets file and its blacklist once, at its start, and every step uses what was
+read: a file replaced or deleted while the run is going changes nothing in it, and the record names
+the targets every table was split by and the blacklist that was applied. A PON build does the same
+for all of its donors.
+
 
 ## How It Works
 
@@ -212,7 +217,7 @@ chr1    27022522    27022622    ARID1A_exon1
 - Standard BED format (0-based, half-open)
 - Optional 4th column for region names
 
-Every route reads the file with one reader (`rust/src/targets.rs`), before any work:
+Every route reads the file with one reader (`rust/src/region_file.rs`), before any work:
 
 - A line needs at least 3 tab-separated fields, with non-negative integer coordinates and an end
   larger than its start: a zero-length entry (`start == end`) covers no base. Anything else is an

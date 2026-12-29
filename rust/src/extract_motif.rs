@@ -14,7 +14,6 @@ use pyo3::prelude::*;
 use std::fs::File;
 use std::io::{self, Write};
 use std::collections::HashMap;
-use std::io::BufRead;
 use rust_htslib::bam::{Read, Record};
 use std::path::Path;
 use std::sync::mpsc::sync_channel;
@@ -26,10 +25,10 @@ use noodles::bgzf;
 
 // Use shared utilities to avoid code duplication
 use crate::motif_utils::{calculate_gc, is_acgt, reverse_complement};
+use crate::blacklist::Blacklist;
 use crate::contigs::ContigNames;
 use crate::filters::FilterPolicy;
 use crate::fragment::{owner_position, FragmentRecord, Joined, Mate, MatePairer, OwnEnd, Placement, MARIANAS_TRIM};
-use crate::intervals::Intervals;
 use crate::targets::Targets;
 use crate::inputs::{open_bam, open_reference, undecodable_read, Reference};
 
@@ -117,30 +116,6 @@ impl ChunkResult {
     }
 }
 
-/// The blacklist's regions. [`Intervals`] matches `chr1` and `1`: the bundled hg19 blacklist names
-/// `chr1` while MSK-ACCESS BAMs name `1`, and with exact matching it matched nothing and was never
-/// applied. The targets are read by [`Targets`], as on every other route.
-///
-/// A BED that cannot be opened, or read to its end, is an error naming it. This used to skip the
-/// first and stop quietly at the second, keeping the regions before the damage: a truncated
-/// blacklist left in fragments it should remove.
-fn load_regions(path: &str) -> anyhow::Result<Intervals> {
-    use anyhow::Context as _;
-    let mut regions: Vec<(String, u64, u64)> = Vec::new();
-    let path_buf = std::path::PathBuf::from(path);
-    let reader = crate::bed::get_reader(&path_buf)?;
-    for line in reader.lines() {
-        let line = line.with_context(|| format!("Failed to read region BED: {:?}", path_buf))?;
-        let fields: Vec<&str> = line.split('\t').collect();
-        if fields.len() >= 3 {
-            if let (Ok(start), Ok(end)) = (fields[1].parse(), fields[2].parse()) {
-                regions.push((fields[0].to_string(), start, end));
-            }
-        }
-    }
-    Ok(regions.into_iter().collect())
-}
-
 // NOTE: reverse_complement and calculate_gc moved to motif_utils.rs
 
 /// The GC fraction of `[start, end)` on the reference's contig `name`, as extraction computes the
@@ -177,7 +152,7 @@ pub(crate) fn on_target_expected(
     fasta: &Reference,
     contigs: &ContigNames,
     targets: &Targets,
-    exclude: &Intervals,
+    blacklist: Option<&Blacklist>,
 ) -> Result<HashMap<(u8, u8), u64>, String> {
     let longest = bin_midpoint(GC_LENGTH_BINS - 1);
     // Targets in clusters no fragment can span the gap between (`longest` or more apart), so
@@ -221,7 +196,7 @@ pub(crate) fn on_target_expected(
             acgt[i + 1] = acgt[i] + v;
         }
         // The few blacklist entries this window can reach, scanned for each fragment below.
-        let blacklisted = exclude.overlapping(contig, w0, w1);
+        let blacklisted = blacklist.map_or_else(Vec::new, |b| b.overlapping(contig, w0, w1));
         for bin in 0..GC_LENGTH_BINS {
             let len = bin_midpoint(bin);
             if len > contig_len {
@@ -319,9 +294,9 @@ struct Extraction<'a> {
     bam: &'a Path,
     reference: &'a Path,
     filter: FilterPolicy,
-    exclude: Intervals,
+    blacklist: Option<&'a Blacklist>,
     /// For the off-target GC model and motifs (panel data like MSK-ACCESS).
-    targets: Option<Targets>,
+    targets: Option<&'a Targets>,
     kmer: usize,
     count_motifs: bool,
     output_bed: bool,
@@ -392,10 +367,10 @@ impl Extraction<'_> {
     /// excludes it.
     fn on_target(&self, chrom: &str, mate: &Mate) -> Option<bool> {
         let (start, end) = mate.at.span();
-        if self.exclude.overlaps(chrom, start, end) {
+        if self.blacklist.is_some_and(|b| b.overlaps(chrom, start, end)) {
             return None;
         }
-        Some(self.targets.as_ref().is_some_and(|t| t.overlaps(chrom, start, end)))
+        Some(self.targets.is_some_and(|t| t.overlaps(chrom, start, end)))
     }
 
     /// Count one fragment. Its row, GC and contig are read 1's alone, so that each pair counts
@@ -548,7 +523,7 @@ fn extract(extraction: &Extraction, chunks: &[Chunk], bed_path: Option<&Path>, p
 /// Unified Parallel Engine
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (bam_path, fasta_path, mapq=20, min_len=65, max_len=400, kmer=4, threads=0, output_bed_path=None, output_motif_prefix=None, exclude_path=None, target_regions_path=None, skip_duplicates=true, require_proper_pair=true, silent=false, gc_correct=true))]
+#[pyo3(signature = (bam_path, fasta_path, mapq=20, min_len=65, max_len=400, kmer=4, threads=0, output_bed_path=None, output_motif_prefix=None, blacklist=None, targets=None, skip_duplicates=true, require_proper_pair=true, silent=false, gc_correct=true))]
 pub fn process_bam_parallel(
     py: Python<'_>,
     bam_path: String,
@@ -560,8 +535,8 @@ pub fn process_bam_parallel(
     threads: usize,
     output_bed_path: Option<String>,
     output_motif_prefix: Option<String>,
-    exclude_path: Option<String>,
-    target_regions_path: Option<String>,
+    blacklist: Option<Py<Blacklist>>,
+    targets: Option<Py<Targets>>,
     skip_duplicates: bool,
     require_proper_pair: bool,
     silent: bool,
@@ -583,25 +558,14 @@ pub fn process_bam_parallel(
         let _ = rayon::ThreadPoolBuilder::new().num_threads(threads).build_global();
     }
     
-    // A region BED that cannot be read to the end is an error (`{:#}` keeps the cause and the
-    // file's name), not the regions before the damage.
-    let load = |p: &str| load_regions(p)
-        .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("{:#}", e)));
-
-    // Load blacklist (Main thread)
-    let exclude_regions = match exclude_path {
-        Some(p) => load(&p)?,
-        None => Intervals::default(),
-    };
-    let targets = match target_regions_path {
-        Some(ref p) => {
-            let targets = Targets::read(Path::new(p))
-                .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(e.to_string()))?;
-            info!("Panel mode: fragments split on- and off-target by {} target intervals", targets.len());
-            Some(targets)
-        },
-        None => None,
-    };
+    let blacklist = blacklist.as_ref().map(Py::get);
+    if let Some(b) = blacklist {
+        info!("Blacklist: fragments that overlap one of its {} regions are left out", b.len());
+    }
+    let targets = targets.as_ref().map(Py::get);
+    if let Some(t) = targets {
+        info!("Panel mode: fragments split on- and off-target by {} target intervals", t.len());
+    }
 
     // The reference's contigs (names and lengths), for the one BAM-to-FASTA rule in contigs.rs.
     // A reference that cannot be opened is an error: it used to leave every fragment at GC 0.
@@ -612,10 +576,10 @@ pub fn process_bam_parallel(
     // The fragments these targets could yield, under this extraction's blacklist and GC: what the
     // on-target model is fitted against. Only with the BED, the one way GC is observed, and only
     // when the model is to be fitted (`gc_correct`).
-    let gc_expected_ontarget = match targets.as_ref() {
+    let gc_expected_ontarget = match targets {
         Some(t) if gc_correct && output_bed_path.is_some() => {
             let fa = open_reference(Path::new(&fasta_path)).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
-            on_target_expected(&fa, &contig_names, t, &exclude_regions).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?
+            on_target_expected(&fa, &contig_names, t, blacklist).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?
         }
         _ => HashMap::new(),
     };
@@ -624,7 +588,7 @@ pub fn process_bam_parallel(
         bam: Path::new(&bam_path),
         reference: Path::new(&fasta_path),
         filter: FilterPolicy { mapq, min_len, max_len, skip_duplicates, require_proper_pair },
-        exclude: exclude_regions,
+        blacklist,
         targets,
         kmer,
         count_motifs: output_motif_prefix.is_some(),
@@ -743,7 +707,6 @@ pub fn process_bam_parallel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bed::test_beds::{self, N_REGIONS};
 
     /// A one-contig FASTA (`name`, `len` bases) whose GC swings from 20% to 80% every 250 bases,
     /// with a run of Ns, so the expected counts span many GC percentages.
@@ -778,7 +741,7 @@ mod tests {
         fa: &Reference,
         contig: &str,
         targets: &Targets,
-        exclude: &Intervals,
+        blacklist: &Blacklist,
     ) -> HashMap<(u8, u8), u64> {
         let len = fa.fetch_seq_len(contig);
         let mut counts = HashMap::new();
@@ -786,7 +749,7 @@ mod tests {
             let l = bin_midpoint(bin);
             for start in 0..=len - l {
                 let end = start + l;
-                if targets.overlaps(contig, start, end) && !exclude.overlaps(contig, start, end) {
+                if targets.overlaps(contig, start, end) && !blacklist.overlaps(contig, start, end) {
                     let gc = fragment_gc(fa, contig, start, end).unwrap();
                     *counts.entry((bin, gc_percent(gc))).or_insert(0) += 1;
                 }
@@ -805,7 +768,9 @@ mod tests {
     #[test]
     fn on_target_expected_counts_each_fragment_extraction_could_count_on_target() {
         let dir = tempfile::tempdir().unwrap();
-        let blacklist: Intervals = [("1", 1_250, 1_600)].into_iter().collect();
+        let path = dir.path().join("blacklist.bed");
+        std::fs::write(&path, "1\t1250\t1600\n").unwrap();
+        let blacklist = Blacklist::read(&path).unwrap();
         let layouts = [
             ("one block", "chr1\t1000\t1200\n"),
             ("two blocks closer than a fragment", "chr1\t800\t900\nchr1\t950\t1100\n"),
@@ -830,7 +795,7 @@ mod tests {
                 let targets = Targets::read(&path).unwrap();
                 let want = brute_force_expected(&fa, contig, &targets, &blacklist);
                 assert!(!want.is_empty(), "{layout}, reference {contig}: the brute force counts nothing");
-                match on_target_expected(&fa, &names, &targets, &blacklist) {
+                match on_target_expected(&fa, &names, &targets, Some(&blacklist)) {
                     Ok(got) if got == want => {}
                     Ok(got) => wrong.push(format!(
                         "{layout}, reference {contig}: {} fragments in {} cells, want {} in {}",
@@ -840,37 +805,6 @@ mod tests {
                 }
             }
         }
-        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
-    }
-
-    #[test]
-    fn load_regions_reads_every_line_of_a_valid_bed() {
-        let dir = tempfile::tempdir().unwrap();
-        for path in test_beds::valid(dir.path()) {
-            let regions = load_regions(path.to_str().unwrap()).unwrap();
-            assert_eq!(regions.iter().count(), N_REGIONS, "{}", test_beds::name(&path));
-            // Contig names lose their `chr`, so a `1`-named BAM matches a `chr1` BED.
-            assert_eq!(regions.overlapping("1", 0, 150), [(0, 150)]);
-            assert!(regions.overlapping("2", 1000, 1151).contains(&(1000, 1151)));
-        }
-    }
-
-    /// A target BED read short makes off-target fragments of on-target ones (and an empty one
-    /// turns panel mode off); a blacklist read short leaves fragments in that it should remove.
-    /// Both used to happen without a message.
-    #[test]
-    fn load_regions_refuses_a_bed_it_cannot_read_to_the_end() {
-        let dir = tempfile::tempdir().unwrap();
-        let wrong: Vec<String> = test_beds::damaged(dir.path()).iter().filter_map(|path| {
-            let name = test_beds::name(path);
-            match load_regions(path.to_str().unwrap()) {
-                Ok(regions) => Some(format!("{}: read as {} of {} regions, without an error",
-                                            name, regions.iter().count(), N_REGIONS)),
-                Err(e) if !format!("{:#}", e).contains(name) =>
-                    Some(format!("{}: the error does not name the file: {:#}", name, e)),
-                Err(_) => None,
-            }
-        }).collect();
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
 }

@@ -193,16 +193,16 @@ def extract(
 
     # Resolve target regions (auto-load from --assay if not explicit)
     try:
-        resolved_target_path, target_source = resolve_target_regions(
+        targets, target_source = resolve_target_regions(
             explicit_path=target_regions,
             assay=assay,
             skip_target_regions=skip_target_regions,
             assets=assets,
             log=logger,
         )
-        if resolved_target_path and target_source == "bundled":
+        if targets is not None and target_source == "bundled":
             logger.info(
-                f"Auto-loaded target regions for assay '{assay}': {resolved_target_path.name}"
+                f"Auto-loaded target regions for assay '{assay}': {Path(targets.path).name}"
             )
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
@@ -210,7 +210,7 @@ def extract(
 
     # The blacklist, by the rule run-all and motif use.
     try:
-        exclude_regions, _ = resolve_exclude_regions(exclude_regions, assets, logger)
+        blacklist, _ = resolve_exclude_regions(exclude_regions, assets, logger)
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {e}")
         raise typer.Exit(1)
@@ -231,7 +231,7 @@ def extract(
         refuse_a_different_configuration,
         refuse_links_where_extraction_writes,
         refuse_to_replace_a_later_record,
-        target_regions_digest,
+        target_settings,
     )
 
     try:
@@ -243,15 +243,14 @@ def extract(
             {
                 "genome": genome,
                 "assay": assay,
-                "target_regions": resolved_target_path,
-                "target_regions_sha256": target_regions_digest(resolved_target_path),
+                **target_settings(targets),
                 **filter_settings(
                     mapq=mapq,
                     minlen=minlen,
                     maxlen=maxlen,
                     skip_duplicates=skip_duplicates,
                     require_proper_pair=require_proper_pair,
-                    blacklist=exclude_regions,
+                    blacklist=blacklist,
                 ),
             },
             output_format=output_format,
@@ -281,9 +280,10 @@ def extract(
             f"Filters: mapq>={mapq}, length=[{minlen},{maxlen}], skip_dup={skip_duplicates}, proper_pair={require_proper_pair}"
         )
 
-        if resolved_target_path:
+        if targets is not None:
             logger.info(
-                f"Panel mode: one GC model per population (targets: {resolved_target_path.name})"
+                "Panel mode: one GC model per population "
+                f"(targets: {Path(targets.path).name})"
             )
 
         # The BED, its index, the record and the GC factor tables (on-target ones too, for a
@@ -302,8 +302,8 @@ def extract(
             threads=threads,
             skip_duplicates=skip_duplicates,
             require_proper_pair=require_proper_pair,
-            target_regions=resolved_target_path,
-            exclude_regions=exclude_regions,
+            targets=targets,
+            blacklist=blacklist,
             genome=genome,
             assay=assay,
             compute_gc_factors=gc_correct,

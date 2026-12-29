@@ -40,12 +40,12 @@ digest (below), so every PON built on it has to be built again.
 
 ## How a targets file is read
 
-One reader (`rust/src/targets.rs`) reads every targets file, bundled or given with
+One reader (`rust/src/region_file.rs`) reads every targets file, bundled or given with
 `--target-regions`, for every route:
 
 - a line needs at least 3 tab-separated fields: contig, start, end (0-based, half-open); further
   fields, such as a name, are ignored;
-- coordinates are non-negative integers, and an end is larger than its start (a zero-length entry
+- coordinates are non-negative integers up to 2147483647, and an end is larger than its start (a zero-length entry
   covers no base); anything else is an error naming the file and the line, as is a file with no
   interval;
 - blank lines and `#`, `track` and `browser` lines are skipped;

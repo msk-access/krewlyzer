@@ -65,7 +65,7 @@ def _extraction(directory, gc_observations):
         maxlen=1000,
         skip_duplicates=True,
         require_proper_pair=True,
-        blacklist_sha256="",  # none applied (`blacklist_digest`)
+        blacklist=None,
     )
 
 
@@ -421,6 +421,7 @@ def _arms(sample):
 
 def _single_tool(bed, out, targets, arms, gc_correct=True):
     """`krewlyzer fsd`'s path: run_features as a single tool calls it."""
+    from krewlyzer._core import Targets
     from krewlyzer.core.unified_processor import run_features
 
     return run_features(
@@ -429,7 +430,7 @@ def _single_tool(bed, out, targets, arms, gc_correct=True):
         SAMPLE,
         enable_fsd=True,
         fsd_arms=arms,
-        target_regions=targets,
+        targets=Targets.read(targets),
         gc_correct=gc_correct,
         output_format="parquet",
         compress=False,

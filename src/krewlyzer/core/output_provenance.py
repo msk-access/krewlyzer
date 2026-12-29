@@ -63,6 +63,7 @@ from .output_utils import (
 if TYPE_CHECKING:  # pandas is imported where it is used, as everywhere in this module
     import pandas as pd
 
+    from krewlyzer._core import Blacklist, Targets
     from krewlyzer.identity import CodeIdentity
 
 logger = logging.getLogger("core.output_provenance")
@@ -278,7 +279,7 @@ def refuse_a_different_gc_choice(
 #: always drops duplicates, whatever the record says. Neither it nor mFSD applies the blacklist.)
 #:
 #: The blacklist is one of them: extraction drops the fragments it covers, as it drops those under
-#: the mapq. Recorded by content (`blacklist_digest`), not by name: two files can share a name, and
+#: the mapq. Recorded by content (`regions_digest`), not by name: two files can share a name, and
 #: the bundled one sits at another path in every install.
 #:
 #: Recorded truthfully only since the duplicate and proper-pair columns were added: every record a
@@ -300,7 +301,7 @@ FILTER_FIELDS = (
 #: rewrites `TFBS` but not `TFBS.ontarget`, which then reads as its own (Greptile on #98). `genome`,
 #: `assay`, `target_regions`, `target_regions_sha256` and the filters are written at extraction;
 #: `fsc_e1_aggregation` by run-all's own stamp. The target BED is compared by name and by its
-#: intervals (`target_regions_digest`): by name alone, another `targets.bed` passed as the same
+#: intervals (`regions_digest`): by name alone, another `targets.bed` passed as the same
 #: one, and a rerun it gave no on-target fragment kept the first run's on-target tables (#143). A
 #: record from before the digest is compared by name, with a WARNING, and run-all extracts its BED
 #: again (`targets_vouched`).
@@ -314,30 +315,20 @@ CONFIGURATION_FIELDS = (
 )
 
 
-def _file_sha256(path: Path) -> str:
-    """The SHA-256 of a file's bytes: the same file at any path gives the same value, and an
-    edited one another."""
-    import hashlib
-
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def blacklist_digest(path: Optional[Path]) -> str:
-    """The `filters_blacklist_sha256` of a blacklist (`_file_sha256`), or "" for none applied."""
-    return "" if path is None else _file_sha256(path)
+def regions_digest(regions: Optional[Targets | Blacklist]) -> str:
+    """The digest a record holds of the targets or the blacklist a run read, or "" for none. The
+    targets' is of their intervals: the same ones plain or gzipped, `chr`-prefixed or not, in any
+    order, are one. The blacklist's is of the file's bytes, at any path."""
+    return "" if regions is None else regions.sha256
 
 
-def target_regions_digest(path: Optional[Path]) -> str:
-    """The `target_regions_sha256` of a target BED, or "" for none (WGS): the digest of its
-    intervals from the one targets reader (`_core.targets`), so the same targets plain or
-    gzipped, `chr`-prefixed or not, in any order, are one. Raises `ValueError` for a file that
-    reader refuses."""
-    if path is None:
-        return ""
-    from krewlyzer import _core
-
-    digest, _ = _core.targets.summary(str(path))
-    return digest
+def target_settings(targets: Optional[Targets]) -> Dict[str, str]:
+    """The two `CONFIGURATION_FIELDS` that say which targets a run read, each "" for none (WGS).
+    By content too: another BED of the same name is another configuration (#143)."""
+    return {
+        "target_regions": "" if targets is None else targets.path,
+        "target_regions_sha256": regions_digest(targets),
+    }
 
 
 def filter_settings(
@@ -347,11 +338,10 @@ def filter_settings(
     maxlen: int,
     skip_duplicates: Optional[bool] = None,
     require_proper_pair: Optional[bool] = None,
-    blacklist: Optional[Path] = None,
+    blacklist: Optional[Blacklist] = None,
 ) -> Dict[str, Any]:
     """The `FILTER_FIELDS` a run takes, for `refuse_a_different_configuration`. A filter the entry
-    point does not take (None) is left out, so it is not compared. ``blacklist`` is the file the
-    run applies (`resolve_exclude_regions`), compared by `blacklist_digest`."""
+    point does not take (None) is left out, so it is not compared."""
     values = {
         "filters_mapq": mapq,
         "filters_min_length": minlen,
@@ -359,7 +349,7 @@ def filter_settings(
         "filters_skip_duplicates": skip_duplicates,
         "filters_require_proper_pair": require_proper_pair,
         "filters_blacklist_sha256": (
-            blacklist_digest(blacklist) if blacklist is not None else None
+            regions_digest(blacklist) if blacklist is not None else None
         ),
     }
     return {k: v for k, v in values.items() if v is not None}

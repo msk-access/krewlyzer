@@ -53,6 +53,9 @@ The performance-critical functions are implemented in Rust and exposed to Python
 | `bed.rs` | 4KB | **BGZF-first file reader** - auto-detects BGZF vs gzip |
 | `fragment.rs` | 17KB | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
 | `intervals.rs` | 5KB | The one overlap rule, a sorted search, for the targets and the blacklist |
+| `region_file.rs` | 10KB | The one reader of a targets file and a blacklist, and what one read of it gave: path, bytes and intervals |
+| `targets.rs` | 8KB | `Targets`: the one on-target check every route uses, and a digest of the intervals |
+| `blacklist.rs` | 3KB | `Blacklist`: the regions a run leaves out, and the digest of the file |
 | `extract_motif.rs` | 37KB | BAM parsing, fragment extraction and motif counting from `fragment.rs`'s records |
 | `motif_utils.rs` | 4KB | Shared 4-mer encoding and MDS calculation |
 | `region_mds.rs` | 18KB | Per-region MDS analysis (Helzer et al.) |
@@ -102,6 +105,9 @@ flowchart LR
   from the reader when it is reached; every caller passes it on.
 
 The file must be seekable: a pipe or FIFO is an error.
+
+The targets file and the blacklist are read whole, once, by `region_file.rs`, which decodes what it
+read with the same rules (`reader_over()`).
 
 ### Shared Utilities: `motif_utils.rs`
 
@@ -153,7 +159,7 @@ _core.run_unified_pipeline(
     wps_background_regions, wps_background_output, wps_empty,
     fsd_arms, fsd_output,
     ocf_regions, ocf_output,
-    target_regions_path,
+    targets,
     output_format, compress, silent
 )
 
@@ -179,7 +185,7 @@ _core.gc.compute_and_write_gc_factors(...)
 | `fsd_output` | Option<PathBuf> | FSD output TSV path |
 | `ocf_regions` | Option<PathBuf> | Open chromatin regions for OCF |
 | `ocf_output` | Option<PathBuf> | OCF output directory |
-| `target_regions_path` | Option<PathBuf> | Panel target BED (on/off split) |
+| `targets` | Option<Targets> | The panel's targets, as `_core.Targets.read(path)` gives them (on/off split; `None`: WGS) |
 | `silent` | bool | Suppress progress output |
 
 ---
@@ -212,7 +218,7 @@ The Python layer provides:
 | `feature_serializer.py` | Unified JSON output generation |
 
 > **Architecture Note**: 
-> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`. It does not choose a blacklist (the CLI tools resolve one with `resolve_exclude_regions`), but it refuses one it was given that is not a regular file (or `/dev/null`, which excludes nothing) or is a Git LFS pointer (`asset_resolution.require_blacklist_file`); `None` means none applied, recorded as `filters_blacklist_sha256=""`
+> - `sample_processor.py` provides `extract_sample()` for unified BAM extraction used by `extract.py`, `motif.py`, `wrapper.py`, and `build-pon`. It takes the targets and the blacklist its caller read (`resolve_target_regions`, `resolve_exclude_regions`), never a path; `blacklist=None` means none applied, recorded as `filters_blacklist_sha256=""`
 > - `unified_processor.py` provides `run_features()` for unified feature extraction used by all CLI tools and `wrapper.py`
 
 ### Recent Improvements (2024-2025)

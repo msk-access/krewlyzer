@@ -198,7 +198,7 @@ def motif(
         raise typer.Exit(1)
 
     try:
-        resolved_target_path, target_source = resolve_target_regions(
+        targets, target_source = resolve_target_regions(
             explicit_path=target_regions,
             assay=assay,
             skip_target_regions=skip_target_regions,
@@ -213,13 +213,13 @@ def motif(
             resolved_pon_path,
             record_dir=output,
             sample=sample_name,
-            targets=resolved_target_path,
+            targets=targets,
             assay=assay,
             output_format=output_format,
             compress=compress,
         )
         # The blacklist before the check, which compares it with the one the BED was made with.
-        resolved_exclude_path, exclude_source = resolve_exclude_regions(
+        blacklist, exclude_source = resolve_exclude_regions(
             exclude_regions, assets, logger
         )
         # Before any work: other settings than the folder's record would leave the first run's
@@ -228,7 +228,7 @@ def motif(
         from .core.output_provenance import (
             filter_settings,
             refuse_a_different_configuration,
-            target_regions_digest,
+            target_settings,
         )
 
         # The filters and the blacklist too: motif reads the BAM, so with other ones its tables
@@ -239,15 +239,14 @@ def motif(
             {
                 "genome": genome,
                 "assay": assay,
-                "target_regions": resolved_target_path,
-                "target_regions_sha256": target_regions_digest(resolved_target_path),
+                **target_settings(targets),
                 **filter_settings(
                     mapq=mapq,
                     minlen=minlen,
                     maxlen=maxlen,
                     skip_duplicates=skip_duplicates,
                     require_proper_pair=require_proper_pair,
-                    blacklist=resolved_exclude_path,
+                    blacklist=blacklist,
                 ),
             },
             output_format=output_format,
@@ -270,7 +269,7 @@ def motif(
         console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
 
-    is_panel_mode = resolved_target_path is not None and resolved_target_path.exists()
+    is_panel_mode = targets is not None
 
     # ═══════════════════════════════════════════════════════════════════
     # STARTUP BANNER
@@ -291,8 +290,8 @@ def motif(
         },
         assets=[
             ResolvedAsset("PON", resolved_pon_path, pon_source),
-            ResolvedAsset("Targets", resolved_target_path, target_source),
-            ResolvedAsset("Exclude regions", resolved_exclude_path, exclude_source),
+            ResolvedAsset.of_regions("Targets", targets, target_source),
+            ResolvedAsset.of_regions("Exclude regions", blacklist, exclude_source),
         ],
         logger=logger,
     )
@@ -326,8 +325,8 @@ def motif(
             threads=threads,
             skip_duplicates=skip_duplicates,
             require_proper_pair=require_proper_pair,
-            target_regions=resolved_target_path,
-            exclude_regions=resolved_exclude_path,
+            targets=targets,
+            blacklist=blacklist,
             write_bed=False,  # Motif command doesn't write BED
             output_dir=None,
             sample_name=sample_name,

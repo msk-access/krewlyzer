@@ -16,6 +16,7 @@ tracked file.
 
 from __future__ import annotations
 
+import runpy
 from pathlib import Path
 from typing import List
 
@@ -24,6 +25,7 @@ import pytest
 from . import slurm_stubs
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "build_pon.sh"
+_PROBES = _SCRIPT.with_name("check_pon_env.py")
 # `python` is the activated environment's: the script runs the PON probes with it.
 _TOOLS = ("micromamba", "krewlyzer", "python")
 
@@ -135,3 +137,10 @@ def test_the_array_script_writes_its_donors_as_from_outputs_reads_them(
         assert "donor-a.MDS.gene.parquet" in result.stderr, result.stderr
     else:
         assert result.returncode == 0, result.stderr
+
+
+def test_the_probes_pass_on_this_code(one_commit, capsys):
+    """The script builds nothing unless they do. The one of build-pon's blacklist listed a donor it
+    never made, so once the build checked its sample list first, it failed on every install.
+    """
+    assert runpy.run_path(str(_PROBES))["main"]() == 0, capsys.readouterr().out

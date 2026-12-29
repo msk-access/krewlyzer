@@ -112,7 +112,7 @@ def test_an_mds_sample_name_is_kept_as_written(tmp_path):
         input_path=sample.bam,
         reference=sample.reference,
         threads=1,
-        target_regions=None,
+        targets=None,
         write_bed=False,
         output_dir=None,
         sample_name="01017",

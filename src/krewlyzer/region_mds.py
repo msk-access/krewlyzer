@@ -10,7 +10,7 @@ Based on Helzer et al. (2025) methodology.
 """
 
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 import typer
 import logging
 
@@ -26,6 +26,9 @@ from .core.output_utils import (
     cleanup_intermediate_tsv,
 )
 from . import __version__
+
+if TYPE_CHECKING:
+    from krewlyzer._core import Targets
 
 
 def _apply_exon_zscores(
@@ -132,7 +135,7 @@ def region_mds_stage(
     verbose: bool = False,
     silent: bool = False,
     *,
-    target_regions: Optional[Path],
+    targets: Optional["Targets"],
     output_format: str,
     compress: bool,
     owns_sample_record: bool = False,
@@ -146,8 +149,8 @@ def region_mds_stage(
     as a function and passed no `pon_variant`, so a typer `OptionInfo` reached the PON resolver in
     its place. Named `region_mds_stage` because `run_region_mds` is the Rust entry point.
     ``owns_sample_record`` is set by run-all, which owns the sample's record and has checked it:
-    it skips the checks of the folder's settings and of a second PON. ``target_regions`` are the
-    run's targets, resolved by the caller as every tool resolves them: run-all's, or the
+    it skips the checks of the folder's settings and of a second PON. ``targets`` are the
+    run's, read by the caller as every tool resolves them: run-all's, or the
     command's. Region MDS counts only the fragments that share a base with one (every fragment
     without targets), the PON is checked against them (`refuse_other_targets`), and they are
     compared with the folder's record.
@@ -252,7 +255,7 @@ def region_mds_stage(
             filter_settings,
             refuse_a_different_configuration,
             refuse_tables_of_unrecorded_filters,
-            target_regions_digest,
+            target_settings,
         )
         from krewlyzer.validate.contract import STAGE_TABLES
 
@@ -263,8 +266,7 @@ def region_mds_stage(
             settings = {
                 "genome": genome,
                 "assay": assay,
-                "target_regions": target_regions,
-                "target_regions_sha256": target_regions_digest(target_regions),
+                **target_settings(targets),
                 **filter_settings(mapq=mapq, minlen=minlen, maxlen=maxlen),
             }
             refuse_a_different_configuration(
@@ -291,7 +293,7 @@ def region_mds_stage(
             resolved_pon_path,
             record_dir=None if owns_sample_record else output,
             sample=sample_name,
-            targets=target_regions,
+            targets=targets,
             assay=assay,
             output_format=output_format,
             compress=compress,
@@ -351,7 +353,7 @@ def region_mds_stage(
         minlen,
         maxlen,
         silent,
-        target_regions_path=str(target_regions) if target_regions else None,
+        targets=targets,
     )
 
     logger.info(f"Region-MDS complete: {n_regions} regions, {n_genes} genes")
@@ -616,7 +618,7 @@ def region_mds(
         try:
             # The targets the PON is compared with, resolved as every tool resolves them: -T,
             # else none under --skip-target-regions, else the assay's bundled ones.
-            resolved_targets, _source = resolve_target_regions(
+            targets, _source = resolve_target_regions(
                 target_regions, assay, skip_target_regions, assets, log=logger
             )
         except ValueError as e:
@@ -640,7 +642,7 @@ def region_mds(
             threads=threads,
             verbose=verbose,
             silent=silent,
-            target_regions=resolved_targets,
+            targets=targets,
             output_format=output_format,
             compress=compress,
         )

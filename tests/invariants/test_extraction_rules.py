@@ -52,7 +52,7 @@ SHORT = Contig("chr3", 700)
 CONTIGS = (MAIN, CHUNK_CONTIG, SHORT, ABSENT)
 
 #: Regions a fragment can miss, touch or cross: overlapping, nested, on the chunk boundary, on the
-#: contig the reference lacks. The blacklist also has a zero-length entry, which it accepts.
+#: contig the reference lacks.
 TARGETS = (
     ("chr1", 20_000, 20_200),
     ("chr1", 20_050, 20_100),
@@ -64,7 +64,6 @@ TARGETS = (
 BLACKLIST = (
     ("chr1", 20_600, 20_700),
     ("chr1", 20_620, 20_640),
-    ("chr1", 19_300, 19_300),
     ("chr2", CHUNK - 500, CHUNK - 450),
     ("chrZ", 7_000, 7_100),
 )
@@ -471,8 +470,8 @@ def extracted(
             threads,
             str(bed),
             "enable",  # count motifs
-            blacklist,
-            targets,
+            _core.Blacklist.read(blacklist) if blacklist else None,
+            _core.Targets.read(targets) if targets else None,
             settings.skip_duplicates,
             settings.require_proper_pair,
             True,  # silent

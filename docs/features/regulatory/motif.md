@@ -59,7 +59,7 @@ krewlyzer motif -i /path/to/input.bam -r /path/to/reference.fa -o /path/to/outpu
 | `--pon-variant` | | TEXT | all_unique | PON variant: `all_unique` or `duplex` |
 | `--skip-pon` | | FLAG | | Skip PON z-score normalization |
 | `--kmer` | `-k` | INT | 4 | K-mer size for motif extraction |
-| `--exclude-regions` | `-x` | PATH | bundled blacklist | Exclude regions BED (the genome's blacklist, as run-all) |
+| `--exclude-regions` | `-x` | PATH | bundled blacklist | Exclude regions BED (the genome's blacklist, as run-all). A line that cannot be read is an error, as for [`extract`](../core/extract.md) |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
 | `--maxlen` | | INT | 1000 | Maximum fragment length |

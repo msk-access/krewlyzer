@@ -627,8 +627,10 @@ def _pon_build_extracts(sample, out, assets, *, panel=True):
         out,
         SAMPLE,
         reference=sample.reference,
-        params=SampleParams(exclude_regions=assets.blacklist, threads=1),
-        target_regions=assets.targets if panel else None,
+        params=SampleParams(
+            blacklist=_core.Blacklist.read(assets.blacklist), threads=1
+        ),
+        targets=_core.Targets.read(assets.targets) if panel else None,
         pon_mode=True,
         output_format="parquet",
         compress=False,
@@ -805,8 +807,8 @@ def test_an_interrupt_while_fitting_leaves_the_earlier_set(
             out,
             SAMPLE,
             threads=1,
-            target_regions=first.assets.targets,
-            exclude_regions=first.assets.blacklist,
+            targets=_core.Targets.read(first.assets.targets),
+            blacklist=_core.Blacklist.read(first.assets.blacklist),
             output_format="parquet",
             compress=False,
         )

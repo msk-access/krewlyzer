@@ -61,10 +61,10 @@ def require_gc_reference(assets) -> Path:
     fit can read (`_core.gc.validate_gc_reference`, the fit's own loader, so the two cannot
     disagree). ``assets`` is an `AssetManager` or a genome name.
 
-    Checked by `extract_to_folder` before its pass over the BAM, as the blacklist is
-    (`require_blacklist_file`), and by `write_extraction_outputs` for the off-target fit. Found
-    only there, a reference that could not be used failed each sample after the whole pass, and a parallel
-    `build-pon` every donor's; an LFS pointer failed as a corrupt Parquet file.
+    Checked by `extract_to_folder` before its pass over the BAM, and by
+    `write_extraction_outputs` for the off-target fit. Found only there, a reference that could
+    not be used failed each sample after the whole pass, and a parallel `build-pon` every
+    donor's; an LFS pointer failed as a corrupt Parquet file.
 
     Raises:
         ValueError: the genome is not one krewlyzer has assets for.

@@ -402,14 +402,14 @@ impl FragmentConsumer for RegionEntropyConsumer {
 /// * `gc_offtarget_path` - GC correction factors for the main table's fragments: off-target ones
 ///   in a panel, every one in WGS
 /// * `gc_ontarget_path` - GC correction factors for on-target fragments (panel mode)
-/// * `target_regions_path` - Target regions BED: a panel run
+/// * `targets` - A panel run's targets; None in WGS
 /// * `silent` - Suppress progress bar
 ///
 /// Returns the labels written to the main table and to the `.ontarget` table, 0 for a table not
 /// written. A population whose factors are not given runs uncorrected, never with the other
 /// population's: its GC bias is not theirs, and the caller, which chose it, says why.
 #[pyfunction]
-#[pyo3(signature = (bed_path, region_path, output_path, gc_offtarget_path=None, gc_ontarget_path=None, target_regions_path=None, silent=false))]
+#[pyo3(signature = (bed_path, region_path, output_path, gc_offtarget_path=None, gc_ontarget_path=None, targets=None, silent=false))]
 pub fn run_region_entropy(
     _py: Python,
     bed_path: String,
@@ -417,7 +417,7 @@ pub fn run_region_entropy(
     output_path: String,
     gc_offtarget_path: Option<String>,
     gc_ontarget_path: Option<String>,
-    target_regions_path: Option<String>,
+    targets: Option<Py<Targets>>,
     silent: bool,
 ) -> PyResult<(usize, usize)> {
     // CorrectionFactors::load() reads exactly the table the caller resolved. A table that exists
@@ -438,22 +438,17 @@ pub fn run_region_entropy(
     let factors_ontarget = load(&gc_ontarget_path, "on-target")?;
 
     let mut chrom_map = ChromosomeMap::new();
-    let targets = target_regions_path
-        .as_ref()
-        .map(|p| Targets::read(Path::new(p)))
-        .transpose()
-        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+    let targets = targets.as_ref().map(Py::get);
     if targets.is_some() && factors_ontarget.is_none() {
         // A panel run without an on-target model: the caller has warned why there is none.
         log::info!("RegionEntropy: no on-target GC model; on-target fragments run uncorrected");
     }
-    let sites = read_sites(Path::new(&region_path), &mut chrom_map, targets.as_ref())
+    let sites = read_sites(Path::new(&region_path), &mut chrom_map, targets)
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{:#}", e)))?;
-    if let (Some((panel, _)), Some(p)) = (&sites.panel, &target_regions_path) {
+    if let (Some((panel, _)), Some(t)) = (&sites.panel, targets) {
         log::info!(
             "panel {}: {} of {} sites, from targets {}",
-            crate::bed::shown(Path::new(&region_path)), n_sites(panel), n_sites(&sites.every),
-            crate::bed::shown(Path::new(p))
+            crate::bed::shown(Path::new(&region_path)), n_sites(panel), n_sites(&sites.every), t.name()
         );
     }
 

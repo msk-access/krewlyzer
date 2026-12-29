@@ -57,7 +57,7 @@ def mfsd_stage(
     reference: Optional[Path] = None,
     correction_factors: Optional[Path] = None,
     correction_factors_ontarget: Optional[Path] = None,
-    target_regions: Optional[Path] = None,
+    targets: Optional[_core.Targets] = None,
     mapq: int = 20,
     minlen: int = 65,
     maxlen: int = 1000,
@@ -81,7 +81,7 @@ def mfsd_stage(
     ``skip_duplicates`` and ``require_proper_pair`` are the run's, as the record holds them.
 
     Each fragment is weighted by its own population's GC model: one sharing a base with a target
-    in ``target_regions`` by ``correction_factors_ontarget``, any other by ``correction_factors``
+    in ``targets`` by ``correction_factors_ontarget``, any other by ``correction_factors``
     (the off-target, genome-wide one). A population without its table runs uncorrected, never
     with the other's. An on-target table without targets is refused: it would correct nothing.
     """
@@ -120,10 +120,10 @@ def mfsd_stage(
     for table in (correction_factors, correction_factors_ontarget):
         if table and not table.exists():
             raise FileNotFoundError(f"Correction factors file not found: {table}")
-    if correction_factors_ontarget and not target_regions:
+    if correction_factors_ontarget and targets is None:
         raise ValueError(
             f"an on-target GC table ({correction_factors_ontarget.name}) was given without "
-            "target regions: no fragment would be on target, so it would correct nothing"
+            "targets: no fragment would be on target, so it would correct nothing"
         )
 
     # Create output directory
@@ -143,7 +143,9 @@ def mfsd_stage(
     if not (correction_factors or correction_factors_ontarget):
         logger.info("GC correction disabled (no factor table given)")
     else:
-        populations = ("off-target", "on-target") if target_regions else ("off-target",)
+        populations = (
+            ("off-target", "on-target") if targets is not None else ("off-target",)
+        )
         tables = (correction_factors, correction_factors_ontarget)
         logger.info(
             "GC models: "
@@ -151,7 +153,11 @@ def mfsd_stage(
                 f"{population} {table.name if table else 'none (uncorrected)'}"
                 for population, table in zip(populations, tables)
             )
-            + ("" if target_regions else " (no targets: every fragment is off-target)")
+            + (
+                ""
+                if targets is not None
+                else " (no targets: every fragment is off-target)"
+            )
         )
 
     # Log duplex mode
@@ -175,7 +181,7 @@ def mfsd_stage(
         correction_ontarget_path=(
             str(correction_factors_ontarget) if correction_factors_ontarget else None
         ),
-        target_regions_path=str(target_regions) if target_regions else None,
+        targets=targets,
         require_proper_pair=require_proper_pair,
         duplex_mode=duplex,
         min_baseq=min_baseq,
@@ -350,12 +356,12 @@ def mfsd(
         filter_settings,
         refuse_a_different_configuration,
         refuse_tables_of_unrecorded_filters,
-        target_regions_digest,
+        target_settings,
     )
     from .validate.contract import STAGE_TABLES
 
     try:  # ValueError: an unknown genome, or targets the reader refuses
-        resolved_target_path, _ = resolve_target_regions(
+        targets, _ = resolve_target_regions(
             explicit_path=target_regions,
             assay=assay,
             skip_target_regions=skip_target_regions,
@@ -373,8 +379,7 @@ def mfsd(
             {
                 "genome": genome,
                 "assay": assay,
-                "target_regions": resolved_target_path,
-                "target_regions_sha256": target_regions_digest(resolved_target_path),
+                **target_settings(targets),
                 **filter_settings(
                     mapq=mapq,
                     minlen=minlen,
@@ -412,7 +417,7 @@ def mfsd(
 
     # A panel's population without its table runs uncorrected, never with the other's: say so.
     # run-all's feature pass says it for run-all, with the remedy.
-    if resolved_target_path and (correction_factors or correction_factors_ontarget):
+    if targets is not None and (correction_factors or correction_factors_ontarget):
         for population, table, option in (
             ("off-target", correction_factors, "--correction-factors"),
             ("on-target", correction_factors_ontarget, "--correction-factors-ontarget"),
@@ -432,7 +437,7 @@ def mfsd(
             reference=reference,
             correction_factors=correction_factors,
             correction_factors_ontarget=correction_factors_ontarget,
-            target_regions=resolved_target_path,
+            targets=targets,
             mapq=mapq,
             minlen=minlen,
             maxlen=maxlen,

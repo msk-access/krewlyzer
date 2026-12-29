@@ -1195,7 +1195,7 @@ fn read_rejection(
 /// * `reference_path` - Optional path to reference FASTA (for GC computation)
 /// * `correction_factors_path` - The off-target (genome-wide) GC model extraction fitted, if any
 /// * `correction_ontarget_path` - The on-target GC model extraction fitted on a panel, if any
-/// * `target_regions_path` - The panel's targets: a fragment sharing a base with one is on target
+/// * `targets` - The panel's targets: a fragment sharing a base with one is on target
 ///   and weighted by the on-target model; any other by the off-target one. A population without
 ///   its model runs uncorrected, never with the other's.
 /// * `require_proper_pair` - Drop paired reads not flagged a proper pair (0x2), the run's setting.
@@ -1206,7 +1206,7 @@ fn read_rejection(
 /// * `skip_duplicates` - Drop reads flagged duplicate (0x400). Consensus BAMs carry no such flag,
 ///   so there it changes nothing.
 #[pyfunction]
-#[pyo3(signature = (bam_path, input_file, output_file, input_format, map_quality, min_frag_len=65, max_frag_len=400, output_distributions=false, reference_path=None, correction_factors_path=None, correction_ontarget_path=None, target_regions_path=None, require_proper_pair=false, duplex_mode=false, silent=false, min_baseq=20, skip_duplicates=true))]
+#[pyo3(signature = (bam_path, input_file, output_file, input_format, map_quality, min_frag_len=65, max_frag_len=400, output_distributions=false, reference_path=None, correction_factors_path=None, correction_ontarget_path=None, targets=None, require_proper_pair=false, duplex_mode=false, silent=false, min_baseq=20, skip_duplicates=true))]
 pub fn calculate_mfsd(
     py: Python<'_>,
     bam_path: PathBuf,
@@ -1220,7 +1220,7 @@ pub fn calculate_mfsd(
     reference_path: Option<PathBuf>,
     correction_factors_path: Option<PathBuf>,
     correction_ontarget_path: Option<PathBuf>,
-    target_regions_path: Option<PathBuf>,
+    targets: Option<Py<crate::targets::Targets>>,
     require_proper_pair: bool,
     duplex_mode: bool,
     silent: bool,
@@ -1228,7 +1228,6 @@ pub fn calculate_mfsd(
     skip_duplicates: bool,
 ) -> PyResult<()> {
     use crate::gc_correction::PopulationModels;
-    use crate::targets::Targets;
 
     // Each population's model, exactly the tables the caller resolved; one that cannot be read
     // is an error naming its population.
@@ -1238,9 +1237,8 @@ pub fn calculate_mfsd(
         debug!("mfsd: no GC model given; GC correction disabled");
     }
     // A fragment is on target when it shares a base with a target, by the same rule as extraction.
-    let targets: Option<Targets> = target_regions_path.as_deref().map(Targets::read).transpose()
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("mfsd: {}", e)))?;
-    if let (Some(t), false) = (&targets, models.is_empty()) {
+    let targets = targets.as_ref().map(Py::get);
+    if let (Some(t), false) = (targets, models.is_empty()) {
         info!("mfsd: {} target intervals; a fragment sharing a base with one is weighted by the on-target GC model", t.len());
     }
     
@@ -1490,7 +1488,7 @@ pub fn calculate_mfsd(
                 let gc_weight = match (&thread_fasta, fasta_name) {
                     (Some(fasta), Some(fasta_name)) => {
                         let (frag_start, frag_end) = tlen_span(at.pos, at.end, at.tlen, frag_len as u64);
-                        let on_target = targets.as_ref().is_some_and(|t| t.overlaps(&var.chrom, frag_start, frag_end));
+                        let on_target = targets.is_some_and(|t| t.overlaps(&var.chrom, frag_start, frag_end));
                         crate::extract_motif::fragment_gc(fasta, fasta_name, frag_start, frag_end)
                             .map_or(1.0, |gc| models.factor(on_target, frag_len as u64, gc))
                     }

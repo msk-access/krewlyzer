@@ -20,6 +20,8 @@ import logging
 from krewlyzer.pon.model import GENOME_WIDE_GROUP
 
 if TYPE_CHECKING:
+    from krewlyzer._core import Targets
+
     from .gc_assets import GcFactorsChoice
 
 logger = logging.getLogger("core.pon_integration")
@@ -35,7 +37,9 @@ class UnusablePonError(ValueError):
     """
 
 
-def load_pon_model(pon_path: Path, *, assay: Optional[str], targets: Optional[Path]):
+def load_pon_model(
+    pon_path: Path, *, assay: Optional[str], targets: Optional["Targets"]
+):
     """
     Load a PON model from disk.
 
@@ -63,8 +67,8 @@ def load_pon_model(pon_path: Path, *, assay: Optional[str], targets: Optional[Pa
         pon_path: Path to the PON parquet file
         assay: The run's assay, or None for a run that names none. Required, so no
             route leaves it out unnoticed.
-        targets: The run's targets file as `resolve_target_regions` resolved it, or None
-            for a run without targets (WGS). Required for the same reason.
+        targets: The run's targets as `resolve_target_regions` read them, or None for a
+            run without targets (WGS). Required for the same reason.
 
     Returns:
         The loaded PonModel.
@@ -113,7 +117,7 @@ def load_requested_pon(
     record_dir: Optional[Path] = None,
     sample: Optional[str] = None,
     *,
-    targets: Optional[Path],
+    targets: Optional["Targets"],
     assay: Optional[str],
     output_format: str,
     compress: bool,
@@ -148,29 +152,27 @@ def load_requested_pon(
     return pon
 
 
-def refuse_other_targets(pon, run_targets: Optional[Path], *, name: str) -> None:
+def refuse_other_targets(pon, targets: Optional["Targets"], *, name: str) -> None:
     """Refuse to score against a PON built on other targets than the run's.
 
     A baseline is fitted to the regions its donors were measured on, so a sample measured on
     other targets, or on none, would be compared with regions it was not measured on, under
-    `pon_applied=True`. Targets are compared by `target_regions_digest`, the digest of their
-    parsed intervals: the same targets gzipped, `chr`-named or in another order are the same.
+    `pon_applied=True`. Targets are compared by `regions_digest`, the digest of their parsed
+    intervals: the same targets gzipped, `chr`-named or in another order are the same.
     A panel PON that records no digest cannot show its targets and is refused on every run,
     a WGS run included, where two empty digests would otherwise agree, and its message opens
     with that cause: every bundled PON records none and names the run's own file. ``name`` is
     the PON's file name, which the refusal names. Called by `load_pon_model`, so by every route
     that loads a PON. Raises `ConfigurationMismatch`, which every caller reports and exits on.
     """
-    from .output_provenance import ConfigurationMismatch, target_regions_digest
+    from .output_provenance import ConfigurationMismatch, regions_digest
 
     recorded = pon.target_regions_sha256
     built_on = pon.target_regions_file or "none (WGS)"
-    if recorded == target_regions_digest(run_targets) and (
-        recorded or not pon.panel_mode
-    ):
+    if recorded == regions_digest(targets) and (recorded or not pon.panel_mode):
         logger.info(f"PON targets match this run's: {built_on}")
         return
-    run_on = Path(run_targets).name if run_targets else "none (WGS)"
+    run_on = "none (WGS)" if targets is None else Path(targets.path).name
     if pon.panel_mode and not recorded:
         named = (
             f" (it names {pon.target_regions_file})" if pon.target_regions_file else ""

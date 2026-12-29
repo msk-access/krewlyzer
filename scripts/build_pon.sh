@@ -103,8 +103,8 @@ fi
 
 # And whether it has the fixes since: the probes ask the code, by running it on
 # input whose answer is known. The blacklist ones matter most here: an install
-# without them extracts every donor with no blacklist, while run-all scores
-# samples with one, and still exits 0. Under sbatch $0 is a spooled copy, so the
+# without them extracts donors with none of the blacklist, or only part, while
+# run-all scores samples with one, and still exits 0. Under sbatch $0 is a spooled copy, so the
 # probe script is found from the checkout this was submitted from.
 PROBES="${KREWLYZER_REPO:-${SLURM_SUBMIT_DIR:-$(pwd)}}/scripts/check_pon_env.py"
 if [ ! -f "${PROBES}" ]; then

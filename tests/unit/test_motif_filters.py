@@ -79,4 +79,4 @@ def test_the_run_filters_reach_the_check_and_the_extraction(tmp_path, calls):
         500,
         False,
     )
-    assert got["exclude_regions"] is not None, "the bundled blacklist was not applied"
+    assert got["blacklist"] is not None, "the bundled blacklist was not applied"

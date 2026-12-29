@@ -8,9 +8,7 @@ Validates user-provided files BEFORE calling Rust code.
 This module provides:
 1. FileSchema enum defining all supported file types
 2. validate_file() - validates a single file
-3. validate_targets() - validates a targets file, with the reader every on/off-target
-   decision uses
-4. get_format_hint() - returns example format for error messages
+3. get_format_hint() - returns example format for error messages
 
 Usage:
 ------
@@ -19,13 +17,9 @@ Usage:
     # Validate before calling Rust
     validate_file(gene_bed_path, FileSchema.GENE_BED)
 
-    # A targets file: the number of intervals, or ValueError naming the file and line
-    n = validate_targets(targets_path)
-
 Validation happens at the orchestration layer, before the Rust code that reads a file
-runs. A targets file is checked by Rust itself: `validate_targets` calls the targets reader
-(`_core.targets`, rust/src/targets.rs) that every on/off-target decision and the targets
-digest read it with, so a file it passes is one they can read.
+runs. A targets file is not validated here but read, once, by `_core.Targets.read`
+(rust/src/targets.rs), which refuses one it cannot use.
 """
 
 import gzip
@@ -212,21 +206,6 @@ def validate_file(path: Path, schema: FileSchema, max_lines: int = 10) -> int:
 
     logger.info(f"  ✓ Valid: {path.name} (checked {checked_lines} lines)")
     return valid_lines
-
-
-def validate_targets(path: Path) -> int:
-    """The number of intervals in a targets file, read by the one targets reader
-    (`_core.targets`) that every on/off-target decision and the targets digest use.
-
-    Raises `ValueError` naming the file (not its directory) and, for a malformed line, the line:
-    fewer than 3 fields, a coordinate that is not a non-negative integer or is above 2147483647,
-    an end not past its start, or a file with no interval.
-    """
-    from krewlyzer import _core
-
-    _, n = _core.targets.summary(str(path))
-    logger.debug(f"Targets {Path(path).name}: {n} intervals")
-    return int(n)
 
 
 def _validate_columns(fields: list, schema: FileSchema, line_num: int, path: Path):

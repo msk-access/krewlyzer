@@ -13,7 +13,7 @@ Usage:
     from krewlyzer.core.asset_resolution import resolve_target_regions, resolve_pon_model
 
     # In any CLI tool:
-    target_path, target_source = resolve_target_regions(
+    targets, target_source = resolve_target_regions(
         explicit_path=target_regions,
         assay=assay,
         skip_target_regions=skip_target_regions,
@@ -26,7 +26,7 @@ import os
 from pathlib import Path
 from typing import Optional, Tuple, TYPE_CHECKING
 
-from .asset_validation import validate_targets
+from krewlyzer._core import Blacklist, Targets
 
 if TYPE_CHECKING:
     from krewlyzer.assets import AssetManager
@@ -52,9 +52,13 @@ def resolve_target_regions(
     skip_target_regions: bool,
     assets: "AssetManager",
     log: Optional[logging.Logger] = None,
-) -> Tuple[Optional[Path], str]:
+) -> Tuple[Optional[Targets], str]:
     """
-    Resolve target regions from CLI arguments and bundled assets.
+    Resolve and read the targets from CLI arguments and bundled assets.
+
+    The one read of the targets a run makes. Every step then uses what was read and none
+    opens the file again: one replaced or deleted during a run split the later steps by
+    other targets than the first, or by none, under a record that named only one of them.
 
     Implements the following priority:
     1. Explicit --target-regions path (if valid) → "explicit"
@@ -77,20 +81,19 @@ def resolve_target_regions(
         log: Optional logger for debug output (defaults to module logger)
 
     Returns:
-        Tuple of (resolved_path, source) where:
-        - resolved_path: Path to target BED file, or None for WGS mode
+        Tuple of (targets, source) where:
+        - targets: The targets read, or None for WGS mode
         - source: One of "explicit", "bundled", "skipped", or "none"
 
     Raises:
         ValueError: If both --target-regions and --skip-target-regions are
             provided, if an explicit path does not exist or is a directory, if
             a named assay other than ``wgs`` has no bundled targets, or if the
-            targets, explicit or bundled, are refused by the targets reader
-            (``validate_targets``)
+            targets, explicit or bundled, cannot be read (``Targets.read``)
 
     Example:
-        >>> path, source = resolve_target_regions(None, "xs2", False, assets)
-        >>> print(f"{path.name} ({source})")
+        >>> targets, source = resolve_target_regions(None, "xs2", False, assets)
+        >>> print(f"{Path(targets.path).name} ({source})")
         xs2.targets.bed.gz (bundled)
     """
     log = log or logger
@@ -109,9 +112,9 @@ def resolve_target_regions(
     # PRIORITY 1: Explicit --target-regions path
     # ==========================================================================
     if explicit_path:
-        check_explicit_targets(explicit_path)
+        targets = read_explicit_targets(explicit_path)
         log.debug(f"Target resolution: Using explicit path: {explicit_path}")
-        return explicit_path, "explicit"
+        return targets, "explicit"
 
     # ==========================================================================
     # PRIORITY 2: --skip-target-regions flag
@@ -132,8 +135,7 @@ def resolve_target_regions(
                 f"Target resolution: Auto-loaded bundled targets for assay '{assay}': {bundled_path}"
             )
 
-            validate_targets(bundled_path)
-            return bundled_path, "bundled"
+            return Targets.read(bundled_path), "bundled"
 
         except FileNotFoundError as e:
             if is_wgs_assay(assay):
@@ -153,33 +155,31 @@ def resolve_target_regions(
     return None, "none"
 
 
-def check_explicit_targets(path: Path) -> None:
-    """Refuse a targets file given with `--target-regions` that the one targets reader cannot
-    use: missing, a directory, a Git LFS pointer, or malformed (`validate_targets`). Raises
-    ValueError. The resolver calls it, before any work, on every route that reads them.
+def read_explicit_targets(path: Path) -> Targets:
+    """The targets in a file given with `--target-regions`. Raises ValueError for one that is no
+    file (`_require_a_file`) or that cannot be read exactly (`Targets.read`). The resolver calls
+    it, before any work, on every route that takes targets.
     """
     # One that does not exist is an error. It was warned about and returned for the caller to
     # check, and every caller took `path.exists()` as panel mode: a typo in -T ran the sample
     # as WGS, exit 0.
+    _require_a_file(path, "Target regions")
+    return Targets.read(path)
+
+
+def _require_a_file(path: Path, what: str) -> None:
+    """The one rule for what may be given as targets or blacklist: a regular file, because a pipe
+    may wait for a writer and a device may never end. `/dev/null` reads as an empty file, so it is
+    one. The file is not opened here: that is the reader's, which reads it once.
+    """
     if not path.exists():
-        raise ValueError(f"Target regions file not found: {path}")
-    # Its intervals are digested into the record's `target_regions_sha256` before any tool's
-    # handler runs: a directory raised IsADirectoryError there, as the blacklist's did.
+        raise ValueError(f"{what} file not found: {path}")
     if path.is_dir():
-        raise ValueError(f"Target regions {path} is a directory, not a BED file")
-    _refuse_an_lfs_pointer(path, "--target-regions")
-    validate_targets(path)
-
-
-def _refuse_an_lfs_pointer(path: Path, option: str) -> None:
-    """An explicit file that is a Git LFS pointer, as one taken from a clone that skipped
-    `git lfs pull` is: it exists, and reads as a region set of nothing."""
-    from krewlyzer.assets import is_lfs_pointer
-
-    if is_lfs_pointer(path):
+        raise ValueError(f"{what} {path} is a directory, not a BED file")
+    if not (path.is_file() or os.path.samefile(path, os.devnull)):
         raise ValueError(
-            f"{option} {path} is a Git LFS pointer, not the file: run `git lfs pull` in "
-            f"the clone it came from"
+            f"{what} {path} is not a regular file (a pipe, as process substitution gives, a "
+            "socket or a device), which may never end. Pass a file."
         )
 
 
@@ -298,67 +298,49 @@ def resolve_pon_model(
 # =============================================================================
 
 
-def require_blacklist_file(path: Path) -> None:
-    """The one rule for a blacklist that was asked for: it must be a file, not a Git LFS pointer.
-
-    Applied by `resolve_exclude_regions`, to the file given and to the bundled one, and again by
-    `extract_sample`, which every fragment reader reaches -- `build-pon` too, through
-    `process_sample`, without the resolver. Either
-    failure used to run as "no blacklist": every blacklisted fragment kept, a record saying
-    none applied, exit 0.
-
-    Its bytes are the blacklist's digest in the record (`blacklist_digest`), read before the
-    filter reads them, so it must read the same twice, and end: a regular file. `/dev/null`
-    reads as an empty file, so it is one, and is the usual "exclude nothing". A directory
-    raised IsADirectoryError; a pipe is drained by the digest; a socket raised, a terminal
-    hung and /dev/zero read without end. Not caught, on macOS only: `/dev/stdin` or
-    `/dev/fd/N` open on a regular file pass as that file, but share its read position, so the
-    filter reads nothing after the digest (Linux opens it anew).
-
-    Raises:
-        ValueError: the path does not exist, is a directory, is not a regular file other than
-            `/dev/null`, or is a Git LFS pointer.
+def read_blacklist(path: Path) -> Blacklist:
+    """The blacklist in the file ``path``, by the one rule for a blacklist that was asked for: a
+    file (`_require_a_file`) whose every line can be read (`Blacklist.read`), else a ValueError.
+    A line the filter could not read was skipped without a word, so a blacklist with spaces for
+    tabs removed nothing, under a record that named it as applied. `/dev/null` is the usual
+    "exclude nothing".
     """
-    if not path.exists():
-        raise ValueError(f"Exclude regions file not found: {path}")
-    if path.is_dir():
-        raise ValueError(f"Exclude regions {path} is a directory, not a BED file")
-    if not (path.is_file() or os.path.samefile(path, os.devnull)):
-        raise ValueError(
-            f"Exclude regions {path} is not a regular file (a pipe, as process "
-            "substitution gives, a socket or a device): it is read once for the record's "
-            "digest and again by the filter, which a pipe cannot serve and a device may "
-            "never end. Pass a file, or /dev/null to exclude nothing."
-        )
-    _refuse_an_lfs_pointer(path, "Exclude regions")
+    _require_a_file(path, "Exclude regions")
+    return Blacklist.read(path)
 
 
 def resolve_exclude_regions(
     explicit_path: Optional[Path],
     assets: "AssetManager",
     log: Optional[logging.Logger] = None,
-) -> Tuple[Optional[Path], str]:
+) -> Tuple[Blacklist, str]:
     """The blacklist every fragment reader applies: the one given, else the genome's bundled one.
+    The one read of it a run makes, as `resolve_target_regions` is of the targets.
 
     Shared by `extract`, `run-all` and `motif`, so one sample's tables all exclude the same
     fragments. `motif` excluded none, so its motif tables counted fragments run-all's dropped.
 
-    Returns ``(path, source)``, source ``explicit`` or ``bundled``.
-
-    The file given or the bundled one, each is held to `require_blacklist_file`.
+    Returns ``(blacklist, source)``, source ``explicit`` or ``bundled``.
 
     Raises:
-        ValueError: an explicit file that does not exist (it used to be used as given); no
-            explicit file and no bundled blacklist for the genome (it used to be a warning,
-            and the run kept the blacklisted fragments and exited 0); or either file failing
-            `require_blacklist_file`: a directory, not a regular file other than `/dev/null`,
-            or a Git LFS pointer.
+        ValueError: no explicit file and no bundled blacklist for the genome (it used to be a
+            warning, and the run kept the blacklisted fragments and exited 0), or a file
+            `read_blacklist` refuses, explicit or bundled.
     """
     log = log or logger
     if explicit_path is not None:
-        require_blacklist_file(Path(explicit_path))
-        log.info(f"Exclude regions: {Path(explicit_path).name} (explicit)")
-        return Path(explicit_path), "explicit"
+        blacklist, source = read_blacklist(Path(explicit_path)), "explicit"
+    else:
+        blacklist, source = _read_bundled_blacklist(assets), "bundled"
+    log.info(
+        f"Exclude regions: {Path(blacklist.path).name} ({source}), "
+        f"{blacklist.n_intervals:,} regions"
+    )
+    return blacklist, source
+
+
+def _read_bundled_blacklist(assets: "AssetManager") -> Blacklist:
+    """The genome's bundled blacklist, or a ValueError that says how to do without it."""
     bundled = assets.exclude_regions
     ways_out = (
         "Pass one with --exclude-regions (an empty file excludes nothing), or point "
@@ -372,13 +354,11 @@ def resolve_exclude_regions(
             + f": without it blacklisted fragments would be kept. {ways_out}"
         )
     try:
-        require_blacklist_file(bundled)
+        return read_blacklist(bundled)
     except ValueError as e:
         raise ValueError(
             f"The bundled blacklist is not usable. {e}. {ways_out}"
         ) from None
-    log.info(f"Exclude regions: {bundled.name} (bundled)")
-    return bundled, "bundled"
 
 
 # =============================================================================
