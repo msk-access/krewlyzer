@@ -71,7 +71,7 @@ impl FragmentRow {
 }
 
 /// The file's columns: each with its name, whether it can be null, and its values in `rows`.
-fn columns(chrom: &str, rows: &[FragmentRow]) -> Vec<(&'static str, ArrayRef, bool)> {
+fn columns(chrom: &str, rows: &[&FragmentRow]) -> Vec<(&'static str, ArrayRef, bool)> {
     /// A column that is never null, and one that can be.
     macro_rules! always {
         ($name:expr, $array:ty, |$row:ident| $value:expr) => {
@@ -138,7 +138,7 @@ fn columns(chrom: &str, rows: &[FragmentRow]) -> Vec<(&'static str, ArrayRef, bo
     columns
 }
 
-fn batch(chrom: &str, rows: &[FragmentRow]) -> io::Result<RecordBatch> {
+fn batch(chrom: &str, rows: &[&FragmentRow]) -> io::Result<RecordBatch> {
     RecordBatch::try_from_iter_with_nullable(columns(chrom, rows)).map_err(io::Error::other)
 }
 
@@ -167,14 +167,14 @@ impl FragmentWriter {
 
     /// Add rows of `chrom`, with or without its `chr`. A contig's rows can come in several calls,
     /// one after the other.
-    pub fn write(&mut self, chrom: &str, mut rows: impl Iterator<Item = FragmentRow>) -> io::Result<()> {
+    pub fn write<'a>(&mut self, chrom: &str, mut rows: impl Iterator<Item = &'a FragmentRow>) -> io::Result<()> {
         let chrom = norm_chrom(chrom);
         if self.chrom != chrom {
             self.writer.flush()?;
             self.chrom = chrom.to_string();
         }
         loop {
-            let next: Vec<FragmentRow> = rows.by_ref().take(BATCH_ROWS).collect();
+            let next: Vec<&FragmentRow> = rows.by_ref().take(BATCH_ROWS).collect();
             if next.is_empty() {
                 return Ok(());
             }
@@ -211,7 +211,7 @@ mod tests {
         let mut writer = FragmentWriter::new(file.reopen().unwrap(), 3).unwrap();
         // chr1 in two calls, chr2 without a row
         for (chrom, starts) in [("chr1", 0..2), ("chr1", 2..7), ("chr2", 0..0), ("chr3", 0..2)] {
-            writer.write(chrom, starts.map(row)).unwrap();
+            writer.write(chrom, starts.map(row).collect::<Vec<_>>().iter()).unwrap();
         }
         writer.finish(BTreeMap::new()).unwrap();
 

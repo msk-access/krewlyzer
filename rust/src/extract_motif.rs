@@ -62,8 +62,38 @@ struct Row {
     gc: Option<f64>,
     /// The place of its read 1 in the BAM: position, and number among the reads that start there.
     read: (i64, u32),
-    /// Its row in the fragments file, when the run writes one.
-    export: Option<Box<FragmentRow>>,
+    /// Where in [`Rows::exports`] its row of the fragments file is, when the run writes one.
+    export: usize,
+}
+
+/// Rows of the BED, and those of the fragments file that they name: none when the run writes no such
+/// file. Those lie in one block. Of a block for each, made by the threads that read and freed by the
+/// one that writes, the allocator gives the system little back, and `run-all` holds it to its end.
+#[derive(Default)]
+struct Rows {
+    bed: Vec<Row>,
+    exports: Vec<FragmentRow>,
+}
+
+impl Rows {
+    fn extend(&mut self, other: Rows) {
+        let before = self.exports.len();
+        self.exports.extend(other.exports);
+        self.bed.extend(other.bed.into_iter().map(|row| Row { export: before + row.export, ..row }));
+    }
+
+    /// Take out all but the first `n`.
+    fn split_off(&mut self, n: usize) -> Rows {
+        let mut bed = self.bed.split_off(n);
+        if self.exports.is_empty() {
+            return Rows { bed, exports: Vec::new() };
+        }
+        let exports = bed.iter().map(|row| self.exports[row.export]).collect();
+        for (i, row) in bed.iter_mut().enumerate() {
+            row.export = i;
+        }
+        Rows { bed, exports }
+    }
 }
 
 /// What is counted apart on and off target. Off-target is the main one: capture has not biased it.
@@ -77,7 +107,7 @@ struct Tallies {
 
 #[derive(Default)]
 struct ChunkResult {
-    rows: Vec<Row>,
+    rows: Rows,
     off_target: Tallies,
     on_target: Tallies,
     /// Every fragment the blacklist leaves in and at least one read passes for, by how its reads joined.
@@ -462,14 +492,16 @@ impl Extraction<'_> {
         let gc = insert.as_deref().and_then(calculate_gc);
 
         let export = self.fragment_row(record, first, joined, insert.as_deref(), gc, &chunk.chrom, reference);
-        if let Some(row) = &export {
+        if let Some(row) = export {
             let has_family = |read: &Side| read.detail.family.is_some();
             if has_family(&row.first) || row.second.as_ref().is_some_and(has_family) {
                 let from_name = first.at.is_restored(); // Marianas wrote it, and trimmed it
                 *(if from_name { &mut result.n_families_by_name } else { &mut result.n_families_by_tag }) += 1;
             }
+            result.rows.exports.push(row);
         }
-        result.rows.push(Row { start, end, gc, read: (first.pos, first.nth_at_pos), export });
+        let export = result.rows.bed.len();
+        result.rows.bed.push(Row { start, end, gc, read: (first.pos, first.nth_at_pos), export });
 
         // GC observation for correction factor computation, in the bins and at the GC percent
         // `on_target_expected` counts its fragments in. An insert of N alone counts at 0%.
@@ -486,14 +518,14 @@ impl Extraction<'_> {
     fn fragment_row(
         &self, record: &FragmentRecord, first: &Mate, joined: Joined, insert: Option<&[u8]>, gc: Option<f64>,
         chrom: &str, reference: Option<(&Reference, &str)>,
-    ) -> Option<Box<FragmentRow>> {
+    ) -> Option<FragmentRow> {
         let (start, end) = first.at.span();
         let side = |mate: &Mate| {
             let detail = *mate.detail.as_deref()?;
             let end_mismatch = end_mismatch(mate, &detail, insert.map(|bases| (start, bases)), reference);
             Some(Side { reverse: mate.reverse, detail, end_mismatch })
         };
-        Some(Box::new(FragmentRow {
+        Some(FragmentRow {
             start: start as u32,
             end: end as u32,
             first: side(first)?,
@@ -507,7 +539,7 @@ impl Extraction<'_> {
             gc: gc.and_then(|gc| format!("{gc:.4}").parse().ok()), // the BED's digits
             target_overlap: self.targets.map(|t| t.overlap_bp(chrom, start, end) as u32),
             target_distance: self.targets.and_then(|t| t.distance(chrom, start, end)).map(|gap| gap as u32),
-        }))
+        })
     }
 
     /// What the fragments file says of itself, besides what the caller gave.
@@ -570,9 +602,9 @@ struct FragmentFiles<'a> {
     longest: u64,
     /// The first chunk not taken yet, and the rows of its contig that are not written yet.
     next: usize,
-    waiting: Vec<Row>,
+    waiting: Rows,
     /// Rows of the chunks after `next` that are in already, by chunk.
-    early: HashMap<usize, Vec<Row>>,
+    early: HashMap<usize, Rows>,
 }
 
 impl<'a> FragmentFiles<'a> {
@@ -590,32 +622,31 @@ impl<'a> FragmentFiles<'a> {
             None => None,
         };
         let longest = u64::from(longest);
-        Ok(Self { paths, bed, export, chunks, longest, next: 0, waiting: Vec::new(), early: HashMap::new() })
+        Ok(Self { paths, bed, export, chunks, longest, next: 0, waiting: Rows::default(), early: HashMap::new() })
     }
 
     /// Take the rows of chunk number `chunk`, and write those that no later chunk can precede.
-    fn add(&mut self, chunk: usize, rows: Vec<Row>) -> Result<(), String> {
+    fn add(&mut self, chunk: usize, rows: Rows) -> Result<(), String> {
         self.early.insert(chunk, rows);
-        while let Some(rows) = self.early.remove(&self.next) {
+        while let Some(mut rows) = self.early.remove(&self.next) {
             let Chunk { tid, chrom, .. } = &self.chunks[self.next];
             self.next += 1;
-            self.waiting.extend(rows);
-            self.waiting.sort_unstable_by_key(|row| (row.start, row.read));
+            rows.extend(std::mem::take(&mut self.waiting)); // the few of them, to the many of the chunk
+            rows.bed.sort_unstable_by_key(|row| (row.start, row.read));
             let settled = match self.chunks.get(self.next) {
                 Some(next) if next.tid == *tid => {
                     let first_to_come = next.start.saturating_sub(self.longest);
-                    self.waiting.partition_point(|row| row.start < first_to_come)
+                    rows.bed.partition_point(|row| row.start < first_to_come)
                 }
-                _ => self.waiting.len(), // the contig is complete
+                _ => rows.bed.len(), // the contig is complete
             };
-            for row in &self.waiting[..settled] {
+            self.waiting = rows.split_off(settled);
+            for row in &rows.bed {
                 writeln!(self.bed, "{chrom}\t{}\t{}\t{:.4}", row.start, row.end, row.gc.unwrap_or(0.0))
                     .map_err(unwritable(self.paths.bed))?;
             }
-            let written = self.waiting.drain(..settled);
             if let (Some(writer), Some((path, _))) = (&mut self.export, &self.paths.export) {
-                let rows = written.map(|row| *row.export.expect("a run that exports gives every row one"));
-                writer.write(chrom, rows).map_err(unwritable(path))?;
+                writer.write(chrom, rows.bed.iter().map(|row| &rows.exports[row.export])).map_err(unwritable(path))?;
             }
         }
         Ok(())
@@ -640,8 +671,9 @@ fn extract(extraction: &Extraction, chunks: &[Chunk], paths: Option<&OutputPaths
     let mut created = Vec::new();
     let files = paths.map(|paths| FragmentFiles::create(paths, chunks, extraction.filter.max_len, &mut created));
     let total = files.transpose().and_then(|mut files| std::thread::scope(|scope| {
-        // While rows are written, each thread can finish one chunk and go on with the next.
-        let (sender, results) = sync_channel(rayon::current_num_threads());
+        // While rows are written, each thread can finish one chunk and go on with the next. Not when
+        // the run exports: writing is then the slowest part, and what waits for it only takes memory.
+        let (sender, results) = sync_channel(if extraction.export { 1 } else { rayon::current_num_threads() });
         scope.spawn(move || {
             // Handed out one by one in the BAM's order, so that few wait for one before them. A
             // send fails once the loop below has ended on an error, and that ends the pass.
