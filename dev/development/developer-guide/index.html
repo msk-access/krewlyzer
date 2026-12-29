@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3138,7 +3138,9 @@
 | <code>inputs.rs</code> | The one way to open a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> or reference FASTA: refuses one htslib cannot read |
 | <code>fragment.rs</code> | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr> and <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> share |
 | <code>intervals.rs</code> | The one overlap rule, a sorted search, for the targets and the blacklist |
-| <code>targets.rs</code> | The one reader of a targets file and the one on-target check every route uses: half-open intervals, every contig, and an interval digest |
+| <code>region_file.rs</code> | The one reader of a targets file and a blacklist, and what one read of it gave: path, bytes and intervals |
+| <code>targets.rs</code> | <code>Targets</code>: the one on-target check every route uses, and a digest of the intervals |
+| <code>blacklist.rs</code> | <code>Blacklist</code>: the regions a run leaves out, and the digest of the file |
 | <code>extract_motif.rs</code> | <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> parsing, fragment + motif extraction from <code>fragment.rs</code>'s records |
 | <code>motif_utils.rs</code> | Shared 4-mer encoding, <abbr title="Motif Diversity Score - Entropy/diversity of end motif patterns">MDS</abbr>, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> utils |
 | <code>fsc.rs</code> | Fragment size coverage + gene aggregation |
@@ -3173,7 +3175,7 @@
 <a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="w">    </span><span class="c1">// OCF</span>
 <a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a><span class="w">    </span><span class="n">ocf_regions</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">PathBuf</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">ocf_output</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">PathBuf</span><span class="o">&gt;</span><span class="p">,</span>
 <a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a><span class="w">    </span><span class="c1">// Target regions for on/off-target split (panel mode)</span>
-<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="w">    </span><span class="n">target_regions_path</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">PathBuf</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="w">    </span><span class="n">targets</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">Py</span><span class="o">&lt;</span><span class="n">Targets</span><span class="o">&gt;&gt;</span><span class="p">,</span>
 <a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a><span class="w">    </span><span class="c1">// Output format: "tsv", "parquet", or "both"</span>
 <a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a><span class="w">    </span><span class="n">output_format</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">,</span>
 <a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a><span class="w">    </span><span class="c1">// Gzip-compress TSV outputs</span>
@@ -3469,7 +3471,7 @@ Python files that call the Rust functions, even if the code runs correctly at ru
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 22:44:24 UTC"><span class="timeago" datetime="2026-12-28T22:44:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 22:44:24 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 29, 2026 11:31:39 UTC"><span class="timeago" datetime="2026-12-29T11:31:39+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 29, 2026 11:31:39 UTC">2026-12-29</span>
   </span>
 
     

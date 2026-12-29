@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3952,6 +3952,28 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>Every step of a run uses the targets the run read at its start.</strong> Each step opened the
+  targets file again, and the record's digest was a read of its own. On a synthetic panel sample
+  whose file was replaced after extraction, <code>run-all</code> exited 0 with 9 of 29 tables split by the
+  first file and 20 by the second, under a record that named only the second. With the file deleted
+  it exited 0 as if there were no panel: the total of the genome-wide <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> rose from 6,539 to
+  12,731, 9 tables were missing, and the record still said <code>panel_mode: True</code>. <code>build-pon</code> built all
+  22 of its baselines on the second file and named the first in the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>. The targets are now
+  read once, checked, and handed to every step, worker processes included; no step takes their path.
+  Every banner that names the targets now shows how many intervals they hold, as run-all's and
+  build-pon's did.
+  Tables and records are the same as before when the file does not change.</li>
+<li><strong>The blacklist applied is the one recorded, and one krewlyzer cannot read is refused.</strong>
+  Extraction read the file to apply it and again for the record. On a synthetic panel sample whose
+  blacklist was replaced after extraction, <code>run-all</code> exited 0 with the right tables under a record
+  naming a blacklist that was not applied. It is now read once, as the targets are, and what was
+  read goes to extraction, to a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> build's worker processes and to the record. A line extraction
+  could not read was skipped without a word: a blacklist with spaces for tabs removed nothing (4,000
+  fragments kept instead of 2,000) and was recorded as applied. <code>extract</code>, <code>motif</code>, <code>run-all</code> and
+  <code>build-pon</code> now stop before any work on a line with fewer than 3 tab-separated fields, a coordinate
+  that is not a whole number or is above 2147483647, or an end not past its start, and name the file
+  and the line. Both bundled blacklists pass, and an empty file or <code>/dev/null</code> still excludes
+  nothing. The log says how many regions the blacklist holds.</li>
 <li><strong>Breakpoint motifs on a soft-masked reference are counted (#92).</strong> A FASTA with its repeats in
   lower case gave motifs such as <code>AAaa</code>, and the tables, which hold only A, C, G and T, dropped
   them without a word. Reference bases are now read in upper case. A FASTA that is all upper case
@@ -4134,7 +4156,7 @@ counts.
   not at all; <code>build-gc-reference</code> read its <code>--target-regions</code> only after its genome-wide steps,
   minutes in; <code>krewlyzer validate --genome ... --assay ...</code> recorded a bundled gene or targets
   file that failed its check as not available. Every route now resolves its targets through one
-  check, by the one targets reader (<code>rust/src/targets.rs</code>) that the digest uses: a line with fewer
+  check, by the one reader (<code>rust/src/region_file.rs</code>) that the digest uses: a line with fewer
   than 3 tab-separated fields, a coordinate that is not a non-negative integer or is above
   2147483647, an end before its start, an end equal to it (a zero-length entry covers no base, so
   no fragment could be on-target by it), or a file with no interval is an error naming the file and
@@ -4662,24 +4684,17 @@ fresh folders.</p>
   read short put on-target fragments off-target, in extract's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> observations and in every
   <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>/<abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> on- and off-target table; one that could not be opened turned extract's panel mode
   off and left region entropy's on with no targets at all. A blacklist read short left in the
-  fragments it should have removed. Each now fails with the file's name and the cause. Extract's
-  engine raises <code>OSError</code>, which <code>extract_sample</code> (behind extract, motif, run-all and build-pon)
-  re-raises as <code>RuntimeError</code>; the extract CLI exits 1. A rerun into an earlier run's folder
-  leaves every file of that run byte-identical, its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables included, as any failed
-  rerun now does (see "A failed <code>extract</code> rerun replaces nothing"). Region entropy raises
-  <code>RuntimeError</code>. The
+  fragments it should have removed. Each now stops the command before any work, with the file's name
+  and the cause (<code>ValueError</code>, exit 1). The
   <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>/<abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> region <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> already stopped at a read error, but its message (<code>unexpected end of file</code>) did not say
   which file; it now does. A valid <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> loads the same regions as before, plain, gzip or BGZF; an
   empty plain file and <code>/dev/null</code> still exclude nothing, but a zero-byte file named <code>.gz</code> is not
-  gzip and is now refused. Held by <code>cargo test --lib -- load_regions target_tests</code> over six
+  gzip and is now refused. Held by <code>cargo test --lib -- region_file region_entropy</code> over six
   damaged copies of a 20,000-region <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (missing, zero bytes, gzip cut mid-stream and inside its
   trailer, BGZF cut mid-block, a line that is not UTF-8), which the old loaders read as 0, 0,
-  9,938, 20,000, 9,826 and 10,555 regions; and through <code>_core</code> and <code>extract_sample</code> by
-  <code>tests/invariants/test_region_bed_reads.py</code>. One gap is left: a BGZF file cut exactly at a
-  block boundary, or inside a block's 18-byte header, reads as complete, because
-  <code>noodles::bgzf</code> takes either as the end of the file and <code>bed::get_reader</code> does not check for
-  the end-of-file marker. This affects every <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> read in the Rust core, the
-  fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> included.</li>
+  9,938, 20,000, 9,826 and 10,555 regions; and in Python by <code>tests/test_asset_resolution.py</code> and
+  <code>tests/invariants/test_region_bed_reads.py</code>. A BGZF file
+  cut exactly at a block boundary is refused by the check of its end-of-file marker (above).</li>
 <li><strong>A <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table in several gzip members loads every row.</strong> <code>CorrectionFactors::load_tsv</code>
   read a <code>.tsv.gz</code> with flate2's <code>GzDecoder</code>, which ends quietly after the first gzip member. krewlyzer's own writer (<code>write_tsv</code>) writes one member, so
   no table it wrote was read short. But a table recompressed with <code>bgzip</code> is still a valid <code>.gz</code>,
@@ -5003,14 +5018,12 @@ fresh folders.</p>
   recorded empty, exit 0. <code>extract</code>, <code>run-all</code> and <code>motif</code> refuse a missing file before they get
   there (<code>resolve_exclude_regions</code>), but <code>process_sample</code>, the path <code>build-pon</code> takes, and any
   direct caller passed the path straight through. The rule now lives in one place,
-  <code>asset_resolution.require_blacklist_file</code> (the path must be a regular file, or <code>/dev/null</code> to
-  exclude nothing, and not a Git LFS pointer: a directory crashed with <code>IsADirectoryError</code>, a
-  pipe was drained by the record's digest before the filter read it, and <code>/dev/zero</code> read
-  without end), applied by the resolver, to the file given and to the genome's bundled one (whose
-  own checks passed a directory), and again by <code>extract_sample</code> before it writes anything;
-  <code>None</code> is still a run with no blacklist, recorded as such, so what is recorded is what was
-  applied. Held by
-  <code>tests/invariants/test_missing_blacklist.py</code>.
+  <code>asset_resolution.read_blacklist</code> (a regular file, or <code>/dev/null</code> to exclude nothing, and not a
+  Git LFS pointer: a directory crashed with <code>IsADirectoryError</code>, a pipe was drained by the
+  record's digest before the filter read it, and <code>/dev/zero</code> read without end), applied to the
+  file given and to the genome's bundled one, whose own checks passed a directory. Extraction
+  takes the blacklist that was read, never a path. <code>None</code> is still a run with no blacklist,
+  recorded as such.
 - <strong><code>build-pon</code> extracts its donors with the blacklist <code>run-all</code> scores samples with.</strong> It never
   set one: every <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> built from BAMs was fitted on donors with blacklisted fragments kept, while
   <code>run-all</code> drops them from every sample it scores against that <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>. <code>build-pon</code> now takes
@@ -5026,8 +5039,8 @@ fresh folders.</p>
 - <strong><code>scripts/build_pon.sh</code> refuses an install without the blacklist fixes.</strong> Its only check was
   that <code>validate-pon</code> exists, which an install from before them passes: it then extracts every
   donor with no blacklist and exits 0. The script now also runs <code>scripts/check_pon_env.py</code>,
-  which gains two probes: extraction refuses a blacklist that is not there, and <code>build-pon</code>
-  resolves one for its donors. On code from before this release both fail and the build stops
+  which gains two probes: a blacklist line that cannot be read is refused, and <code>build-pon</code>
+  resolves a blacklist for its donors. On code from before this release both fail and the build stops
   (exit 3) before reading a donor. The script finds the probes in the checkout it was submitted
   from, or in <code>KREWLYZER_REPO</code>.
 - <strong><code>build-pon --from-outputs</code> refuses donors whose blacklist is not the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s.</strong> It read no
