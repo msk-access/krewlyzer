@@ -10,9 +10,9 @@ use crate::fragment::is_marianas;
 /// `Marianas:UMI:contig:start:posCount:negCount:contig2:start2:posCount2:negCount2`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MarianasCounts {
-    /// Of the pair's left read.
+    /// Of read 1.
     pub first: (u32, u32),
-    /// Of its right read, where the name gives them.
+    /// Of read 2, where the name gives them.
     pub second: Option<(u32, u32)>,
 }
 

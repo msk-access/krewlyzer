@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use rust_htslib::bam::record::{Aux, Cigar, Record};
 
 use crate::molecule::{count_tag, int_tag, MarianasCounts};
-use crate::motif_utils::reverse_complement;
+use crate::motif_utils::{kmer4_to_index, reverse_complement};
 
 /// How many bases Marianas deletes from each end of every consensus read it writes, after it has
 /// removed the UMI, so that a fragment's ends lie this much outside its reads'.
@@ -116,7 +116,7 @@ pub struct Mate {
 /// What the fragments file holds of one read and is lost once the BAM has been read. Its 5' end is
 /// the fragment's end, the other lies inside the fragment. Nothing here is moved for a trimmed read:
 /// it is the read as aligned.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ReadDetail {
     /// Reference bases from its first aligned one to its last.
     pub span: u32,
@@ -238,18 +238,15 @@ fn end_kmer(read: &Record, clipped: usize) -> Option<(u16, u64)> {
     if read.is_reverse() {
         bases = reverse_complement(&bases);
     }
-    let code = bases.iter().try_fold(0, |code: u16, base| {
-        let digit = match base { b'A' => 0, b'C' => 1, b'G' => 2, b'T' => 3, _ => return None };
-        Some(code << 2 | digit)
-    })?;
-    Some((code, at))
+    let (outer, inner) = bases.split_at(4);
+    Some(((kmer4_to_index(outer)? << 8 | kmer4_to_index(inner)?) as u16, at))
 }
 
-/// [`ReadDetail::family`]. A Marianas name gives the left read's counts first.
+/// [`ReadDetail::family`]. A Marianas name gives read 1's counts first, wherever that read lies.
 fn family(read: &Record) -> Option<(u32, u32)> {
     if is_marianas(read.qname()) {
         let counts = MarianasCounts::of(read.qname())?;
-        return if read.insert_size() >= 0 { Some(counts.first) } else { counts.second };
+        return if read.is_first_in_template() { Some(counts.first) } else { counts.second };
     }
     count_tag(read, b"aD").zip(count_tag(read, b"bD"))
 }
@@ -559,15 +556,18 @@ mod tests {
             assert_eq!(ReadDetail::of(&read).mean_bq, want, "{qualities:?}");
         }
 
-        // Marianas names both reads of a pair, the left one first.
-        for (name, tlen, want) in [
-            ("Marianas:ACT+TTA:2:101:4:3:2:168:1:2", 161, Some((4, 3))),
-            ("Marianas:ACT+TTA:2:101:4:3:2:168:1:2", -161, Some((1, 2))),
-            ("Marianas:ACT+TTA:2:101:4:3", -161, None),
+        // Marianas names both reads of a pair, read 1 first, wherever it lies.
+        for (name, tlen, is_first, want) in [
+            ("Marianas:ACT+TTA:2:101:4:3:2:168:1:2", 161, true, Some((4, 3))),
+            ("Marianas:ACT+TTA:2:101:4:3:2:168:1:2", -161, false, Some((1, 2))),
+            ("Marianas:ACT+TTA:2:168:4:3:2:101:1:2", -161, true, Some((4, 3))),
+            ("Marianas:ACT+TTA:2:168:4:3:2:101:1:2", 161, false, Some((1, 2))),
+            ("Marianas:ACT+TTA:2:101:4:3", -161, false, None),
         ] {
             let mut read = aligned(vec![Cigar::Match(50)], b"", tlen < 0);
             read.set_qname(name.as_bytes());
             read.set_insert_size(tlen);
+            if is_first { read.set_first_in_template() } else { read.set_last_in_template() }
             assert_eq!(ReadDetail::of(&read).family, want, "{name} {tlen}");
         }
     }
