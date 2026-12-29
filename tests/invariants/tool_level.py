@@ -63,10 +63,14 @@ def gc_options(module: str, gc_correct: bool) -> List[str]:
 
 
 def run_extract(
-    s: SynthSample, folder: Path, fmt: List[str], panel: bool, gc_correct: bool = True
+    s: SynthSample,
+    folder: Path,
+    fmt: List[str],
+    panel: bool,
+    gc_correct: bool = True,
+    fragment_export: bool = False,
 ) -> Path:
-    """`extract` into ``folder``, as tool-level mode's first task runs it, with every file it can
-    write. Returns ``folder``."""
+    """`extract` into ``folder``, as tool-level mode's first task runs it. Returns ``folder``."""
     run(
         "extract",
         "-i",
@@ -79,7 +83,7 @@ def run_extract(
         SAMPLE,
         "-x",
         s.assets.blacklist,
-        "--fragment-export",
+        *(["--fragment-export"] if fragment_export else []),
         *mode_options(s, panel),
         *fmt,
         *gc_options("extract", gc_correct),
@@ -135,11 +139,15 @@ def run_tools(
     panel: bool,
     vcf: Path,
     gc_correct: bool = True,
+    fragment_export: bool = False,
 ) -> Dict[str, Path]:
     """``{module: the folder its task wrote}``, extract's included."""
     mode = mode_options(s, panel)
-    folders = {"extract": run_extract(s, root / "extract", fmt, panel, gc_correct)}
-    folders.update(run_bed_tools(s, folders["extract"], root, fmt, panel, gc_correct))
+    extracted = run_extract(
+        s, root / "extract", fmt, panel, gc_correct, fragment_export
+    )
+    folders = {"extract": extracted}
+    folders.update(run_bed_tools(s, extracted, root, fmt, panel, gc_correct))
 
     bam_tools = {
         "motif": [

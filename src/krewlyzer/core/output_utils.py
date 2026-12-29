@@ -45,7 +45,8 @@ logger = logging.getLogger("krewlyzer.core.output_utils")
 #: numbered chromosomes in one chunk and `X` in the next came back as a mix of int and str, which
 #: pyarrow refuses to write. By name, not by table: the same column is a label in every table
 #: that has it. Flags such as `is_e1` are not labels; the output contract declares them numeric.
-#: `strand` and `region_type` are categories rather than names, listed so they are stored as text.
+#: `strand`, `region_type` and `joined` are categories rather than names, listed so they are stored
+#: as text.
 LABEL_COLUMNS = frozenset(
     {
         "arm",
@@ -54,6 +55,7 @@ LABEL_COLUMNS = frozenset(
         "Chrom",
         "gene",
         "group_id",
+        "joined",
         "label",
         "Motif",
         "name",

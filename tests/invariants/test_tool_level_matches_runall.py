@@ -101,7 +101,7 @@ def both(request, tmp_path_factory) -> Tuple[Path, Dict[str, Path]]:
 
     published: Dict[str, Path] = {}
     for module, folder in run_tools(
-        s, root, ["--output-format", "parquet"], panel, vcf
+        s, root, ["--output-format", "parquet"], panel, vcf, fragment_export=True
     ).items():
         declared = nf.outputs(module)
         for f in folder.iterdir():
