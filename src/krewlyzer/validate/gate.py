@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
-import pyarrow as pa
 import pyarrow.parquet as pq
 
 from . import checks as check_registry
@@ -48,6 +47,7 @@ from ..core.output_utils import (
     TABLE_EXTENSIONS,
     number_column_reason,
     number_names,
+    read_first_rows,
 )
 from .degeneracy import Observation
 from .findings import Category, Finding, Severity
@@ -155,7 +155,8 @@ def _kind_matches(series: pd.Series, kind: Kind) -> bool:
     if kind is Kind.LIST:
         return hasattr(first, "__len__") and not isinstance(first, (str, bytes))
     if kind is Kind.NUMERIC:
-        return pd.api.types.is_numeric_dtype(series)
+        # A column of true, false and null comes as objects.
+        return pd.api.types.is_numeric_dtype(non_null.infer_objects())
     return not pd.api.types.is_numeric_dtype(series)
 
 
@@ -168,7 +169,6 @@ def _read_table(path: Path, rule: TableRule) -> Tuple[pd.DataFrame, int]:
     count still comes from the footer, so the schema check stays honest.
     """
     handle = pq.ParquetFile(path)
-    n_rows = handle.metadata.num_rows
     available = set(handle.schema_arrow.names)
     wanted = [c.name for c in rule.columns if c.name in available]
 
@@ -189,21 +189,9 @@ def _read_table(path: Path, rule: TableRule) -> Tuple[pd.DataFrame, int]:
     # bins, FSC channels, *_log2), so they get the whole row instead.
     columns = None if rule.checks else (wanted or None)
 
-    if rule.scan_rows is None:
-        return handle.read(columns=columns).to_pandas(), n_rows
-
-    batches = []
-    seen = 0
-    for batch in handle.iter_batches(
-        batch_size=min(rule.scan_rows, 4096), columns=columns
-    ):
-        batches.append(batch)
-        seen += batch.num_rows
-        if seen >= rule.scan_rows:
-            break
-    if not batches:
-        return pd.DataFrame(), n_rows
-    return pa.Table.from_batches(batches).to_pandas(), n_rows
+    if rule.scan_rows is not None:
+        return read_first_rows(path, rule.scan_rows, columns)
+    return handle.read(columns=columns).to_pandas(), handle.metadata.num_rows
 
 
 def _column_owed(

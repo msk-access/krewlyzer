@@ -177,6 +177,41 @@ def test_shape_is_measured_from_the_file(sample_dir):
     assert fsd.size_bytes and fsd.size_bytes > 0
 
 
+def test_a_table_with_a_row_a_fragment_is_read_in_part(
+    sample_dir, tmp_path, monkeypatch
+):
+    """It can hold 60 million rows. The report still gives their number, and the page is made
+    without reading them."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    n = 300_000
+    pd.DataFrame({"chrom": ["1"] * n, "start": range(n)}).to_parquet(
+        sample_dir / f"{SAMPLE}.fragments.parquet"
+    )
+    read_in_full = []
+    in_full = pd.read_parquet
+    monkeypatch.setattr(
+        pd,
+        "read_parquet",
+        lambda path, **kw: read_in_full.append(Path(path).name) or in_full(path, **kw),
+    )
+
+    report = describe_sample(sample_dir)
+
+    fragments = next(t for t in report.present if t.family == "fragments")
+    assert (fragments.n_rows, fragments.n_cols) == (n, 2)
+    start = next(c for c in fragments.columns if c.name == "start")
+    assert fragments.truncated and start.maximum < 10_000
+    page = tmp_path / "page.html"
+    result = CliRunner().invoke(app, ["report", str(sample_dir), "--output", str(page)])
+    assert result.exit_code == 0, result.output
+    assert "300,000" in page.read_text()
+    assert f"{SAMPLE}.FSD.parquet" in read_in_full
+    assert f"{SAMPLE}.fragments.parquet" not in read_in_full
+
+
 def test_numeric_ranges_are_reported(sample_dir):
     report = describe_sample(sample_dir)
     fsd = next(t for t in report.present if t.family == "FSD")

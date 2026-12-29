@@ -58,8 +58,8 @@ declares it, and `krewlyzer validate-output` checks it.
 
 ## Things that look like bugs and are not
 
-- **WPS is Parquet-only by design.** Do not "fix" it to honour
-  `--output-format`.
+- **WPS and the fragments file are Parquet-only by design.** Do not "fix" them
+  to honour `--output-format`.
 - **`ultra_long` (401-1000bp) is deliberate**, added for necrosis and fetal
   cfDNA detection. The 1000bp ceiling is load-bearing.
 - **Channels are non-overlapping on purpose** — overlapping ones would make the

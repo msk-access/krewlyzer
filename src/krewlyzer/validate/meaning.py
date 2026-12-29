@@ -491,6 +491,23 @@ MEANINGS: Dict[str, Meaning] = {
             "Where `total` is above 0, `U + X + M` sums to 1, so only two of the three are independent; where it is 0 they are `NaN`, no measurement. Compare the U fraction at markers for a candidate tissue against the same markers in a normal."
         ),
     ),
+    ".fragments.parquet": Meaning(
+        "Each fragment of the BED, line for line, with what its two reads said of it: spans, "
+        "clips, qualities, the bases at each end, and the raw reads behind a consensus read.",
+        None,
+        "One row a fragment, so tens of millions of rows, and as sensitive as the BAM. The "
+        "facts here are of the first rows, which lie on one contig. In a Marianas BAM the "
+        "k-mers start 3 bases inside the fragment (`bases_trimmed` in the file's metadata).",
+        why=(
+            "Every other table sums over fragments, and a model of single fragments needs them one by one. The BED keeps four values of each; the rest is gone once the BAM has been read."
+        ),
+        how=(
+            "Written with `--fragment-export` in the pass that writes the BED, from the same rows in the same order. Left and right are the reads by position, not read 1 and read 2; a read that is missing leaves its columns empty."
+        ),
+        what=(
+            "Read `joined` first: it says whether both reads were found and agree on the fragment. Clipped bases at a read's end mean that the fragment's end lies further out than `start` or `end`."
+        ),
+    ),
     ".FSC.regions.e1only.parquet": Meaning(
         "As FSC by region, restricted to first exons.",
         "as FSC",

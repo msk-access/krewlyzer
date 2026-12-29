@@ -33,6 +33,7 @@ Complete reference for every file Krewlyzer produces — what it contains, what 
 | [`{s}.mFSD.tsv`](#mfsd-mutant-fragment-size-distribution) | mFSD | Per variant | Variant fragment size metrics |
 | [`{s}.mFSD.distributions.tsv`](#mfsd-distributions) | mFSD | Per variant × size | Raw size histograms |
 | [`{s}.UXM.tsv`](#uxm-methylation) | UXM | Per region | U/X/M methylation fractions |
+| [`{s}.fragments.parquet`](#fragments) | Extraction | Per fragment | None by itself: the raw material of single-fragment models |
 | [`{s}.correction_factors.tsv`](#gc-correction-factors) | GC | Per (len, GC) bin | GC bias weights |
 | [`{s}.metadata.tsv`](#metadata-tsv) | Meta | Global | Run parameters + QC |
 | [`{s}.features.json`](#features-json) | All | All | Unified ML feature export |
@@ -79,6 +80,8 @@ gzip-compressed and given a `.tsv.gz` extension:
 regardless of `--output-format`. WPS stores thousands of 200-point per-anchor profiles — TSV
 at that scale would be hundreds of MB and functionally unusable. Use `pd.read_parquet()` for
 all WPS files.
+
+So is [`*.fragments.parquet`](#fragments), which has a row a fragment.
 
 ### Unified JSON (`--generate-json`)
 
@@ -1143,6 +1146,67 @@ features = {
 ---
 
 ## Diagnostic / QC Outputs
+
+### Fragments
+
+**File:** `{sample}.fragments.parquet`, only with `--fragment-export`, and always Parquet
+
+One row for each line of the fragment BED, in the same order: row *i* of the file is line *i* of the
+BED. It holds what is lost of a fragment's two reads once the BAM has been read. No feature is
+computed from it. It is as sensitive as the BAM.
+
+"Left" and "right" are the two reads by position, not read 1 and read 2: `r1_is_left` says which is
+which. A read that was not found leaves its columns empty. A column is empty, never 0, where there is
+nothing to measure.
+
+#### Columns
+
+| Column | Description |
+|--------|-------------|
+| `chrom`, `start`, `end` | The BED's fragment, `chrom` without `chr` |
+| `joined` | How the two reads joined: `pairs_agree` (their outermost bases are the fragment), `pairs_disagree`, `mate_absent`, or `mate_rejected` (found, but the filters refuse it; its columns are filled) |
+| `outer_start_shift`, `outer_end_shift` | How far the outermost aligned bases of both reads lie from `start` and `end` |
+| `r1_is_left` | Whether read 1 is the left read |
+| `proper_pair`, `is_duplicate` | Read 1's flags |
+| `has_supplementary` | Whether either read has a supplementary alignment (an `SA` tag) |
+| `left_span`, `right_span` | Reference bases each read covers |
+| `left_reverse`, `right_reverse` | Whether each read is on the reverse strand |
+| `ins_bp_*`, `del_bp_*` | Inserted and deleted bases in each read (`_left`, `_right`) |
+| `mapq_*`, `mean_bq_*` | Mapping quality, and the mean base quality to the nearest whole number |
+| `nm_*`, `as_*` | The aligner's edit distance (`NM`) and alignment score (`AS`) |
+| `soft_clip_end_*`, `hard_clip_end_*` | Clipped bases at the read's 5' end, which is the fragment's end: above 0, the molecule ends further out than the fragment |
+| `soft_clip_inner_*`, `hard_clip_inner_*` | Clipped bases at the read's 3' end |
+| `read_kmer_*` | The read's 8 bases from its first aligned one, 5' to 3', 2 bits each (A C G T = 0 1 2 3, the first base highest). Empty with an N, an insertion or a deletion among them |
+| `end_mismatch_*` | How many of those 8 are not the reference's |
+| `family_pos_*`, `family_neg_*` | Raw reads of each strand behind the consensus read, from its Marianas name or from fgbio's `aD` and `bD` |
+| `consensus_depth_max`, `consensus_depth_min`, `consensus_error` | Read 1's fgbio `cD`, `cM` and `cE` |
+| `gc` | GC fraction of the fragment on the reference, to the BED's 4 decimals. Empty where the BED says 0 because the reference has no A, C, G or T there |
+| `target_overlap_bp` | Bases of the fragment inside a target, each counted once |
+| `target_distance` | Bases between the fragment and the nearest target on its contig, 0 when they overlap or touch |
+
+The file's own metadata holds the run's settings, among them `max_len`, `targets_sha256`,
+`family_source` and `bases_trimmed`. `pandas` does not show it: use `pyarrow.parquet.read_metadata`.
+`bases_trimmed` is 3 for a Marianas BAM, whose reads lack 3 bases at each end: `start` and `end` have
+them back, and `read_kmer_*` begins 3 bases inside the fragment.
+
+#### Reading a region
+
+A row group holds one contig, sorted by `start`, so a region is read without the rest of the file. A
+fragment that reaches into `[a, b)` can start up to `max_len` before `a`:
+
+```python
+import pyarrow.parquet as pq
+
+path = "sample.fragments.parquet"
+max_len = int(pq.read_metadata(path).metadata[b"max_len"])
+rows = pq.read_table(
+    path,
+    filters=[("chrom", "==", "1"), ("start", ">=", max(0, a - max_len)), ("start", "<", b)],
+).to_pandas()
+rows = rows[rows["end"] > a]
+```
+
+---
 
 ### GC Correction Factors
 

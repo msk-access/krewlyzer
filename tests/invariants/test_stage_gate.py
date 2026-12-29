@@ -121,13 +121,21 @@ def test_a_stale_uxm_table_is_a_warning(tmp_path):
 
 def test_a_stage_nobody_asked_for_and_kreview_does_not_read_gives_no_finding(tmp_path):
     """No `--variants` means no mFSD, correctly; it was a WARN on every such run."""
-    directory = _sample(tmp_path, uxm="not_requested", mfsd="no_variants")
-    _drop(directory, ".UXM.parquet")  # the fixture writes every table with column rules
-    tables = {".UXM.parquet", ".mFSD.parquet"}
+    directory = _sample(
+        tmp_path,
+        uxm="not_requested",
+        mfsd="no_variants",
+        fragment_export="not_requested",
+    )
+    tables = {".UXM.parquet", ".mFSD.parquet", ".fragments.parquet"}
+    _drop(directory, *tables)  # the fixture writes every table with column rules
     assert not [f for f in _findings(directory) if f.table in tables]
+    absent = {"UXM.ABSENT", "mFSD.ABSENT", "fragments.ABSENT"}
     old = write_sample(tmp_path / "old", "S0", 0)
-    _drop(old, ".UXM.parquet")
-    assert {"UXM.ABSENT", "mFSD.ABSENT"} <= _ids(_findings(old), Severity.WARN)
+    ran = _sample(tmp_path / "ran", uxm="ran", mfsd="ran", fragment_export="ran")
+    for directory in (old, ran):
+        _drop(directory, *tables)
+        assert absent <= _ids(_findings(directory), Severity.WARN)
 
 
 def test_a_consumed_stage_not_requested_is_still_absent(tmp_path):
@@ -139,10 +147,14 @@ def test_a_consumed_stage_not_requested_is_still_absent(tmp_path):
     assert {"MDS.gene.ABSENT", "MDS.exon.ABSENT"} <= errors
 
 
-def test_a_table_beside_a_stage_not_requested_is_a_warning(tmp_path):
-    """Left from an earlier configuration of the same directory: the fixture's UXM table."""
-    directory = _sample(tmp_path, uxm="not_requested")
-    found = [f for f in _findings(directory) if f.table == ".UXM.parquet"]
+@pytest.mark.parametrize(
+    "stage, table",
+    [("uxm", ".UXM.parquet"), ("fragment_export", ".fragments.parquet")],
+)
+def test_a_table_beside_a_stage_not_requested_is_a_warning(tmp_path, stage, table):
+    """Left from an earlier configuration of the same directory: the fixture's table."""
+    directory = _sample(tmp_path, **{stage: "not_requested"})
+    found = [f for f in _findings(directory) if f.table == table]
     assert [(f.id, f.severity) for f in found] == [
         ("STAGE.UNEXPECTED_TABLE", Severity.WARN)
     ]

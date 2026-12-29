@@ -17,6 +17,8 @@ import pyarrow.parquet as pq
 import pytest
 
 from krewlyzer import _core
+from krewlyzer.validate.contract import CONTRACT, FRAGMENTS_TABLE, Vary
+from krewlyzer.validate.gate import check_sample
 
 from .pipeline import extract_bam_to_bedgz
 from .truth import CASES, make_truth_sample, score_bed
@@ -189,6 +191,14 @@ def test_the_export_holds_the_truth_of_every_fragment(sample):
     names = set(want)
     alike = {k for k in names if len({repr(t[k]) for t in written} - {"None"}) < 2}
     assert alike == ALIKE
+
+    # The contract declares these columns, in the file's order, and finds no fault with them.
+    rule = next(rule for rule in CONTRACT if rule.suffix == FRAGMENTS_TABLE)
+    assert [c.name for c in rule.columns] == pq.read_schema(export).names
+    findings, fingerprint = check_sample("truth", sample.directory)
+    assert not [f for f in findings if f.table == FRAGMENTS_TABLE]
+    seen = {key.partition("::")[2] for key in fingerprint.observations}
+    assert {c.name for c in rule.columns if c.vary is not Vary.NEVER} <= seen
 
 
 @pytest.mark.parametrize(
