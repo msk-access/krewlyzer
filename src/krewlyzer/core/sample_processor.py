@@ -69,9 +69,9 @@ from .gc_assets import (
 
 logger = logging.getLogger("krewlyzer.core.sample_processor")
 
-#: The bytes a fragment takes in the fragments file, for `require_space_for_export`: a little
-#: more than the largest expected, about 18.
-FRAGMENT_EXPORT_BYTES = 20
+#: The bytes a fragment takes in the fragments file, for `require_space_for_export`: the largest
+#: measured on 12 MSK-ACCESS samples, 16.01, rounded up.
+FRAGMENT_EXPORT_BYTES = 17
 
 
 def write_gc_factor_table(

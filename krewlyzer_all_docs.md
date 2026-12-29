@@ -2124,8 +2124,8 @@ one region of it.
 
 - No feature is computed from it, and no other output changes when it is written.
 - It is as sensitive as the BAM. Keep it where the BAM may be kept.
-- Expect about 15 bytes a fragment: 150 MB for 10 million fragments. Before the pass over the BAM,
-  the run stops if the disk has less than 20 bytes free for every two reads that the BAM's index
+- Expect 12 to 16 bytes a fragment: about 150 MB for 10 million fragments. Before the pass over the BAM,
+  the run stops if the disk has less than 17 bytes free for every two reads that the BAM's index
   counts. It does not see a quota. A CRAM's index counts no reads, so there the run says that
   nothing was checked, and goes on.
 - It is one set with its BED. `run-all` keeps both when it reuses the BED, with or without the flag.

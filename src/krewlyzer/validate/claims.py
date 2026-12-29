@@ -168,7 +168,7 @@ CLAIMS: Tuple[Claim, ...] = (
     ),
     Claim(
         "fragments.export_bytes",
-        "20",
+        "17",
         PyConst("krewlyzer.core.sample_processor", "FRAGMENT_EXPORT_BYTES"),
         "the bytes a fragment the check for room before `--fragment-export` counts with, which "
         "the extract page quotes",
