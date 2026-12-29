@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **CI checks a pull request's fault list.** `fault-list.yml` runs `scripts/check_fault_list.py` on
+  every pull request into `develop`, and again when its description is edited. Where there are new
+  test functions, Python or Rust, it fails when one is on no line of the list at the top of the
+  description, or when a line names no test of a changed test file, or two. It is on trial for 20
+  merged pull requests, against a baseline of a median of 10 new test functions per code pull
+  request.
 - **The extraction record says whose ends were restored, and where the motif letters come from.**
   `{sample}.metadata` gains `ends_restored`, the number of fragments placed as they were before
   Marianas trimmed their reads, and `end_motif_source`: `reads`, `reference`, `mixed` when the
@@ -318,9 +324,10 @@ All notable changes to this project will be documented in this file.
   printed the command replaced the PON already there with one built from fewer donors than asked.
 - **The Rust floor is 1.88 (was 1.87).** `sha2` 0.11, which `rust/build.rs` uses to hash the
   sources the extension is built from (#99), requires it; `rust/Cargo.toml` declared 1.87.
-- **`AGENTS.md` has testing rules.** One test per behaviour, with input variations parametrized
-  (pytest's `parametrize`, `rstest` in Rust). An existing test of the same behaviour is extended
-  before a new one is added, and no new test file is added where one already covers the module.
+- **`AGENTS.md` has testing rules.** An existing test of the same behaviour gets a new row before a
+  new test is added. A pull request's description starts with its fault list: one line for each
+  kind of fault it guards against, naming the one test function that guards it, new or with a new
+  row in its file. Any other case is a row in a table, and a new test on no line is retired.
   Tests cover public behaviour only, a failing test is fixed or replaced rather than joined by a
   second, and every PR summary lists the tests added, modified and deleted, with a line of
   justification for each new one. A test audit is due on request, or when a module's tests pass
