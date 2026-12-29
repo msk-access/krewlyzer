@@ -308,7 +308,8 @@ def _of_each_read(name: str, **rule: Any) -> Tuple[ColumnRule, ColumnRule]:
 #: A row for each line of the fragment BED (`fragments.rs`), so tens of millions: read in part.
 FRAGMENTS_TABLE = ".fragments.parquet"
 
-_INWARD = "a pair points inwards: its left read is forward and its right one reverse"
+_INWARD = "nearly every pair points inwards: left read forward, right read reverse"
+_SOFT_CLIP = "0 from an aligner that aligns whole reads, as Bowtie 2 does by default"
 _HARD_CLIP = "0 unless a tool hard-clipped primary reads, as fgbio's ClipBam does"
 _FAMILY = "only Marianas read names and fgbio tags hold it"
 _FGBIO = "only fgbio tags hold it"
@@ -325,14 +326,18 @@ _FRAGMENTS_COLS: Tuple[ColumnRule, ...] = (
     ColumnRule(
         "proper_pair",
         vary=Vary.NEVER,
-        constant_reason="Marianas BAMs never set the flag, and fgbio's set it on every pair",
+        constant_reason="Marianas BAMs never set it, and fgbio's do on nearly every pair",
     ),
     ColumnRule(
         "is_duplicate",
         vary=Vary.NEVER,
         constant_reason="duplicates are skipped unless a run asks for them",
     ),
-    metric("has_supplementary"),
+    ColumnRule(
+        "has_supplementary",
+        vary=Vary.NEVER,
+        constant_reason="an aligner may split no read",
+    ),
     metric("left_span"),
     metric("right_span"),
     ColumnRule("left_reverse", vary=Vary.NEVER, constant_reason=_INWARD),
@@ -343,8 +348,8 @@ _FRAGMENTS_COLS: Tuple[ColumnRule, ...] = (
     *_of_each_read("mean_bq"),
     *_of_each_read("nm", sparse_reason=_TAG),
     *_of_each_read("as", sparse_reason=_TAG),
-    *_of_each_read("soft_clip_end"),
-    *_of_each_read("soft_clip_inner"),
+    *_of_each_read("soft_clip_end", vary=Vary.NEVER, constant_reason=_SOFT_CLIP),
+    *_of_each_read("soft_clip_inner", vary=Vary.NEVER, constant_reason=_SOFT_CLIP),
     *_of_each_read("hard_clip_end", vary=Vary.NEVER, constant_reason=_HARD_CLIP),
     *_of_each_read("hard_clip_inner", vary=Vary.NEVER, constant_reason=_HARD_CLIP),
     *_of_each_read("read_kmer"),

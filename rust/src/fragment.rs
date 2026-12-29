@@ -140,7 +140,7 @@ pub struct ReadDetail {
     pub duplicate: bool,
     /// Its [`READ_KMER`] bases from the first aligned one inward, 5' to 3', two bits each (A C G T =
     /// 0 1 2 3, the first the highest), and where the leftmost of them lies. `None` when one is not
-    /// A, C, G or T, or they do not align one to one.
+    /// A, C, G or T, they do not align one to one, or the BAM holds the read without its bases.
     pub end_kmer: Option<(u16, u64)>,
     /// The raw reads behind it on the positive and the negative strand: Marianas's counts, or
     /// fgbio's `aD` and `bD`.
@@ -226,7 +226,8 @@ fn end_kmer(read: &Record, clipped: usize) -> Option<(u16, u64)> {
         .take_while(|op| matches!(op, Cigar::Match(_) | Cigar::Equal(_) | Cigar::Diff(_)))
         .map(|op| op.len())
         .sum();
-    if (one_to_one as usize) < READ_KMER {
+    // A BAM can hold a mapped read without its bases.
+    if (one_to_one as usize) < READ_KMER || seq.len() < clipped + READ_KMER {
         return None;
     }
     let (first, at) = if read.is_reverse() {
@@ -602,6 +603,13 @@ mod tests {
         let (seq, qual) = (split.seq().as_bytes(), split.qual().to_vec());
         split.set(b"read1", Some(&CigarString(vec![Equal(4), Diff(1), Equal(45)])), &seq, &qual);
         assert_eq!(ReadDetail::of(&split).end_kmer, Some((kmer, 100)));
+        // A BAM can hold a mapped read without its bases (`SEQ` is `*`).
+        for (cigar, reverse) in [(vec![Match(50)], false), (vec![Match(47), SoftClip(3)], true)] {
+            let mut bare = aligned(cigar.clone(), b"", reverse);
+            bare.set(b"read1", Some(&CigarString(cigar)), b"", b"");
+            let detail = ReadDetail::of(&bare);
+            assert_eq!((detail.end_kmer, detail.mean_bq), (None, None), "reverse: {reverse}");
+        }
     }
 
     #[test]

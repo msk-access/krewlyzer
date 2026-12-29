@@ -10,7 +10,7 @@ use std::io;
 use std::sync::Arc;
 
 use arrow::array::{ArrayRef, BooleanArray, DictionaryArray, Float32Array, Int32Array, UInt16Array, UInt32Array, UInt8Array};
-use arrow::datatypes::Int8Type;
+use arrow::datatypes::{Int32Type, Int8Type};
 use arrow::record_batch::RecordBatch;
 use parquet::arrow::ArrowWriter;
 use parquet::basic::{Compression, Encoding};
@@ -29,8 +29,6 @@ const BATCH_ROWS: usize = 65_536;
 
 /// Columns whose neighbouring rows are close: stored as differences, not through a dictionary.
 const DELTA_COLUMNS: [&str; 3] = ["start", "end", "target_distance"];
-
-type Dictionary = DictionaryArray<Int8Type>;
 
 /// One read of a fragment.
 #[derive(Debug, Clone, Copy)]
@@ -99,10 +97,11 @@ fn columns(chrom: &str, rows: &[FragmentRow]) -> Vec<(&'static str, ArrayRef, bo
     }
 
     let mut columns = vec![
-        ("chrom", Arc::new(rows.iter().map(|_| chrom).collect::<Dictionary>()) as ArrayRef, false),
+        // A wide index, for a reader that joins the names of all contigs into one list.
+        ("chrom", Arc::new(rows.iter().map(|_| chrom).collect::<DictionaryArray<Int32Type>>()) as ArrayRef, false),
         always!("start", UInt32Array, |row| row.start),
         always!("end", UInt32Array, |row| row.end),
-        ("joined", Arc::new(rows.iter().map(|row| row.joined.name()).collect::<Dictionary>()) as ArrayRef, false),
+        ("joined", Arc::new(rows.iter().map(|row| row.joined.name()).collect::<DictionaryArray<Int8Type>>()) as ArrayRef, false),
         maybe!("outer_start_shift", Int32Array, |row| row.outer_shift.map(|(start, _)| start)),
         maybe!("outer_end_shift", Int32Array, |row| row.outer_shift.map(|(_, end)| end)),
         always!("r1_is_left", BooleanArray, |row| row.first_is_left),

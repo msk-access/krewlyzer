@@ -15,7 +15,8 @@ All notable changes to this project will be documented in this file.
   none of this, and nothing else does once the BAM has been read. It is written in the pass that
   writes the BED, always as Parquet, and is moved in with the rest of an extraction or not at all.
   Off by default: without the flag no other output changes. No feature reads it, and it is as
-  sensitive as the BAM. The pipeline's parameter is `--fragment_export`, for both modes. Every record gains `fragment_export_status` and `fragment_export_error`.
+  sensitive as the BAM. The pipeline's parameter is `--fragment_export`, for both modes. Every
+  extraction's record gains `fragment_export_status` and `fragment_export_error`.
   `validate-output` holds the file to its declared columns, reading its first 100,000 rows.
 - **CI checks a pull request's fault list.** `fault-list.yml` runs `scripts/check_fault_list.py` on
   every pull request into `develop`, and again when its description is edited. Where there are new

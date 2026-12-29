@@ -638,6 +638,28 @@ def test_a_region_read_from_max_len_before_it_misses_no_fragment(
     assert n_found > 500, "the regions hold too few fragments"
 
 
+def test_rows_of_many_contigs_can_be_sorted_together(tmp_path):
+    """A GRCh38 BAM can have hundreds of contigs. Each row group has its own list of contig names,
+    and pyarrow puts them into one when it sorts, copies or joins rows."""
+    contigs = [Contig(f"chr{i}", 1_000) for i in range(300)]
+    bam, fasta = tmp_path / "contigs.bam", tmp_path / "contigs.fa"
+    fasta.write_text("".join(f">{c.name}\n{'A' * c.length}\n" for c in contigs))
+    pysam.faidx(str(fasta))
+    with pysam.AlignmentFile(str(bam), "wb", header=_header(contigs)) as out:
+        for tid, contig in enumerate(contigs):
+            read = pysam.AlignedSegment()
+            read.query_name, read.flag = contig.name, 0x1 | 0x40  # read 1 of a pair
+            read.reference_id, read.reference_start = tid, tid
+            read.query_sequence, read.cigartuples = "A" * 50, [(0, 50)]
+            read.mapping_quality, read.template_length = 60, 167
+            out.write(read)
+    pysam.index(str(bam))
+
+    extracted(bam, fasta, SETTINGS[0], tmp_path)
+    last_first = pq.read_table(tmp_path / EXPORT).sort_by([("start", "descending")])
+    assert last_first["chrom"].to_pylist() == [str(i) for i in range(299, -1, -1)]
+
+
 def _the_error_on_a_full_disk(*args) -> Tuple[str, str]:
     resource.setrlimit(resource.RLIMIT_FSIZE, (2_000, 2_000))
     try:

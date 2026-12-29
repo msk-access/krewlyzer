@@ -1177,17 +1177,27 @@ nothing to measure.
 | `soft_clip_end_*`, `hard_clip_end_*` | Clipped bases at the read's 5' end, which is the fragment's end: above 0, the molecule ends further out than the fragment |
 | `soft_clip_inner_*`, `hard_clip_inner_*` | Clipped bases at the read's 3' end |
 | `read_kmer_*` | The read's 8 bases from its first aligned one, 5' to 3', 2 bits each (A C G T = 0 1 2 3, the first base highest). Empty with an N, an insertion or a deletion among them |
-| `end_mismatch_*` | How many of those 8 are not the reference's |
+| `end_mismatch_*` | How many of those 8 are not the reference's. Empty with `read_kmer_*`, and where the reference has an N or lacks the contig |
 | `family_pos_*`, `family_neg_*` | Raw reads of each strand behind the consensus read, from its Marianas name or from fgbio's `aD` and `bD` |
 | `consensus_depth_max`, `consensus_depth_min`, `consensus_error` | Read 1's fgbio `cD`, `cM` and `cE` |
 | `gc` | GC fraction of the fragment on the reference, to the BED's 4 decimals. Empty where the BED says 0 because the reference has no A, C, G or T there |
 | `target_overlap_bp` | Bases of the fragment inside a target, each counted once |
 | `target_distance` | Bases between the fragment and the nearest target on its contig, 0 when they overlap or touch |
 
-The file's own metadata holds the run's settings, among them `max_len`, `targets_sha256`,
-`family_source` and `bases_trimmed`. `pandas` does not show it: use `pyarrow.parquet.read_metadata`.
-`bases_trimmed` is 3 for a Marianas BAM, whose reads lack 3 bases at each end: `start` and `end` have
-them back, and `read_kmer_*` begins 3 bases inside the fragment.
+Counts and positions are unsigned integers, so a difference below 0 wraps to a large number: convert
+to `int64` before subtracting.
+
+The file's own metadata holds the run's settings, among them `max_len` and `targets_sha256`. `pandas`
+does not show it: use `pyarrow.parquet.read_metadata`. Two entries say what the BAM was:
+
+| Entry | Value | Meaning |
+|-------|-------|---------|
+| `bases_trimmed` | `3` | A Marianas BAM, whose reads lack 3 bases at each end. `start` and `end` have them back, and `read_kmer_*` begins 3 bases inside the fragment |
+| | `0` | The reads are whole: `read_kmer_*` begins at the fragment's end |
+| | `mixed` | Some fragments are of one kind and some of the other, and no column says which |
+| `family_source` | `marianas_name`, `fgbio_tags` | Where `family_pos_*` and `family_neg_*` come from |
+| | `none` | No read has such counts: the columns are empty |
+| | `mixed` | Both kinds, with a warning in the log |
 
 #### Reading a region
 
