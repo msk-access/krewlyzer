@@ -27,6 +27,7 @@ alwaysApply: true
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
 | `fragment.rs` | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
+| `molecule.rs` | The raw reads behind a consensus read, from its Marianas name or its fgbio tags |
 | `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `region_file.rs` | The one reader of a targets file and a blacklist, and what one read of it gave: path, bytes and intervals |
 | `targets.rs` | `Targets`: the one on-target check every route uses, and a digest of the intervals |

@@ -154,6 +154,12 @@ CLAIMS: Tuple[Claim, ...] = (
         "the bases put back at each end of an XS1 fragment, which the extract, mFSD, quickstart "
         "and output-files pages quote",
     ),
+    Claim(
+        "fragment.read_kmer",
+        "8",
+        RustConst("fragment.rs", "READ_KMER"),
+        "the bases of each read's end the fragments file holds, 2 bits each in 16",
+    ),
     # -- WPS protection windows ---------------------------------------------
     # The half-width p of the protection window. The window itself is the
     # 2p + 1 bases [x - p, x + p] (#83), so docs/features/core/wps.md quotes

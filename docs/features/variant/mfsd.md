@@ -195,6 +195,9 @@ Marianas:UMI1+UMI2:contig:start:posCount:negCount:contig2:start2:pos2:neg2
 
 **Family size = posCount + negCount** (e.g., 4 + 3 = 7)
 
+A read on a contig with a colon in its name, such as an HLA allele of GRCh38, gives no family size,
+because its fields cannot be told apart: its fragment weighs 1.
+
 Marianas also trims 3 bases from both ends of each read, so its reads give a fragment 6 bases too
 short. mFSD adds them to the fragment's size, as
 [extraction does](../core/extract.md#reads-that-marianas-trimmed-xs1), with or without `--duplex`. It

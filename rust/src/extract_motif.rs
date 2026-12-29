@@ -350,6 +350,7 @@ impl Extraction<'_> {
                 passes: self.filter.passes(&read),
                 nth_at_pos,
                 end_motif,
+                detail: None,
             };
             pairer.push(read.qname(), read.is_first_in_template(), mate, &mut complete);
             for record in complete.drain(..) {

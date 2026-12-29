@@ -8,11 +8,17 @@
 
 use std::collections::HashMap;
 
-use rust_htslib::bam::Record;
+use rust_htslib::bam::record::{Aux, Cigar, Record};
+
+use crate::molecule::{count_tag, int_tag, MarianasCounts};
+use crate::motif_utils::reverse_complement;
 
 /// How many bases Marianas deletes from each end of every consensus read it writes, after it has
 /// removed the UMI, so that a fragment's ends lie this much outside its reads'.
 pub const MARIANAS_TRIM: u64 = 3;
+
+/// How many bases of a read's end [`ReadDetail`] keeps.
+pub const READ_KMER: usize = 8;
 
 /// Whether Marianas wrote the read of this name.
 pub fn is_marianas(name: &[u8]) -> bool {
@@ -103,6 +109,149 @@ pub struct Mate {
     /// The first bases of the fragment at its own end, 5' to 3'. `None` when motifs are not counted,
     /// or neither the read nor, for a trimmed one, the reference holds them.
     pub end_motif: Option<Vec<u8>>,
+    /// What else the fragments file holds of it; `None` when the run writes none.
+    pub detail: Option<Box<ReadDetail>>,
+}
+
+/// What the fragments file holds of one read and is lost once the BAM has been read. Its 5' end is
+/// the fragment's end, the other lies inside the fragment. Nothing here is moved for a trimmed read:
+/// it is the read as aligned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadDetail {
+    /// Reference bases from its first aligned one to its last.
+    pub span: u32,
+    pub ins_bp: u32,
+    pub del_bp: u32,
+    /// Bases clipped at its 5' end and at its 3' end: soft, which the read still holds, and hard,
+    /// which it does not.
+    pub soft_clip_end: u32,
+    pub soft_clip_inner: u32,
+    pub hard_clip_end: u32,
+    pub hard_clip_inner: u32,
+    pub mapq: u8,
+    /// Over all the bases it holds, to the nearest whole number.
+    pub mean_bq: Option<u8>,
+    /// Its `NM` and `AS` tags.
+    pub nm: Option<u32>,
+    pub alignment_score: Option<i32>,
+    /// It has an `SA` tag: the aligner split it.
+    pub supplementary: bool,
+    pub proper_pair: bool,
+    pub duplicate: bool,
+    /// Its [`READ_KMER`] bases from the first aligned one inward, 5' to 3', two bits each (A C G T =
+    /// 0 1 2 3, the first the highest), and where the leftmost of them lies. `None` when one is not
+    /// A, C, G or T, or they do not align one to one.
+    pub end_kmer: Option<(u16, u64)>,
+    /// The raw reads behind it on the positive and the negative strand: Marianas's counts, or
+    /// fgbio's `aD` and `bD`.
+    pub family: Option<(u32, u32)>,
+    /// fgbio's `cD`, `cM` and `cE`.
+    pub depth_max: Option<u32>,
+    pub depth_min: Option<u32>,
+    pub error: Option<f32>,
+}
+
+impl ReadDetail {
+    pub fn of(read: &Record) -> Self {
+        let cigar = read.cigar();
+        let total = |wanted: fn(&Cigar) -> bool| cigar.iter().filter(|op| wanted(op)).map(|op| op.len()).sum();
+        let (left, right) = (Clips::of(cigar.iter()), Clips::of(cigar.iter().rev()));
+        let (end, inner) = if read.is_reverse() { (right, left) } else { (left, right) };
+        Self {
+            span: (cigar.end_pos() - read.pos()) as u32,
+            ins_bp: total(|op| matches!(op, Cigar::Ins(_))),
+            del_bp: total(|op| matches!(op, Cigar::Del(_))),
+            soft_clip_end: end.soft,
+            soft_clip_inner: inner.soft,
+            hard_clip_end: end.hard,
+            hard_clip_inner: inner.hard,
+            mapq: read.mapq(),
+            mean_bq: mean_quality(read.qual()),
+            nm: count_tag(read, b"NM"),
+            alignment_score: int_tag(read, b"AS").and_then(|v| i32::try_from(v).ok()),
+            supplementary: read.aux(b"SA").is_ok(),
+            proper_pair: read.is_proper_pair(),
+            duplicate: read.is_duplicate(),
+            end_kmer: end_kmer(read, end.soft as usize),
+            family: family(read),
+            depth_max: count_tag(read, b"cD"),
+            depth_min: count_tag(read, b"cM"),
+            error: match read.aux(b"cE") {
+                Ok(Aux::Float(v)) => Some(v),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// The bases clipped at one end of a read.
+struct Clips {
+    soft: u32,
+    hard: u32,
+}
+
+impl Clips {
+    /// From the CIGAR's operations, that end's first.
+    fn of<'a>(ops: impl Iterator<Item = &'a Cigar>) -> Self {
+        let mut clips = Self { soft: 0, hard: 0 };
+        for op in ops {
+            match op {
+                Cigar::SoftClip(n) => clips.soft += n,
+                Cigar::HardClip(n) => clips.hard += n,
+                _ => break,
+            }
+        }
+        clips
+    }
+}
+
+/// `None` without qualities, which a BAM writes as 255.
+fn mean_quality(qualities: &[u8]) -> Option<u8> {
+    if qualities.first().is_none_or(|&q| q == 255) {
+        return None;
+    }
+    let sum: u64 = qualities.iter().map(|&q| u64::from(q)).sum();
+    Some((sum as f64 / qualities.len() as f64).round() as u8)
+}
+
+/// [`ReadDetail::end_kmer`] of a read whose 5' end has `clipped` soft-clipped bases.
+fn end_kmer(read: &Record, clipped: usize) -> Option<(u16, u64)> {
+    let (cigar, seq) = (read.cigar(), read.seq());
+    let mut ops: Vec<&Cigar> = cigar.iter().collect();
+    if read.is_reverse() {
+        ops.reverse();
+    }
+    let one_to_one: u32 = ops.into_iter()
+        .skip_while(|op| matches!(op, Cigar::SoftClip(_) | Cigar::HardClip(_)))
+        .take_while(|op| matches!(op, Cigar::Match(_) | Cigar::Equal(_) | Cigar::Diff(_)))
+        .map(|op| op.len())
+        .sum();
+    if (one_to_one as usize) < READ_KMER {
+        return None;
+    }
+    let (first, at) = if read.is_reverse() {
+        (seq.len() - clipped - READ_KMER, cigar.end_pos() as u64 - READ_KMER as u64)
+    } else {
+        (clipped, read.pos() as u64)
+    };
+    let mut bases: Vec<u8> = (first..first + READ_KMER).map(|i| seq[i]).collect();
+    if read.is_reverse() {
+        bases = reverse_complement(&bases);
+    }
+    let code = bases.iter().try_fold(0, |code: u16, base| {
+        let digit = match base { b'A' => 0, b'C' => 1, b'G' => 2, b'T' => 3, _ => return None };
+        Some(code << 2 | digit)
+    })?;
+    Some((code, at))
+}
+
+/// [`ReadDetail::family`]. A Marianas name gives the left read's counts first.
+fn family(read: &Record) -> Option<(u32, u32)> {
+    if is_marianas(read.qname()) {
+        let counts = MarianasCounts::of(read.qname())?;
+        return if read.insert_size() >= 0 { Some(counts.first) } else { counts.second };
+    }
+    count_tag(read, b"aD").zip(count_tag(read, b"bD"))
 }
 
 /// The reference interval `[start, end)` of a fragment `length` bases long, from one read of it, at
@@ -283,14 +432,14 @@ impl MatePairer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rust_htslib::bam::record::{Cigar, CigarString};
+    use rust_htslib::bam::record::CigarString;
 
     const MAX_LEN: u32 = 1_000;
 
     /// A read at `[pos, end)` that passes the filter. `nth_at_pos` names it in these tests.
     fn mate(id: u32, pos: i64, end: i64, tlen: i64) -> Mate {
         let at = Placement { pos, end, tlen, own_end: OwnEnd::AsRead };
-        Mate { pos, at, reverse: tlen < 0, passes: true, nth_at_pos: id, end_motif: None }
+        Mate { pos, at, reverse: tlen < 0, passes: true, nth_at_pos: id, end_motif: None, detail: None }
     }
 
     fn refused(mate: Mate) -> Mate {
@@ -333,6 +482,122 @@ mod tests {
             assert_eq!(at.own_end, own_end, "{what}");
             assert_eq!(at.span(), span, "{what}");
         }
+    }
+
+    /// A read of `cigar` at 100, its bases `A` but for those `bases` gives from its start, qualities 40.
+    fn aligned(cigar: Vec<Cigar>, bases: &[u8], reverse: bool) -> Record {
+        let cigar = CigarString(cigar);
+        let length: usize = cigar.iter().map(|op| match op {
+            Cigar::Match(n) | Cigar::Ins(n) | Cigar::SoftClip(n) => *n as usize,
+            _ => 0,
+        }).sum();
+        let mut seq = vec![b'A'; length];
+        seq[..bases.len()].copy_from_slice(bases);
+        let mut read = Record::new();
+        read.set(b"read1", Some(&cigar), &seq, &vec![40; length]);
+        read.set_pos(100);
+        if reverse {
+            read.set_reverse();
+        }
+        read
+    }
+
+    #[test]
+    fn a_read_gives_each_detail_as_the_bam_holds_it() {
+        use Cigar::{Del, HardClip, Ins, Match, SoftClip};
+        let of = |cigar: Vec<Cigar>, reverse| ReadDetail::of(&aligned(cigar, b"", reverse));
+
+        // The clips of its 5' end first, then those of its 3' end: soft, hard, soft, hard.
+        let clips = |cigar, reverse| {
+            let d = of(cigar, reverse);
+            (d.soft_clip_end, d.hard_clip_end, d.soft_clip_inner, d.hard_clip_inner)
+        };
+        let both = || vec![HardClip(4), SoftClip(3), Match(40), SoftClip(2), HardClip(1)];
+        assert_eq!(clips(vec![SoftClip(5), Match(45)], false), (5, 0, 0, 0));
+        assert_eq!(clips(vec![SoftClip(5), Match(45)], true), (0, 0, 5, 0));
+        assert_eq!(clips(both(), false), (3, 4, 2, 1));
+        assert_eq!(clips(both(), true), (2, 1, 3, 4));
+
+        for (cigar, inserted, deleted, span) in [
+            (vec![Match(50)], 0, 0, 50),
+            (vec![Match(25), Ins(3), Match(20)], 3, 0, 45),
+            (vec![Match(20), Del(300), Match(30)], 0, 300, 350),
+            (vec![Match(20), Ins(1), Match(9), Ins(2), Match(18)], 3, 0, 47),
+        ] {
+            let d = of(cigar.clone(), false);
+            assert_eq!((d.ins_bp, d.del_bp, d.span), (inserted, deleted, span), "{cigar:?}");
+        }
+
+        let read = || aligned(vec![Cigar::Match(4)], b"", false);
+        let bare = ReadDetail::of(&read());
+        assert_eq!((bare.nm, bare.alignment_score, bare.family), (None, None, None));
+        assert_eq!((bare.depth_max, bare.depth_min, bare.error), (None, None, None));
+        assert_eq!((bare.supplementary, bare.proper_pair, bare.duplicate), (false, false, false));
+
+        let mut tagged = read();
+        tagged.set_flags(0x1 | 0x2 | 0x400);
+        tagged.set_mapq(37);
+        for (tag, value) in [
+            (b"NM", Aux::U16(300)), (b"AS", Aux::I8(-7)), (b"aD", Aux::U8(3)), (b"bD", Aux::I32(2)),
+            (b"cD", Aux::I16(5)), (b"cM", Aux::U32(2)), (b"cE", Aux::Float(0.01)), (b"SA", Aux::String("2,1,+,4M,60,0;")),
+        ] {
+            tagged.push_aux(tag, value).unwrap();
+        }
+        let d = ReadDetail::of(&tagged);
+        assert_eq!((d.mapq, d.nm, d.alignment_score, d.family), (37, Some(300), Some(-7), Some((3, 2))));
+        assert_eq!((d.depth_max, d.depth_min, d.error), (Some(5), Some(2), Some(0.01)));
+        assert_eq!((d.supplementary, d.proper_pair, d.duplicate), (true, true, true));
+
+        // Half of a pair of counts is no count of the molecule.
+        let mut one_strand = read();
+        one_strand.push_aux(b"aD", Aux::U8(3)).unwrap();
+        assert_eq!(ReadDetail::of(&one_strand).family, None);
+
+        for (qualities, want) in [([30, 31, 30, 31], Some(31)), ([30, 30, 30, 31], Some(30)), ([255; 4], None)] {
+            let mut read = read();
+            read.set(b"read1", Some(&CigarString(vec![Cigar::Match(4)])), b"AAAA", &qualities);
+            assert_eq!(ReadDetail::of(&read).mean_bq, want, "{qualities:?}");
+        }
+
+        // Marianas names both reads of a pair, the left one first.
+        for (name, tlen, want) in [
+            ("Marianas:ACT+TTA:2:101:4:3:2:168:1:2", 161, Some((4, 3))),
+            ("Marianas:ACT+TTA:2:101:4:3:2:168:1:2", -161, Some((1, 2))),
+            ("Marianas:ACT+TTA:2:101:4:3", -161, None),
+        ] {
+            let mut read = aligned(vec![Cigar::Match(50)], b"", tlen < 0);
+            read.set_qname(name.as_bytes());
+            read.set_insert_size(tlen);
+            assert_eq!(ReadDetail::of(&read).family, want, "{name} {tlen}");
+        }
+    }
+
+    /// The 8 bases from the first aligned one inward, 5' to 3', and where they lie; none where the
+    /// read does not hold 8 that align one to one.
+    #[test]
+    fn a_reads_end_is_the_8_bases_from_its_first_aligned_one() {
+        use Cigar::{Del, Diff, Equal, Ins, Match, SoftClip};
+        let right = |tail: &[u8]| [vec![b'A'; 50 - tail.len()], tail.to_vec()].concat();
+        let kmer = 0xC5AF; // TACCGGTT, whose reverse complement is AACCGGTA
+        for (what, cigar, bases, reverse, want) in [
+            ("forward", vec![Match(50)], b"TACCGGTT".to_vec(), false, Some((kmer, 100))),
+            ("reverse", vec![Match(50)], right(b"AACCGGTA"), true, Some((kmer, 142))),
+            ("clipped", vec![SoftClip(3), Match(47)], b"GGGTACCGGTT".to_vec(), false, Some((kmer, 100))),
+            ("clipped, reverse", vec![Match(47), SoftClip(3)], right(b"AACCGGTAGGG"), true, Some((kmer, 139))),
+            ("an N among them", vec![Match(50)], b"TACCGGTN".to_vec(), false, None),
+            ("an N after them", vec![Match(50)], b"TACCGGTTN".to_vec(), false, Some((kmer, 100))),
+            ("an insertion among them", vec![Match(4), Ins(1), Match(45)], b"TACCGGTT".to_vec(), false, None),
+            ("an insertion after them", vec![Match(8), Ins(1), Match(41)], b"TACCGGTT".to_vec(), false, Some((kmer, 100))),
+            ("a deletion among them, reverse", vec![Match(46), Del(1), Match(4)], right(b"AACCGGTA"), true, None),
+            ("fewer than 8 aligned", vec![Match(7), SoftClip(43)], b"TACCGGTT".to_vec(), false, None),
+        ] {
+            assert_eq!(ReadDetail::of(&aligned(cigar, &bases, reverse)).end_kmer, want, "{what}");
+        }
+        // `=` and `X` align a base as `M` does.
+        let mut split = aligned(vec![Match(50)], b"TACCGGTT", false);
+        let (seq, qual) = (split.seq().as_bytes(), split.qual().to_vec());
+        split.set(b"read1", Some(&CigarString(vec![Equal(4), Diff(1), Equal(45)])), &seq, &qual);
+        assert_eq!(ReadDetail::of(&split).end_kmer, Some((kmer, 100)));
     }
 
     #[test]

@@ -688,6 +688,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **mFSD no longer reads a contig's name as a family size.** With `--duplex`, a Marianas read on a
+  contig with a colon in its name, such as an HLA allele of GRCh38, took its family size from the
+  wrong fields: a fragment of 12 raw reads weighed 4.69, as one of 109 would. Such a name gives no
+  family size now, and the fragment weighs 1. hg19 has no such contig, and no other weight changes.
 - **Every step of a run uses the targets the run read at its start.** Each step opened the
   targets file again, and the record's digest was a read of its own. On a synthetic panel sample
   whose file was replaced after extraction, `run-all` exited 0 with 9 of 29 tables split by the
