@@ -441,6 +441,10 @@ COLUMN_STAGES: Tuple[str, ...] = ("mds_z", "mds_z_ontarget", "region_mds_z")
 
 STAGES: Tuple[str, ...] = (*STAGE_TABLES, *COLUMN_STAGES)
 
+#: The stages extraction runs and records itself. In a record they are no sign that a later run
+#: read the BED (`output_provenance.refuse_to_replace_a_later_record`).
+EXTRACTION_STAGES: Tuple[str, ...] = ("fragment_export",)
+
 
 def stage_of(table: str) -> Optional[str]:
     """The stage that writes the table ``{sample}{table}`` (``table`` as `STAGE_TABLES` names it,

@@ -26,6 +26,7 @@ import logging
 import shutil
 
 import pandas as pd
+import pyarrow.parquet as pq
 import pytest
 from typer.testing import CliRunner
 
@@ -189,6 +190,83 @@ def test_run_all_with_the_same_filters_reuses_the_bed(sample, tmp_path):
 
     assert (out / f"{SAMPLE}.bed.gz").stat().st_mtime_ns == bed, "BED re-extracted"
     assert int(record(out)["filters_min_length"]) == 80
+
+
+@pytest.mark.parametrize(
+    "holds, asks, extracted_again, export, status, says",
+    [
+        ("BED", True, True, "new", "ran", "has no fragments file"),
+        ("BED and export", True, False, "kept", "ran", None),
+        ("BED and export", False, False, "kept", "ran", None),
+        (
+            "BED and export, of other code",
+            False,
+            True,
+            "gone",
+            "not_requested",
+            "removed",
+        ),
+        ("BED, export deleted", True, True, "new", "ran", "has no fragments file"),
+        (
+            "BED, export of another folder",
+            True,
+            True,
+            "new",
+            "ran",
+            "no fragments file",
+        ),
+    ],
+)
+def test_run_all_and_an_earlier_export(
+    sample,
+    tmp_path,
+    monkeypatch,
+    caplog,
+    holds,
+    asks,
+    extracted_again,
+    export,
+    status,
+    says,
+):
+    """The fragments file is one set with the BED it was written beside. It stays as long as that
+    BED does, asked for again or not; a new BED replaces or removes it; and it is made only by
+    extracting, so a run that asks for one and finds none, or one that its record does not name,
+    extracts again."""
+    out = tmp_path / "out"
+    path = out / f"{SAMPLE}.fragments.parquet"
+    bed = out / f"{SAMPLE}.bed.gz"
+    made = _extract(
+        sample, out, *(["--fragment-export"] if "and export" in holds else [])
+    )
+    assert made.exit_code == 0, made.output
+    if "deleted" in holds:
+        assert _extract(sample, out, "--fragment-export").exit_code == 0
+        path.unlink()
+    elif "another folder" in holds:
+        path.write_bytes(b"another folder's")
+    elif "other code" in holds:
+        monkeypatch.setattr(identity, "code_identity", lambda: _code("b" * 40, False))
+    before = _files(out)
+
+    with caplog.at_level(logging.INFO):
+        assert synth_run_all(sample, out, fragment_export=asks) is None
+
+    after = _files(out)
+    assert (after[bed.name] != before[bed.name]) is extracted_again
+    if export == "gone":
+        assert path.name not in after
+    else:
+        assert (after[path.name] == before.get(path.name)) is (export == "kept")
+        assert pq.read_metadata(path).num_rows == _bed_fragments(out)
+    assert record(out)["fragment_export_status"] == status
+    assert record(out)["fragment_export_error"] == ""
+    said = [r for r in caplog.records if says and says in r.getMessage()]
+    assert bool(said) is bool(says), caplog.text
+    if export == "gone":
+        assert any(
+            path.name in r.getMessage() and r.levelno == logging.WARNING for r in said
+        )
 
 
 def test_run_all_stops_on_a_reused_bed_it_cannot_read_to_the_end(
@@ -1345,14 +1423,20 @@ def test_a_bed_tool_refuses_a_chain_through_a_renamed_link_to_another_extraction
 
 @pytest.mark.parametrize(
     "linked",
-    [".bed.gz", ".bed.gz.tbi", ".metadata.parquet", ".correction_factors.parquet"],
+    [
+        ".bed.gz",
+        ".bed.gz.tbi",
+        ".fragments.parquet",
+        ".metadata.parquet",
+        ".correction_factors.parquet",
+    ],
 )
 @pytest.mark.parametrize("tool", ["extract", "run-all"])
 def test_extraction_refuses_to_write_through_a_link(sample, tmp_path, tool, linked):
     a, b = tmp_path / "a", tmp_path / "b"
     assert synth_run_all(sample, a) is None
     target = a / f"{SAMPLE}{linked}"
-    if not target.exists():  # the synthetic sample fits no factor table
+    if not target.exists():  # no factor table fitted, no fragments file asked for
         target.write_bytes(b"a's table")
     b.mkdir()
     (b / f"{SAMPLE}{linked}").symlink_to(target)
@@ -1468,7 +1552,11 @@ def test_feature_table_suffixes_are_the_tables_made_from_fragments():
         ".TFBS.ontarget.parquet",
     ):
         assert made in suffixes, made
-    assert not suffixes & {".metadata.parquet", ".correction_factors.parquet"}
+    assert not suffixes & {
+        ".metadata.parquet",
+        ".correction_factors.parquet",
+        ".fragments.parquet",
+    }
     # UXM reads the BAM at its own fixed mapq, never the BED: a new BED leaves it no staler.
     assert ".UXM.parquet" not in suffixes
     # The tables `motif` replaces are declared, so it is told apart from every other step.

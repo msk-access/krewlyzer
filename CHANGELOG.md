@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`--fragment-export` on `extract` and `run-all`: a file with a row for each fragment (#92).**
+  `{sample}.fragments.parquet` has one row for each line of the BED, in its order, and 48 columns
+  with what the fragment's two reads say of it: how they joined, their spans, indels, MAPQ, base
+  quality, `NM` and `AS`; the soft- and hard-clipped bases at each end; the first 8 bases of each
+  read, and how many differ from the reference; the raw reads of each strand behind a consensus read
+  (Marianas and fgbio); and the bases on target and the distance to the nearest one. The BED keeps
+  none of this, and nothing else does once the BAM has been read. It is written in the pass that
+  writes the BED, always as Parquet, and is moved in with the rest of an extraction or not at all.
+  Off by default: without the flag no other output changes. No feature reads it, and it is as
+  sensitive as the BAM. Every record gains `fragment_export_status` and `fragment_export_error`.
+  `validate-output` holds the file to its declared columns, reading its first 100,000 rows.
 - **CI checks a pull request's fault list.** `fault-list.yml` runs `scripts/check_fault_list.py` on
   every pull request into `develop`, and again when its description is edited. Where there are new
   test functions, Python or Rust, it fails when one is on no line of the list at the top of the

@@ -232,6 +232,12 @@ def run_all(
         "written for Parquet runs, but a violation does not change the exit "
         "code unless you ask for it.",
     ),
+    fragment_export: bool = typer.Option(
+        False,
+        "--fragment-export",
+        help="Also write {sample}.fragments.parquet: a row for each fragment of the BED, with "
+        "what its two reads say of it. As sensitive as the BAM",
+    ),
     # Output format options
     output_format: str = typer.Option(
         "tsv",
@@ -282,6 +288,7 @@ def run_all(
         resolved_output_format = "tsv"
     resolved_compress = _resolve_bool(compress, False)
     resolved_gc_correct = _resolve_bool(gc_correct, True)
+    resolved_fragment_export = _resolve_bool(fragment_export, False)
     # Parquet doesn't benefit from gzip (it compresses internally with Snappy)
     if resolved_output_format == "parquet" and resolved_compress:
         logger.warning(
@@ -706,7 +713,7 @@ def run_all(
         from .core.output_provenance import recorded_status
         from .core.output_utils import TABLE_EXTENSIONS, table_paths
 
-        from .validate.contract import MOTIF_TABLES, STAGE_TABLES
+        from .validate.contract import FRAGMENTS_TABLE, MOTIF_TABLES, STAGE_TABLES
 
         # In panel mode the on-target motif tables are the motif step's or absent (#143). Where
         # the record says it wrote none, the cache needs none of them, and one in the folder, in
@@ -802,12 +809,26 @@ def run_all(
             output_format=resolved_output_format,
             compress=resolved_compress,
         )
+        # Only extraction writes the fragments file, beside the BED it is of. One the record does
+        # not name came from elsewhere.
+        without_export = resolved_fragment_export and not (
+            (output / f"{sample}{FRAGMENTS_TABLE}").exists()
+            and recorded_status(
+                output,
+                sample,
+                "fragment_export",
+                output_format=resolved_output_format,
+                compress=resolved_compress,
+            )
+            == "ran"
+        )
         should_run_extract = (
             not bedgz_file.exists()
             or not vouched
             or not targets_vouched
             or other_code is not None
             or without_gc
+            or without_export
         )
         if bedgz_file.exists() and should_run_extract:
             # The first reason that holds, in the order they are checked.
@@ -820,8 +841,10 @@ def run_all(
                 )
             elif other_code is not None:
                 why = f"cannot be shown to be this run's code's ({other_code})"
-            else:
+            elif without_gc:
                 why = "has no GC factor table to correct with"
+            else:
+                why = "has no fragments file that its record names"
             logger.info(f"{bedgz_file.name} {why}; extracting it again")
         should_run_engine = should_run_extract or not all(
             path.exists() for path in cached_motif_tables
@@ -907,6 +930,7 @@ def run_all(
                         genome=genome,
                         assay=assay if isinstance(assay, str) else None,
                         compute_gc_factors=resolved_gc_correct,
+                        fragment_export=resolved_fragment_export,
                         output_format=resolved_output_format,
                         compress=resolved_compress,
                     )
