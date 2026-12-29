@@ -66,6 +66,17 @@ impl Targets {
         self.overlaps(contig, start.saturating_sub(reach), end.saturating_add(reach))
     }
 
+    /// How many bases of `[start, end)` on `contig` lie in a target, each counted once.
+    pub fn overlap_bp(&self, contig: &str, start: u64, end: u64) -> u64 {
+        self.0.intervals.overlap_bp(contig, start, end)
+    }
+
+    /// How many bases lie between `[start, end)` and the nearest target on `contig`: 0 when they
+    /// overlap or touch, `None` when the contig has no target.
+    pub fn distance(&self, contig: &str, start: u64, end: u64) -> Option<u64> {
+        self.0.intervals.distance(contig, start, end)
+    }
+
     /// The targets keyed by `chrom_map`'s id for each contig, named without `chr` as the fragment
     /// reader names them, for the consumers that see a fragment's contig only as an id.
     pub fn by_id(&self, chrom_map: &mut ChromosomeMap) -> TargetsById {
@@ -147,6 +158,16 @@ mod tests {
         assert!(t.overlaps("1", 50, 60));
         assert!(!t.overlaps("1", 100, 110));
         assert_eq!(t.len(), 3);
+        // Nor do they count a base twice, or put a fragment further from the long one.
+        for (contig, start, end, overlap, distance) in [
+            ("1", 15, 160, 85, Some(0)), ("chr1", 100, 110, 0, Some(0)), ("1", 110, 120, 0, Some(10)),
+            ("2", 0, 50, 0, None),
+        ] {
+            assert_eq!(
+                (t.overlap_bp(contig, start, end), t.distance(contig, start, end)), (overlap, distance),
+                "{contig}:{start}-{end}"
+            );
+        }
     }
 
     #[test]
