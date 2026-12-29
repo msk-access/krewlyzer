@@ -301,6 +301,10 @@ impl Joined {
         (Self::FirstRejected, "first_rejected"),
     ];
 
+    pub fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(how, _)| *how == self).map_or("", |&(_, name)| name)
+    }
+
     /// Whether extraction writes the fragment.
     pub fn has_row(self) -> bool {
         !matches!(self, Self::FirstAbsent | Self::FirstRejected)
@@ -333,7 +337,7 @@ impl FragmentRecord {
     }
 
     /// The outermost reference bases of its reads.
-    fn outermost(&self) -> (i64, i64) {
+    pub fn outermost(&self) -> (i64, i64) {
         self.mates().fold((i64::MAX, 0), |(start, end), m| (start.min(m.at.pos), end.max(m.at.end)))
     }
 

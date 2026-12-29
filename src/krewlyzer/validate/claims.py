@@ -160,6 +160,12 @@ CLAIMS: Tuple[Claim, ...] = (
         RustConst("fragment.rs", "READ_KMER"),
         "the bases of each read's end the fragments file holds, 2 bits each in 16",
     ),
+    Claim(
+        "fragments.row_group_rows",
+        "1_000_000",
+        RustConst("fragments.rs", "ROW_GROUP_ROWS"),
+        "the most rows a row group of the fragments file holds",
+    ),
     # -- WPS protection windows ---------------------------------------------
     # The half-width p of the protection window. The window itself is the
     # 2p + 1 bases [x - p, x + p] (#83), so docs/features/core/wps.md quotes

@@ -4,10 +4,8 @@ The cases are the ones that extraction can get wrong: clips, indels, either mate
 missing or of low MAPQ, a mate across a chunk boundary, N and mismatches in the
 end 8-mers, supplementary alignments, fgbio tags and Marianas read names, target
 relations, identical coordinates. Each carries the record a correct extraction
-gives it. The fragment BED holds only chrom, start, end and gc today, so
-``score_bed`` compares those, and the end-motif, family and target cases are
-scored on them alone; the other columns state the answer for the per-fragment
-fields that no output holds yet.
+gives it: a row of the fragments file, every column of it. The fragment BED holds
+chrom, start, end and gc, and ``score_bed`` compares those.
 
 The truth is computed from the case, never read back from the BAM:
 ``test_truth_generator.py`` reads the BAM with pysam and checks that the two
@@ -18,11 +16,11 @@ Conventions decided here:
 * ``read_kmer_right`` is the reverse complement of the right mate's last 8
   aligned bases: the end motif as read 5'->3' on the reverse strand.
   ``kmer_*_ref`` keep the reference orientation.
-* Marianas names (``makeReadName``) hold each mate's start **1-based**, as aligned
-  before Marianas deletes ``MARIANAS_TRIM`` bases from both ends of the consensus
-  read; ``name_start_*`` are the 0-based starts they give. ``start`` and ``end`` are
-  the fragment's before that, ``left_span``, ``tlen_reported`` and the k-mers the
-  trimmed reads'; ``trim`` is what lies between.
+* Marianas names (``makeReadName``) hold read 1's start and family counts, then read
+  2's, whichever lies left. A start is **1-based** and as aligned before Marianas
+  deletes ``MARIANAS_TRIM`` bases from both ends of the consensus read. ``start`` and
+  ``end`` are the fragment's before that, the spans and the k-mers the trimmed
+  reads'; ``trim`` is what lies between.
 * ``target_distance`` is the gap in bases to the nearest target, so an abutting
   fragment has distance 0 and overlap 0.
 * ``gc`` is G+C over the A/C/G/T bases of the reference insert, and None, never
@@ -50,6 +48,7 @@ from .synth import R1_FWD, R1_REV, R2_FWD, R2_REV, Contig, _header
 READ_LEN = 50
 MARIANAS_TRIM = 3  # what Marianas deletes from each end of a consensus read
 QUAL = 40  # 'I'
+MIN_MAPQ = 20  # what extraction takes unless told otherwise
 
 #: The extractor reads a contig in chunks of this many bases; CHUNK_CONTIG is
 #: long enough to put a fragment's mates on either side of that boundary.
@@ -78,7 +77,8 @@ class Mate:
     """One mate, in terms of the fragment rather than the CIGAR.
 
     ``clip5`` is the soft clip at the mate's 5' end -- the **fragment end** --
-    and ``clip3`` at its 3' end, the inner side. ``ins``/``dele`` are
+    and ``clip3`` at its 3' end, the inner side; ``hard5`` and ``hard3`` are the
+    hard clips there. ``ins``/``dele`` are
     ``(offset, length)`` from the mate's leftmost aligned base, reference
     orientation. ``kmer_edit`` is ``(kind, k)``: ``"N"`` or ``"mm"`` at the
     k-th aligned base counted inward from the fragment end.
@@ -88,9 +88,11 @@ class Mate:
     clip5: int = 0
     clip3: int = 0
     hard5: int = 0
+    hard3: int = 0
     ins: Optional[Tuple[int, int]] = None
     dele: Optional[Tuple[int, int]] = None
     mapq: int = 60
+    qual: int = QUAL
     kmer_edit: Optional[Tuple[str, int]] = None
     present: bool = True
     sa: bool = False  # carries an SA tag, and a supplementary record is written
@@ -109,9 +111,13 @@ class Case:
     r1_left: bool = True
     left: Mate = field(default_factory=Mate)
     right: Mate = field(default_factory=Mate)
-    family: Optional[Tuple] = (
-        None  # ("marianas", umi, ps1, ns1, ps2, ns2) | ("fgbio", umi, aD, bD, cD, cM, cE)
-    )
+    #: ("marianas", umi, ps1, ns1, ps2, ns2), read 1's counts first, or
+    #: ("fgbio", umi, aD, bD, cD, cM, cE), read 1's tags.
+    family: Optional[Tuple] = None
+    #: Read 2's fgbio tags, where they are not read 1's.
+    family2: Optional[Tuple] = None
+    #: How far the right read ends past the end that the template length gives.
+    past: int = 0
 
     @property
     def end(self) -> int:
@@ -121,6 +127,38 @@ class Case:
     def trim(self) -> int:
         """Bases missing from each end of its reads."""
         return MARIANAS_TRIM if self.family and self.family[0] == "marianas" else 0
+
+    @property
+    def outer_shift(self) -> Tuple[int, int]:
+        """How far its reads reach past its start and its end."""
+        return (
+            min(0, self.length + self.past - self.right.ref_span),
+            max(self.past, self.left.ref_span - self.length),
+        )
+
+    @property
+    def joined(self) -> str:
+        """How its two reads joined, as extraction counts it."""
+        first, second = self.left, self.right
+        if not self.r1_left:
+            first, second = second, first
+        for read, name in ((first, "first"), (second, "mate")):
+            if not read.present:
+                return f"{name}_absent"
+            if read.mapq < MIN_MAPQ:
+                return f"{name}_rejected"
+        return "pairs_agree" if self.outer_shift == (0, 0) else "pairs_disagree"
+
+    def families(self) -> Tuple[Tuple, Tuple]:
+        """The (positive, negative) strand counts of the left read and the right one."""
+        if not self.family:
+            return (None, None), (None, None)
+        first = self.family[2:4]
+        if self.family[0] == "marianas":
+            second = self.family[4:6]
+        else:
+            second = (self.family2 or self.family)[2:4]
+        return (first, second) if self.r1_left else (second, first)
 
 
 def _cases() -> List[Case]:
@@ -155,12 +193,27 @@ def _cases() -> List[Case]:
         at(
             "marianas_r1_right",
             r1_left=False,
-            family=("marianas", "TTC+GGA", 2, 2, 2, 2),
+            family=("marianas", "TTC+GGA", 2, 2, 1, 3),
         ),
         # mate_missing and mate_low_mapq with the mates' roles exchanged: here R1 is
         # the one absent or of low MAPQ.
         at("r1_missing", r1_left=False, right=Mate(present=False)),
         at("r1_low_mapq", left=Mate(mapq=5)),
+        # Both reads are longer than the fragment: one ends after it, the other starts before it.
+        at("reads_run_past", length=80, left=Mate(aligned=85), right=Mate(aligned=90)),
+        # The right read's first 8 bases lie outside the fragment that the template length gives.
+        at("tlen_too_short", length=150, past=20),
+        # Everything one read has and the other lacks, or has otherwise. Read 1 is the right one.
+        at(
+            "both_reads_differ",
+            r1_left=False,
+            left=Mate(
+                dele=(20, 2), mapq=37, qual=35, kmer_edit=("mm", 3), hard3=3, sa=True
+            ),
+            right=Mate(aligned=45, ins=(20, 1), qual=30, clip3=4, hard5=2, hard3=1),
+            family=("fgbio", "GATC-CTAG", 4, 1, 6, 1, 0.02),
+            family2=("fgbio", "GATC-CTAG", 3, 2, 5, 3, 0.005),
+        ),
     ]
     # Target relation: overlapping, abutting (end == target start), far.
     c += [
@@ -251,6 +304,11 @@ class _Built:
     )
     nm: int
 
+    @property
+    def score(self) -> int:
+        """Its ``AS`` tag."""
+        return len(self.aligned_ref_orient) - 4 * self.nm
+
 
 def _build(
     m: Mate, ref_start: int, reverse: bool, seqs: Dict[str, str], chrom: str
@@ -262,8 +320,10 @@ def _build(
     q_aligned_done = 0
 
     def match(n: int) -> None:
-        nonlocal r, q_aligned_done
-        part = list(ref[r : r + n])
+        nonlocal r, q_aligned_done, nm
+        # A read says its bases where the reference does not.
+        part = [_other_base(b) if b == "N" else b for b in ref[r : r + n]]
+        nm += ref[r : r + n].count("N")
         q.extend(part)
         aligned.extend(part)
         cig.append((0, n))
@@ -300,7 +360,7 @@ def _build(
         nm += 1
 
     left_clip, right_clip = (m.clip3, m.clip5) if reverse else (m.clip5, m.clip3)
-    left_hard, right_hard = (0, m.hard5) if reverse else (m.hard5, 0)
+    left_hard, right_hard = (m.hard3, m.hard5) if reverse else (m.hard5, m.hard3)
     cigar = (
         [(5, left_hard)] * bool(left_hard)
         + [(4, left_clip)] * bool(left_clip)
@@ -344,69 +404,81 @@ def _kmer(bases: str) -> Optional[str]:
     return None if "N" in bases else bases
 
 
+def _mismatches(read: str, reference: str, available: bool) -> Optional[int]:
+    if "N" in read + reference or not available:
+        return None
+    return sum(a != b for a, b in zip(read, reference))
+
+
 def _truth(case: Case, left: _Built, right: _Built, seqs: Dict[str, str]) -> Dict:
     lk_ref = left.aligned_ref_orient[:8]
     rk_ref = right.aligned_ref_orient[-8:]
-    first, last = case.start + case.trim, case.end - case.trim
+    first, last = case.start + case.trim, case.end + case.past - case.trim
     ref_l = _ref(seqs, case.chrom, first, first + 8)
     ref_r = _ref(seqs, case.chrom, last - 8, last)
     overlap, distance = _target_relation(case.chrom, case.start, case.end)
-    fam = case.family or ()
     seen = case.right.present  # every case that drops a mate drops the right one
+    fgbio = case.family[4:] if case.family and case.family[0] == "fgbio" else None
+    family_left, family_right = case.families()
+
+    def of_right(value):
+        return value if seen else None
+
+    def length(indel: Optional[Tuple[int, int]]) -> int:
+        return indel[1] if indel else 0
+
     row = {
         "case": case.name,
         "chrom": case.chrom.removeprefix("chr"),
         "start": case.start,
         "end": case.end,
         "trim": case.trim,
+        "past": case.past,
+        "joined": case.joined,
+        "outer_start_shift": of_right(case.outer_shift[0]),
+        "outer_end_shift": of_right(case.outer_shift[1]),
         "left_span": case.left.ref_span - 2 * case.trim,
-        "right_span": case.right.ref_span - 2 * case.trim if seen else None,
-        "ins_bp_left": case.left.ins[1] if case.left.ins else 0,
-        "del_bp_left": case.left.dele[1] if case.left.dele else 0,
-        "ins_bp_right": (case.right.ins[1] if case.right.ins else 0) if seen else None,
-        "del_bp_right": (
-            (case.right.dele[1] if case.right.dele else 0) if seen else None
-        ),
-        "tlen_reported": case.length - 2 * case.trim,
-        "mate_seen": case.left.present and seen,
+        "right_span": of_right(case.right.ref_span - 2 * case.trim),
+        "ins_bp_left": length(case.left.ins),
+        "ins_bp_right": of_right(length(case.right.ins)),
+        "del_bp_left": length(case.left.dele),
+        "del_bp_right": of_right(length(case.right.dele)),
         "r1_is_left": case.r1_left,
         "left_reverse": False,
-        "right_reverse": True if seen else None,
+        "right_reverse": of_right(True),
         "proper_pair": True,
+        "is_duplicate": False,
         "has_supplementary": case.left.sa or case.right.sa,
         "mapq_left": case.left.mapq,
-        "mapq_right": case.right.mapq if seen else None,
+        "mapq_right": of_right(case.right.mapq),
         "nm_left": left.nm,
-        "nm_right": right.nm if seen else None,
-        "mean_bq_left": QUAL,
-        "mean_bq_right": QUAL if seen else None,
-        "clip_end_left": case.left.clip5,
-        "clip_end_right": case.right.clip5 if seen else None,
-        "clip_inner_left": case.left.clip3,
-        "clip_inner_right": case.right.clip3 if seen else None,
-        "hard_clipped": bool(case.left.hard5 or case.right.hard5),
+        "nm_right": of_right(right.nm),
+        "as_left": left.score,
+        "as_right": of_right(right.score),
+        "mean_bq_left": case.left.qual,
+        "mean_bq_right": of_right(case.right.qual),
+        "soft_clip_end_left": case.left.clip5,
+        "soft_clip_end_right": of_right(case.right.clip5),
+        "soft_clip_inner_left": case.left.clip3,
+        "soft_clip_inner_right": of_right(case.right.clip3),
+        "hard_clip_end_left": case.left.hard5,
+        "hard_clip_end_right": of_right(case.right.hard5),
+        "hard_clip_inner_left": case.left.hard3,
+        "hard_clip_inner_right": of_right(case.right.hard3),
         "kmer_left_ref": lk_ref,
-        "kmer_right_ref": rk_ref if seen else None,
+        "kmer_right_ref": of_right(rk_ref),
         "read_kmer_left": _kmer(lk_ref),
-        "read_kmer_right": _kmer(revcomp(rk_ref)) if seen else None,
-        "end_mismatch_left": (
-            None if "N" in lk_ref else sum(a != b for a, b in zip(lk_ref, ref_l))
-        ),
-        "end_mismatch_right": (
-            None
-            if "N" in rk_ref or not seen
-            else sum(a != b for a, b in zip(rk_ref, ref_r))
-        ),
-        "family_source": fam[0] if fam else None,
-        "family_pos": fam[2] if fam else None,
-        "family_neg": fam[3] if fam else None,
-        "consensus_depth_max": fam[4] if fam and fam[0] == "fgbio" else None,
-        "consensus_depth_min": fam[5] if fam and fam[0] == "fgbio" else None,
-        "consensus_error": fam[6] if fam and fam[0] == "fgbio" else None,
-        "name_start_left": case.start if fam and fam[0] == "marianas" else None,
-        "name_start_right": (
-            (case.end - case.right.ref_span) if fam and fam[0] == "marianas" else None
-        ),
+        "read_kmer_right": of_right(_kmer(revcomp(rk_ref))),
+        "end_mismatch_left": _mismatches(lk_ref, ref_l, case.chrom in seqs),
+        "end_mismatch_right": of_right(_mismatches(rk_ref, ref_r, case.chrom in seqs)),
+        "family_source": case.family[0] if case.family else None,
+        "family_pos_left": family_left[0],
+        "family_neg_left": family_left[1],
+        "family_pos_right": of_right(family_right[0]),
+        "family_neg_right": of_right(family_right[1]),
+        "consensus_depth_max": fgbio[0] if fgbio else None,
+        "consensus_depth_min": fgbio[1] if fgbio else None,
+        "consensus_error": fgbio[2] if fgbio else None,
         "gc": _gc(seqs, case.chrom, case.start, case.end),
         "target_overlap_bp": overlap,
         "target_distance": distance,
@@ -423,10 +495,12 @@ def _truth(case: Case, left: _Built, right: _Built, seqs: Dict[str, str]) -> Dic
 def _qname(case: Case, i: int) -> str:
     if case.family and case.family[0] == "marianas":
         _, umi, ps1, ns1, ps2, ns2 = case.family
-        right_start = case.end - case.right.ref_span
-        # Marianas DuplexUMIBamToCollapsedFastqSecondPass.makeReadName layout;
+        first, second = case.start, case.end - case.right.ref_span
+        if not case.r1_left:
+            first, second = second, first
+        # Marianas DuplexUMIBamToCollapsedFastqSecondPass.makeReadName layout, read 1 first;
         # positions 1-based, before the trim (see module docstring).
-        return f"Marianas:{umi}:{case.chrom}:{case.start + 1}:{ps1}:{ns1}:{case.chrom}:{right_start + 1}:{ps2}:{ns2}"
+        return f"Marianas:{umi}:{case.chrom}:{first + 1}:{ps1}:{ns1}:{case.chrom}:{second + 1}:{ps2}:{ns2}"
     return f"truth{i}_{case.name}"
 
 
@@ -439,7 +513,7 @@ class TruthSample:
     truth: List[Dict]
 
 
-def make_truth_sample(directory: Path) -> TruthSample:
+def make_truth_sample(directory: Path, cases: Sequence[Case] = CASES) -> TruthSample:
     directory.mkdir(parents=True, exist_ok=True)
     reference = directory / "truth_ref.fa"
     seqs = make_truth_reference(reference)
@@ -450,13 +524,13 @@ def make_truth_sample(directory: Path) -> TruthSample:
     unsorted = directory / "truth.unsorted.bam"
     rows: List[Dict] = []
     with pysam.AlignmentFile(str(unsorted), "wb", header=_header(CONTIGS)) as bam:
-        for i, case in enumerate(CASES):
+        for i, case in enumerate(cases):
             left_mate, right_mate = (
                 replace(m, aligned=m.aligned - 2 * case.trim)
                 for m in (case.left, case.right)
             )
             left = _build(left_mate, case.start + case.trim, False, seqs, case.chrom)
-            right_start = case.end - case.trim - right_mate.ref_span
+            right_start = case.end + case.past - case.trim - right_mate.ref_span
             right = _build(right_mate, right_start, True, seqs, case.chrom)
             tlen = case.length - 2 * case.trim
             name = _qname(case, i)
@@ -481,19 +555,21 @@ def make_truth_sample(directory: Path) -> TruthSample:
                 rec.cigartuples = built.cigar
                 rec.query_sequence = built.seq
                 rec.query_qualities = pysam.qualitystring_to_array(
-                    chr(QUAL + 33) * len(built.seq)
+                    chr(spec.qual + 33) * len(built.seq)
                 )
                 rec.next_reference_id = tid[case.chrom]
                 rec.next_reference_start = other.ref_start
                 rec.template_length = tlen if not is_right else -tlen
                 rec.set_tag("NM", built.nm)
-                rec.set_tag("AS", len(built.aligned_ref_orient) - 4 * built.nm)
+                rec.set_tag("AS", built.score)
                 other_spec = case.right if not is_right else case.left
                 if other_spec.present:
                     rec.set_tag("MQ", other_spec.mapq)
                     rec.set_tag("MC", _cigar_str(other.cigar))
                 if case.family and case.family[0] == "fgbio":
-                    _, umi, aD, bD, cD, cM, cE = case.family
+                    is_read1 = is_right != case.r1_left
+                    tags = case.family if is_read1 else case.family2 or case.family
+                    _, umi, aD, bD, cD, cM, cE = tags
                     rec.set_tag("RX", umi)
                     rec.set_tag("aD", aD)
                     rec.set_tag("bD", bD)

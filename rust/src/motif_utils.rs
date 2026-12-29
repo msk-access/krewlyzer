@@ -105,8 +105,8 @@ pub fn calculate_mds(counts: &[u64; 256]) -> f64 {
 /// Calculate GC content of a DNA sequence.
 ///
 /// Returns the fraction of G+C bases among valid ACGT bases.
-/// Non-ACGT characters are ignored.
-pub fn calculate_gc(seq: &[u8]) -> f64 {
+/// Non-ACGT characters are ignored; `None` when there is no other.
+pub fn calculate_gc(seq: &[u8]) -> Option<f64> {
     let mut gc = 0;
     let mut valid = 0;
     for &b in seq {
@@ -121,11 +121,7 @@ pub fn calculate_gc(seq: &[u8]) -> f64 {
             _ => {}
         }
     }
-    if valid == 0 {
-        0.0
-    } else {
-        gc as f64 / valid as f64
-    }
+    (valid > 0).then(|| f64::from(gc) / f64::from(valid))
 }
 
 #[cfg(test)]
@@ -172,9 +168,10 @@ mod tests {
 
     #[test]
     fn test_calculate_gc() {
-        assert_eq!(calculate_gc(b"GGCC"), 1.0);
-        assert_eq!(calculate_gc(b"AATT"), 0.0);
-        assert_eq!(calculate_gc(b"ACGT"), 0.5);
-        assert_eq!(calculate_gc(b""), 0.0);
+        assert_eq!(calculate_gc(b"GGCC"), Some(1.0));
+        assert_eq!(calculate_gc(b"AATT"), Some(0.0));
+        assert_eq!(calculate_gc(b"ACGTNN"), Some(0.5));
+        assert_eq!(calculate_gc(b"NN"), None);
+        assert_eq!(calculate_gc(b""), None);
     }
 }

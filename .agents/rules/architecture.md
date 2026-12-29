@@ -32,7 +32,8 @@ alwaysApply: true
 | `region_file.rs` | The one reader of a targets file and a blacklist, and what one read of it gave: path, bytes and intervals |
 | `targets.rs` | `Targets`: the one on-target check every route uses, how far a fragment lies from them, and a digest of the intervals |
 | `blacklist.rs` | `Blacklist`: the regions a run leaves out, and the digest of the file |
-| `extract_motif.rs` | BAM parsing, fragment extraction from `fragment.rs`'s records |
+| `extract_motif.rs` | BAM parsing, fragment extraction from `fragment.rs`'s records, and the BED and fragments file it writes row for row |
+| `fragments.rs` | The fragments file's columns and its Parquet writer |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS calculation, GC content |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
 | `fsd.rs` | Size distribution + PON log-ratio |

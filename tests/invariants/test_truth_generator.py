@@ -41,10 +41,17 @@ def _aligned_bases(r):
     return "".join(seq[q] for q, _ in r.get_aligned_pairs(matches_only=True))
 
 
-def _soft(r, side):
-    cig = [c for c in r.cigartuples if c[0] != 5]  # hard clips sit outside soft clips
-    op, n = cig[0] if side == "left" else cig[-1]
-    return n if op == 4 else 0
+def _clips(r, side):
+    """(soft, hard) at one side of a read, in reference order."""
+    cigar = r.cigartuples if side == "left" else r.cigartuples[::-1]
+    hard = cigar[0][1] if cigar[0][0] == 5 else 0
+    op, n = cigar[bool(hard)]  # hard clips sit outside soft clips
+    return n if op == 4 else 0, hard
+
+
+def _pair(primaries, t):
+    """The case's left read, which is the forward one, and its right one if it has one."""
+    return sorted(primaries[t["qname"]], key=lambda r: r.is_reverse)
 
 
 def test_every_case_is_present_once(sample):
@@ -56,30 +63,37 @@ def test_every_case_is_present_once(sample):
 def test_coordinates_spans_and_indels_match_the_alignments(sample, reads):
     primaries, _ = reads
     for t in sample.truth:
-        recs = sorted(primaries[t["qname"]], key=lambda r: r.reference_start)
-        assert len(recs) == (2 if t["mate_seen"] else 1), t["case"]
+        recs = _pair(primaries, t)
+        assert len(recs) == (1 if t["right_span"] is None else 2), t["case"]
         left = recs[0]
         trim = t["trim"]
         assert left.reference_start == t["start"] + trim, t["case"]
         assert left.reference_length == t["left_span"], t["case"]
-        assert abs(left.template_length) == t["tlen_reported"], t["case"]
-        assert t["tlen_reported"] == t["end"] - t["start"] - 2 * trim, t["case"]
+        assert left.template_length == t["end"] - t["start"] - 2 * trim, t["case"]
         ins = sum(n for op, n in left.cigartuples if op == 1)
         dele = sum(n for op, n in left.cigartuples if op == 2)
         assert (ins, dele) == (t["ins_bp_left"], t["del_bp_left"]), t["case"]
         assert left.is_read1 == t["r1_is_left"], t["case"]
         assert left.is_reverse == t["left_reverse"], t["case"]
         assert all(r.is_proper_pair == t["proper_pair"] for r in recs), t["case"]
-        assert left.get_tag("NM") == t["nm_left"], t["case"]
-        if t["mate_seen"]:
+        assert not any(r.is_duplicate for r in recs) and not t["is_duplicate"]
+        tags = left.get_tag("NM"), left.get_tag("AS")
+        assert tags == (t["nm_left"], t["as_left"]), t["case"]
+        if len(recs) == 2:
             right = recs[1]
-            assert right.reference_end == t["end"] - trim, t["case"]
+            assert right.template_length == -left.template_length, t["case"]
+            assert right.reference_end == t["end"] + t["past"] - trim, t["case"]
+            first = min(left.reference_start, right.reference_start) - trim
+            last = max(left.reference_end, right.reference_end) + trim
+            shifts = first - t["start"], last - t["end"]
+            assert shifts == (t["outer_start_shift"], t["outer_end_shift"]), t["case"]
             assert right.reference_length == t["right_span"], t["case"]
             assert right.is_reverse == t["right_reverse"], t["case"]
             ins = sum(n for op, n in right.cigartuples if op == 1)
             dele = sum(n for op, n in right.cigartuples if op == 2)
             assert (ins, dele) == (t["ins_bp_right"], t["del_bp_right"]), t["case"]
-            assert right.get_tag("NM") == t["nm_right"], t["case"]
+            tags = right.get_tag("NM"), right.get_tag("AS")
+            assert tags == (t["nm_right"], t["as_right"]), t["case"]
             assert (
                 left.get_tag("MC") == right.cigarstring
                 and right.get_tag("MC") == left.cigarstring
@@ -92,18 +106,24 @@ def test_coordinates_spans_and_indels_match_the_alignments(sample, reads):
 def test_clips_are_on_the_side_the_truth_says(sample, reads):
     primaries, _ = reads
     for t in sample.truth:
-        recs = sorted(primaries[t["qname"]], key=lambda r: r.reference_start)
-        left = recs[0]
-        # Forward left mate: 5' (fragment end) is its leading side.
-        assert _soft(left, "left") == t["clip_end_left"], t["case"]
-        assert _soft(left, "right") == t["clip_inner_left"], t["case"]
-        hard = any(op == 5 for r in recs for op, _ in r.cigartuples)
-        assert hard == t["hard_clipped"], t["case"]
-        if t["mate_seen"]:
-            right = recs[1]
-            # Reverse right mate: 5' is its trailing side in reference order.
-            assert _soft(right, "right") == t["clip_end_right"], t["case"]
-            assert _soft(right, "left") == t["clip_inner_right"], t["case"]
+        # The 5' end, which is the fragment's, leads a forward read and trails a reverse one.
+        for r, side, ends in zip(
+            _pair(primaries, t),
+            ("left", "right"),
+            (("left", "right"), ("right", "left")),
+        ):
+            for name, where in zip(("end", "inner"), ends):
+                want = tuple(
+                    t[f"{kind}_clip_{name}_{side}"] for kind in ("soft", "hard")
+                )
+                assert _clips(r, where) == want, t["case"]
+
+
+def _differ(read, reference):
+    """How many bases differ; None when an N leaves it unknown."""
+    if "N" in read + reference:
+        return None
+    return sum(a != b for a, b in zip(read, reference))
 
 
 def test_end_kmers_and_mismatches_match_reads_and_reference(sample, reads):
@@ -112,27 +132,19 @@ def test_end_kmers_and_mismatches_match_reads_and_reference(sample, reads):
     for t in sample.truth:
         if not t["reference_available"]:
             continue
-        recs = sorted(primaries[t["qname"]], key=lambda r: r.reference_start)
+        recs = _pair(primaries, t)
         lk = _aligned_bases(recs[0])[:8]
         assert lk == t["kmer_left_ref"], t["case"]
-        first, last = t["start"] + t["trim"], t["end"] - t["trim"]
+        first, last = t["start"] + t["trim"], t["end"] + t["past"] - t["trim"]
         ref_l = fasta.fetch(t_chrom(t), first, first + 8).upper()
-        if "N" not in lk:
-            assert sum(a != b for a, b in zip(lk, ref_l)) == t["end_mismatch_left"], t[
-                "case"
-            ]
-            assert t["read_kmer_left"] == lk
-        else:
-            assert t["read_kmer_left"] is None and t["end_mismatch_left"] is None
-        if t["mate_seen"]:
+        assert t["read_kmer_left"] == (None if "N" in lk else lk), t["case"]
+        assert t["end_mismatch_left"] == _differ(lk, ref_l), t["case"]
+        if len(recs) == 2:
             rk = _aligned_bases(recs[1])[-8:]
             assert rk == t["kmer_right_ref"], t["case"]
-            if "N" not in rk:
-                ref_r = fasta.fetch(t_chrom(t), last - 8, last).upper()
-                assert (
-                    sum(a != b for a, b in zip(rk, ref_r)) == t["end_mismatch_right"]
-                ), t["case"]
-                assert t["read_kmer_right"] == revcomp(rk)
+            ref_r = fasta.fetch(t_chrom(t), last - 8, last).upper()
+            assert t["read_kmer_right"] == (None if "N" in rk else revcomp(rk))
+            assert t["end_mismatch_right"] == _differ(rk, ref_r), t["case"]
     assert _rows(sample)["n_in_end_kmer_left"]["read_kmer_left"] is None
     assert _rows(sample)["mismatch_in_end_kmer_right"]["end_mismatch_right"] == 1
 
@@ -144,7 +156,7 @@ def t_chrom(t):
 def test_quality_tags_and_families_match(sample, reads):
     primaries, supplementary = reads
     for t in sample.truth:
-        recs = sorted(primaries[t["qname"]], key=lambda r: r.reference_start)
+        recs = _pair(primaries, t)
         assert recs[0].mapping_quality == t["mapq_left"], t["case"]
         assert set(recs[0].query_qualities) == {t["mean_bq_left"]}, t["case"]
         has_sa = any(r.has_tag("SA") for r in recs) or bool(
@@ -157,26 +169,25 @@ def test_quality_tags_and_families_match(sample, reads):
             else "marianas" if t["qname"].startswith("Marianas:") else None
         )
         assert in_bam == t["family_source"], t["case"]
-        if t["family_source"] == "fgbio":
-            r = recs[0]
-            got = (r.get_tag("aD"), r.get_tag("bD"), r.get_tag("cD"), r.get_tag("cM"))
-            assert got == (
-                t["family_pos"],
-                t["family_neg"],
-                t["consensus_depth_max"],
-                t["consensus_depth_min"],
-            )
-            assert r.get_tag("cE") == pytest.approx(t["consensus_error"], abs=1e-6)
-        elif t["family_source"] == "marianas":
-            w = t["qname"].split(":")
-            assert (int(w[4]), int(w[5])) == (t["family_pos"], t["family_neg"]), t[
-                "case"
-            ]
-            named = t["name_start_left"], t["name_start_right"]
-            assert (int(w[3]) - 1, int(w[7]) - 1) == named, t["case"]
-            # The reads start where the trim left them, 3 bases after the name's position.
-            assert tuple(r.reference_start - 3 for r in recs) == named, t["case"]
-        if t["mate_seen"]:
+        first = recs[0] if t["r1_is_left"] else recs[-1]
+        if in_bam == "fgbio":
+            depths = t["consensus_depth_max"], t["consensus_depth_min"]
+            assert (first.get_tag("cD"), first.get_tag("cM")) == depths, t["case"]
+            assert first.get_tag("cE") == pytest.approx(t["consensus_error"], abs=1e-6)
+        for r, side in zip(recs, ("left", "right")):
+            if in_bam == "fgbio":
+                counts = r.get_tag("aD"), r.get_tag("bD")
+            elif in_bam == "marianas":
+                # Read 1's start and counts come first. The reads start where the trim left
+                # them, 3 bases after the name's position.
+                w = t["qname"].split(":")[3 if r.is_read1 else 7 :]
+                assert r.reference_start - 3 == int(w[0]) - 1, t["case"]
+                counts = int(w[1]), int(w[2])
+            else:
+                counts = None, None
+            want = t[f"family_pos_{side}"], t[f"family_neg_{side}"]
+            assert counts == want, t["case"]
+        if len(recs) == 2:
             assert recs[1].mapping_quality == t["mapq_right"], t["case"]
             assert set(recs[1].query_qualities) == {t["mean_bq_right"]}, t["case"]
             assert (
