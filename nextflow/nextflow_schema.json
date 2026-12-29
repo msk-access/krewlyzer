@@ -123,6 +123,11 @@
       "type": "boolean",
       "default": true
     },
+    "fragment_export": {
+      "type": "boolean",
+      "default": false,
+      "description": "Also write {sample}.fragments.parquet, a row for each fragment; as sensitive as the BAM"
+    },
     "strict_validation": {
       "type": "boolean",
       "default": false,

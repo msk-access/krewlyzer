@@ -184,6 +184,9 @@ process KREWLYZER_RUNALL {
     tuple val(meta), path("*.correction_factors.ontarget.tsv.gz"), emit: gc_factors_ontarget_gz, optional: true
     tuple val(meta), path("*.correction_factors.ontarget.parquet"), emit: gc_factors_ontarget_parquet, optional: true
     
+    // With --fragment-export; always Parquet
+    tuple val(meta), path("*.fragments.parquet"), emit: fragments, optional: true
+
     // Versions
     path "versions.yml", emit: versions
 
@@ -229,6 +232,7 @@ process KREWLYZER_RUNALL {
     
     // Output flags
     def json_arg = params.generate_json ? "--generate-json" : ""
+    def fragment_export_arg = params.fragment_export ? "--fragment-export" : ""
     def debug_arg = params.verbose ? "--debug" : ""
     def output_format_arg = params.output_format && params.output_format != 'tsv' ? "--output-format ${params.output_format}" : ""
     def compress_arg = params.compress_tsv ? "--compress" : ""
@@ -265,6 +269,7 @@ process KREWLYZER_RUNALL {
         $e1_disable_arg \\
         $e1_mds_arg \\
         $json_arg \\
+        $fragment_export_arg \\
         $output_format_arg \\
         $compress_arg \\
         $strict_validation_arg \\
@@ -282,6 +287,7 @@ process KREWLYZER_RUNALL {
     """
     touch ${prefix}.bed.gz
     touch ${prefix}.bed.gz.tbi
+    ${params.fragment_export ? "touch ${prefix}.fragments.parquet" : ""}
     touch ${prefix}.FSC.tsv
     touch ${prefix}.FSR.tsv
     touch ${prefix}.FSD.tsv

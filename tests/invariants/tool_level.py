@@ -65,7 +65,8 @@ def gc_options(module: str, gc_correct: bool) -> List[str]:
 def run_extract(
     s: SynthSample, folder: Path, fmt: List[str], panel: bool, gc_correct: bool = True
 ) -> Path:
-    """`extract` into ``folder``, as tool-level mode's first task runs it. Returns ``folder``."""
+    """`extract` into ``folder``, as tool-level mode's first task runs it, with every file it can
+    write. Returns ``folder``."""
     run(
         "extract",
         "-i",
@@ -78,6 +79,7 @@ def run_extract(
         SAMPLE,
         "-x",
         s.assets.blacklist,
+        "--fragment-export",
         *mode_options(s, panel),
         *fmt,
         *gc_options("extract", gc_correct),
