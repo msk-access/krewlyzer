@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3250,6 +3250,18 @@
 <h2 id="unreleased">[Unreleased]</h2>
 <h3 id="added">Added</h3>
 <ul>
+<li><strong><code>--fragment-export</code> on <code>extract</code> and <code>run-all</code>: a file with a row for each fragment (#92).</strong>
+<code>{sample}.fragments.parquet</code> has one row for each line of the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, in its order, and 48 columns
+  with what the fragment's two reads say of it: how they joined, their spans, indels, MAPQ, base
+  quality, <code>NM</code> and <code>AS</code>; the soft- and hard-clipped bases at each end; the first 8 bases of each
+  read, and how many differ from the reference; the raw reads of each strand behind a consensus read
+  (Marianas and fgbio); and the bases on target and the distance to the nearest one. The <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> keeps
+  none of this, and nothing else does once the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> has been read. It is written in the pass that
+  writes the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, always as Parquet, and is moved in with the rest of an extraction or not at all.
+  Off by default: without the flag no other output changes. No feature reads it, and it is as
+  sensitive as the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>. The pipeline's parameter is <code>--fragment_export</code>, for both modes. Every
+  extraction's record gains <code>fragment_export_status</code> and <code>fragment_export_error</code>.
+  <code>validate-output</code> holds the file to its declared columns, reading its first 100,000 rows.</li>
 <li><strong>CI checks a pull request's fault list.</strong> <code>fault-list.yml</code> runs <code>scripts/check_fault_list.py</code> on
   every pull request into <code>develop</code>, and again when its description is edited. Where there are new
   test functions, Python or Rust, it fails when one is on no line of the list at the top of the
@@ -3952,6 +3964,10 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong><abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> no longer reads a contig's name as a family size.</strong> With <code>--duplex</code>, a Marianas read on a
+  contig with a colon in its name, such as an HLA allele of GRCh38, took its family size from the
+  wrong fields: a fragment of 12 raw reads weighed 4.69, as one of 109 would. Such a name gives no
+  family size now, and the fragment weighs 1. hg19 has no such contig, and no other weight changes.</li>
 <li><strong>Every step of a run uses the targets the run read at its start.</strong> Each step opened the
   targets file again, and the record's digest was a read of its own. On a synthetic panel sample
   whose file was replaced after extraction, <code>run-all</code> exited 0 with 9 of 29 tables split by the

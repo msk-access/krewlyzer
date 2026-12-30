@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -484,6 +484,15 @@
 </a>
 <nav aria-label="Output Files" class="md-nav">
 <ul class="md-nav__list">
+<li class="md-nav__item">
+<a class="md-nav__link" href="#the-fragments-file">
+<span class="md-ellipsis">
+      
+        The Fragments File
+      
+    </span>
+</a>
+</li>
 <li class="md-nav__item">
 <a class="md-nav__link" href="#how-a-fragments-two-reads-are-used">
 <span class="md-ellipsis">
@@ -1220,6 +1229,15 @@
 <nav aria-label="Output Files" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
+<a class="md-nav__link" href="#the-fragments-file">
+<span class="md-ellipsis">
+      
+        The Fragments File
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="#how-a-fragments-two-reads-are-used">
 <span class="md-ellipsis">
       
@@ -1554,6 +1572,13 @@ Use mouse to pan and zoom
 <td>Require proper read pairs</td>
 </tr>
 <tr>
+<td><code>--fragment-export</code></td>
+<td></td>
+<td>FLAG</td>
+<td></td>
+<td>Also write <code>{sample}.fragments.parquet</code>, <a href="#the-fragments-file">a row for each fragment</a></td>
+</tr>
+<tr>
 <td><code>--sample-name</code></td>
 <td><code>-s</code></td>
 <td>TEXT</td>
@@ -1602,6 +1627,10 @@ Use mouse to pan and zoom
 <td><code>{sample}.correction_factors.tsv</code></td>
 <td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction factors (with --gc-correct), when at least one length bin had enough fragments to fit</td>
 </tr>
+<tr>
+<td><code>{sample}.fragments.parquet</code></td>
+<td>With <code>--fragment-export</code>: a row for each line of the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr></td>
+</tr>
 </tbody>
 </table>
 <p><code>{sample}.metadata.*</code> is the sample's record, and downstream's completion marker. It repeats the
@@ -1634,10 +1663,10 @@ record naming this run's code. The tools reading the <abbr title="Browser Extens
 cannot extract: under such a record, the folder's or the one beside
 a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> they are given from another folder, they compare the target <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> by name only and say so
 in a WARNING, and their on-target tables are corrected with the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
-factors fitted on the earlier split until run-all extracts the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> again. Both refuse a folder where the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, its index, the record
-or a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table is a link to a file elsewhere: every check would read it as this folder's own,
+factors fitted on the earlier split until run-all extracts the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> again. Both refuse a folder where the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, its index, the record,
+a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table or the fragments file is a link to a file elsewhere: every check would read it as this folder's own,
 and the record is stamped in place, through the link into the other folder.</p>
-<p>A rerun writes its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, index, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables and record into a hidden folder inside the output
+<p>A rerun writes its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, index, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables, fragments file and record into a hidden folder inside the output
 folder (<code>.{sample}.extracting.*</code>) and moves them in only once every one is written, so a rerun
 that fails before then (a <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> damaged mid-file, a full disk while the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, its index, a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor
 table or the record is written, a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference that cannot be read, Ctrl-C) exits non-zero and
@@ -1663,6 +1692,25 @@ once no extraction is running into the folder, it can be deleted. run-all's extr
 <p><code>--chromosomes</code> was removed. It was accepted and ignored, so a run asking for one chromosome
 wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:
 to lower memory, lower <code>--threads</code>.</p>
+<h3 id="the-fragments-file">The Fragments File</h3>
+<p>The <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> keeps four values of each fragment: <code>chrom</code>, <code>start</code>, <code>end</code> and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>. <code>--fragment-export</code> also
+writes <code>{sample}.fragments.parquet</code>, with what else the fragment's two reads say of it: how they
+align, their qualities, clips and first 8 bases, the raw reads behind a consensus read, and the
+fragment's distance to the nearest target. Row <em>i</em> of the file is line <em>i</em> of the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.
+<a href="../../../reference/output-files/#fragments">Output files</a> lists its 48 columns and shows how to read
+one region of it.</p>
+<ul>
+<li>No feature is computed from it, and no other output changes when it is written.</li>
+<li>It is as sensitive as the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>. Keep it where the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> may be kept.</li>
+<li>Expect 12 to 16 bytes a fragment: about 150 MB for 10 million fragments. Before the pass over the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>,
+  the run stops if the disk has less than 17 bytes free for every two reads that the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>'s index
+  counts. It does not see a quota. A CRAM's index counts no reads, so there the run says that
+  nothing was checked, and goes on.</li>
+<li>It is one set with its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>. <code>run-all</code> keeps both when it reuses the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, with or without the flag.
+  When it extracts again without the flag, it removes the earlier file and names it in a warning. With
+  the flag, over a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> that has none, it extracts again.</li>
+<li>The record says whether the run wrote one: <code>fragment_export_status</code> is <code>ran</code> or <code>not_requested</code>.</li>
+</ul>
 <h3 id="how-a-fragments-two-reads-are-used">How a Fragment's Two Reads Are Used</h3>
 <p>A fragment is written once, from its read 1: that read's outer end and the aligner's template
 length give the interval. Its two reads are joined by name as the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> is read, and the log says how
@@ -1938,7 +1986,7 @@ them itself.</p>
 <span class="md-icon" title="Last update">
 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
 </span>
-<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 29, 2026 11:31:39 UTC"><span class="timeago" datetime="2026-12-29T11:31:39+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 29, 2026 11:31:39 UTC">2026-12-29</span>
+<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 29, 2026 22:40:15 UTC"><span class="timeago" datetime="2026-12-29T22:40:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 29, 2026 22:40:15 UTC">2026-12-29</span>
 </span>
 <span class="md-source-file__fact">
 <span class="md-icon" title="Created">

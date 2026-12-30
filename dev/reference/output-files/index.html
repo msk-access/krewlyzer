@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3169,6 +3169,45 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fragments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fragments
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Fragments">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#columns_14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Columns
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reading-a-region" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading a region
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#gc-correction-factors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3181,7 +3220,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#columns_14" class="md-nav__link">
+  <a href="#columns_15" class="md-nav__link">
     <span class="md-ellipsis">
       
         Columns
@@ -5022,6 +5061,45 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fragments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fragments
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Fragments">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#columns_14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Columns
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reading-a-region" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading a region
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#gc-correction-factors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5034,7 +5112,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#columns_14" class="md-nav__link">
+  <a href="#columns_15" class="md-nav__link">
     <span class="md-ellipsis">
       
         Columns
@@ -5342,6 +5420,12 @@
 <td>U/X/M methylation fractions</td>
 </tr>
 <tr>
+<td><a href="#fragments"><code>{s}.fragments.parquet</code></a></td>
+<td>Extraction</td>
+<td>Per fragment</td>
+<td>None by itself: the raw material of single-fragment models</td>
+</tr>
+<tr>
 <td><a href="#gc-correction-factors"><code>{s}.correction_factors.tsv</code></a></td>
 <td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr></td>
 <td>Per (len, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>) bin</td>
@@ -5416,6 +5500,7 @@ gzip-compressed and given a <code>.tsv.gz</code> extension:</p>
 regardless of <code>--output-format</code>. <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> stores thousands of 200-point per-anchor profiles — <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>
 at that scale would be hundreds of MB and functionally unusable. Use <code>pd.read_parquet()</code> for
 all <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> files.</p>
+<p>So is <a href="#fragments"><code>*.fragments.parquet</code></a>, which has a row a fragment.</p>
 <h3 id="unified-json-generate-json">Unified JSON (<code>--generate-json</code>)</h3>
 <p>The <code>--generate-json</code> flag produces <code>{s}.features.json</code> <strong>in addition to</strong> the standard
 <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr>/Parquet outputs. It aggregates every feature above into a single file for ML pipelines.
@@ -6958,12 +7043,172 @@ warning. <code>validate-output</code> reports the absent table as an error in bo
 </code></pre></div>
 <hr>
 <h2 id="diagnostic-qc-outputs">Diagnostic / QC Outputs</h2>
+<h3 id="fragments">Fragments</h3>
+<p><strong>File:</strong> <code>{sample}.fragments.parquet</code>, only with <code>--fragment-export</code>, and always Parquet</p>
+<p>One row for each line of the fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, in the same order: row <em>i</em> of the file is line <em>i</em> of the
+<abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>. It holds what is lost of a fragment's two reads once the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> has been read. No feature is
+computed from it. It is as sensitive as the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>.</p>
+<p>"Left" and "right" are the reads at the fragment's <code>start</code> and <code>end</code>, not read 1 and read 2:
+<code>r1_is_left</code> says which is which. As for the interval, the sign of read 1's template length decides:
+read 1 is the left read unless it is negative. Where two reads run past each other, the right one can
+begin before the left one. A read that was not found leaves its columns empty. A column is empty,
+never 0, where there is nothing to measure.</p>
+<h4 id="columns_14">Columns</h4>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>chrom</code>, <code>start</code>, <code>end</code></td>
+<td>The <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s fragment, <code>chrom</code> without <code>chr</code></td>
+</tr>
+<tr>
+<td><code>joined</code></td>
+<td>How the two reads joined: <code>pairs_agree</code> (their outermost bases are the fragment), <code>pairs_disagree</code>, <code>mate_absent</code>, or <code>mate_rejected</code> (found, but the filters refuse it; its columns are filled)</td>
+</tr>
+<tr>
+<td><code>outer_start_shift</code>, <code>outer_end_shift</code></td>
+<td>How far the outermost bases of both reads lie from <code>start</code> and <code>end</code>: 0 and 0 for <code>pairs_agree</code>. The 3 bases Marianas trims from each end of a read are put back first, as in <code>start</code> and <code>end</code></td>
+</tr>
+<tr>
+<td><code>r1_is_left</code></td>
+<td>Whether read 1 is the left read</td>
+</tr>
+<tr>
+<td><code>proper_pair</code>, <code>is_duplicate</code></td>
+<td>Read 1's flags</td>
+</tr>
+<tr>
+<td><code>has_supplementary</code></td>
+<td>Whether either read has a supplementary alignment (an <code>SA</code> tag)</td>
+</tr>
+<tr>
+<td><code>left_span</code>, <code>right_span</code></td>
+<td>Reference bases each read covers</td>
+</tr>
+<tr>
+<td><code>left_reverse</code>, <code>right_reverse</code></td>
+<td>Whether each read is on the reverse strand</td>
+</tr>
+<tr>
+<td><code>ins_bp_*</code>, <code>del_bp_*</code></td>
+<td>Inserted and deleted bases in each read (<code>_left</code>, <code>_right</code>)</td>
+</tr>
+<tr>
+<td><code>mapq_*</code>, <code>mean_bq_*</code></td>
+<td>Mapping quality, and the mean base quality to the nearest whole number</td>
+</tr>
+<tr>
+<td><code>nm_*</code>, <code>as_*</code></td>
+<td>The aligner's edit distance (<code>NM</code>) and alignment score (<code>AS</code>)</td>
+</tr>
+<tr>
+<td><code>soft_clip_end_*</code>, <code>hard_clip_end_*</code></td>
+<td>Clipped bases at the read's 5' end, which is the fragment's end: above 0, the molecule ends further out than the fragment</td>
+</tr>
+<tr>
+<td><code>soft_clip_inner_*</code>, <code>hard_clip_inner_*</code></td>
+<td>Clipped bases at the read's 3' end</td>
+</tr>
+<tr>
+<td><code>read_kmer_*</code></td>
+<td>The read's 8 bases from its first aligned one, 5' to 3', 2 bits each (A C G T = 0 1 2 3, the first base highest). Empty with an N, an insertion or a deletion among them</td>
+</tr>
+<tr>
+<td><code>end_mismatch_*</code></td>
+<td>How many of those 8 are not the reference's. Empty with <code>read_kmer_*</code>, and where the reference has an N, ends, or lacks the contig</td>
+</tr>
+<tr>
+<td><code>family_pos_*</code>, <code>family_neg_*</code></td>
+<td>Raw reads of each strand behind the consensus read, from its Marianas name or from fgbio's <code>aD</code> and <code>bD</code></td>
+</tr>
+<tr>
+<td><code>consensus_depth_max</code>, <code>consensus_depth_min</code>, <code>consensus_error</code></td>
+<td>Read 1's fgbio <code>cD</code>, <code>cM</code> and <code>cE</code></td>
+</tr>
+<tr>
+<td><code>gc</code></td>
+<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> fraction of the fragment on the reference, to the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s 4 decimals. Empty where the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> says 0 because the reference has no A, C, G or T there</td>
+</tr>
+<tr>
+<td><code>target_overlap_bp</code></td>
+<td>Bases of the fragment inside a target, each counted once</td>
+</tr>
+<tr>
+<td><code>target_distance</code></td>
+<td>Bases between the fragment and the nearest target on its contig, 0 when they overlap or touch</td>
+</tr>
+</tbody>
+</table>
+<p>Counts and positions are unsigned integers, so a difference below 0 wraps to a large number: convert
+to <code>int64</code> before subtracting.</p>
+<p>The file's own metadata holds the run's settings, among them <code>max_len</code> and <code>targets_sha256</code>. <code>pandas</code>
+does not show it: use <code>pyarrow.parquet.read_metadata</code>. Two entries say what the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> was:</p>
+<table>
+<thead>
+<tr>
+<th>Entry</th>
+<th>Value</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bases_trimmed</code></td>
+<td><code>3</code></td>
+<td>A Marianas <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>, whose reads lack 3 bases at each end. <code>start</code> and <code>end</code> have them back, and <code>read_kmer_*</code> begins 3 bases inside the fragment</td>
+</tr>
+<tr>
+<td></td>
+<td><code>0</code></td>
+<td>The reads are whole: <code>read_kmer_*</code> begins at the fragment's end</td>
+</tr>
+<tr>
+<td></td>
+<td><code>mixed</code></td>
+<td>Some fragments are of one kind and some of the other, and no column says which</td>
+</tr>
+<tr>
+<td><code>family_source</code></td>
+<td><code>marianas_name</code>, <code>fgbio_tags</code></td>
+<td>Where <code>family_pos_*</code> and <code>family_neg_*</code> come from</td>
+</tr>
+<tr>
+<td></td>
+<td><code>none</code></td>
+<td>No read has such counts: the columns are empty</td>
+</tr>
+<tr>
+<td></td>
+<td><code>mixed</code></td>
+<td>Both kinds, with a warning in the log</td>
+</tr>
+</tbody>
+</table>
+<h4 id="reading-a-region">Reading a region</h4>
+<p>A row group holds one contig, sorted by <code>start</code>, so a region is read without the rest of the file. A
+fragment that reaches into <code>[a, b)</code> can start up to <code>max_len</code> before <code>a</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">pyarrow.parquet</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pq</span>
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>
+<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="n">path</span> <span class="o">=</span> <span class="s2">"sample.fragments.parquet"</span>
+<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="n">max_len</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">pq</span><span class="o">.</span><span class="n">read_metadata</span><span class="p">(</span><span class="n">path</span><span class="p">)</span><span class="o">.</span><span class="n">metadata</span><span class="p">[</span><span class="sa">b</span><span class="s2">"max_len"</span><span class="p">])</span>
+<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a><span class="n">rows</span> <span class="o">=</span> <span class="n">pq</span><span class="o">.</span><span class="n">read_table</span><span class="p">(</span>
+<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a>    <span class="n">path</span><span class="p">,</span>
+<a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a>    <span class="n">filters</span><span class="o">=</span><span class="p">[(</span><span class="s2">"chrom"</span><span class="p">,</span> <span class="s2">"=="</span><span class="p">,</span> <span class="s2">"1"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"start"</span><span class="p">,</span> <span class="s2">"&gt;="</span><span class="p">,</span> <span class="nb">max</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">a</span> <span class="o">-</span> <span class="n">max_len</span><span class="p">)),</span> <span class="p">(</span><span class="s2">"start"</span><span class="p">,</span> <span class="s2">"&lt;"</span><span class="p">,</span> <span class="n">b</span><span class="p">)],</span>
+<a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a><span class="p">)</span><span class="o">.</span><span class="n">to_pandas</span><span class="p">()</span>
+<a id="__codelineno-22-9" name="__codelineno-22-9" href="#__codelineno-22-9"></a><span class="n">rows</span> <span class="o">=</span> <span class="n">rows</span><span class="p">[</span><span class="n">rows</span><span class="p">[</span><span class="s2">"end"</span><span class="p">]</span> <span class="o">&gt;</span> <span class="n">a</span><span class="p">]</span>
+</code></pre></div>
+<hr>
 <h3 id="gc-correction-factors"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Correction Factors</h3>
 <p><strong>File:</strong> <code>{sample}.correction_factors.tsv</code> / <code>{sample}.correction_factors.ontarget.tsv</code></p>
 <p><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-bias correction weights per (fragment length bin, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> content) pair, one table per fragment
 population: the off-target model fitted against the genome's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference, the <code>.ontarget</code> one
 against the fragments its targets could yield (<a href="../../guides/gc-correction/#how-it-works"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction</a>).</p>
-<h4 id="columns_14">Columns</h4>
+<h4 id="columns_15">Columns</h4>
 <table>
 <thead>
 <tr>
@@ -7019,10 +7264,10 @@ for easy ingestion into <abbr title="Panel of Normals - Reference model from hea
 sample finished. A sample without it is dropped from the cohort <strong>silently</strong> —
 no warning, no error. Never delete it to "clean up" a directory.</p>
 </div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
-<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>
-<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="n">meta</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">read_parquet</span><span class="p">(</span><span class="s2">"sample.metadata.parquet"</span><span class="p">)</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">to_dict</span><span class="p">()</span>
-<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="nb">print</span><span class="p">(</span><span class="n">meta</span><span class="p">[</span><span class="s2">"total_fragments"</span><span class="p">],</span> <span class="n">meta</span><span class="p">[</span><span class="s2">"krewlyzer_version"</span><span class="p">],</span> <span class="n">meta</span><span class="p">[</span><span class="s2">"pon_applied"</span><span class="p">])</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>
+<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a><span class="n">meta</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">read_parquet</span><span class="p">(</span><span class="s2">"sample.metadata.parquet"</span><span class="p">)</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">to_dict</span><span class="p">()</span>
+<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a><span class="nb">print</span><span class="p">(</span><span class="n">meta</span><span class="p">[</span><span class="s2">"total_fragments"</span><span class="p">],</span> <span class="n">meta</span><span class="p">[</span><span class="s2">"krewlyzer_version"</span><span class="p">],</span> <span class="n">meta</span><span class="p">[</span><span class="s2">"pon_applied"</span><span class="p">])</span>
 </code></pre></div>
 <table>
 <thead>
@@ -7250,10 +7495,12 @@ points to in another folder. Extraction itself moves its files in, replacing a l
 writing through it. A link to a feature table is not refused: a
 tool that writes the table writes through it.</p>
 <p><strong><code>extract</code> rewrites this table only in a folder it wrote alone.</strong> It refuses, before writing
-anything, a folder holding any table the output contract declares other than its own record and
-factor table and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>'s, which never reads the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (in any format), or a record holding a provenance
-column or a stage status (see <em>Optional stages</em> below). Either means something read this <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and a
-new <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> would leave that table under its recorded <code>ran</code>. The record alone is not enough to tell: a
+anything, a folder holding any table the output contract declares (in any format) other than those
+extraction writes itself (its record, its factor table and the fragments file) and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>'s, which never
+reads the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>. It also refuses a record holding a provenance column or a stage status other than
+<code>fragment_export</code>'s, which is extraction's own (see <em>Optional stages</em> below). Either means something
+read this <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and a new <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> would leave that table under its recorded <code>ran</code>. The record alone is not
+enough to tell: a
 run-all killed before its final stamp, or a folder from before provenance was recorded, has feature
 tables beside a record that looks like extraction's. The output format is one
 of these settings for every tool, <code>mfsd</code> included: every CLI defaults to <code>-F tsv</code> and Nextflow
@@ -7304,7 +7551,8 @@ and by downstream for a table it reads. What a stage wrote in this run before it
 and <code>validate-output</code> reports it (<code>STAGE.STALE_TABLE</code>). A table that cannot be removed stops the
 run, naming it.</p>
 <p><code>{stage}</code> is one of <code>uxm</code>, <code>mfsd</code>, <code>region_mds</code>, <code>gene_fsc</code>, <code>panel_wps</code> (each writes its
-own tables); <code>ocf</code>, <code>tfbs</code> and <code>atac</code> (the main <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> tables: <code>unavailable</code> when no
+own tables); <code>fragment_export</code> (the <a href="#fragments">fragments file</a>, which <code>extract</code> records too: <code>ran</code>
+or <code>not_requested</code>, since one that cannot be written fails the extraction); <code>ocf</code>, <code>tfbs</code> and <code>atac</code> (the main <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr> and <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr> tables: <code>unavailable</code> when no
 fragment was counted at an <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> region or site, or the regions or sites file is missing); <code>motif</code> (the genome-wide motif tables <code>EndMotif</code>,
 <code>EndMotif1mer</code>, <code>BreakPointMotif</code> and <code>MDS</code>: <code>ran</code> when they are written, <code>unavailable</code> for a
 <code>build-pon</code> donor given as a fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, whose reads are gone, so no motif can be counted,
@@ -7327,9 +7575,10 @@ only the stages whose outputs it rewrote, each as it ended -- <code>not_requeste
 included, as <code>motif --skip-pon</code> records <code>mds_z</code> for the <code>MDS</code> it rewrote without
 one -- and only into the copies of this table in the format(s) it wrote its own
 tables in; it creates none. <code>extract</code> never clears them:
-into a folder whose record holds a status or a provenance column, written by run-all or by a
-single tool, it stops before writing anything, because a new fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> would leave every
-table made from the old one under its recorded <code>ran</code>. To re-extract, use a fresh folder. All
+into a folder whose record holds a status (its own <code>fragment_export</code> aside) or a provenance column,
+written by run-all or by a single tool, it stops before writing anything, because a new fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>
+would leave every table made from the old one under its recorded <code>ran</code>. To re-extract, use a fresh
+folder. All
 are absent from directories written before this release, and Nextflow tool-level
 mode writes no metadata table at all, so it records none. <code>validate-output</code>
 reads them: see <a href="../../cli/#validate-output"><code>validate-output</code></a>.</p>
@@ -7341,14 +7590,14 @@ produced by one build against one baseline.</p>
 <p><strong>File:</strong> <code>{sample}.features.json</code><br>
 <strong>Requires:</strong> <code>--generate-json</code></p>
 <p>Unified export of all features above in a single JSON file for ML pipelines. See <a href="../../features/output/json-output/">JSON Output Reference</a> for the complete schema.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
-<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a><span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"sample.features.json"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
-<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>    <span class="n">features</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
-<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a>
-<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a><span class="c1"># Access any output without reading individual TSVs</span>
-<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a><span class="n">fsr_windows</span> <span class="o">=</span> <span class="n">features</span><span class="p">[</span><span class="s2">"fsr"</span><span class="p">][</span><span class="s2">"off_target"</span><span class="p">]</span>
-<a id="__codelineno-23-7" name="__codelineno-23-7" href="#__codelineno-23-7"></a><span class="n">mds</span> <span class="o">=</span> <span class="n">features</span><span class="p">[</span><span class="s2">"motif"</span><span class="p">][</span><span class="s2">"mds"</span><span class="p">]</span>
-<a id="__codelineno-23-8" name="__codelineno-23-8" href="#__codelineno-23-8"></a><span class="n">region_mds</span> <span class="o">=</span> <span class="n">features</span><span class="p">[</span><span class="s2">"region_mds"</span><span class="p">][</span><span class="s2">"gene"</span><span class="p">]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
+<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"sample.features.json"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>    <span class="n">features</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
+<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a>
+<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a><span class="c1"># Access any output without reading individual TSVs</span>
+<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a><span class="n">fsr_windows</span> <span class="o">=</span> <span class="n">features</span><span class="p">[</span><span class="s2">"fsr"</span><span class="p">][</span><span class="s2">"off_target"</span><span class="p">]</span>
+<a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a><span class="n">mds</span> <span class="o">=</span> <span class="n">features</span><span class="p">[</span><span class="s2">"motif"</span><span class="p">][</span><span class="s2">"mds"</span><span class="p">]</span>
+<a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a><span class="n">region_mds</span> <span class="o">=</span> <span class="n">features</span><span class="p">[</span><span class="s2">"region_mds"</span><span class="p">][</span><span class="s2">"gene"</span><span class="p">]</span>
 </code></pre></div>
 <hr>
 <h2 id="feature-selection-guide-for-ml-models">Feature Selection Guide for ML Models</h2>
@@ -7435,7 +7684,7 @@ produced by one build against one baseline.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 22:44:24 UTC"><span class="timeago" datetime="2026-12-28T22:44:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 22:44:24 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 30, 2026 16:03:43 UTC"><span class="timeago" datetime="2026-12-30T16:03:43+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 30, 2026 16:03:43 UTC">2026-12-30</span>
   </span>
 
     
