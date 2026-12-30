@@ -7922,7 +7922,7 @@ GC count.
 **The key.** A fragment's cell is its exact length and the number of G and C bases left once 10 bp
 are trimmed from each end, in upper or lower case. Another base in that window (an N, say) gives the
 fragment no key, and so does a window under 20 bp. The trimmed bases are never read. This is GC
-definition version 1. Lengths run from 40 to 600 bp.
+definition version 1. Lengths run from 40 to 1,000 bp.
 
 **What was expected.** The model is fitted against counts of every window of every length in the
 regions its fragments were counted over. One rule holds for both: a window or a fragment counts when
@@ -7935,18 +7935,21 @@ told apart by a checksum of the autosomes' bases.
 
 1. The ratio of the fragments' GC distribution to the expected one, over the support.
 2. That ratio smoothed over length and GC together, each point a line fitted to its neighbours
-   (Gaussian weights, SD 5 bp and 0.02 of GC fraction, nothing beyond 4 SD).
+   (Gaussian weights, SD 5 bp and 0.02 of GC fraction, nothing beyond 4 SD). A length needs 2,512
+   fragments behind it, each neighbour's counted by those weights. One with fewer borrows from more
+   neighbours: its SD along length is 10 bp, 15 bp and so on, the first that has enough.
 3. A raw weight of one over the smoothed ratio, held between 1/10 and 10. A GC count outside the
    support takes the nearest one inside it.
 4. The length's weights divided by their mean over its fragments, so the weights change no fitted
    length's total.
 
-**What it refuses.** Below 100,000 fragments, the default minimum, there is no model (over all
-lengths: one with few fragments still gets weights, and rough ones), and a fragment without a key, or
-outside the model, has no weight; it is never 1. The model reports the share of weight taken from the
-support's edge or held at the cap, the lengths it could not fit, and the fragments it could not key
-or place. A saved model names its genome, regions, support, trim, GC definition, fit version (1) and
-fit settings, and one without them, or with another GC definition, is not loaded.
+**What it refuses.** Below 100,000 fragments, the default minimum, there is no model, and a
+fragment without a key, or outside the model, has no weight; it is never 1. The model reports the
+share of weight taken from the support's edge or held at the cap, the share of fragments at lengths
+that borrowed, the lengths it could not fit, and the fragments it could not key or place. For each
+length it holds the SD used and the fragments behind it. A saved model names its genome, regions,
+support, trim, GC definition, fit version (2) and fit settings. One without them, with another GC
+definition, or whose rows contradict each other is not loaded.
 
 ---
 

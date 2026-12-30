@@ -368,7 +368,7 @@ CLAIMS: Tuple[Claim, ...] = (
     ),
     Claim(
         "gc_model.length_max",
-        "600",
+        "1000",
         RustConst("gc_model.rs", "LENGTH_MAX"),
         "the model's longest fragment length (GC guide)",
     ),
@@ -393,7 +393,7 @@ CLAIMS: Tuple[Claim, ...] = (
     ),
     Claim(
         "gc_model.fit_version",
-        "1",
+        "2",
         RustConst("gc_model.rs", "FIT_VERSION"),
         "in the compatibility hash, so a PON fitted one way never matches a sample "
         "fitted another (GC guide)",
@@ -404,6 +404,12 @@ CLAIMS: Tuple[Claim, ...] = (
         RustConst("gc_model.rs", "KERNEL_REACH_SD"),
         "the smoother reads nothing beyond this many SDs, so a length with no fragment "
         "in reach has no weight rather than an extrapolated one (GC guide)",
+    ),
+    Claim(
+        "gc_model.min_fragments_behind",
+        "2512.0",
+        RustConst("gc_model.rs", "MIN_FRAGMENTS_BEHIND"),
+        "a length with fewer behind it is smoothed over more neighbours (GC guide)",
     ),
     Claim(
         "gc_model.weight_cap",

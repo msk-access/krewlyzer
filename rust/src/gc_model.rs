@@ -45,7 +45,7 @@ pub const MIN_TRIMMED_WINDOW: u16 = 20;
 /// The fragment-length range of the model, in bp (inclusive). At `trim_k = k` the shortest length
 /// with a key is `max(LENGTH_MIN, 2k + MIN_TRIMMED_WINDOW)`; see [`GcGrid::lengths_for`].
 pub const LENGTH_MIN: u16 = 20;
-pub const LENGTH_MAX: u16 = 600;
+pub const LENGTH_MAX: u16 = 1000;
 
 /// The trim, until donor data choose one of {0, 2, 5, 10} by held-out residual.
 pub const DEFAULT_TRIM_K: u16 = 10;
@@ -298,7 +298,7 @@ impl CellSet {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FitConfig {
-    /// Gaussian kernel SD along fragment length, in bp.
+    /// Gaussian kernel SD along fragment length, in bp, where enough fragments are behind it.
     pub bandwidth_length_bp: f64,
     /// Gaussian kernel SD along GC fraction (GC count over trimmed window).
     pub bandwidth_gc: f64,
@@ -306,6 +306,9 @@ pub struct FitConfig {
     pub cap: f64,
     /// Fewer fragments in the tally than this, and the fit refuses.
     pub min_fragments: u64,
+    /// A length is smoothed over the fewest multiples of `bandwidth_length_bp` that put this many
+    /// fragments behind it. 0 keeps every length at `bandwidth_length_bp`.
+    pub fragments_behind: f64,
 }
 
 /// What the fit did that a reader of the weights cannot see. Reported, never hidden: a weight
@@ -336,6 +339,18 @@ pub struct FitQc {
     pub lengths_unobserved: u32,
     /// Lengths no fragment within the kernel's reach informs: they have no weight (`None`).
     pub lengths_unfitted: u32,
+    /// Share of the fitted fragments at lengths that were smoothed over more than
+    /// [`FitConfig::bandwidth_length_bp`], for want of fragments.
+    pub widened_fragment_share: f64,
+}
+
+/// How one length was smoothed over its neighbours.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LengthFit {
+    /// Gaussian kernel SD along length, in bp.
+    pub bandwidth_bp: f64,
+    /// The support's fragments within the kernel's reach, each counted by the kernel along length.
+    pub fragments_behind: f64,
 }
 
 /// Where a model came from. [`Self::digest`] is the compatibility hash: two models, or a model and
@@ -367,10 +382,11 @@ impl Provenance {
         let c = &self.fit_config;
         let canonical = format!(
             "genome={}\nreference_sha256={}\nterritory_sha256={}\nsupport_sha256={}\ntrim_k={}\n\
-             gc_definition_version={}\nfit_version={}\nbandwidth_length_bp={:?}\nbandwidth_gc={:?}\ncap={:?}\nmin_fragments={}\n",
+             gc_definition_version={}\nfit_version={}\nbandwidth_length_bp={:?}\nbandwidth_gc={:?}\ncap={:?}\nmin_fragments={}\n\
+             fragments_behind={:?}\n",
             self.genome, self.reference_sha256, self.territory_sha256, self.support_sha256, self.trim_k,
             self.gc_definition_version, self.fit_version, c.bandwidth_length_bp, c.bandwidth_gc, c.cap,
-            c.min_fragments
+            c.min_fragments, c.fragments_behind
         );
         sha256_hex(canonical.as_bytes())
     }
@@ -387,6 +403,8 @@ pub struct GcModel {
     weights: GcGrid<Option<f64>>,
     capped: GcGrid<bool>,
     support: CellSet,
+    /// One entry per length, from the shortest.
+    smoothing: Vec<LengthFit>,
     provenance: Provenance,
     qc: FitQc,
 }
@@ -408,6 +426,7 @@ impl GcModel {
         weights: GcGrid<Option<f64>>,
         capped: GcGrid<bool>,
         support: CellSet,
+        smoothing: Vec<LengthFit>,
         provenance: Provenance,
         qc: FitQc,
     ) -> Result<Self> {
@@ -423,8 +442,15 @@ impl GcModel {
         if support.digest() != provenance.support_sha256 {
             return Err(anyhow!("GC model: the support does not match its digest in the provenance"));
         }
+        if smoothing.len() != usize::from(weights.max_len() - weights.min_len()) + 1 {
+            return Err(anyhow!("GC model: the smoothing of {} lengths for {}", smoothing.len(), weights.shape_string()));
+        }
         let mut unfitted = 0;
-        for length in weights.min_len()..=weights.max_len() {
+        for (length, fit) in (weights.min_len()..=weights.max_len()).zip(&smoothing) {
+            let (sd, behind) = (fit.bandwidth_bp, fit.fragments_behind);
+            if !(sd.is_finite() && sd > 0.0 && behind.is_finite() && behind >= 0.0) {
+                return Err(anyhow!("GC model: length {length} has no smoothing a fit gives: {fit:?}"));
+            }
             let (row, flags) = (weights.row(length), capped.row(length));
             let fitted = row.iter().flatten().count();
             if fitted != 0 && fitted != row.len() {
@@ -444,7 +470,13 @@ impl GcModel {
             return Err(anyhow!("GC model: {unfitted} length(s) without a weight, where its fit reported {}",
                                qc.lengths_unfitted));
         }
-        Ok(Self { weights, capped, support, provenance, qc })
+        Ok(Self { weights, capped, support, smoothing, provenance, qc })
+    }
+
+    /// How `length` was smoothed; `None` outside the model's lengths.
+    pub fn smoothing(&self, length: u16) -> Option<LengthFit> {
+        let i = length.checked_sub(self.weights.min_len())?;
+        self.smoothing.get(usize::from(i)).copied()
     }
 
     /// The weight of a fragment of `length` bp whose key has GC count `gc`.
@@ -478,12 +510,15 @@ impl GcModel {
     pub fn write_parquet<P: AsRef<Path>>(&self, path: P) -> Result<()> {
         let path = path.as_ref();
         let keys: Vec<GcKey> = self.weights.keys().collect();
+        let fits = || keys.iter().map(|k| self.smoothing[usize::from(k.length - self.weights.min_len())]);
         let schema = Arc::new(Schema::new(vec![
             Field::new("length", DataType::UInt16, false),
             Field::new("gc", DataType::UInt16, false),
             Field::new("weight", DataType::Float64, true),
             Field::new("in_support", DataType::Boolean, false),
             Field::new("capped", DataType::Boolean, false),
+            Field::new("bandwidth_bp", DataType::Float64, false),
+            Field::new("fragments_behind", DataType::Float64, false),
         ]));
         let arrays: Vec<ArrayRef> = vec![
             Arc::new(UInt16Array::from_iter_values(keys.iter().map(|k| k.length))),
@@ -491,6 +526,8 @@ impl GcModel {
             Arc::new(Float64Array::from(self.weights.cells().to_vec())),
             Arc::new(BooleanArray::from(self.support.grid().cells().to_vec())),
             Arc::new(BooleanArray::from(self.capped.cells().to_vec())),
+            Arc::new(Float64Array::from_iter_values(fits().map(|f| f.bandwidth_bp))),
+            Arc::new(Float64Array::from_iter_values(fits().map(|f| f.fragments_behind))),
         ];
         let shape = Shape {
             min_len: self.weights.min_len(),
@@ -535,14 +572,25 @@ impl GcModel {
         let mut support = GcGrid::new(shape.min_len, shape.max_len, shape.trim_k, false)?;
         let mut capped = GcGrid::new(shape.min_len, shape.max_len, shape.trim_k, false)?;
         let mut seen = vec![false; weights.len()];
+        let mut smoothing: Vec<Option<LengthFit>> = vec![None; usize::from(shape.max_len - shape.min_len) + 1];
         for batch in &batches {
             let length = column::<UInt16Array>(batch, "length", path)?;
             let gc = column::<UInt16Array>(batch, "gc", path)?;
             let weight = nullable_column::<Float64Array>(batch, "weight", path)?;
             let in_support = column::<BooleanArray>(batch, "in_support", path)?;
             let cap = column::<BooleanArray>(batch, "capped", path)?;
+            let bandwidth = column::<Float64Array>(batch, "bandwidth_bp", path)?;
+            let behind = column::<Float64Array>(batch, "fragments_behind", path)?;
             for r in 0..batch.num_rows() {
                 let i = claim_cell(&weights, &mut seen, length.value(r), gc.value(r), path)?;
+                let fit = LengthFit { bandwidth_bp: bandwidth.value(r), fragments_behind: behind.value(r) };
+                let first = smoothing[usize::from(length.value(r) - shape.min_len)].get_or_insert(fit);
+                if (first.bandwidth_bp.to_bits(), first.fragments_behind.to_bits())
+                    != (fit.bandwidth_bp.to_bits(), fit.fragments_behind.to_bits())
+                {
+                    return Err(anyhow!("GC model {}: length {} has two smoothings: {first:?} and {fit:?}",
+                                       shown(path), length.value(r)));
+                }
                 if !weight.is_null(r) {
                     let w = weight.value(r);
                     if !(w.is_finite() && w > 0.0) {
@@ -558,7 +606,8 @@ impl GcModel {
         require_every_cell(&seen, path)?;
         let source: String = parse_meta(&meta, META_SUPPORT_SOURCE, path)?;
         let support = CellSet::from_grid(support, read_share(&meta, path)?, &source);
-        Self::from_parts(weights, capped, support, provenance, qc)
+        let smoothing = smoothing.into_iter().map(|fit| fit.expect("every cell was read")).collect();
+        Self::from_parts(weights, capped, support, smoothing, provenance, qc)
             .with_context(|| format!("GC model {}", shown(path)))
     }
 }
@@ -661,13 +710,17 @@ pub(crate) fn hex(digest: &[u8]) -> String {
 /// The version of the *fit*: everything between a tally and its weights that [`FitConfig`] does not
 /// hold (the smoother, its reach, the order of cap, clamp and normalisation). A change that moves a
 /// weight needs a new version, or a PON fitted the old way would match samples fitted the new way.
-pub const FIT_VERSION: u32 = 1;
+pub const FIT_VERSION: u32 = 2;
 /// Gaussian kernel SD along fragment length, in bp, until donor data choose it by held-out residual.
 pub const DEFAULT_BANDWIDTH_LENGTH_BP: f64 = 5.0;
 /// Gaussian kernel SD along GC fraction, until donor data choose it by held-out residual.
 pub const DEFAULT_BANDWIDTH_GC: f64 = 0.02;
 /// The kernel is truncated at this many SDs on each axis.
 pub const KERNEL_REACH_SD: f64 = 4.0;
+/// A length with fewer fragments than this behind it, each neighbour's counted by the kernel, is
+/// smoothed over more of its neighbours. On healthy donors of both panels a length's weights are
+/// within 10% from here on (90th percentile, one half of the chromosomes against the other).
+pub const MIN_FRAGMENTS_BEHIND: f64 = 2512.0;
 /// Raw weights are capped to `[1 / WEIGHT_CAP, WEIGHT_CAP]` before normalisation.
 pub const WEIGHT_CAP: f64 = 10.0;
 /// The largest cap a config may ask for: with it, a length's summed weights and the weights
@@ -700,6 +753,9 @@ impl FitConfig {
         if self.min_fragments == 0 {
             return Err("min_fragments is 0: an empty tally would fit".to_string());
         }
+        if !(self.fragments_behind.is_finite() && self.fragments_behind >= 0.0) {
+            return Err(format!("fragments_behind {} is not finite and at least 0", self.fragments_behind));
+        }
         Ok(())
     }
 }
@@ -711,6 +767,7 @@ impl Default for FitConfig {
             bandwidth_gc: DEFAULT_BANDWIDTH_GC,
             cap: WEIGHT_CAP,
             min_fragments: MIN_FIT_FRAGMENTS,
+            fragments_behind: MIN_FRAGMENTS_BEHIND,
         }
     }
 }
@@ -952,6 +1009,7 @@ fn fit_with_scales(
     // depth, O_L * p_exp(g | L). r = y / v, and v is the weight of r in the smoother.
     let mut y = vec![0.0; exp.len()];
     let mut v = vec![0.0; exp.len()];
+    let mut in_support = Vec::with_capacity(lengths.len()); // O_L
     for &len in &lengths {
         let i0 = exp.index(len, 0).expect("in range");
         let (mut o_l, mut e_l) = (0.0, 0.0);
@@ -967,12 +1025,16 @@ fn fit_with_scales(
                 v[i0 + g] = o_l * exp.row(len)[g] as f64 / e_l;
             }
         }
+        in_support.push(o_l);
     }
 
     // Rows in parallel (a map, not a reduction): each row's sums run sequentially in index order.
-    let smoothed: Vec<SmoothedRow> = lengths.par_iter()
-        .map(|&len| smooth_row(len, exp, sup, &y, &v, cfg))
-        .collect();
+    let (smoothing, smoothed): (Vec<LengthFit>, Vec<SmoothedRow>) = lengths.par_iter()
+        .map(|&len| {
+            let fit = length_fit(len, exp, &in_support, cfg);
+            (fit, smooth_row(len, exp, sup, &y, &v, fit.bandwidth_bp, cfg.bandwidth_gc))
+        })
+        .unzip();
 
     // Raw weights, capped to [1/C, C] before normalisation (a ratio smoothed to zero or below asks
     // for an unbounded weight, so it is capped at C). Then every cell without a fitted value (outside
@@ -1026,6 +1088,7 @@ fn fit_with_scales(
 
     // Normalise per length over the whole tally, in index order.
     let mut scales = vec![1.0; lengths.len()];
+    let mut widened = 0u64;
     let mut qc = FitQc {
         fragments,
         fragments_outside_lengths: observed.outside_lengths(),
@@ -1036,6 +1099,9 @@ fn fit_with_scales(
         let row_obs = obs.row(len);
         if row_obs.iter().all(|&o| o == 0) {
             qc.lengths_unobserved += 1;
+        }
+        if smoothing[li].bandwidth_bp > cfg.bandwidth_length_bp {
+            widened += row_obs.iter().sum::<u64>();
         }
         let row_w = weights.row_mut(len);
         if row_w.iter().all(Option::is_none) {
@@ -1055,6 +1121,7 @@ fn fit_with_scales(
             scales[li] = c;
         }
     }
+    qc.widened_fragment_share = widened as f64 / fragments as f64;
     // Shares of the fitted fragments' final weight that came from the support's edge or the cap.
     let (mut total, mut from_edge, mut at_cap) = (0.0, 0.0, 0.0);
     for (i, w) in weights.cells().iter().enumerate() {
@@ -1076,7 +1143,7 @@ fn fit_with_scales(
     if qc.lengths_unfitted as usize == lengths.len() {
         return Err(FitError::NothingFitted);
     }
-    let bias = smoothing_bias(&lengths, &smoothed, exp, obs, cfg);
+    let bias = smoothing_bias(&lengths, &smoothed, exp, obs, &smoothing, cfg.bandwidth_gc);
     qc.smoothing_bias_mean = bias.map(|(mean, _)| mean);
     qc.smoothing_bias_p95 = bias.map(|(_, p95)| p95);
 
@@ -1092,23 +1159,48 @@ fn fit_with_scales(
         fit_config: cfg.clone(),
         krewlyzer_version: env!("CARGO_PKG_VERSION").to_string(),
     };
-    info!("gc_model: fitted {} fragments over {} lengths ({} unobserved, {} unfitted); smoothing bias {}",
-          fragments, lengths.len(), qc.lengths_unobserved, qc.lengths_unfitted,
+    info!("gc_model: fitted {} fragments over {} lengths ({} unobserved, {} unfitted); {:.2}% at lengths that \
+           borrowed from more neighbours; smoothing bias {}",
+          fragments, lengths.len(), qc.lengths_unobserved, qc.lengths_unfitted, 100.0 * qc.widened_fragment_share,
           bias.map_or("not estimable".to_string(), |(mean, p95)| format!("mean {mean:.4}, p95 {p95:.4}")));
-    GcModel::from_parts(weights, capped, support.clone(), provenance, qc)
+    GcModel::from_parts(weights, capped, support.clone(), smoothing, provenance, qc)
         .map(|m| (m, scales))
         .map_err(|e| FitError::ShapeMismatch(format!("{e:#}")))
 }
 
+/// The grid's lengths within the kernel's reach of `len`, for the SD `hl` along length.
+fn lengths_in_reach(len: u16, grid: &GcGrid<u64>, hl: f64) -> std::ops::RangeInclusive<u16> {
+    let reach = (KERNEL_REACH_SD * hl).floor() as i32;
+    let first = (len as i32 - reach).max(grid.min_len() as i32) as u16;
+    first..=(len as i32 + reach).min(grid.max_len() as i32) as u16
+}
+
+/// How `len` is smoothed: see [`FitConfig::fragments_behind`]. `in_support` holds each length's
+/// fragments in the support. The SD stops at the grid's own width, which only a tally of a few
+/// thousand fragments can reach: [`LengthFit::fragments_behind`] then says how many there were.
+fn length_fit(len: u16, grid: &GcGrid<u64>, in_support: &[f64], cfg: &FitConfig) -> LengthFit {
+    let widest = f64::from(grid.max_len() - grid.min_len());
+    let at = |sd: f64| LengthFit {
+        bandwidth_bp: sd,
+        fragments_behind: lengths_in_reach(len, grid, sd).map(|l2| {
+            let d = (l2 as i32 - len as i32) as f64;
+            in_support[usize::from(l2 - grid.min_len())] * (-0.5 * (d / sd).powi(2)).exp()
+        }).sum(),
+    };
+    let mut fit = at(cfg.bandwidth_length_bp);
+    let mut multiple = 1.0;
+    while fit.fragments_behind < cfg.fragments_behind && fit.bandwidth_bp < widest {
+        multiple += 1.0;
+        fit = at(multiple * cfg.bandwidth_length_bp);
+    }
+    fit
+}
+
 /// Local-linear Gaussian-kernel estimate of `r` at every support cell of one length. Cells outside
 /// the support, or with nothing in reach, are `None`.
-fn smooth_row(len: u16, grid: &GcGrid<u64>, sup: &GcGrid<bool>, y: &[f64], v: &[f64], cfg: &FitConfig) -> SmoothedRow {
-    let (hl, hx) = (cfg.bandwidth_length_bp, cfg.bandwidth_gc);
-    let reach_l = (KERNEL_REACH_SD * hl).floor() as i32;
+fn smooth_row(len: u16, grid: &GcGrid<u64>, sup: &GcGrid<bool>, y: &[f64], v: &[f64], hl: f64, hx: f64) -> SmoothedRow {
     let reach_x = KERNEL_REACH_SD * hx;
     let n = grid.gc_max(len) as f64;
-    let lo_l = (len as i32 - reach_l).max(grid.min_len() as i32) as u16;
-    let hi_l = (len as i32 + reach_l).min(grid.max_len() as i32) as u16;
     sup.row(len).iter().enumerate().map(|(g, &in_s)| {
         if !in_s {
             return None;
@@ -1117,32 +1209,42 @@ fn smooth_row(len: u16, grid: &GcGrid<u64>, sup: &GcGrid<bool>, y: &[f64], v: &[
         // Weighted sums for the normal equations of r ~ a + b·dL + c·dx, in index order.
         let mut m = [0.0f64; 6]; // S0, SL, Sx, SLL, SLx, Sxx
         let mut t = [0.0f64; 3]; // T0, TL, Tx
-        for l2 in lo_l..=hi_l {
+        for l2 in lengths_in_reach(len, grid, hl) {
             let dl = (l2 as i32 - len as i32) as f64;
-            let wl = (-0.5 * (dl / hl).powi(2)).exp();
             let n2 = grid.gc_max(l2) as f64;
             let g_lo = ((x - reach_x) * n2).ceil().max(0.0) as usize;
             let g_hi = ((x + reach_x) * n2).floor().min(n2) as usize;
             let i0 = grid.index(l2, 0).expect("in range");
-            for g2 in g_lo..=g_hi {
-                let i = i0 + g2;
-                if v[i] == 0.0 {
-                    continue;
-                }
-                let dx = g2 as f64 / n2 - x;
-                let kw = wl * (-0.5 * (dx / hx).powi(2)).exp();
-                let w = kw * v[i];
-                m[0] += w;
-                m[1] += w * dl;
-                m[2] += w * dx;
-                m[3] += w * dl * dl;
-                m[4] += w * dl * dx;
-                m[5] += w * dx * dx;
-                let ky = kw * y[i];
-                t[0] += ky;
-                t[1] += ky * dl;
-                t[2] += ky * dx;
+            // The kernel along GC, exp(-u²/2), stepped from cell to cell by two products: a wide
+            // kernel along length visits millions of pairs, and an exponential for each took 2.6 times as long.
+            let (first, step) = (g_lo as f64 / n2 - x, 1.0 / n2);
+            let (u, du) = (first / hx, step / hx);
+            let mut k = (-0.5 * u * u).exp();
+            let mut ratio = (-du * (u + 0.5 * du)).exp();
+            let change = (-du * du).exp();
+            let mut dx = first;
+            let mut row = [0.0f64; 5]; // over the row: v, v·dx, v·dx², y, y·dx, by the kernel
+            for (&vi, &yi) in v[i0 + g_lo..=i0 + g_hi].iter().zip(&y[i0 + g_lo..=i0 + g_hi]) {
+                let (kv, ky) = (k * vi, k * yi);
+                row[0] += kv;
+                row[1] += kv * dx;
+                row[2] += kv * dx * dx;
+                row[3] += ky;
+                row[4] += ky * dx;
+                k *= ratio;
+                ratio *= change;
+                dx += step;
             }
+            let wl = (-0.5 * (dl / hl).powi(2)).exp();
+            m[0] += wl * row[0];
+            m[1] += wl * dl * row[0];
+            m[2] += wl * row[1];
+            m[3] += wl * dl * dl * row[0];
+            m[4] += wl * dl * row[1];
+            m[5] += wl * row[2];
+            t[0] += wl * row[3];
+            t[1] += wl * dl * row[3];
+            t[2] += wl * row[4];
         }
         local_linear(&m, &t)
     }).collect()
@@ -1190,12 +1292,11 @@ fn length_slope_at(row: &SmoothedRow, n: f64, x: f64) -> Option<f64> {
 /// interpolation error of a steep curve is as large as the bias). Returns the fragment-weighted
 /// mean and 95th percentile over the cells where it is estimable, `None` if no observed cell is.
 fn smoothing_bias(lengths: &[u16], smoothed: &[SmoothedRow], grid: &GcGrid<u64>, obs: &GcGrid<u64>,
-                  cfg: &FitConfig) -> Option<(f64, f64)> {
-    let (hl, hx) = (cfg.bandwidth_length_bp, cfg.bandwidth_gc);
+                  smoothing: &[LengthFit], hx: f64) -> Option<(f64, f64)> {
     let mut cells: Vec<(f64, f64)> = Vec::new(); // (bias, fragments), in index order
     for (li, &len) in lengths.iter().enumerate() {
         let n = grid.gc_max(len) as f64;
-        let row = &smoothed[li];
+        let (row, hl) = (&smoothed[li], smoothing[li].bandwidth_bp);
         for g in 1..row.len().saturating_sub(1) {
             let Some(here) = row[g].filter(|l| l.s > 0.0) else { continue };
             let mut b = 0.0;
@@ -1291,7 +1392,8 @@ pub(crate) mod tests {
     // -- the model and its file ------------------------------------------------------------------
 
     pub(crate) fn config() -> FitConfig {
-        FitConfig { bandwidth_length_bp: 5.0, bandwidth_gc: 0.02, cap: 10.0, min_fragments: 100_000 }
+        FitConfig { bandwidth_length_bp: 5.0, bandwidth_gc: 0.02, cap: 10.0, min_fragments: 100_000,
+                    fragments_behind: 2_512.0 }
     }
 
     fn provenance(territory: &str, support: &CellSet) -> Provenance {
@@ -1327,10 +1429,12 @@ pub(crate) mod tests {
         let qc = FitQc { fragments: 123_456, clamped_weight_share: 0.0123, capped_weight_share: 0.004,
                          smoothing_bias_mean: Some(0.001), smoothing_bias_p95: None,
                          lengths_unobserved: 0, lengths_unfitted: 1, fragments_outside_lengths: 0,
-                         fragments_without_key: 0 };
+                         fragments_without_key: 0, widened_fragment_share: 0.2 };
+        let smoothing = (0..7).map(|i| LengthFit { bandwidth_bp: 5.0 * (1 + i / 3) as f64,
+                                                   fragments_behind: 2_512.0 + 1.0 / (i + 1) as f64 }).collect();
         let mut p = provenance(territory, &support);
         p.fit_config.bandwidth_gc = 0.015575388462530551;
-        GcModel::from_parts(weights, capped, support, p, qc).unwrap()
+        GcModel::from_parts(weights, capped, support, smoothing, p, qc).unwrap()
     }
 
     #[test]
@@ -1396,8 +1500,8 @@ pub(crate) mod tests {
         assert!(err.contains("support"), "{err}");
     }
 
-    /// One written row: length, gc, weight, in_support, capped.
-    type Row = (u16, u16, Option<f64>, bool, bool);
+    /// One written row: length, gc, weight, in_support, capped, bandwidth_bp, fragments_behind.
+    type Row = (u16, u16, Option<f64>, bool, bool, f64, f64);
     type Edit = Box<dyn Fn(&mut Vec<Row>)>;
 
     /// Rewrite a model's rows through `edit`, keeping its metadata, and load the result.
@@ -1408,7 +1512,10 @@ pub(crate) mod tests {
         let (meta, _) = read_parquet_with_metadata(&src).unwrap();
         let mut rows: Vec<_> = m.weights().keys().zip(m.weights().cells())
             .zip(m.support().grid().cells().iter().zip(m.capped().cells()))
-            .map(|((k, w), (s, c))| (k.length, k.gc, *w, *s, *c)).collect();
+            .map(|((k, w), (s, c))| {
+                let fit = m.smoothing(k.length).unwrap();
+                (k.length, k.gc, *w, *s, *c, fit.bandwidth_bp, fit.fragments_behind)
+            }).collect();
         edit(&mut rows);
         let schema = Arc::new(Schema::new(vec![
             Field::new("length", DataType::UInt16, false),
@@ -1416,6 +1523,8 @@ pub(crate) mod tests {
             Field::new("weight", DataType::Float64, true),
             Field::new("in_support", DataType::Boolean, false),
             Field::new("capped", DataType::Boolean, false),
+            Field::new("bandwidth_bp", DataType::Float64, false),
+            Field::new("fragments_behind", DataType::Float64, false),
         ]));
         let arrays: Vec<ArrayRef> = vec![
             Arc::new(UInt16Array::from_iter_values(rows.iter().map(|r| r.0))),
@@ -1423,6 +1532,8 @@ pub(crate) mod tests {
             Arc::new(Float64Array::from(rows.iter().map(|r| r.2).collect::<Vec<_>>())),
             Arc::new(BooleanArray::from(rows.iter().map(|r| r.3).collect::<Vec<_>>())),
             Arc::new(BooleanArray::from(rows.iter().map(|r| r.4).collect::<Vec<_>>())),
+            Arc::new(Float64Array::from_iter_values(rows.iter().map(|r| r.5))),
+            Arc::new(Float64Array::from_iter_values(rows.iter().map(|r| r.6))),
         ];
         let dst = dir.path().join("edited.parquet");
         let meta: Vec<(&str, String)> = meta.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
@@ -1438,7 +1549,7 @@ pub(crate) mod tests {
     fn a_model_that_contradicts_itself_is_refused() {
         let m = small_model("t");
         assert_eq!(load_edited(&m, |_| {}), "loaded", "the unedited rows load");
-        let cases: [(&str, &str, Edit); 11] = [
+        let cases: [(&str, &str, Edit); 15] = [
             ("repeated", "appears twice", Box::new(|r| { let x = r[3]; r.push(x); })),
             ("missing", "missing", Box::new(|r| { r.pop(); })),
             ("foreign", "outside its own shape", Box::new(|r| r[0].1 = 999)),
@@ -1454,6 +1565,10 @@ pub(crate) mod tests {
             ("a cap flag without a weight", "length 27 gc 0", Box::new(|r| {
                 r.iter_mut().find(|row| row.0 == 27).unwrap().4 = true;
             })),
+            ("two bandwidths in a length", "length 24 has two", Box::new(|r| r[2].5 = 15.0)),
+            ("two counts behind a length", "length 24 has two", Box::new(|r| r[2].6 = 1.0)),
+            ("a bandwidth of zero", "length 24", Box::new(|r| r.iter_mut().for_each(|row| row.5 = 0.0))),
+            ("a count that is no number", "length 24", Box::new(|r| r.iter_mut().for_each(|row| row.6 = f64::NAN))),
         ];
         for (what, needle, edit) in cases {
             let err = load_edited(&m, edit);
@@ -1516,11 +1631,12 @@ pub(crate) mod tests {
             trim_k: 10,
             gc_definition_version: 1,
             fit_version: 1,
-            fit_config: FitConfig { bandwidth_length_bp: 5.0, bandwidth_gc: 0.02, cap: 10.0, min_fragments: 100_000 },
+            fit_config: FitConfig { bandwidth_length_bp: 5.0, bandwidth_gc: 0.02, cap: 10.0, min_fragments: 100_000,
+                    fragments_behind: 2_512.0 },
             krewlyzer_version: "0.9.2".into(),
         };
         // Cross-checked with Python hashlib over the same canonical string.
-        assert_eq!(p.digest(), "37290dae6358e98dd2674d05e0a589ab38b6f6287952d67ba423c2fa3d49b283");
+        assert_eq!(p.digest(), "df8ba5645fea10eac511d14c21602375d1fff264f4d42b5ae30db6e7852694ca");
     }
 
     #[test]
@@ -1540,6 +1656,9 @@ pub(crate) mod tests {
         let mut e = a.provenance().clone();
         e.fit_config.cap = 20.0;
         assert_ne!(a.provenance().digest(), e.digest());
+        let mut b = a.provenance().clone();
+        b.fit_config.fragments_behind = 1_000.0;
+        assert_ne!(a.provenance().digest(), b.digest());
         let mut f = a.provenance().clone();
         f.fit_version += 1;
         assert_ne!(a.provenance().digest(), f.digest(), "a PON fitted another way is not comparable");
@@ -1675,6 +1794,11 @@ pub(crate) mod fit_tests {
         t
     }
 
+    /// The default fit without borrowing: every length is smoothed over the same 5 bp.
+    pub(crate) fn fixed() -> FitConfig {
+        FitConfig { fragments_behind: 0.0, ..FitConfig::default() }
+    }
+
     pub(crate) fn steep(slope: f64) -> impl Fn(u16, f64) -> f64 {
         move |_, x| (slope * (x - 0.5)).exp()
     }
@@ -1702,6 +1826,14 @@ pub(crate) mod fit_tests {
             for len in LO..=HI {
                 let r = weighted_ratio(&m, &t, len);
                 assert!((r - 1.0).abs() < 1e-9, "{name} reference, length {len}: Σobs·w / Σobs = {r:.12}");
+            }
+            // With few enough fragments that the ends of the length range borrow.
+            let thin = tally_from(&e, &mean_tally(&e, 3e5, &f), None);
+            let m_thin = fit(&thin, &e, &nonzero_support(&e), &FitConfig::default()).unwrap();
+            assert!(m_thin.qc().widened_fragment_share > 0.0);
+            for len in LO..=HI {
+                let r = weighted_ratio(&m_thin, &thin, len);
+                assert!((r - 1.0).abs() < 1e-9, "{name} reference, thin, length {len}: Σobs·w / Σobs = {r:.12}");
             }
             let row: Vec<f64> = m.weights().row(167).iter().flatten().copied().collect();
             let (lo, hi) = row.iter().fold((f64::MAX, f64::MIN), |(a, b), &w| (a.min(w), b.max(w)));
@@ -1864,6 +1996,8 @@ pub(crate) mod fit_tests {
             FitConfig { bandwidth_gc: -0.02, ..d.clone() },
             FitConfig { bandwidth_gc: f64::INFINITY, ..d.clone() },
             FitConfig { min_fragments: 0, ..d.clone() },
+            FitConfig { fragments_behind: -1.0, ..d.clone() },
+            FitConfig { fragments_behind: f64::NAN, ..d.clone() },
         ];
         for cfg in bad {
             let r = std::panic::catch_unwind(|| fit(&t, &e, &s, &cfg));
@@ -2009,13 +2143,14 @@ pub(crate) mod fit_tests {
 
     #[test]
     fn lengths_beyond_the_kernels_reach_are_unfitted_and_reported() {
-        // No fragment at 100-150 bp: the middle lengths are more than 4 SD (20 bp) from any data.
+        // No fragment at 100-150 bp, and no borrowing: the middle lengths are more than 4 SD (20 bp)
+        // from any data.
         let e = expected_table(genome_shaped);
         let mut t = tally_from(&e, &mean_tally(&e, 2e6, &steep(4.0)), None);
         for len in 100..=150 {
             t.counts.row_mut(len).iter_mut().for_each(|c| *c = 0);
         }
-        let m = fit(&t, &e, &nonzero_support(&e), &FitConfig::default()).unwrap();
+        let m = fit(&t, &e, &nonzero_support(&e), &fixed()).unwrap();
         // 120-130 are unreachable: each is more than 20 bp from 99 and from 151.
         assert_eq!(m.qc().lengths_unfitted, 11);
         assert_eq!(m.qc().lengths_unobserved, 51);
@@ -2073,6 +2208,44 @@ mod sparse_tests {
             }
         }
         assert!((weighted_ratio(&b, &t, len) - 1.0).abs() < 1e-9, "the outlier's weight is normalised too");
+    }
+
+    /// A length is smoothed over the fewest multiples of 5 bp that put 2,512 fragments behind it. One
+    /// that has them at 5 bp keeps, to the bit, the weights of a fit that never borrows.
+    #[test]
+    fn a_thin_length_borrows_until_enough_fragments_are_behind_it() {
+        let e = expected_table(genome_shaped);
+        let s = support(&e);
+        let t = tally_from(&e, &mean_tally(&e, 3e5, &steep(6.0)), Some(&mut Rng::new(8)));
+        let (m, never) = (fit(&t, &e, &s, &FitConfig::default()).unwrap(), fit(&t, &e, &s, &fixed()).unwrap());
+        let held: Vec<f64> = (LO..=HI).map(|l| {
+            t.counts().row(l).iter().zip(s.grid().row(l)).filter(|(_, &b)| b).map(|(&c, _)| c as f64).sum()
+        }).collect();
+        let behind = |len: u16, sd: f64| -> f64 {
+            (LO..=HI).zip(&held).map(|(l, n)| (l as f64 - len as f64, n)).filter(|(d, _)| d.abs() <= 4.0 * sd)
+                .map(|(d, n)| n * (-0.5 * (d / sd).powi(2)).exp()).sum()
+        };
+        let (mut widened, mut all) = (0, 0);
+        for len in LO..=HI {
+            let want = (1..).map(|i| 5.0 * i as f64).find(|&sd| behind(len, sd) >= 2_512.0).unwrap();
+            let got = m.smoothing(len).unwrap();
+            assert_eq!(got.bandwidth_bp, want, "length {len}");
+            assert!((got.fragments_behind / behind(len, want) - 1.0).abs() < 1e-12, "length {len}");
+            assert_eq!(never.smoothing(len).unwrap().bandwidth_bp, 5.0);
+            let same = m.weights().row(len) == never.weights().row(len);
+            assert_eq!(same, want == 5.0, "length {len} at {want} bp");
+            let n: u64 = t.counts().row(len).iter().sum();
+            widened += if want > 5.0 { n } else { 0 };
+            all += n;
+        }
+        assert!(widened > 0 && widened < all, "{widened} of {all}");
+        assert_eq!(m.qc().widened_fragment_share, widened as f64 / all as f64);
+        assert_eq!(never.qc().widened_fragment_share, 0.0);
+        // More than the tally has: the search ends at the width of the model, and says what it found.
+        let all_there_is = fit(&t, &e, &s, &FitConfig { fragments_behind: 1e9, ..FitConfig::default() }).unwrap();
+        let got = all_there_is.smoothing(167).unwrap();
+        assert_eq!(got.bandwidth_bp, f64::from(HI - LO));
+        assert!(got.fragments_behind < all as f64);
     }
 
     /// Every cell the support leaves out, at its edges or in a hole, has the weight and the cap flag
@@ -2162,8 +2335,8 @@ mod sparse_tests {
     }
 
     #[test]
-    fn the_fit_of_version_1_is_pinned() {
-        assert_eq!(FIT_VERSION, 1, "a fit that gives other weights needs a new version and this test");
+    fn the_fit_of_version_2_is_pinned() {
+        assert_eq!(FIT_VERSION, 2, "a fit that gives other weights needs a new version and this test");
         let e = expected_table(genome_shaped);
         let t = tally_from(&e, &mean_tally(&e, 2e6, &steep(16.0)), None);
         let m = fit(&t, &e, &support(&e), &FitConfig::default()).unwrap();
@@ -2324,18 +2497,53 @@ mod truth_tests {
         (t, tenth)
     }
 
+    /// The share of the expected windows at `lengths` whose weight is over 20% off the injected bias's.
+    fn windows_far_off(c: &Case, m: &GcModel, t: &Tally, lengths: std::ops::RangeInclusive<u16>) -> f64 {
+        let (e, mut far, mut all) = (c.expected.counts(), 0.0, 0.0);
+        for len in lengths {
+            let x = |gc: usize| gc as f64 / e.gc_max(len) as f64;
+            let w = |gc: usize| m.weight(len, Some(gc as u16)).unwrap() * injected(len, x(gc));
+            let (mut num, mut den) = (0.0, 0.0);
+            for (gc, &o) in t.counts().row(len).iter().enumerate() {
+                num += o as f64 * w(gc);
+                den += o as f64;
+            }
+            for (gc, &n) in e.row(len).iter().enumerate() {
+                all += n as f64;
+                far += if (w(gc) * den / num - 1.0).abs() > 0.20 { n as f64 } else { 0.0 };
+            }
+        }
+        far / all
+    }
+
+    /// 100,000 fragments are enough for a model, and can leave a length with a handful.
+    #[test]
+    fn few_short_fragments_do_not_ruin_their_weights() {
+        let c = case();
+        let (_, t) = injected_full_and_tenth(&c);
+        let short = 60..=75;
+        let n: u64 = short.clone().map(|l| t.counts().row(l).iter().sum::<u64>()).sum();
+        let far = |cfg: &FitConfig| {
+            windows_far_off(&c, &fit(&t, &c.expected, &c.support, cfg).unwrap(), &t, short.clone())
+        };
+        let (never, borrowed) = (far(&super::fit_tests::fixed()), far(&FitConfig::default()));
+        eprintln!("{n} fragments at 60-75 bp: {never:.3} of the windows over 20% off, {borrowed:.3} with borrowing");
+        assert!(never > 0.05 && borrowed <= never / 2.0, "{never:.3} to {borrowed:.3}");
+    }
+
     #[test]
     fn at_ten_percent_depth_the_injected_bias_falls_short_of_the_rule() {
         // KNOWN SHORTFALL, pinned like a strict xfail: at 10% depth (~200,000 fragments) cells
-        // within 5% hold 0.977 of fragments, under the 98% rule (`TRUTH_SHARE`). When a change brings
-        // it to 98%, this fails: move the assertion into the test below and delete this one.
+        // within 5% hold 0.979 of fragments (0.977 before thin lengths borrowed), under the 98% rule
+        // (`TRUTH_SHARE`). When a change brings it to 98%, this fails: move the assertion into the
+        // test below and delete this one.
         let c = case();
         let (_, tenth) = injected_full_and_tenth(&c);
         let m = fit(&tenth, &c.expected, &c.support, &FitConfig::default()).unwrap();
         let share = share_recovered(&m, &tenth, &injected, 0.05);
         eprintln!("injected bias at 10% depth: {share:.4} of fragments recovered within 5%");
         assert!(share < TRUTH_SHARE, "10% depth now meets the rule ({share:.4}): un-pin it");
-        assert!(share > 0.95, "10% depth got worse than when pinned: {share:.4}");
+        assert!(share > 0.978, "10% depth got worse than when pinned: {share:.4}");
     }
 
     #[test]
@@ -2364,7 +2572,8 @@ mod truth_tests {
         let capped = GcGrid::new(g.min_len(), g.max_len(), g.trim_k(), false).unwrap();
         let fitted = fit(&sample(c, 200_000, &|_, _| 1.0, &|_| 1.0, 9), &c.expected, &c.support,
                          &FitConfig::default()).unwrap();
-        GcModel::from_parts(weights, capped, c.support.clone(), fitted.provenance().clone(),
+        let smoothing = (g.min_len()..=g.max_len()).map(|l| fitted.smoothing(l).unwrap()).collect();
+        GcModel::from_parts(weights, capped, c.support.clone(), smoothing, fitted.provenance().clone(),
                             FitQc::default()).unwrap()
     }
 

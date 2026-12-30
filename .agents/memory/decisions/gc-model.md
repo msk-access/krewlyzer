@@ -92,14 +92,23 @@ not about donors.
 - **The trim and the bandwidths** (10 bp; 5 bp and 0.02) are defaults until held-out donor data choose
   them.
 - **Depth.** Over a synthetic 600 kb reference the injected bias is recovered within 5% in cells
-  holding 99.2% of 2,000,000 fragments, but 97.7% of about 200,000, short of the 98% asked for. A test
+  holding 99.2% of 2,000,000 fragments, but 97.9% of about 200,000, short of the 98% asked for. A test
   pins the shortfall. A fixed-size subsample would make the table independent of depth, at the cost of
   noise in every table; it was not decided.
-- **Lengths with few fragments.** The 100,000 is for all lengths together. On a synthetic 40-600 bp
-  reference, with 1,000,000 fragments of which 1,413 are 40-70 bp, the weight is over 20% off the truth
-  for 18% of the expected windows at 40-70 bp, against 0.2% at 131-220 bp. With 150,000 fragments it is
-  46%. The model does not say which lengths are thin. Before a feature uses it, it should report the
-  fragments behind each length, or give no weight below a floor.
+- **Lengths with few fragments.** The 100,000 is for all lengths together, so a length can have a
+  handful. Since fit version 2 a length with fewer than 2,512 fragments behind it, its neighbours'
+  counted by the kernel, is smoothed over more of them. On donors of both panels a length's weights
+  are within 10% from 2,512 on (90th percentile, odd chromosomes against even). On a synthetic
+  40-1,000 bp reference, the share of the expected windows whose weight is over 20% off the truth,
+  at 5 bp everywhere and with borrowing:
+
+  | Fragments | 40-70 bp | 131-220 bp | 401-1,000 bp |
+  |---|---|---|---|
+  | 1,000,000 (1,413 at 40-70 bp, 3,000 over 400) | 8.2% → 3.4% | 0.1% → 0.1% | 50% → 0.1% |
+  | 150,000 (212 and 450) | 42% → 13% | 3.7% → 1.7% | 82% → 23% |
+
+  The injected bias does not change with length over 250 bp, which favours a wide kernel there.
+  Samples decide whether borrowing stays, and whether the model goes beyond 600 bp.
 - **On target**, `extract_motif.rs` still counts the expected windows of today's factors with a rule
   and a builder of its own. They go with those factors, when a feature uses the model.
 

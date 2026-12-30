@@ -32,13 +32,14 @@ All notable changes to this project will be documented in this file.
 - **A GC model by exact fragment length and GC count, which no feature uses yet (#92).** No output
   changes. `gc_model.rs` fits one weight per length and GC count, against every window of the
   regions the fragments were counted over (`gc_reference.rs`, `ExpectedTable`), smoothed over
-  neighbouring lengths and GC counts. Every fitted length keeps its total weight. Today's factors do
+  neighbouring lengths and GC counts: over more of them where fewer than 2,512 fragments are behind
+  a length. It covers 40-1,000 bp. Every fitted length keeps its total weight. Today's factors do
   not: on one length bin with genome-shaped expected counts, a moderate GC bias (`exp(4 GC)`) raises
   the bin's total by 21% at 100,000 fragments and 39% at 10,000,000. A fragment the model cannot
   place, one with an N in its trimmed window among them, has no weight. Today's code ignores the N
   and looks up a factor by the GC of the other bases; it gives 1 where its table has no entry.
   On a synthetic 600 kb reference, an injected bias is recovered within 5% in cells holding 99.2% of
-  2,000,000 fragments; at a tenth of that depth, 97.7%, short of the 98% asked for, which a test
+  2,000,000 fragments; at a tenth of that depth, 97.9%, short of the 98% asked for, which a test
   pins. `docs/guides/gc-correction.md` describes the model.
 - **Simulated BAMs with known answers, and extraction scored on them (#92).** Each of 31 fragments
   is one case extraction can get wrong (`tests/invariants/truth.py`): clips, indels, either mate
