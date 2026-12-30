@@ -8,6 +8,7 @@ Output files produced by the Krewlyzer Nextflow pipeline.
 results/
 ├── {sample}.bed.gz                         # Extracted fragments
 ├── {sample}.bed.gz.tbi                     # Tabix index
+├── {sample}.fragments.parquet              # A row a fragment (only with --fragment_export)
 ├── {sample}.metadata.tsv                   # Run metadata and QC metrics (tabular)
 ├── {sample}.correction_factors.tsv         # GC correction factors
 ├── {sample}.EndMotif.tsv                   # 4-mer end motif frequencies

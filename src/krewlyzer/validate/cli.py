@@ -578,6 +578,7 @@ def report_sample(
     it is generated on demand rather than committed or published; use
     `describe-output` for anything that leaves the machine.
     """
+    from .contract import FRAGMENTS_TABLE
     from .describe import describe_sample
     from .htmlreport import render_html
     from .plots import build_charts
@@ -588,10 +589,13 @@ def report_sample(
     resolved_id = described.sample_id
 
     # A table `describe_sample` could not read (one that stores names as numbers, or a zero-byte
-    # or truncated file) is not read again; the report names it with the reason.
+    # or truncated file) is not read again; the report names it with the reason. Nor is the
+    # fragments file: it has a row a fragment, and nothing on the page is made from it.
     tables = {
         t.suffix: (
-            read_table(sample_dir / f"{resolved_id}{t.suffix}") if t.present else None
+            read_table(sample_dir / f"{resolved_id}{t.suffix}")
+            if t.present and t.suffix != FRAGMENTS_TABLE
+            else None
         )
         for t in described.tables
     }

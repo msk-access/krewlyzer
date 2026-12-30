@@ -6,6 +6,18 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`--fragment-export` on `extract` and `run-all`: a file with a row for each fragment (#92).**
+  `{sample}.fragments.parquet` has one row for each line of the BED, in its order, and 48 columns
+  with what the fragment's two reads say of it: how they joined, their spans, indels, MAPQ, base
+  quality, `NM` and `AS`; the soft- and hard-clipped bases at each end; the first 8 bases of each
+  read, and how many differ from the reference; the raw reads of each strand behind a consensus read
+  (Marianas and fgbio); and the bases on target and the distance to the nearest one. The BED keeps
+  none of this, and nothing else does once the BAM has been read. It is written in the pass that
+  writes the BED, always as Parquet, and is moved in with the rest of an extraction or not at all.
+  Off by default: without the flag no other output changes. No feature reads it, and it is as
+  sensitive as the BAM. The pipeline's parameter is `--fragment_export`, for both modes. Every
+  extraction's record gains `fragment_export_status` and `fragment_export_error`.
+  `validate-output` holds the file to its declared columns, reading its first 100,000 rows.
 - **CI checks a pull request's fault list.** `fault-list.yml` runs `scripts/check_fault_list.py` on
   every pull request into `develop`, and again when its description is edited. Where there are new
   test functions, Python or Rust, it fails when one is on no line of the list at the top of the
@@ -688,6 +700,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **mFSD no longer reads a contig's name as a family size.** With `--duplex`, a Marianas read on a
+  contig with a colon in its name, such as an HLA allele of GRCh38, took its family size from the
+  wrong fields: a fragment of 12 raw reads weighed 4.69, as one of 109 would. Such a name gives no
+  family size now, and the fragment weighs 1. hg19 has no such contig, and no other weight changes.
 - **Every step of a run uses the targets the run read at its start.** Each step opened the
   targets file again, and the record's digest was a read of its own. On a synthetic panel sample
   whose file was replaced after extraction, `run-all` exited 0 with 9 of 29 tables split by the

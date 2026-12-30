@@ -69,6 +69,7 @@ _FLAGS: Dict[str, Tuple[str, ...]] = {
     "generate_json": ("--generate-json",),
     "strict_validation": ("--strict-validation",),
     "compress_tsv": ("--compress",),
+    "fragment_export": ("--fragment-export",),
 }
 #: Booleans that decide what runs rather than a flag, each launched alone: whether anything
 #: runs, and in which mode.

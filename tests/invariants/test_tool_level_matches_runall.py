@@ -94,13 +94,14 @@ def both(request, tmp_path_factory) -> Tuple[Path, Dict[str, Path]]:
         no_atac=False,
         variants=vcf,
         bisulfite_bam=s.bisulfite_bam,
+        fragment_export=True,
         **mode,
     )
     assert code in (None, 0), f"run-all exited {code}"
 
     published: Dict[str, Path] = {}
     for module, folder in run_tools(
-        s, root, ["--output-format", "parquet"], panel, vcf
+        s, root, ["--output-format", "parquet"], panel, vcf, fragment_export=True
     ).items():
         declared = nf.outputs(module)
         for f in folder.iterdir():
@@ -128,6 +129,10 @@ def test_tool_level_publishes_the_files_run_all_writes(both):
     assert not sorted(
         set(published) - wrote
     ), "tool-level publishes, run-all does not write"
+    declared = nf.outputs("runall")
+    assert not sorted(
+        name for name in wrote if not any(o.matches(name) for o in declared)
+    ), "run-all writes, its module does not declare"
 
 
 def _read(path: Path):

@@ -27,11 +27,13 @@ alwaysApply: true
 | `bed.rs` | BGZF/gzip BED reader |
 | `inputs.rs` | The one way to open a BAM or reference FASTA: refuses one htslib cannot read |
 | `fragment.rs` | One fragment, joined from both its reads, and where a read places it: the span rule, and the 3 bases Marianas trims, which extraction, region MDS and mFSD share |
+| `molecule.rs` | The raw reads behind a consensus read, from its Marianas name or its fgbio tags |
 | `intervals.rs` | The one overlap rule, a sorted search, for the targets and the blacklist |
 | `region_file.rs` | The one reader of a targets file and a blacklist, and what one read of it gave: path, bytes and intervals |
-| `targets.rs` | `Targets`: the one on-target check every route uses, and a digest of the intervals |
+| `targets.rs` | `Targets`: the one on-target check every route uses, how far a fragment lies from them, and a digest of the intervals |
 | `blacklist.rs` | `Blacklist`: the regions a run leaves out, and the digest of the file |
-| `extract_motif.rs` | BAM parsing, fragment extraction from `fragment.rs`'s records |
+| `extract_motif.rs` | BAM parsing, fragment extraction from `fragment.rs`'s records, and the BED and fragments file it writes row for row |
+| `fragments.rs` | The fragments file's columns and its Parquet writer |
 | `motif_utils.rs` | Shared 4-mer encoding, MDS calculation, GC content |
 | `fsc.rs` | Fragment size coverage + gene aggregation |
 | `fsd.rs` | Size distribution + PON log-ratio |

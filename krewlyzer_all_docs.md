@@ -635,10 +635,24 @@ krewlyzer run-all sample.bam --reference hg19.fa --output out/ --generate-json
     are **always Parquet** regardless of `--output-format`. WPS vectors are high-dimensional
     (thousands of 200-point profiles) and impractical as TSV.
 
+    `*.fragments.parquet` (below) is always Parquet too.
+
     Use `--generate-json` to also produce a unified `{sample}.features.json` for ML pipelines.
     JSON output is compatible with any `--output-format` setting.
 
 See [JSON Output](../features/output/json-output.md) for full documentation.
+
+### One Row a Fragment (`--fragment-export`)
+
+```bash
+# Also write what each fragment's two reads say of it
+krewlyzer run-all sample.bam --reference hg19.fa --output out/ --fragment-export
+# Output: out/sample.fragments.parquet (a row for each line of out/sample.bed.gz)
+```
+
+For models of single fragments. No feature reads the file, and it is as sensitive as the BAM. Over a
+folder whose BED has none, `run-all` extracts again. See
+[The Fragments File](../features/core/extract.md#the-fragments-file).
 
 ---
 
@@ -2018,6 +2032,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--maxlen` | | INT | 1000 | Maximum fragment length |
 | `--skip-duplicates` | | FLAG | True | Skip duplicate reads |
 | `--require-proper-pair` | | FLAG | True | Require proper read pairs |
+| `--fragment-export` | | FLAG | | Also write `{sample}.fragments.parquet`, [a row for each fragment](#the-fragments-file) |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
 | `--verbose` | `-v` | FLAG | | Enable verbose logging |
 | `--threads` | `-t` | INT | 0 | Number of threads (0=all) |
@@ -2032,6 +2047,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `{sample}.bed.gz.tbi` | Tabix index for random access |
 | `{sample}.metadata.tsv`  | Run statistics and configuration (tabular) |
 | `{sample}.correction_factors.tsv` | GC correction factors (with --gc-correct), when at least one length bin had enough fragments to fit |
+| `{sample}.fragments.parquet` | With `--fragment-export`: a row for each line of the BED |
 
 `{sample}.metadata.*` is the sample's record, and downstream's completion marker. It repeats the
 filters this run applied (`filters_mapq`, `filters_min_length`, `filters_max_length`,
@@ -2065,11 +2081,11 @@ record naming this run's code. The tools reading the BED
 cannot extract: under such a record, the folder's or the one beside
 a BED they are given from another folder, they compare the target BED by name only and say so
 in a WARNING, and their on-target tables are corrected with the GC
-factors fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record
-or a GC factor table is a link to a file elsewhere: every check would read it as this folder's own,
+factors fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record,
+a GC factor table or the fragments file is a link to a file elsewhere: every check would read it as this folder's own,
 and the record is stamped in place, through the link into the other folder.
 
-A rerun writes its BED, index, GC factor tables and record into a hidden folder inside the output
+A rerun writes its BED, index, GC factor tables, fragments file and record into a hidden folder inside the output
 folder (`.{sample}.extracting.*`) and moves them in only once every one is written, so a rerun
 that fails before then (a BAM damaged mid-file, a full disk while the BED, its index, a GC factor
 table or the record is written, a GC reference that cannot be read, Ctrl-C) exits non-zero and
@@ -2096,6 +2112,26 @@ PON build's for each donor, work the same way.
 `--chromosomes` was removed. It was accepted and ignored, so a run asking for one chromosome
 wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:
 to lower memory, lower `--threads`.
+
+### The Fragments File
+
+The BED keeps four values of each fragment: `chrom`, `start`, `end` and GC. `--fragment-export` also
+writes `{sample}.fragments.parquet`, with what else the fragment's two reads say of it: how they
+align, their qualities, clips and first 8 bases, the raw reads behind a consensus read, and the
+fragment's distance to the nearest target. Row *i* of the file is line *i* of the BED.
+[Output files](../../reference/output-files.md#fragments) lists its 48 columns and shows how to read
+one region of it.
+
+- No feature is computed from it, and no other output changes when it is written.
+- It is as sensitive as the BAM. Keep it where the BAM may be kept.
+- Expect 12 to 16 bytes a fragment: about 150 MB for 10 million fragments. Before the pass over the BAM,
+  the run stops if the disk has less than 17 bytes free for every two reads that the BAM's index
+  counts. It does not see a quota. A CRAM's index counts no reads, so there the run says that
+  nothing was checked, and goes on.
+- It is one set with its BED. `run-all` keeps both when it reuses the BED, with or without the flag.
+  When it extracts again without the flag, it removes the earlier file and names it in a warning. With
+  the flag, over a BED that has none, it extracts again.
+- The record says whether the run wrote one: `fragment_export_status` is `ran` or `not_requested`.
 
 ### How a Fragment's Two Reads Are Used
 
@@ -6215,6 +6251,9 @@ Marianas:UMI1+UMI2:contig:start:posCount:negCount:contig2:start2:pos2:neg2
 
 **Family size = posCount + negCount** (e.g., 4 + 3 = 7)
 
+A read on a contig with a colon in its name, such as an HLA allele of GRCh38, gives no family size,
+because its fields cannot be told apart: its fragment weighs 1.
+
 Marianas also trims 3 bases from both ends of each read, so its reads give a fragment 6 bases too
 short. mFSD adds them to the fragment's size, as
 [extraction does](../core/extract.md#reads-that-marianas-trimmed-xs1), with or without `--duplex`. It
@@ -8892,6 +8931,7 @@ Output files produced by the Krewlyzer Nextflow pipeline.
 results/
 ├── {sample}.bed.gz                         # Extracted fragments
 ├── {sample}.bed.gz.tbi                     # Tabix index
+├── {sample}.fragments.parquet              # A row a fragment (only with --fragment_export)
 ├── {sample}.metadata.tsv                   # Run metadata and QC metrics (tabular)
 ├── {sample}.correction_factors.tsv         # GC correction factors
 ├── {sample}.EndMotif.tsv                   # 4-mer end motif frequencies
@@ -9193,6 +9233,7 @@ None of these read filters reaches UXM, which reads the bisulfite BAM with its o
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--generate_json` | `true` | Generate unified `features.json` for ML pipelines |
+| `--fragment_export` | `false` | Also write `{sample}.fragments.parquet`, a row for each fragment of the BED ([The Fragments File](../features/core/extract.md#the-fragments-file)). In both modes. As sensitive as the BAM |
 | `--output_format` | `parquet` | Feature output format: `tsv`, `parquet`, or `both`; any other value is read as `tsv`. **Default changed from `tsv` in 0.9.0.** WPS outputs are always Parquet regardless of this setting. |
 | `--compress_tsv` | `false` | Gzip-compress all TSV outputs (`.tsv.gz`). Applies only when `output_format` is `tsv` or `both`. Maps to the `--compress` flag in the Python CLI. |
 | `--strict_validation` | `false` | Fail a sample's run-all task when its output violates the contract. The report and fingerprint are still written, but a failed task passes nothing on. Where a failed task is ignored, as the institutional profile does after its retries, the run goes on and the cohort check reports the sample under `EXPECTED.NO_FINGERPRINT`; under `local` or `slurm` the run stops at that sample. The cohort check itself only reports, with or without this flag. |
@@ -10537,6 +10578,7 @@ Complete reference for every file Krewlyzer produces — what it contains, what 
 | [`{s}.mFSD.tsv`](#mfsd-mutant-fragment-size-distribution) | mFSD | Per variant | Variant fragment size metrics |
 | [`{s}.mFSD.distributions.tsv`](#mfsd-distributions) | mFSD | Per variant × size | Raw size histograms |
 | [`{s}.UXM.tsv`](#uxm-methylation) | UXM | Per region | U/X/M methylation fractions |
+| [`{s}.fragments.parquet`](#fragments) | Extraction | Per fragment | None by itself: the raw material of single-fragment models |
 | [`{s}.correction_factors.tsv`](#gc-correction-factors) | GC | Per (len, GC) bin | GC bias weights |
 | [`{s}.metadata.tsv`](#metadata-tsv) | Meta | Global | Run parameters + QC |
 | [`{s}.features.json`](#features-json) | All | All | Unified ML feature export |
@@ -10583,6 +10625,8 @@ gzip-compressed and given a `.tsv.gz` extension:
 regardless of `--output-format`. WPS stores thousands of 200-point per-anchor profiles — TSV
 at that scale would be hundreds of MB and functionally unusable. Use `pd.read_parquet()` for
 all WPS files.
+
+So is [`*.fragments.parquet`](#fragments), which has a row a fragment.
 
 ### Unified JSON (`--generate-json`)
 
@@ -11648,6 +11692,79 @@ features = {
 
 ## Diagnostic / QC Outputs
 
+### Fragments
+
+**File:** `{sample}.fragments.parquet`, only with `--fragment-export`, and always Parquet
+
+One row for each line of the fragment BED, in the same order: row *i* of the file is line *i* of the
+BED. It holds what is lost of a fragment's two reads once the BAM has been read. No feature is
+computed from it. It is as sensitive as the BAM.
+
+"Left" and "right" are the reads at the fragment's `start` and `end`, not read 1 and read 2:
+`r1_is_left` says which is which. As for the interval, the sign of read 1's template length decides:
+read 1 is the left read unless it is negative. Where two reads run past each other, the right one can
+begin before the left one. A read that was not found leaves its columns empty. A column is empty,
+never 0, where there is nothing to measure.
+
+#### Columns
+
+| Column | Description |
+|--------|-------------|
+| `chrom`, `start`, `end` | The BED's fragment, `chrom` without `chr` |
+| `joined` | How the two reads joined: `pairs_agree` (their outermost bases are the fragment), `pairs_disagree`, `mate_absent`, or `mate_rejected` (found, but the filters refuse it; its columns are filled) |
+| `outer_start_shift`, `outer_end_shift` | How far the outermost bases of both reads lie from `start` and `end`: 0 and 0 for `pairs_agree`. The 3 bases Marianas trims from each end of a read are put back first, as in `start` and `end` |
+| `r1_is_left` | Whether read 1 is the left read |
+| `proper_pair`, `is_duplicate` | Read 1's flags |
+| `has_supplementary` | Whether either read has a supplementary alignment (an `SA` tag) |
+| `left_span`, `right_span` | Reference bases each read covers |
+| `left_reverse`, `right_reverse` | Whether each read is on the reverse strand |
+| `ins_bp_*`, `del_bp_*` | Inserted and deleted bases in each read (`_left`, `_right`) |
+| `mapq_*`, `mean_bq_*` | Mapping quality, and the mean base quality to the nearest whole number |
+| `nm_*`, `as_*` | The aligner's edit distance (`NM`) and alignment score (`AS`) |
+| `soft_clip_end_*`, `hard_clip_end_*` | Clipped bases at the read's 5' end, which is the fragment's end: above 0, the molecule ends further out than the fragment |
+| `soft_clip_inner_*`, `hard_clip_inner_*` | Clipped bases at the read's 3' end |
+| `read_kmer_*` | The read's 8 bases from its first aligned one, 5' to 3', 2 bits each (A C G T = 0 1 2 3, the first base highest). Empty with an N, an insertion or a deletion among them |
+| `end_mismatch_*` | How many of those 8 are not the reference's. Empty with `read_kmer_*`, and where the reference has an N, ends, or lacks the contig |
+| `family_pos_*`, `family_neg_*` | Raw reads of each strand behind the consensus read, from its Marianas name or from fgbio's `aD` and `bD` |
+| `consensus_depth_max`, `consensus_depth_min`, `consensus_error` | Read 1's fgbio `cD`, `cM` and `cE` |
+| `gc` | GC fraction of the fragment on the reference, to the BED's 4 decimals. Empty where the BED says 0 because the reference has no A, C, G or T there |
+| `target_overlap_bp` | Bases of the fragment inside a target, each counted once |
+| `target_distance` | Bases between the fragment and the nearest target on its contig, 0 when they overlap or touch |
+
+Counts and positions are unsigned integers, so a difference below 0 wraps to a large number: convert
+to `int64` before subtracting.
+
+The file's own metadata holds the run's settings, among them `max_len` and `targets_sha256`. `pandas`
+does not show it: use `pyarrow.parquet.read_metadata`. Two entries say what the BAM was:
+
+| Entry | Value | Meaning |
+|-------|-------|---------|
+| `bases_trimmed` | `3` | A Marianas BAM, whose reads lack 3 bases at each end. `start` and `end` have them back, and `read_kmer_*` begins 3 bases inside the fragment |
+| | `0` | The reads are whole: `read_kmer_*` begins at the fragment's end |
+| | `mixed` | Some fragments are of one kind and some of the other, and no column says which |
+| `family_source` | `marianas_name`, `fgbio_tags` | Where `family_pos_*` and `family_neg_*` come from |
+| | `none` | No read has such counts: the columns are empty |
+| | `mixed` | Both kinds, with a warning in the log |
+
+#### Reading a region
+
+A row group holds one contig, sorted by `start`, so a region is read without the rest of the file. A
+fragment that reaches into `[a, b)` can start up to `max_len` before `a`:
+
+```python
+import pyarrow.parquet as pq
+
+path = "sample.fragments.parquet"
+max_len = int(pq.read_metadata(path).metadata[b"max_len"])
+rows = pq.read_table(
+    path,
+    filters=[("chrom", "==", "1"), ("start", ">=", max(0, a - max_len)), ("start", "<", b)],
+).to_pandas()
+rows = rows[rows["end"] > a]
+```
+
+---
+
 ### GC Correction Factors
 
 **File:** `{sample}.correction_factors.tsv` / `{sample}.correction_factors.ontarget.tsv`
@@ -11781,10 +11898,12 @@ writing through it. A link to a feature table is not refused: a
 tool that writes the table writes through it.
 
 **`extract` rewrites this table only in a folder it wrote alone.** It refuses, before writing
-anything, a folder holding any table the output contract declares other than its own record and
-factor table and UXM's, which never reads the BED (in any format), or a record holding a provenance
-column or a stage status (see *Optional stages* below). Either means something read this BED, and a
-new BED would leave that table under its recorded `ran`. The record alone is not enough to tell: a
+anything, a folder holding any table the output contract declares (in any format) other than those
+extraction writes itself (its record, its factor table and the fragments file) and UXM's, which never
+reads the BED. It also refuses a record holding a provenance column or a stage status other than
+`fragment_export`'s, which is extraction's own (see *Optional stages* below). Either means something
+read this BED, and a new BED would leave that table under its recorded `ran`. The record alone is not
+enough to tell: a
 run-all killed before its final stamp, or a folder from before provenance was recorded, has feature
 tables beside a record that looks like extraction's. The output format is one
 of these settings for every tool, `mfsd` included: every CLI defaults to `-F tsv` and Nextflow
@@ -11823,7 +11942,8 @@ and `validate-output` reports it (`STAGE.STALE_TABLE`). A table that cannot be r
 run, naming it.
 
 `{stage}` is one of `uxm`, `mfsd`, `region_mds`, `gene_fsc`, `panel_wps` (each writes its
-own tables); `ocf`, `tfbs` and `atac` (the main OCF, TFBS and ATAC tables: `unavailable` when no
+own tables); `fragment_export` (the [fragments file](#fragments), which `extract` records too: `ran`
+or `not_requested`, since one that cannot be written fails the extraction); `ocf`, `tfbs` and `atac` (the main OCF, TFBS and ATAC tables: `unavailable` when no
 fragment was counted at an OCF region or site, or the regions or sites file is missing); `motif` (the genome-wide motif tables `EndMotif`,
 `EndMotif1mer`, `BreakPointMotif` and `MDS`: `ran` when they are written, `unavailable` for a
 `build-pon` donor given as a fragment BED, whose reads are gone, so no motif can be counted,
@@ -11846,9 +11966,10 @@ only the stages whose outputs it rewrote, each as it ended -- `not_requested`
 included, as `motif --skip-pon` records `mds_z` for the `MDS` it rewrote without
 one -- and only into the copies of this table in the format(s) it wrote its own
 tables in; it creates none. `extract` never clears them:
-into a folder whose record holds a status or a provenance column, written by run-all or by a
-single tool, it stops before writing anything, because a new fragment BED would leave every
-table made from the old one under its recorded `ran`. To re-extract, use a fresh folder. All
+into a folder whose record holds a status (its own `fragment_export` aside) or a provenance column,
+written by run-all or by a single tool, it stops before writing anything, because a new fragment BED
+would leave every table made from the old one under its recorded `ran`. To re-extract, use a fresh
+folder. All
 are absent from directories written before this release, and Nextflow tool-level
 mode writes no metadata table at all, so it records none. `validate-output`
 reads them: see [`validate-output`](../cli/index.md#validate-output).

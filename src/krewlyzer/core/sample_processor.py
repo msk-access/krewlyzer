@@ -2,7 +2,7 @@
 Unified sample extraction for krewlyzer.
 
 This module provides the core extraction infrastructure used by all commands:
-  - krewlyzer extract: Write BED.gz + GC factors
+  - krewlyzer extract: Write BED.gz + GC factors, and the fragments file when asked
   - krewlyzer motif: Write motif files
   - krewlyzer run-all: Full pipeline
   - krewlyzer build-pon: Multi-sample PON building
@@ -68,6 +68,10 @@ from .gc_assets import (
 )
 
 logger = logging.getLogger("krewlyzer.core.sample_processor")
+
+#: The bytes a fragment takes in the fragments file, for `require_space_for_export`: the largest
+#: measured on 12 MSK-ACCESS samples, 16.01, rounded up.
+FRAGMENT_EXPORT_BYTES = 17
 
 
 def write_gc_factor_table(
@@ -145,6 +149,7 @@ class ExtractionResult:
         input_path: Original input file path
         fragment_count: Total fragments passing filters
         bed_path: Path to BED.gz (if write_bed was True)
+        fragments_path: Path to the fragments file (if fragment_export was True)
 
         # Off-target data (unbiased - use for biomarkers)
         em_counts: End motif k-mer counts (256 values for k=4)
@@ -172,6 +177,7 @@ class ExtractionResult:
     input_path: Path
     fragment_count: int = 0
     bed_path: Optional[Path] = None
+    fragments_path: Optional[Path] = None
 
     # Off-target data (primary, unbiased) - dicts map k-mer -> count or (len_bin, gc) -> count
     em_counts: Dict[str, int] = field(default_factory=dict)
@@ -304,10 +310,12 @@ def extract_sample(
     write_bed: bool = True,
     output_dir: Optional[Path] = None,
     sample_name: Optional[str] = None,
-    # Genome for assets
+    # What the fragments file says the run was given
     genome: str = "hg19",
+    assay: Optional[str] = None,
     # GC
     gc_correct: bool = True,
+    fragment_export: bool = False,
 ) -> ExtractionResult:
     """
     Extract cfDNA fragments and motifs from BAM/CRAM in a single pass.
@@ -348,9 +356,12 @@ def extract_sample(
             BED. A sample's folder gets its BED from `extract_to_folder`, which passes a new
             staging folder here
         sample_name: Sample ID (derived from input filename if None)
-        genome: Genome build for asset resolution (default: hg19)
+        genome: Genome build, which the fragments file names (default: hg19)
+        assay: Assay code, which the fragments file names
         gc_correct: Whether this extraction's GC models will be fitted (default: True). Only
             then are the on-target model's expected counts made (`gc_expected_ontarget`).
+        fragment_export: Whether to write `{sample}.fragments.parquet` beside the BED, which it
+            needs: one row for each of its lines (default: False)
 
     Returns:
         ExtractionResult containing all extraction data
@@ -424,6 +435,13 @@ def extract_sample(
         bed_path = output_dir / f"{sample_name}.bed.gz"
         bed_output_arg = str(bed_path)
 
+    fragments_path = None
+    if fragment_export:
+        from krewlyzer.validate.contract import FRAGMENTS_TABLE
+
+        assert output_dir is not None, "output_dir required when fragment_export=True"
+        fragments_path = Path(output_dir) / f"{sample_name}{FRAGMENTS_TABLE}"
+
     # Call Rust extraction engine
     try:
         result = _core.extract_motif.process_bam_parallel(
@@ -442,6 +460,12 @@ def extract_sample(
             require_proper_pair,
             True,  # silent=True (no Rust progress bar)
             gc_correct,
+            output_fragments_path=str(fragments_path) if fragments_path else None,
+            fragments_settings={
+                "krewlyzer_version": __version__,
+                "genome": genome,
+                "assay": assay or "",
+            },
         )
     except Exception as e:
         logger.error(f"Rust extraction failed: {e}")
@@ -508,6 +532,7 @@ def extract_sample(
         input_path=input_path,
         fragment_count=fragment_count,
         bed_path=bed_path,
+        fragments_path=fragments_path,
         em_counts=em_counts,
         bpm_counts=bpm_counts,
         gc_observations=gc_observations,
@@ -980,6 +1005,10 @@ def write_extraction_outputs(
         EXTRACTION_VERSION: __version__,
         # What this folder's tables are written in, so a rerun in another format is refused.
         TABLE_FORMATS: table_formats(output_format=output_format, compress=compress),
+        # Extraction's own stage (`contract.EXTRACTION_STAGES`). It has no "failed": a fragments
+        # file that cannot be written fails the extraction, which then writes no record.
+        "fragment_export_status": "ran" if result.fragments_path else "not_requested",
+        "fragment_export_error": "",
     }
 
     # Compute GC correction factors. The record and `outputs` say a table exists only when one
@@ -1067,6 +1096,34 @@ def write_extraction_outputs(
     return outputs
 
 
+def require_space_for_export(bam: Path, folder: Path) -> None:
+    """Refuse an extraction whose fragments file will not fit beside ``folder``'s other files.
+
+    For before the pass over the BAM: a disk that fills up otherwise stops the run near its end.
+    The size is told from the reads the BAM's index counts, two a fragment, so it is too large
+    where the filters leave many out. A CRAM's index counts none: a warning says that nothing was
+    checked. Raises OSError with both sizes.
+    """
+    import pysam
+
+    with pysam.AlignmentFile(str(bam)) as reads:
+        mapped = sum(contig.mapped for contig in reads.get_index_statistics())
+    if not mapped:
+        logger.warning(
+            f"{bam.name}: its index holds no read counts (a CRAM's never does), so the room the "
+            f"fragments file needs in {folder.name}/ was not checked"
+        )
+        return
+    need = mapped / 2 * FRAGMENT_EXPORT_BYTES
+    free = shutil.disk_usage(folder).free
+    if free < need:
+        raise OSError(
+            f"the fragments file needs about {need / 1e6:,.1f} MB, and {folder.name}/ is on a "
+            f"disk with {free / 1e6:,.1f} MB free (a quota is not seen here, and can leave less). "
+            "Free some space, use another output folder, or run without --fragment-export"
+        )
+
+
 def extract_to_folder(
     input_path: Path,
     reference: Path,
@@ -1085,12 +1142,14 @@ def extract_to_folder(
     genome: str = "hg19",
     assay: Optional[str] = None,
     compute_gc_factors: bool = True,
+    fragment_export: bool = False,
     output_format: str,
     compress: bool,
 ) -> Tuple[ExtractionResult, Dict[str, Path]]:
-    """Extract a BAM into a sample's folder: its BED, index, GC factor tables and record, or none.
+    """Extract a BAM into a sample's folder: its BED, index, GC factor tables, record and, with
+    ``fragment_export``, its fragments file, or none of them.
 
-    The one way extract, run-all and the PON build put an extraction in a folder. The four are one
+    The one way extract, run-all and the PON build put an extraction in a folder. They are one
     set: the record vouches for the BED's filters and for the tables fitted on it, and run-all
     reuses the BED on the record's word. They were written in place, one after another, and the
     earlier run's tables were removed before the engine read anything, so a rerun that failed (a
@@ -1109,7 +1168,7 @@ def extract_to_folder(
     the earlier one is still there, so the folder briefly needs room for both.
 
     Arguments are `extract_sample`'s and `write_extraction_outputs`'. Returns the result, its
-    ``bed_path`` in ``output_dir``, and what `write_extraction_outputs` wrote, by its names in
+    ``bed_path`` and ``fragments_path`` in ``output_dir``, and what `write_extraction_outputs` wrote, by its names in
     ``output_dir`` (a GC factor table by `factor_table_path`'s, whose extension the writer sets).
     """
     # A GC reference that cannot be used fails the extraction. Checked here, before the pass over
@@ -1118,6 +1177,8 @@ def extract_to_folder(
         require_gc_reference(genome)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    if fragment_export:
+        require_space_for_export(Path(input_path), output_dir)
     stale = sorted(
         p.name
         for p in output_dir.iterdir()
@@ -1147,7 +1208,9 @@ def extract_to_folder(
             output_dir=stage,
             sample_name=sample_name,
             genome=genome,
+            assay=assay,
             gc_correct=compute_gc_factors,
+            fragment_export=fragment_export,
         )
         written = write_extraction_outputs(
             result,
@@ -1168,6 +1231,8 @@ def extract_to_folder(
                 "nothing reads it, and it can be deleted"
             )
     result.bed_path = output_dir / f"{sample_name}.bed.gz"
+    if result.fragments_path is not None:
+        result.fragments_path = output_dir / result.fragments_path.name
     return result, {kind: output_dir / path.name for kind, path in written.items()}
 
 
@@ -1189,7 +1254,9 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
 
     The earlier run's GC factor tables and index go too, whether or not this run wrote its own
     (`remove_factor_tables`): a table belongs to the BED it was fitted on, so a run that fits none,
-    or writes another format, must not leave the earlier run's beside its own BED.
+    or writes another format, must not leave the earlier run's beside its own BED. So does the
+    earlier fragments file, whose rows are the earlier BED's lines; a warning names it when this
+    run writes none in its place.
 
     So do the earlier run's feature tables (`feature_tables`), with its record and before anything
     moves: each was made from the BED this one replaces. Only run-all replaces an extraction beside
@@ -1202,6 +1269,8 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
     it is. It goes first, before that record: a rerun stopped after the record went left nothing
     to say the table was another code's, and its retry kept it under its own.
     """
+    from krewlyzer.validate.contract import FRAGMENTS_TABLE
+
     uxm, other_code = uxm_tables_of_other_code(output_dir, sample)
     staged = sorted(stage.iterdir())
     records = [p for p in staged if p.name.startswith(f"{sample}.metadata.")]
@@ -1233,6 +1302,18 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
             )
         remove_factor_tables(output_dir, sample)
         (output_dir / f"{sample}.bed.gz.tbi").unlink(missing_ok=True)
+        export = f"{sample}{FRAGMENTS_TABLE}"
+        if (
+            remove_earlier_tables(
+                [output_dir / export],
+                "which the earlier run wrote beside the BED this extraction replaces",
+            )
+            and not (stage / export).exists()
+        ):
+            logger.warning(
+                f"{sample}: removed the earlier run's {export}, written beside the BED this "
+                "extraction replaces; --fragment-export writes one for the new BED"
+            )
         for path in [p for p in staged if p not in records] + records:
             os.replace(path, output_dir / path.name)
     except BaseException as e:

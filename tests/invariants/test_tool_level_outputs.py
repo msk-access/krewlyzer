@@ -62,7 +62,8 @@ def written(request, tmp_path_factory) -> Dict[str, List[str]]:
     fmt, panel = CONFIGS[request.param]
     root = tmp_path_factory.mktemp(request.param)
     s = make_sample(root / "in", BASELINE)
-    folders = run_tools(s, root, fmt, panel, write_vcf(root / "v.vcf"))
+    vcf = write_vcf(root / "v.vcf")
+    folders = run_tools(s, root, fmt, panel, vcf, fragment_export=True)
     return {
         # Extraction's own outputs are everything it wrote but its logs.
         module: _left(folder, ("*.log", "*.json") if module == "extract" else _STAGED)

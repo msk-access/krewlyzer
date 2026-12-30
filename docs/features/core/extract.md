@@ -63,6 +63,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--maxlen` | | INT | 1000 | Maximum fragment length |
 | `--skip-duplicates` | | FLAG | True | Skip duplicate reads |
 | `--require-proper-pair` | | FLAG | True | Require proper read pairs |
+| `--fragment-export` | | FLAG | | Also write `{sample}.fragments.parquet`, [a row for each fragment](#the-fragments-file) |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
 | `--verbose` | `-v` | FLAG | | Enable verbose logging |
 | `--threads` | `-t` | INT | 0 | Number of threads (0=all) |
@@ -77,6 +78,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `{sample}.bed.gz.tbi` | Tabix index for random access |
 | `{sample}.metadata.tsv`  | Run statistics and configuration (tabular) |
 | `{sample}.correction_factors.tsv` | GC correction factors (with --gc-correct), when at least one length bin had enough fragments to fit |
+| `{sample}.fragments.parquet` | With `--fragment-export`: a row for each line of the BED |
 
 `{sample}.metadata.*` is the sample's record, and downstream's completion marker. It repeats the
 filters this run applied (`filters_mapq`, `filters_min_length`, `filters_max_length`,
@@ -110,11 +112,11 @@ record naming this run's code. The tools reading the BED
 cannot extract: under such a record, the folder's or the one beside
 a BED they are given from another folder, they compare the target BED by name only and say so
 in a WARNING, and their on-target tables are corrected with the GC
-factors fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record
-or a GC factor table is a link to a file elsewhere: every check would read it as this folder's own,
+factors fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record,
+a GC factor table or the fragments file is a link to a file elsewhere: every check would read it as this folder's own,
 and the record is stamped in place, through the link into the other folder.
 
-A rerun writes its BED, index, GC factor tables and record into a hidden folder inside the output
+A rerun writes its BED, index, GC factor tables, fragments file and record into a hidden folder inside the output
 folder (`.{sample}.extracting.*`) and moves them in only once every one is written, so a rerun
 that fails before then (a BAM damaged mid-file, a full disk while the BED, its index, a GC factor
 table or the record is written, a GC reference that cannot be read, Ctrl-C) exits non-zero and
@@ -141,6 +143,26 @@ PON build's for each donor, work the same way.
 `--chromosomes` was removed. It was accepted and ignored, so a run asking for one chromosome
 wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:
 to lower memory, lower `--threads`.
+
+### The Fragments File
+
+The BED keeps four values of each fragment: `chrom`, `start`, `end` and GC. `--fragment-export` also
+writes `{sample}.fragments.parquet`, with what else the fragment's two reads say of it: how they
+align, their qualities, clips and first 8 bases, the raw reads behind a consensus read, and the
+fragment's distance to the nearest target. Row *i* of the file is line *i* of the BED.
+[Output files](../../reference/output-files.md#fragments) lists its 48 columns and shows how to read
+one region of it.
+
+- No feature is computed from it, and no other output changes when it is written.
+- It is as sensitive as the BAM. Keep it where the BAM may be kept.
+- Expect 12 to 16 bytes a fragment: about 150 MB for 10 million fragments. Before the pass over the BAM,
+  the run stops if the disk has less than 17 bytes free for every two reads that the BAM's index
+  counts. It does not see a quota. A CRAM's index counts no reads, so there the run says that
+  nothing was checked, and goes on.
+- It is one set with its BED. `run-all` keeps both when it reuses the BED, with or without the flag.
+  When it extracts again without the flag, it removes the earlier file and names it in a warning. With
+  the flag, over a BED that has none, it extracts again.
+- The record says whether the run wrote one: `fragment_export_status` is `ran` or `not_requested`.
 
 ### How a Fragment's Two Reads Are Used
 

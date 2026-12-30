@@ -19,8 +19,11 @@ import gzip
 import hashlib
 import os
 import re
+import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
+import pysam
 import pytest
 from typer.testing import CliRunner
 
@@ -50,8 +53,9 @@ def samples(tmp_path_factory):
 
 
 def _extract(bam_sample, out, assets, *extra, fmt="parquet"):
-    """`extract` in panel mode, so the set holds both factor tables when they fit. The targets and
-    blacklist are always the first sample's, so the configuration guard passes every rerun.
+    """`extract` in panel mode, so the set holds both factor tables when they fit, and with the
+    fragments file. The targets and blacklist are always the first sample's, so the configuration
+    guard passes every rerun.
     """
     return CliRunner().invoke(
         app,
@@ -75,6 +79,7 @@ def _extract(bam_sample, out, assets, *extra, fmt="parquet"):
                 fmt,
                 "-t",
                 1,
+                "--fragment-export",
                 *extra,
             )
         ],
@@ -101,6 +106,7 @@ def _earlier_run(samples, out, fmt="parquet") -> dict:
         f"{SAMPLE}.bed.gz",
         f"{SAMPLE}.bed.gz.tbi",
         f"{SAMPLE}.correction_factors.parquet",
+        f"{SAMPLE}.fragments.parquet",
         f"{SAMPLE}.metadata.parquet",
     ):
         assert name in state, f"the earlier run wrote no {name}: {sorted(state)}"
@@ -143,6 +149,24 @@ def _engine_fails_while_writing(monkeypatch) -> list:
         raise error
 
     monkeypatch.setattr(_core.extract_motif, "process_bam_parallel", cut_short)
+    return fired
+
+
+def _engine_cannot_create_the_fragments_file(monkeypatch) -> list:
+    """The engine itself fails: a folder stands where the fragments file goes."""
+    fired: list = []
+    real_pass = _core.extract_motif.process_bam_parallel
+
+    def obstructed(*args, **kwargs):
+        Path(kwargs["output_fragments_path"]).mkdir()
+        try:
+            return real_pass(*args, **kwargs)
+        except OSError as error:
+            assert f"{SAMPLE}.fragments.parquet" in str(error), error
+            fired.append(error)
+            raise
+
+    monkeypatch.setattr(_core.extract_motif, "process_bam_parallel", obstructed)
     return fired
 
 
@@ -251,6 +275,7 @@ def _record_write_fails(monkeypatch) -> list:
 FAILURES = {
     "before the BED is written": _engine_refuses_before_writing,
     "while the BED is written": _engine_fails_while_writing,
+    "when the fragments file cannot be created": _engine_cannot_create_the_fragments_file,
     "while the off-target table is written": _table_write_fails("off_target"),
     "while the on-target table is written": _table_write_fails("on_target"),
     "when Rust cannot create a table": _rust_cannot_create_a_table,
@@ -495,6 +520,53 @@ def test_run_all_and_the_pon_build_refuse_an_unusable_gc_reference_before_the_pa
     assert said([str(raised.value)], reference), raised.value
     assert _state(run_all_out) == run_all_before
     assert _state(pon_out) == pon_before
+
+
+@pytest.mark.parametrize(
+    "reads, room, code, says",
+    [
+        ("bam", 0.99, 1, "a quota is not seen"),
+        ("bam", 1, None, None),
+        ("cram", 0, None, "its index holds no read counts"),
+    ],
+    ids=["too-little", "just-enough", "a-cram"],
+)
+def test_an_export_that_cannot_fit_is_refused_before_the_pass(
+    samples, tmp_path, monkeypatch, caplog, reads, room, code, says
+):
+    """The fragments file of a deep sample is several times its BED, and a disk it fills stops the
+    run at its end, after the whole pass. The room it needs is told from the reads the BAM's
+    index counts; a CRAM's index counts none, so its run goes on, and says so."""
+    first, _ = samples
+    out = tmp_path / "out"
+    before = _extracted_without_gc(first, out)
+    with pysam.AlignmentFile(str(first.bam)) as bam:
+        need = bam.mapped / 2 * sample_processor.FRAGMENT_EXPORT_BYTES
+        source = first.bam
+        if reads == "cram":
+            source = tmp_path / "reads.cram"
+            with pysam.AlignmentFile(
+                str(source), "wc", template=bam, reference_filename=str(first.reference)
+            ) as cram:
+                for read in bam:
+                    cram.write(read)
+            pysam.index(str(source))
+    free = int(need * room)
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda path: SimpleNamespace(free=free, total=0, used=0)
+    )
+    passes = _extraction_passes(monkeypatch)
+
+    assert synth_run_all(first, out, bam_input=source, fragment_export=True) == code
+
+    said = " ".join(r.getMessage() for r in caplog.records if r.levelname != "INFO")
+    if code:
+        assert passes == [], "the pass ran before the export was refused"
+        assert _state(out) == before
+        assert f"{need / 1e6:,.1f} MB" in said and f"{free / 1e6:,.1f} MB" in said, said
+    else:
+        assert f"{SAMPLE}.fragments.parquet" in _state(out)
+    assert says is None or says in said, said
 
 
 def _refuse_moving(monkeypatch, refused: str, stop: type = OSError) -> None:

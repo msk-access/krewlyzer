@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 
 class Vary(str, Enum):
@@ -300,6 +300,76 @@ _WPS_PON_COLS: Tuple[ColumnRule, ...] = (
 )
 
 
+def _of_each_read(name: str, **rule: Any) -> Tuple[ColumnRule, ColumnRule]:
+    """A column of the left read and the same of the right one."""
+    return ColumnRule(f"{name}_left", **rule), ColumnRule(f"{name}_right", **rule)
+
+
+#: A row for each line of the fragment BED (`fragments.rs`), so tens of millions: read in part.
+FRAGMENTS_TABLE = ".fragments.parquet"
+
+_INWARD = "nearly every pair points inwards: left read forward, right read reverse"
+_SOFT_CLIP = "0 from an aligner that aligns whole reads, as Bowtie 2 does by default"
+_HARD_CLIP = "0 unless a tool hard-clipped primary reads, as fgbio's ClipBam does"
+_FAMILY = "only Marianas read names and fgbio tags hold it"
+_FGBIO = "only fgbio tags hold it"
+_TAG = "an aligner may not write the tag"
+_QUALITY = "a BAM may hold no base qualities (`*` in SAM)"
+
+_FRAGMENTS_COLS: Tuple[ColumnRule, ...] = (
+    label("chrom", "the first rows, which are what is checked, lie on one contig"),
+    metric("start"),
+    metric("end"),
+    ColumnRule("joined", Kind.STRING),
+    metric("outer_start_shift"),
+    metric("outer_end_shift"),
+    metric("r1_is_left"),
+    ColumnRule(
+        "proper_pair",
+        vary=Vary.NEVER,
+        constant_reason="Marianas BAMs never set it, and fgbio's do on nearly every pair",
+    ),
+    ColumnRule(
+        "is_duplicate",
+        vary=Vary.NEVER,
+        constant_reason="duplicates are skipped unless a run asks for them",
+    ),
+    ColumnRule(
+        "has_supplementary",
+        vary=Vary.NEVER,
+        constant_reason="an aligner may split no read",
+    ),
+    metric("left_span"),
+    metric("right_span"),
+    ColumnRule("left_reverse", vary=Vary.NEVER, constant_reason=_INWARD),
+    ColumnRule("right_reverse", vary=Vary.NEVER, constant_reason=_INWARD),
+    *_of_each_read("ins_bp"),
+    *_of_each_read("del_bp"),
+    *_of_each_read("mapq"),
+    *_of_each_read("mean_bq", sparse_reason=_QUALITY),
+    *_of_each_read("nm", sparse_reason=_TAG),
+    *_of_each_read("as", sparse_reason=_TAG),
+    *_of_each_read("soft_clip_end", vary=Vary.NEVER, constant_reason=_SOFT_CLIP),
+    *_of_each_read("soft_clip_inner", vary=Vary.NEVER, constant_reason=_SOFT_CLIP),
+    *_of_each_read("hard_clip_end", vary=Vary.NEVER, constant_reason=_HARD_CLIP),
+    *_of_each_read("hard_clip_inner", vary=Vary.NEVER, constant_reason=_HARD_CLIP),
+    *_of_each_read("read_kmer"),
+    *_of_each_read("end_mismatch"),
+    *_of_each_read("family_pos", sparse_reason=_FAMILY),
+    *_of_each_read("family_neg", sparse_reason=_FAMILY),
+    ColumnRule("consensus_depth_max", sparse_reason=_FGBIO),
+    ColumnRule("consensus_depth_min", sparse_reason=_FGBIO),
+    ColumnRule("consensus_error", sparse_reason=_FGBIO),
+    metric("gc"),
+    ColumnRule(
+        "target_overlap_bp",
+        vary=Vary.NEVER,
+        constant_reason="no target may lie where the first rows, which are what is checked, do",
+    ),
+    ColumnRule("target_distance", sparse_reason="a run without targets has none"),
+)
+
+
 #: The tables run-all's motif step and `motif` write, on- and off-target. A rerun of `motif`
 #: replaces them, so they are its own (`output_provenance.refuse_tables_of_unrecorded_filters`),
 #: and run-all reuses them only when all of this run's exist.
@@ -314,7 +384,7 @@ MOTIF_TABLES: Tuple[str, ...] = (
 )
 
 
-#: The stages whose tables a run may not write, and the tables each one writes. Three kinds:
+#: The stages whose tables a run may not write, and the tables each one writes. Four kinds:
 #:
 #: - The optional stages run-all carries on past. run-all keeps going when one of these fails,
 #:   by design, so that one stage cannot cost a sample its other features.
@@ -326,6 +396,7 @@ MOTIF_TABLES: Tuple[str, ...] = (
 #:   there), and removes an earlier run's copy when none did (#143), so each is this run's or
 #:   absent; the record says which. OCF's, TFBS's and ATAC's main tables are written the same
 #:   way: a run can count no fragment at any of their regions or sites.
+#: - The fragments file (`fragment_export`), which extraction writes beside the BED when asked.
 #:
 #: What happened is recorded per sample as `{stage}_status` and `{stage}_error` in
 #: `{sample}.metadata` (`output_provenance.record_stage_outcomes`), and the gate reads it: a
@@ -366,6 +437,7 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
         ".BreakPointMotif.ontarget.parquet",
         ".MDS.ontarget.parquet",
     ),
+    "fragment_export": (FRAGMENTS_TABLE,),
 }
 
 #: Stages that add columns to a table another stage writes, rather than a table of their own:
@@ -374,6 +446,10 @@ STAGE_TABLES: Dict[str, Tuple[str, ...]] = {
 COLUMN_STAGES: Tuple[str, ...] = ("mds_z", "mds_z_ontarget", "region_mds_z")
 
 STAGES: Tuple[str, ...] = (*STAGE_TABLES, *COLUMN_STAGES)
+
+#: The stages extraction runs and records itself. In a record they are no sign that a later run
+#: read the BED (`output_provenance.refuse_to_replace_a_later_record`).
+EXTRACTION_STAGES: Tuple[str, ...] = ("fragment_export",)
 
 
 def stage_of(table: str) -> Optional[str]:
@@ -674,6 +750,7 @@ CONTRACT: Tuple[TableRule, ...] = (
         checks=("uxm_shares_follow_total",),
         consumed=False,
     ),
+    TableRule(FRAGMENTS_TABLE, _FRAGMENTS_COLS, scan_rows=100_000, consumed=False),
     # -- completion marker --------------------------------------------------
     TableRule(
         ".metadata.parquet",
@@ -879,8 +956,13 @@ NOT_CONSUMED: Tuple[str, ...] = (
     ".ATAC.ontarget.sync.parquet",
 )
 
-#: What extraction itself writes beside the BED: the sample's record and its GC factor table.
-EXTRACTION_TABLES: Tuple[str, ...] = (COMPLETION_MARKER, ".correction_factors.parquet")
+#: What extraction itself writes beside the BED: the sample's record, its GC factor table and the
+#: fragments file.
+EXTRACTION_TABLES: Tuple[str, ...] = (
+    COMPLETION_MARKER,
+    ".correction_factors.parquet",
+    FRAGMENTS_TABLE,
+)
 
 
 def feature_table_suffixes() -> Tuple[str, ...]:

@@ -33,7 +33,8 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use log::{info, warn, debug};
 use crate::contigs::ContigNames;
-use crate::fragment::{is_marianas, tlen_span, Placement, MARIANAS_TRIM};
+use crate::fragment::{tlen_span, Placement, MARIANAS_TRIM};
+use crate::molecule::{count_tag, MarianasCounts};
 use crate::inputs::{open_bam, open_reference, Reference};
 
 // ============================================================================
@@ -245,54 +246,12 @@ impl VariantResult {
 /// - Family size 10: weight 2.3
 /// - Family size 50: weight 3.9
 fn get_duplex_weight(record: &bam::Record) -> f64 {
-    use rust_htslib::bam::record::Aux;
-    
-    // Method 1: fgbio/picard cD tag (duplex consensus depth)
-    // cD = maximum depth of raw reads at any point in the duplex consensus
-    if let Ok(aux) = record.aux(b"cD") {
-        let depth = match aux {
-            Aux::I8(v) => v as f64,
-            Aux::U8(v) => v as f64,
-            Aux::I16(v) => v as f64,
-            Aux::U16(v) => v as f64,
-            Aux::I32(v) => v as f64,
-            Aux::U32(v) => v as f64,
-            _ => 0.0,
-        };
-        if depth > 0.0 {
-            return depth.ln().max(1.0);
-        }
-    }
-    
-    // Method 2: Marianas read name format
-    // Format: Marianas:UMI:chr:start:posCount:negCount:chr2:start2:pos2:neg2
-    if is_marianas(record.qname()) {
-        if let Some(family_size) = std::str::from_utf8(record.qname()).ok().and_then(parse_marianas_family) {
-            if family_size > 0 {
-                return (family_size as f64).ln().max(1.0);
-            }
-        }
-    }
-    
-    1.0  // Default: no duplex weighting
-}
-
-/// Parse Marianas read name to extract family size
-/// 
-/// Read name format: Marianas:UMI:contig:start:posCount:negCount:contig2:start2:pos2:neg2
-/// Family size = posCount + negCount (for read1, fields 4 and 5)
-/// 
-/// Example: "Marianas:ACT+TTA:2:48033828:4:3:2:48033899:4:3"
-/// → posCount=4, negCount=3, family_size=7
-fn parse_marianas_family(qname: &str) -> Option<u32> {
-    let parts: Vec<&str> = qname.split(':').collect();
-    if parts.len() >= 6 {
-        let pos_count: u32 = parts[4].parse().ok()?;
-        let neg_count: u32 = parts[5].parse().ok()?;
-        Some(pos_count + neg_count)
-    } else {
-        None
-    }
+    let family_size = count_tag(record, b"cD").filter(|&depth| depth > 0).map(f64::from).or_else(|| {
+        let (pos, neg) = MarianasCounts::of(record.qname())?.first;
+        Some(f64::from(pos) + f64::from(neg)).filter(|&size| size > 0.0)
+    });
+    // No family size: no duplex weighting
+    family_size.map_or(1.0, |size| size.ln().max(1.0))
 }
 
 

@@ -34,6 +34,8 @@ pub mod output_utils;
 
 pub mod filters;
 pub mod fragment;        // One fragment, from both its reads
+pub mod fragments;       // The fragments file: one row per line of the BED
+pub mod molecule;        // The raw reads behind a consensus read, from its name or tags
 pub mod bed;
 pub mod fsc;
 pub mod fsd;

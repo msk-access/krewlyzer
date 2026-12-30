@@ -17,7 +17,7 @@ from typing import Dict, List
 import numpy as np
 import pandas as pd
 
-from krewlyzer.validate.contract import CONTRACT, Kind, TableRule
+from krewlyzer.validate.contract import CONTRACT, Kind, TableRule, Vary
 
 CHROMS = [f"chr{i}" for i in range(1, 6)]
 
@@ -240,7 +240,8 @@ def build_frame(
     frame: Dict[str, object] = {}
     for col in rule.columns:
         if col.kind is Kind.STRING:
-            frame[col.name] = [f"{col.name}_{i}" for i in range(n)]
+            first = 0 if col.vary is Vary.NEVER else sample_idx
+            frame[col.name] = [f"{col.name}_{first + i}" for i in range(n)]
         elif col.kind is Kind.LIST:
             frame[col.name] = [rng.random(8) + offset for _ in range(n)]
         else:

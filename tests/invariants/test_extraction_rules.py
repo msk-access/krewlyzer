@@ -23,10 +23,11 @@ import random
 import resource
 from collections import Counter, defaultdict
 from copy import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
 
+import pyarrow.parquet as pq
 import pysam
 import pytest
 
@@ -96,6 +97,20 @@ WRITTEN = ("pairs_agree", "pairs_disagree", "mate_absent", "mate_rejected")
 JOINED = WRITTEN + ("first_absent", "first_rejected")
 
 
+#: What is compared of the fragments file: what the BED holds, and the columns that the truth
+#: sample's cases have alike. The truth sample has the others.
+EXPORTED = (
+    "chrom",
+    "start",
+    "end",
+    "gc",
+    "left_reverse",
+    "right_reverse",
+    "proper_pair",
+    "is_duplicate",
+)
+
+
 def _counters() -> Tuple[Dict, Dict]:
     return Counter(), Counter()
 
@@ -105,6 +120,8 @@ class Extraction:
     """What an extraction gives. Each pair is (off-target, on-target)."""
 
     rows: List[Tuple[str, int, int, str]] = field(default_factory=list)
+    #: The fragments file's, as the columns ``EXPORTED``.
+    exported: List[Tuple] = field(default_factory=list)
     end_motifs: Tuple[Dict, Dict] = field(default_factory=_counters)
     bp_motifs: Tuple[Dict, Dict] = field(default_factory=_counters)
     gc: Tuple[Dict, Dict] = field(default_factory=_counters)
@@ -264,6 +281,9 @@ class _Read(NamedTuple):
     fragment: Tuple[int, int]  # as this read alone places it
     passes: bool
     blacklisted: bool
+    is_left: bool  # by its template length
+    is_reverse: bool
+    flags: Tuple[bool, bool]  # proper pair, duplicate
 
 
 def _fragments(reads: List[_Read]) -> Iterator[Dict[bool, _Read]]:
@@ -302,12 +322,20 @@ def _how_joined(first: Optional[_Read], second: Optional[_Read]) -> Optional[str
     return None
 
 
+def _exported(first: _Read, second: Optional[_Read]) -> Tuple:
+    """Whether the left and the right read are reverse, and read 1's flags."""
+    reverse = first.is_reverse, second.is_reverse if second is not None else None
+    return (*(reverse if first.is_left else reverse[::-1]), *first.flags)
+
+
 def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extraction:
     """What the extractor should give, one read at a time in the BAM's order."""
     out = Extraction()
     n_absent = n_restored = n_from_reference = 0
     context = math.ceil(settings.kmer / 2)
-    rows: Dict[str, List[Tuple[str, int, int, str]]] = {c.name: [] for c in CONTIGS}
+    rows: Dict[str, List[Tuple[int, int, Optional[str], _Read]]] = {
+        c.name: [] for c in CONTIGS
+    }
     named: Dict[Tuple[str, int, str], List[_Read]] = defaultdict(list)
     with pysam.AlignmentFile(str(bam)) as handle:
         for read in handle.fetch(until_eof=True):
@@ -361,17 +389,19 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
             owner, mate = read.reference_start, read.next_reference_start
             if mate >= 0 and abs(mate - owner) <= MAX_LEN:
                 owner = min(owner, mate)
-            named[contig, owner // CHUNK, read.query_name].append(
-                _Read(
-                    read.is_read1,
-                    read.reference_start,
-                    first,
-                    last,
-                    (start, end),
-                    passes,
-                    blacklisted,
-                )
+            this = _Read(
+                read.is_read1,
+                read.reference_start,
+                first,
+                last,
+                (start, end),
+                passes,
+                blacklisted,
+                read.template_length >= 0,
+                read.is_reverse,
+                (read.is_proper_pair, read.is_duplicate),
             )
+            named[contig, owner // CHUNK, read.query_name].append(this)
             if blacklisted or not passes:
                 continue
             on = int(settings.targets and _hits(TARGETS, contig, start, end))
@@ -381,7 +411,7 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
             if read.is_read1:
                 out.count += 1
                 n_restored += trimmed
-                gc = 0.0
+                gc = None
                 if seq is None:
                     n_absent += 1
                 else:
@@ -390,8 +420,9 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
                     if acgt:
                         gc = (insert.count("G") + insert.count("C")) / acgt
                     length_bin = min(max(length - 60, 0) // 5, 67)
-                    out.gc[on][length_bin, math.floor(gc * 100 + 0.5)] += 1
-                rows[contig].append((contig, start, end, f"{gc:.4f}"))
+                    out.gc[on][length_bin, math.floor((gc or 0.0) * 100 + 0.5)] += 1
+                shown = None if gc is None else f"{gc:.4f}"
+                rows[contig].append((start, end, shown, this))
 
             # One end motif and one breakpoint motif per read, from its 5' end. A trimmed read no
             # longer holds the fragment's end: there the reference says what it was.
@@ -419,13 +450,19 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
                 breakpoint_motif = before + motif[:context]
             out.bp_motifs[on][breakpoint_motif] += 1
 
+    fragments = [f for reads in named.values() for f in _fragments(reads)]
+    second = {id(f[True]): f.get(False) for f in fragments if True in f}
     for contig in CONTIGS:  # the header's order; by start, ties in the BAM's order
-        out.rows += sorted(rows[contig.name], key=lambda row: row[1])
-    joined = Counter(
-        _how_joined(fragment.get(True), fragment.get(False))
-        for reads in named.values()
-        for fragment in _fragments(reads)
-    )
+        for start, end, shown, first in sorted(
+            rows[contig.name], key=lambda row: row[0]
+        ):
+            # The BED has 0 where there is no GC, the fragments file nothing.
+            out.rows.append((contig.name, start, end, shown or "0.0000"))
+            out.exported.append(
+                (contig.name.removeprefix("chr"), start, end, shown)
+                + _exported(first, second[id(first)])
+            )
+    joined = Counter(_how_joined(f.get(True), f.get(False)) for f in fragments)
     out.counts = {how: joined[how] for how in JOINED}
     out.counts.update(
         fragments_on_missing_contig=n_absent,
@@ -448,10 +485,18 @@ def _write_regions(path: Path, regions, prefix: str) -> str:
     return str(path)
 
 
+BED, EXPORT = "fragments.bed.gz", "fragments.parquet"
+
+
 def extracted(
-    bam: Path, reference: Path, settings: Settings, directory: Path, threads: int = 1
+    bam: Path,
+    reference: Path,
+    settings: Settings,
+    directory: Path,
+    threads: int = 1,
+    export: bool = True,
 ) -> Extraction:
-    bed = directory / "fragments.bed.gz"
+    bed = directory / BED
     targets = blacklist = None
     if settings.targets:
         targets = _write_regions(directory / "targets.bed", TARGETS, settings.prefix)
@@ -475,6 +520,8 @@ def extracted(
             settings.skip_duplicates,
             settings.require_proper_pair,
             True,  # silent
+            output_fragments_path=str(directory / EXPORT) if export else None,
+            fragments_settings={},
         )
     )
     rows = []
@@ -482,7 +529,16 @@ def extracted(
         for line in fh:
             contig, a, b, gc_text = line.rstrip("\n").split("\t")
             rows.append((contig, int(a), int(b), gc_text))
-    return Extraction(rows, (end, end_on), (bp, bp_on), (gc, gc_on), count, counts)
+    exported = []
+    if export:
+        for row in pq.read_table(
+            directory / EXPORT, columns=list(EXPORTED)
+        ).to_pylist():
+            shown = None if row["gc"] is None else f"{row['gc']:.4f}"
+            exported.append(tuple({**row, "gc": shown}[name] for name in EXPORTED))
+    return Extraction(
+        rows, exported, (end, end_on), (bp, bp_on), (gc, gc_on), count, counts
+    )
 
 
 # --------------------------------------------------------------------------
@@ -521,6 +577,14 @@ def test_extraction_does_what_its_rules_say(settings, bams, reference, tmp_path)
     assert sum(want.counts[how] for how in WRITTEN) == len(want.rows)
     assert extracted(bam, fasta, settings, tmp_path) == want
 
+    # Without the export: nothing else changes.
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    got = extracted(bam, fasta, settings, alone, export=False)
+    assert replace(got, exported=want.exported) == want
+    assert (alone / BED).read_bytes() == (tmp_path / BED).read_bytes()
+    assert not (alone / EXPORT).exists()
+
 
 def _apart(function, *args):
     """``function(*args)`` in a process of its own, killed after a minute: the extractor's threads
@@ -537,6 +601,63 @@ def test_threads_change_nothing(bams, reference, tmp_path):
     apart.mkdir()
     several = _apart(extracted, bam, fasta, settings, apart, 8)
     assert several == extracted(bam, fasta, settings, tmp_path)
+    assert (apart / EXPORT).read_bytes() == (tmp_path / EXPORT).read_bytes()
+
+
+def test_a_region_read_from_max_len_before_it_misses_no_fragment(
+    bams, reference, tmp_path
+):
+    """The documented way to read a region ``[a, b)`` of the fragments file: rows are sorted by
+    ``start``, and a fragment that reaches into the region starts at most ``max_len`` before it.
+    """
+    fasta, _ = reference
+    extracted(bams[""], fasta, SETTINGS[0], tmp_path)
+    path = tmp_path / EXPORT
+    max_len = int(pq.read_metadata(path).metadata[b"max_len"])
+    everything = pq.read_table(path).to_pylist()
+    rng = random.Random(0)
+    n_found = 0
+    for _ in range(50):
+        contig, a, _ = _place(rng, 100)
+        b, chrom = a + rng.randint(1, 500), contig.name.removeprefix("chr")
+        read = pq.read_table(
+            path,
+            filters=[
+                ("chrom", "==", chrom),
+                ("start", ">=", max(0, a - max_len)),
+                ("start", "<", b),
+            ],
+        ).to_pylist()
+        found = [row for row in read if row["end"] > a]
+        assert found == [
+            row
+            for row in everything
+            if row["chrom"] == chrom and row["start"] < b and row["end"] > a
+        ]
+        n_found += len(found)
+    assert n_found > 500, "the regions hold too few fragments"
+
+
+def test_rows_of_many_contigs_can_be_sorted_together(tmp_path):
+    """A GRCh38 BAM can have hundreds of contigs. Each row group has its own list of contig names,
+    and pyarrow puts them into one when it sorts, copies or joins rows."""
+    contigs = [Contig(f"chr{i}", 1_000) for i in range(300)]
+    bam, fasta = tmp_path / "contigs.bam", tmp_path / "contigs.fa"
+    fasta.write_text("".join(f">{c.name}\n{'A' * c.length}\n" for c in contigs))
+    pysam.faidx(str(fasta))
+    with pysam.AlignmentFile(str(bam), "wb", header=_header(contigs)) as out:
+        for tid, contig in enumerate(contigs):
+            read = pysam.AlignedSegment()
+            read.query_name, read.flag = contig.name, 0x1 | 0x40  # read 1 of a pair
+            read.reference_id, read.reference_start = tid, tid
+            read.query_sequence, read.cigartuples = "A" * 50, [(0, 50)]
+            read.mapping_quality, read.template_length = 60, 167
+            out.write(read)
+    pysam.index(str(bam))
+
+    extracted(bam, fasta, SETTINGS[0], tmp_path)
+    last_first = pq.read_table(tmp_path / EXPORT).sort_by([("start", "descending")])
+    assert last_first["chrom"].to_pylist() == [str(i) for i in range(299, -1, -1)]
 
 
 def _the_error_on_a_full_disk(*args) -> Tuple[str, str]:
@@ -549,16 +670,24 @@ def _the_error_on_a_full_disk(*args) -> Tuple[str, str]:
 
 
 @pytest.mark.parametrize(
-    "n_fragments", [16_000, 1_000], ids=["while-reading", "on-closing"]
+    "n_fragments, export, named",
+    [(16_000, False, BED), (1_000, False, BED), (50, True, EXPORT)],
+    ids=["bed-while-reading", "bed-on-closing", "export"],
 )
-def test_a_bed_that_cannot_be_written_is_an_error(n_fragments, reference, tmp_path):
+def test_a_file_that_cannot_be_written_is_an_error(
+    n_fragments, export, named, reference, tmp_path
+):
     """The disk fills with the first contig's rows, while the others are still being read, or
-    only as the file is closed: until then a small BED is held in memory."""
+    only as the file is closed: until then a small BED is held in memory. 50 fragments' BED fits,
+    and their fragments file does not."""
     fasta, _ = reference
     bam = random_bam(tmp_path, seed=4, n_fragments=n_fragments)
-    kind, message = _apart(_the_error_on_a_full_disk, bam, fasta, SETTINGS[0], tmp_path)
+    kind, message = _apart(
+        _the_error_on_a_full_disk, bam, fasta, SETTINGS[0], tmp_path, 1, export
+    )
     assert kind == "OSError"
     # Named by its name alone: its folders are named for the sample.
-    assert "fragments.bed.gz cannot be written" in message
+    assert f"{named} cannot be written" in message
     assert str(tmp_path) not in message
-    assert not (tmp_path / "fragments.bed.gz").exists(), "it holds part of the sample"
+    for name in (BED, EXPORT):
+        assert not (tmp_path / name).exists(), f"{name} holds part of the sample"

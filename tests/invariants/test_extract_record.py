@@ -16,11 +16,13 @@ import logging
 from dataclasses import replace
 
 import pandas as pd
+import pyarrow.parquet as pq
 import pysam
 import pytest
 from typer.testing import CliRunner
 
 from conftest import own_data_dir, requires_data
+from krewlyzer import __version__
 from krewlyzer.cli import app
 
 from .runall import SAMPLE, record, synth_run_all, write_vcf
@@ -241,6 +243,27 @@ def test_the_record_says_whose_ends_were_restored(
     assert row["total_fragments"] > 0
     assert row["ends_restored"] == (row["total_fragments"] if trim else 0)
     assert row["end_motif_source"] == source
+
+
+@pytest.mark.parametrize("fmt", ["tsv", "parquet"])
+def test_extract_and_run_all_write_the_same_export(sample, tmp_path, fmt):
+    """One writer behind both commands, and always Parquet. The file repeats the run's settings,
+    so it can be read without the record beside it."""
+    settings = {"fragment_export": True, "output_format": fmt, "assay": "wgs"}
+    assert synth_run_all(sample, tmp_path / "run-all", **settings) is None
+    result = _extract(
+        sample, tmp_path / "extract", "--fragment-export", "-F", fmt, "--assay", "wgs"
+    )
+    assert result.exit_code == 0, result.output
+
+    ours, theirs = (
+        tmp_path / tool / f"{SAMPLE}.fragments.parquet"
+        for tool in ("extract", "run-all")
+    )
+    assert ours.read_bytes() == theirs.read_bytes()
+    says = pq.read_metadata(ours).metadata
+    assert says[b"krewlyzer_version"].decode() == __version__
+    assert (says[b"genome"], says[b"assay"]) == (b"hg19", b"wgs")
 
 
 @pytest.mark.parametrize("commit, dirty", [("a" * 40, False), ("b" * 40, True)])

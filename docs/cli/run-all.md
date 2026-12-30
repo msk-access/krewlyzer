@@ -219,8 +219,22 @@ krewlyzer run-all sample.bam --reference hg19.fa --output out/ --generate-json
     are **always Parquet** regardless of `--output-format`. WPS vectors are high-dimensional
     (thousands of 200-point profiles) and impractical as TSV.
 
+    `*.fragments.parquet` (below) is always Parquet too.
+
     Use `--generate-json` to also produce a unified `{sample}.features.json` for ML pipelines.
     JSON output is compatible with any `--output-format` setting.
 
 See [JSON Output](../features/output/json-output.md) for full documentation.
+
+### One Row a Fragment (`--fragment-export`)
+
+```bash
+# Also write what each fragment's two reads say of it
+krewlyzer run-all sample.bam --reference hg19.fa --output out/ --fragment-export
+# Output: out/sample.fragments.parquet (a row for each line of out/sample.bed.gz)
+```
+
+For models of single fragments. No feature reads the file, and it is as sensitive as the BAM. Over a
+folder whose BED has none, `run-all` extracts again. See
+[The Fragments File](../features/core/extract.md#the-fragments-file).
 

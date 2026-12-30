@@ -35,6 +35,8 @@ process KREWLYZER_EXTRACT {
     // GC factor tables (.parquet / .tsv.gz / .tsv, off- and on-target). The tool-level
     // subworkflow stages them beside the BED so each tool uses extract's factors, as run-all does.
     tuple val(meta), path("*.correction_factors*"), emit: gc_factors, optional: true
+    // With --fragment-export; no tool reads it.
+    tuple val(meta), path("*.fragments.parquet"), emit: fragments, optional: true
     path "versions.yml"                   , emit: versions
 
     when:
@@ -57,6 +59,7 @@ process KREWLYZER_EXTRACT {
     def output_format_arg = params.output_format && params.output_format != 'tsv' ? "--output-format ${params.output_format}" : ""
     def compress_arg = params.compress_tsv ? "--compress" : ""
     def gc_arg = params.gc_correct == false ? "--no-gc-correct" : ""
+    def fragment_export_arg = params.fragment_export ? "--fragment-export" : ""
 
     """
     krewlyzer extract \\
@@ -78,6 +81,7 @@ process KREWLYZER_EXTRACT {
         $output_format_arg \\
         $compress_arg \\
         $gc_arg \\
+        $fragment_export_arg \\
         $args
 
     cat <<-END_VERSIONS > versions.yml
@@ -91,6 +95,7 @@ process KREWLYZER_EXTRACT {
     """
     touch ${prefix}.bed.gz
     touch ${prefix}.bed.gz.tbi
+    ${params.fragment_export ? "touch ${prefix}.fragments.parquet" : ""}
     printf 'sample_id\\ttotal_fragments\\n${prefix}\\t1000\\n' > ${prefix}.metadata.tsv
 
     cat <<-END_VERSIONS > versions.yml

@@ -7,11 +7,13 @@ First step in the pipeline - generates .bed.gz for downstream feature extraction
 Uses Rust backend for accelerated extraction.
 
 Output Files:
-    - {sample}.bed.gz: Fragment coordinates (chrom, start, end, strand, gc%, gc_weight)
+    - {sample}.bed.gz: Fragments (chrom, start, end, GC fraction)
+    - {sample}.fragments.parquet: With --fragment-export, a row for each of them with what its
+      two reads say of it
     - {sample}.correction_factors.{parquet,tsv.gz,tsv}: LOESS-based GC correction factors
     - {sample}.metadata.{tsv,tsv.gz,parquet}: The sample's record (filters, GC status)
 
-GC Correction: Computes per-fragment GC weights for all downstream tools.
+GC Correction: Fits the factors every downstream tool corrects its fragments with.
 Panel Mode: on- and off-target fragments are each corrected with their own GC model.
 
 BAM Compatibility: Auto-detects duplex BAMs and warns to use --no-require-proper-pair.
@@ -94,6 +96,12 @@ def extract(
         "--require-proper-pair/--no-require-proper-pair",
         help="Require proper pairs",
     ),
+    fragment_export: bool = typer.Option(
+        False,
+        "--fragment-export",
+        help="Also write {sample}.fragments.parquet: a row for each fragment of the BED, with "
+        "what its two reads say of it. As sensitive as the BAM",
+    ),
     # Other options. (`--chromosomes` was removed: it was parsed and ignored, so a "chr1 only"
     # run wrote a whole-genome BED under a complete-looking record.)
     sample_name: Optional[str] = typer.Option(
@@ -142,6 +150,7 @@ def extract(
     - {sample}.metadata.{tsv,tsv.gz,parquet}: The sample's record, which extract refuses
       to replace once run-all or a single tool has written into it
     - {sample}.correction_factors.{parquet,tsv.gz,tsv}: GC correction factors (if --gc-correct)
+    - {sample}.fragments.parquet: One row a fragment (if --fragment-export)
     """
     from .assets import AssetManager
 
@@ -286,8 +295,8 @@ def extract(
                 f"(targets: {Path(targets.path).name})"
             )
 
-        # The BED, its index, the record and the GC factor tables (on-target ones too, for a
-        # panel), all or none: a failure leaves an earlier run's in this folder as they were.
+        # The BED, its index, the record, the GC factor tables (on-target ones too, for a panel)
+        # and the fragments file, all or none: a failure leaves an earlier run's in this folder as they were.
         from .core.sample_processor import extract_to_folder
 
         result, written = extract_to_folder(
@@ -307,6 +316,7 @@ def extract(
             genome=genome,
             assay=assay,
             compute_gc_factors=gc_correct,
+            fragment_export=fragment_export,
             output_format=output_format,
             compress=compress,
         )
@@ -316,6 +326,8 @@ def extract(
         # Name only what was written: `written` holds a factor table only when one exists.
         logger.info(f"Output: {result.bed_path}")
         logger.info(f"Metadata: {written['metadata']}")
+        if result.fragments_path is not None:
+            logger.info(f"Fragments file: {result.fragments_path}")
         if "gc_factors" in written:
             logger.info(
                 f"Correction factors: {factor_table_base(output, sample_name, 'off_target')}.*"

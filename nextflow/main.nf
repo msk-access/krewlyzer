@@ -60,6 +60,7 @@ params {
     generate_json: Boolean
     strict_validation: Boolean
     compress_tsv: Boolean
+    fragment_export: Boolean
 
     mapq: Integer
     minlen: Integer
@@ -105,6 +106,7 @@ def helpMessage() {
      --minlen          Min fragment length (default: 65; not applied to UXM)
      --maxlen          Max fragment length (default: 1000; not applied to UXM)
      --generate_json   Generate unified sample.features.json (default: true)
+     --fragment_export Also write sample.fragments.parquet, a row a fragment (default: false)
      --min_baseq       Minimum base quality for mFSD (default: 20)
      
      Panel Mode:

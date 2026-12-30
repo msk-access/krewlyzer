@@ -757,15 +757,21 @@ def refuse_links_where_extraction_writes(output_dir: Path, sample: str) -> None:
     Extraction now moves its files in (`sample_processor.extract_to_folder`), which replaces a link
     rather than writing through it. But a linked file is still read as b's by every check and
     stage, and the record is stamped in place, through a link into a/. Checked: the BED and its
-    index, every copy of the record, and every GC factor table (removed as a run moves its own in).
+    index, the fragments file, every copy of the record, and every GC factor table (removed as a
+    run moves its own in).
 
     Called first by `extract` and run-all, before any check reads the folder. Raises
     `LinkedOutput` naming each link; the files they point to are left as they are.
     """
+    from krewlyzer.validate.contract import FRAGMENTS_TABLE
+
     from .gc_assets import FACTOR_KINDS, POPULATIONS, factor_table_base
 
     folder = Path(output_dir)
-    paths = [folder / f"{sample}.bed.gz", folder / f"{sample}.bed.gz.tbi"]
+    paths = [
+        folder / f"{sample}{suffix}"
+        for suffix in (".bed.gz", ".bed.gz.tbi", FRAGMENTS_TABLE)
+    ]
     paths += [folder / f"{sample}.metadata{ext}" for ext in TABLE_EXTENSIONS]
     paths += [
         Path(f"{factor_table_base(folder, sample, population)}{ext}")
@@ -1257,14 +1263,15 @@ def refuse_to_replace_a_later_record(output_dir: Path, sample: str) -> None:
       own (`contract.feature_table_suffixes`), in any format. The record cannot be the only sign:
       a run-all killed between writing the record and stamping it, or a folder written before
       provenance existed, holds tables beside a record that looks like extraction's alone.
-    - **A record holding `PROVENANCE_COLUMNS` or a stage status**, which run-all and the single
-      tools add. Every copy is read, not only this run's format: a single tool updates only the
-      copies in its own (`record_stage_outcomes`).
+    - **A record holding `PROVENANCE_COLUMNS` or a stage status** other than extraction's own
+      (`contract.EXTRACTION_STAGES`), which run-all and the single tools add. Every copy is read,
+      not only this run's format: a single tool updates only the copies in its own
+      (`record_stage_outcomes`).
 
     A folder extraction wrote alone has neither, so a rerun of `extract` is allowed (with the
     folder's settings: `refuse_a_different_configuration` runs first).
     """
-    from krewlyzer.validate.contract import STAGES
+    from krewlyzer.validate.contract import EXTRACTION_STAGES, STAGES
 
     folder = Path(output_dir)
     tables = feature_tables(folder, sample)
@@ -1276,7 +1283,9 @@ def refuse_to_replace_a_later_record(output_dir: Path, sample: str) -> None:
             "this one."
         )
 
-    later = set(PROVENANCE_COLUMNS) | {f"{stage}_status" for stage in STAGES}
+    later = set(PROVENANCE_COLUMNS) | {
+        f"{stage}_status" for stage in STAGES if stage not in EXTRACTION_STAGES
+    }
     base = folder / f"{sample}.metadata"
     for ext in TABLE_EXTENSIONS:
         path = base.parent / (base.name + ext)

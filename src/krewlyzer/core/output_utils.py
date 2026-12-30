@@ -45,7 +45,8 @@ logger = logging.getLogger("krewlyzer.core.output_utils")
 #: numbered chromosomes in one chunk and `X` in the next came back as a mix of int and str, which
 #: pyarrow refuses to write. By name, not by table: the same column is a label in every table
 #: that has it. Flags such as `is_e1` are not labels; the output contract declares them numeric.
-#: `strand` and `region_type` are categories rather than names, listed so they are stored as text.
+#: `strand`, `region_type` and `joined` are categories rather than names, listed so they are stored
+#: as text.
 LABEL_COLUMNS = frozenset(
     {
         "arm",
@@ -54,6 +55,7 @@ LABEL_COLUMNS = frozenset(
         "Chrom",
         "gene",
         "group_id",
+        "joined",
         "label",
         "Motif",
         "name",
@@ -693,6 +695,28 @@ def read_exact_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":
             f"{path.name}: a row has more fields than the header's {len(frame.columns)}"
         )
     return frame
+
+
+def read_first_rows(
+    path: Path, rows: int, columns: "list[str] | None" = None
+) -> "tuple[pd.DataFrame, int]":
+    """The first ``rows`` rows of a Parquet file, and how many it has in all, which its footer
+    says. The rest is not read."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    handle = pq.ParquetFile(path)
+    n_rows = handle.metadata.num_rows
+    if n_rows <= rows:
+        return handle.read(columns=columns).to_pandas(), n_rows
+    batches = []
+    seen = 0
+    for batch in handle.iter_batches(batch_size=min(rows, 4096), columns=columns):
+        batches.append(batch)
+        seen += batch.num_rows
+        if seen >= rows:
+            break
+    return pa.Table.from_batches(batches).slice(0, rows).to_pandas(), n_rows
 
 
 def read_table(path: Path, **csv_kwargs) -> "pd.DataFrame | None":

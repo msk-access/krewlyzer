@@ -100,6 +100,7 @@ NOT_SPLIT = {
         "own population's model"
     ),
     ".UXM.parquet": "the bisulfite BAM's fragments, not the sample's",
+    ".fragments.parquet": "a row for each fragment of both, which says its overlap with a target",
 }
 
 #: OCF's, TFBS's, ATAC's and WPS's tables, for the anti-degeneracy check of their metrics. The Alu

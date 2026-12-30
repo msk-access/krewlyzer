@@ -14,6 +14,7 @@ import pytest
 from krewlyzer.validate import EXIT_PASS, EXIT_STRUCTURAL, EXIT_VIOLATION, run
 from krewlyzer.validate.contract import (
     CONTRACT,
+    FRAGMENTS_TABLE,
     NOT_CONSUMED,
     ColumnRule,
     Kind,
@@ -31,8 +32,30 @@ def _ids(result, category=None):
     return {f.id for f in result.findings if category is None or f.category is category}
 
 
-def test_wellformed_cohort_passes(tmp_path):
-    write_cohort(tmp_path, n_samples=3)
+@pytest.mark.parametrize(
+    "alike",
+    [
+        {},
+        {
+            "has_supplementary": 0,
+            "soft_clip_end_left": 0,
+            "soft_clip_end_right": 0,
+            "soft_clip_inner_left": 0,
+            "soft_clip_inner_right": 0,
+        },
+        {"mean_bq_left": float("nan"), "mean_bq_right": float("nan")},
+    ],
+    ids=[
+        "varied",
+        "an_aligner_that_neither_splits_nor_clips_a_read",
+        "bams_without_base_qualities",
+    ],
+)
+def test_wellformed_cohort_passes(alike, tmp_path):
+    """``alike``: columns of the fragments file that hold this in every sample, and may."""
+    for sample in write_cohort(tmp_path, n_samples=3):
+        path = tmp_path / sample / f"{sample}{FRAGMENTS_TABLE}"
+        pd.read_parquet(path).assign(**alike).to_parquet(path)
     result = run(tmp_path)
     assert result.exit_code == EXIT_PASS, [
         f.message for f in result.findings if f.severity is Severity.ERROR

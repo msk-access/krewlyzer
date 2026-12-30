@@ -25,7 +25,13 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from krewlyzer.core.output_utils import read_failure, read_table
+from krewlyzer.core.output_utils import (
+    REGENERATE_SAMPLE,
+    read_failure,
+    read_first_rows,
+    read_table,
+    refuse_number_names,
+)
 from krewlyzer.validate.meaning import MEANINGS, Meaning
 from krewlyzer.validate.contract import (
     COMPLETION_MARKER,
@@ -223,8 +229,14 @@ def describe_table(directory: Path, sample_id: str, rule: TableRule) -> TableFac
         meaning=MEANINGS.get(rule.suffix),
     )
 
+    df: Optional[pd.DataFrame]
+    n_rows = None
     try:
-        df = read_table(base)
+        if rule.scan_rows is not None and base.exists():
+            df, n_rows = read_first_rows(base, _SCAN_ROWS)
+            refuse_number_names(df, base, REGENERATE_SAMPLE)
+        else:
+            df = read_table(base)
     except Exception as exc:
         # A table found but not read (names stored as numbers, a zero-byte or truncated file):
         # named with the reason, not a traceback that stops the whole report. It is not
@@ -242,11 +254,10 @@ def describe_table(directory: Path, sample_id: str, rule: TableRule) -> TableFac
     except OSError:
         pass
 
-    facts.n_rows = len(df)
+    facts.n_rows = len(df) if n_rows is None else n_rows
     facts.n_cols = len(df.columns)
-    if len(df) > _SCAN_ROWS:
-        facts.truncated = True
-        df = df.head(_SCAN_ROWS)
+    facts.truncated = facts.n_rows > _SCAN_ROWS
+    df = df.head(_SCAN_ROWS)
 
     rule_by_name = {c.name: c for c in rule.columns}
     facts.columns = [_column_facts(df[c], str(c), rule_by_name) for c in df.columns]

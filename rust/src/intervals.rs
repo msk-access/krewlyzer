@@ -40,6 +40,29 @@ impl ContigIntervals {
         let k = self.before(end);
         k > 0 && self.max_end[k - 1] > start
     }
+
+    /// How many bases of `[start, end)` at least one interval covers.
+    fn overlap_bp(&self, start: u64, end: u64) -> u64 {
+        // No interval before the first whose running maximum passes `start` reaches it.
+        let from = self.max_end.partition_point(|&e| e <= start);
+        let (mut covered, mut counted_to) = (0, start);
+        for &(s, e) in self.intervals[from..].iter().take_while(|&&(s, _)| s < end) {
+            let (s, e) = (s.max(counted_to), e.min(end));
+            covered += e.saturating_sub(s);
+            counted_to = counted_to.max(e);
+        }
+        covered
+    }
+
+    /// How many bases lie between `[start, end)` and the nearest interval; 0 when they overlap or
+    /// touch.
+    fn distance(&self, start: u64, end: u64) -> Option<u64> {
+        let k = self.before(end);
+        // To the left the nearest is the one that ends last, which need not be the last to start.
+        let left = k.checked_sub(1).map(|last| start.saturating_sub(self.max_end[last]));
+        let right = self.intervals.get(k).map(|&(s, _)| s - end);
+        left.into_iter().chain(right).min()
+    }
 }
 
 /// Intervals by contig, duplicates kept.
@@ -70,6 +93,17 @@ impl Intervals {
         self.contigs.get(norm_chrom(contig)).map_or_else(Vec::new, |c| {
             c.intervals[..c.before(end)].iter().copied().filter(|&(_, e)| e > start).collect()
         })
+    }
+
+    /// How many bases of `[start, end)` on `contig` an interval covers, each counted once.
+    pub fn overlap_bp(&self, contig: &str, start: u64, end: u64) -> u64 {
+        self.contigs.get(norm_chrom(contig)).map_or(0, |c| c.overlap_bp(start, end))
+    }
+
+    /// How many bases lie between `[start, end)` and the nearest interval on `contig`: 0 when they
+    /// overlap or touch, `None` when the contig has no interval.
+    pub fn distance(&self, contig: &str, start: u64, end: u64) -> Option<u64> {
+        self.contigs.get(norm_chrom(contig)).and_then(|c| c.distance(start, end))
     }
 
     /// Each contig, named without `chr`, and its intervals, in the order of the names.
@@ -110,6 +144,11 @@ mod tests {
                     assert_eq!(intervals.overlaps("1", start, end), !scan.is_empty(), "{query}");
                     assert_eq!(intervals.overlapping("chr1", start, end), scan, "{query}");
                     assert!(!intervals.overlaps("2", start, end), "{query}, on another contig");
+                    let covered = (start..end).filter(|&base| sorted.iter().any(|&(s, e)| s <= base && base < e));
+                    assert_eq!(intervals.overlap_bp("1", start, end), covered.count() as u64, "{query}");
+                    let gaps = sorted.iter().map(|&(s, e)| s.saturating_sub(end).max(start.saturating_sub(e)));
+                    assert_eq!(intervals.distance("chr1", start, end), gaps.min(), "{query}");
+                    assert_eq!((intervals.overlap_bp("2", start, end), intervals.distance("2", start, end)), (0, None));
                 }
             }
         }

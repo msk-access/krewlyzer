@@ -77,13 +77,19 @@ def test_a_bed_donor_carries_its_extraction_s_record_with_this_run_s_stages(
     """The per-donor path given a BED, as `build-pon` is given one, wrote no record: nothing in
     the folder said which stages its run did, and the build took every one as run. It carries the
     record of the extraction that wrote the BED, every column as `extract` wrote it, with the
-    stages this run recorded and none an earlier run (run-all) recorded beside the BED. On
-    targets, no on-target motif table can be written from a BED, and the record says so.
+    stages this run recorded and none an earlier run (run-all) recorded beside the BED, nor
+    extraction's own: the fragments file is not copied. On targets, no on-target motif table can
+    be written from a BED, and the record says so.
     """
     extracted, built = tmp_path / "extract", tmp_path / "build"
     result = extract(panel.donor, extracted, panel.fitted, output_format="parquet")
     assert result.exit_code == 0, result.output
-    earlier = {"motif_ontarget_status": "ran", "region_mds_status": "ran"}
+    earlier = {
+        "motif_ontarget_status": "ran",
+        "region_mds_status": "ran",
+        "fragment_export_status": "ran",
+        "fragment_export_error": "",
+    }
     record = extracted / f"{SAMPLE}.metadata.parquet"
     pd.read_parquet(record).assign(**earlier).to_parquet(record, index=False)
 
@@ -100,7 +106,7 @@ def test_a_bed_donor_carries_its_extraction_s_record_with_this_run_s_stages(
     }
     assert not differ, f"the build's record differs from extract's: {differ}"
     assert got["motif_ontarget_status"] == "unavailable"
-    assert "region_mds_status" not in got.index
+    assert not {"region_mds_status", "fragment_export_status"} & set(got.index)
 
 
 def _region_mds(monkeypatch, fails):

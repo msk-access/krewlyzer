@@ -8,6 +8,8 @@ Tests the new mFSD implementation with:
 - Optional distributions output
 """
 
+import math
+
 import pysam
 import pandas as pd
 import pytest
@@ -27,6 +29,7 @@ def create_mock_bam(path, reads_config=None):
         - duplicate: bool (default False): flagged 0x400, as MarkDuplicates does
         - proper_pair: bool (default True): flagged 0x2, as an aligner flags a proper pair
         - paired: bool (default True): False writes an unpaired read (no 0x1, 0x2, 0x40, 0x80)
+        - tags: list of (tag, value), as pysam's `set_tags` takes them
     """
     header = {"HD": {"VN": "1.0"}, "SQ": [{"LN": 10000, "SN": "chr1"}]}
 
@@ -64,6 +67,7 @@ def create_mock_bam(path, reads_config=None):
             a.mapping_quality = cfg.get("mapq", 60)
             a.cigar = ((0, len(cfg["query_sequence"])),)  # All match
             a.template_length = cfg["template_length"]
+            a.set_tags(cfg.get("tags", []))
             outf.write(a)
 
     pysam.sort("-o", str(path), str(path))
@@ -977,6 +981,32 @@ def test_mfsd_require_proper_pair_decides_whether_improper_pairs_count(tmp_path)
         row = pd.read_csv(output_dir / "test.mFSD.tsv", sep="\t").iloc[0]
         counts[name] = (int(row["ALT_Count"]), int(row["REF_Count"]))
     assert counts == {"default": (1, 1), "require": (1, 1), "keep": (3, 3)}
+
+
+def test_mfsd_duplex_weighs_a_fragment_by_its_family(tmp_path):
+    """With `--duplex` a fragment weighs the natural log of the raw reads behind it, at least 1: from
+    fgbio's `cD`, else from the Marianas name, else 1. Without it every fragment weighs 1.
+    """
+    marianas = "Marianas:ACG+TTA:1:998:{}:{}:1:1145:1:2"
+    cases = [
+        ("fgbio", {"tags": [("cD", 20)]}, math.log(20)),
+        ("Marianas", {"name": marianas.format(9, 3)}, math.log(12)),
+        ("both", {"name": marianas.format(9, 3), "tags": [("cD", 20)]}, math.log(20)),
+        ("one raw read", {"tags": [("cD", 1)]}, 1.0),
+        ("no count", {"name": "read1"}, 1.0),
+        ("a count that is none", {"name": marianas.format("x", 3)}, 1.0),
+        # A colon in the contig's name moves the counts: 100 and 9 are not a family.
+        ("HLA contig", {"name": "Marianas:ACG+TTA:HLA-A*01:01:100:9:3"}, 1.0),
+    ]
+    read = {"query_sequence": "AAAAA", "reference_start": 1000, "template_length": 150}
+    for i, (what, own, weight) in enumerate(cases):
+        for extra, want in ((("--duplex",), weight), ((), 1.0)):
+            result, output_dir = _run_mfsd(
+                tmp_path, f"family{i}{len(extra)}", [{**read, **own}], *extra
+            )
+            assert result.exit_code == 0, result.output
+            row = pd.read_csv(output_dir / "test.mFSD.tsv", sep="\t").iloc[0]
+            assert row["REF_Weighted"] == pytest.approx(want, abs=1e-3), what
 
 
 def test_mfsd_checks_the_bam_against_the_proper_pair_filter_as_run_all_does(tmp_path):

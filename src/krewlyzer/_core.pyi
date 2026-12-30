@@ -160,6 +160,8 @@ class extract_motif:
         require_proper_pair: bool,
         silent: bool,
         gc_correct: bool = True,
+        output_fragments_path: str | None = None,
+        fragments_settings: dict[str, str] | None = None,
     ) -> tuple[
         int,  # fragment count
         dict[str, int],  # end_motifs (off-target)
@@ -181,6 +183,10 @@ class extract_motif:
         the blacklist), keyed as ``gc_obs_on``; empty without targets, without the BED, or when
         ``gc_correct`` is false and no model is to be fitted against them. Target
         regions match with or without a leading `chr`.
+
+        ``output_fragments_path`` is written as Parquet beside the BED, row for line, with the rest
+        of what is known of each fragment; without a BED it is a ``ValueError``. Its file metadata
+        holds ``fragments_settings`` and this pass's own settings.
 
         ``fragment_counts``: ``fragments_on_missing_contig`` and ``gc_fetch_failed``, the fragments
         without GC; ``ends_restored``, the fragments written whose Marianas reads were trimmed at

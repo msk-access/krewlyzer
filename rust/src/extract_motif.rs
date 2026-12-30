@@ -2,7 +2,8 @@
 //!
 //! Extracts cfDNA fragments from BAM/CRAM files in a single pass, each from both its reads
 //! ([`crate::fragment`]):
-//! - Fragment coordinates → BED.gz output
+//! - Fragment coordinates → BED.gz output, and on demand the rest of each record → Parquet
+//!   ([`crate::fragments`])
 //! - End motif (EM) k-mer counts
 //! - Breakpoint motif (BPM) k-mer counts
 //! - GC content observations for bias correction
@@ -13,7 +14,7 @@
 use pyo3::prelude::*;
 use std::fs::File;
 use std::io::{self, Write};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use rust_htslib::bam::{Read, Record};
 use std::path::Path;
 use std::sync::mpsc::sync_channel;
@@ -28,7 +29,10 @@ use crate::motif_utils::{calculate_gc, is_acgt, reverse_complement};
 use crate::blacklist::Blacklist;
 use crate::contigs::ContigNames;
 use crate::filters::FilterPolicy;
-use crate::fragment::{owner_position, FragmentRecord, Joined, Mate, MatePairer, OwnEnd, Placement, MARIANAS_TRIM};
+use crate::fragment::{
+    owner_position, FragmentRecord, Joined, Mate, MatePairer, OwnEnd, Placement, ReadDetail, MARIANAS_TRIM, READ_KMER,
+};
+use crate::fragments::{FragmentRow, FragmentWriter, Side, ROW_GROUP_ROWS};
 use crate::targets::Targets;
 use crate::inputs::{open_bam, open_reference, undecodable_read, Reference};
 
@@ -54,9 +58,42 @@ struct Chunk {
 struct Row {
     start: u64,
     end: u64,
-    gc: f64,
+    /// `None` when the reference has no A, C, G or T there. The BED says 0.
+    gc: Option<f64>,
     /// The place of its read 1 in the BAM: position, and number among the reads that start there.
     read: (i64, u32),
+    /// Where in [`Rows::exports`] its row of the fragments file is, when the run writes one.
+    export: usize,
+}
+
+/// Rows of the BED, and those of the fragments file that they name: none when the run writes no such
+/// file. Those lie in one block. Of a block for each, made by the threads that read and freed by the
+/// one that writes, the allocator gives the system little back, and `run-all` holds it to its end.
+#[derive(Default)]
+struct Rows {
+    bed: Vec<Row>,
+    exports: Vec<FragmentRow>,
+}
+
+impl Rows {
+    fn extend(&mut self, other: Rows) {
+        let before = self.exports.len();
+        self.exports.extend(other.exports);
+        self.bed.extend(other.bed.into_iter().map(|row| Row { export: before + row.export, ..row }));
+    }
+
+    /// Take out all but the first `n`.
+    fn split_off(&mut self, n: usize) -> Rows {
+        let mut bed = self.bed.split_off(n);
+        if self.exports.is_empty() {
+            return Rows { bed, exports: Vec::new() };
+        }
+        let exports = bed.iter().map(|row| self.exports[row.export]).collect();
+        for (i, row) in bed.iter_mut().enumerate() {
+            row.export = i;
+        }
+        Rows { bed, exports }
+    }
 }
 
 /// What is counted apart on and off target. Off-target is the main one: capture has not biased it.
@@ -70,7 +107,7 @@ struct Tallies {
 
 #[derive(Default)]
 struct ChunkResult {
-    rows: Vec<Row>,
+    rows: Rows,
     off_target: Tallies,
     on_target: Tallies,
     /// Every fragment the blacklist leaves in and at least one read passes for, by how its reads joined.
@@ -86,6 +123,9 @@ struct ChunkResult {
     /// End motifs of A, C, G and T alone, which are those the tables hold, whose letters are the
     /// reference's, for a trimmed read lacks them.
     n_motifs_from_reference: u64,
+    // Rows of the fragments file whose family counts come from a Marianas name, and from fgbio's tags.
+    n_families_by_name: u64,
+    n_families_by_tag: u64,
 }
 
 fn add_counts<K: std::hash::Hash + Eq>(into: &mut HashMap<K, u64>, from: HashMap<K, u64>) {
@@ -113,15 +153,44 @@ impl ChunkResult {
         self.n_restored += other.n_restored;
         self.n_restored_without_motif += other.n_restored_without_motif;
         self.n_motifs_from_reference += other.n_motifs_from_reference;
+        self.n_families_by_name += other.n_families_by_name;
+        self.n_families_by_tag += other.n_families_by_tag;
     }
 }
 
 // NOTE: reverse_complement and calculate_gc moved to motif_utils.rs
 
+/// The bases `[start, end)` of the reference's contig `name`. None when the fetch fails.
+fn reference_bases((fasta, name): (&Reference, &str), start: u64, end: u64) -> Option<Vec<u8>> {
+    fasta.fetch_seq(name, start as usize, (end - 1) as usize).ok()
+}
+
 /// The GC fraction of `[start, end)` on the reference's contig `name`, as extraction computes the
-/// GC its factor tables are fitted on: N bases are not counted. None when the fetch fails.
+/// GC its factor tables are fitted on: N bases are not counted, and a stretch of N alone is at 0.
+/// None when the fetch fails.
 pub(crate) fn fragment_gc(fasta: &Reference, name: &str, start: u64, end: u64) -> Option<f64> {
-    fasta.fetch_seq(name, start as usize, (end - 1) as usize).ok().map(|seq| calculate_gc(&seq))
+    reference_bases((fasta, name), start, end).map(|bases| calculate_gc(&bases).unwrap_or(0.0))
+}
+
+/// How many of the first [`READ_KMER`] bases `mate` aligns are not the reference's; `None` where the
+/// reference has another letter than A, C, G and T, or ends. `insert` is the reference from `start`
+/// on, which holds them unless the read reaches past its fragment.
+fn end_mismatch(mate: &Mate, detail: &ReadDetail, insert: Option<(u64, &[u8])>, reference: Option<(&Reference, &str)>)
+    -> Option<u8> {
+    let (kmer, at) = detail.end_kmer?;
+    let end = at + READ_KMER as u64;
+    let inside = insert.and_then(|(start, bases)| {
+        bases.get(at.checked_sub(start)? as usize..(end - start) as usize).map(<[u8]>::to_vec)
+    });
+    let mut bases = inside.or_else(|| reference_bases(reference?, at, end))?;
+    if bases.len() < READ_KMER || !is_acgt(&bases) {
+        return None;
+    }
+    if mate.reverse {
+        bases = reverse_complement(&bases);
+    }
+    let read = (0..READ_KMER).rev().map(|i| b"ACGT"[usize::from(kmer >> (2 * i) & 3)]);
+    Some(read.zip(bases).filter(|(own, base)| own != base).count() as u8)
 }
 
 /// The length bins extraction observes: 5 bp bins from 60 bp, every length from 395 bp in the last.
@@ -300,6 +369,8 @@ struct Extraction<'a> {
     kmer: usize,
     count_motifs: bool,
     output_bed: bool,
+    /// Whether the fragments file is written beside the BED.
+    export: bool,
 }
 
 impl Extraction<'_> {
@@ -350,6 +421,7 @@ impl Extraction<'_> {
                 passes: self.filter.passes(&read),
                 nth_at_pos,
                 end_motif,
+                detail: self.export.then(|| Box::new(ReadDetail::of(&read))),
             };
             pairer.push(read.qname(), read.is_first_in_template(), mate, &mut complete);
             for record in complete.drain(..) {
@@ -381,7 +453,7 @@ impl Extraction<'_> {
                 *result.joined.entry(joined).or_default() += 1;
                 if joined.has_row() {
                     result.n_restored += u64::from(mate.at.is_restored());
-                    self.count_row(mate, on_target, chunk, fasta, result);
+                    self.count_row(record, mate, joined, on_target, chunk, fasta, result);
                 }
             }
         }
@@ -404,7 +476,8 @@ impl Extraction<'_> {
     }
 
     fn count_row(
-        &self, first: &Mate, on_target: bool, chunk: &Chunk, fasta: Option<&Reference>, result: &mut ChunkResult,
+        &self, record: &FragmentRecord, first: &Mate, joined: Joined, on_target: bool, chunk: &Chunk,
+        fasta: Option<&Reference>, result: &mut ChunkResult,
     ) {
         if chunk.fasta_name.is_none() { result.n_missing_contig += 1; }
         if !self.output_bed { return; }
@@ -413,87 +486,194 @@ impl Extraction<'_> {
         // written (GC 0.0 in the BED, as before) but enters no GC observation: counted at 0% it
         // would bias the model's lowest bin.
         let (start, end) = first.at.span();
-        let gc = match (chunk.fasta_name.as_deref(), fasta) {
-            (Some(name), Some(fa)) => {
-                let gc = fragment_gc(fa, name, start, end);
-                if gc.is_none() { result.n_gc_fetch_failed += 1; }
-                gc
+        let reference = fasta.zip(chunk.fasta_name.as_deref());
+        let insert = reference.and_then(|reference| reference_bases(reference, start, end));
+        if insert.is_none() && chunk.fasta_name.is_some() { result.n_gc_fetch_failed += 1; }
+        let gc = insert.as_deref().and_then(calculate_gc);
+
+        let export = self.fragment_row(record, first, joined, insert.as_deref(), gc, &chunk.chrom, reference);
+        if let Some(row) = export {
+            let has_family = |read: &Side| read.detail.family.is_some();
+            if has_family(&row.first) || row.second.as_ref().is_some_and(has_family) {
+                let from_name = first.at.is_restored(); // Marianas wrote it, and trimmed it
+                *(if from_name { &mut result.n_families_by_name } else { &mut result.n_families_by_tag }) += 1;
             }
-            // Not reached: the reference opens above whenever the BED is written.
-            (Some(_), None) => { result.n_gc_fetch_failed += 1; None }
-            (None, _) => None,
-        };
-        result.rows.push(Row { start, end, gc: gc.unwrap_or(0.0), read: (first.pos, first.nth_at_pos) });
+            result.rows.exports.push(row);
+        }
+        let export = result.rows.bed.len();
+        result.rows.bed.push(Row { start, end, gc, read: (first.pos, first.nth_at_pos), export });
 
         // GC observation for correction factor computation, in the bins and at the GC percent
-        // `on_target_expected` counts its fragments in.
-        if let Some(gc) = gc {
+        // `on_target_expected` counts its fragments in. An insert of N alone counts at 0%.
+        if insert.is_some() {
             let length = first.at.length();
             let length_bin = (length.saturating_sub(60) / 5).min(u64::from(GC_LENGTH_BINS - 1)) as u8;
             let tallies = if on_target { &mut result.on_target } else { &mut result.off_target };
-            *tallies.gc_observations.entry((length_bin, gc_percent(gc))).or_default() += 1;
+            *tallies.gc_observations.entry((length_bin, gc_percent(gc.unwrap_or(0.0)))).or_default() += 1;
         }
+    }
+
+    /// The fragments file's row for a fragment written from `first`. `None` when the run writes no
+    /// such file, and so keeps no read's detail.
+    fn fragment_row(
+        &self, record: &FragmentRecord, first: &Mate, joined: Joined, insert: Option<&[u8]>, gc: Option<f64>,
+        chrom: &str, reference: Option<(&Reference, &str)>,
+    ) -> Option<FragmentRow> {
+        let (start, end) = first.at.span();
+        let side = |mate: &Mate| {
+            let detail = *mate.detail.as_deref()?;
+            let end_mismatch = end_mismatch(mate, &detail, insert.map(|bases| (start, bases)), reference);
+            Some(Side { reverse: mate.reverse, detail, end_mismatch })
+        };
+        Some(FragmentRow {
+            start: start as u32,
+            end: end as u32,
+            first: side(first)?,
+            second: record.second.as_ref().and_then(side),
+            joined,
+            first_is_left: first.at.tlen >= 0,
+            outer_shift: record.second.is_some().then(|| {
+                let outermost = record.outermost();
+                ((outermost.0 - start as i64) as i32, (outermost.1 - end as i64) as i32)
+            }),
+            gc: gc.and_then(|gc| format!("{gc:.4}").parse().ok()), // the BED's digits
+            target_overlap: self.targets.map(|t| t.overlap_bp(chrom, start, end) as u32),
+            target_distance: self.targets.and_then(|t| t.distance(chrom, start, end)).map(|gap| gap as u32),
+        })
+    }
+
+    /// What the fragments file says of itself, besides what the caller gave.
+    fn metadata(&self, total: &ChunkResult) -> Vec<(&'static str, String)> {
+        let filter = &self.filter;
+        // What a value that `held` of `n` rows have makes of the file.
+        let of_all = |held: u64, n: u64, all: &str, none: &str| {
+            (if held == 0 { none } else if held == n { all } else { "mixed" }).to_string()
+        };
+        let n_rows = total.joined.iter().filter(|(how, _)| how.has_row()).map(|(_, n)| n).sum();
+        let families = total.n_families_by_name + total.n_families_by_tag;
+        vec![
+            ("targets_name", self.targets.map(Targets::name).unwrap_or_default()),
+            ("targets_sha256", self.targets.map(Targets::digest).unwrap_or_default()),
+            ("blacklist_sha256", self.blacklist.map(Blacklist::digest).unwrap_or_default()),
+            ("mapq", filter.mapq.to_string()),
+            ("min_len", filter.min_len.to_string()),
+            ("max_len", filter.max_len.to_string()),
+            ("skip_duplicates", filter.skip_duplicates.to_string()),
+            ("require_proper_pair", filter.require_proper_pair.to_string()),
+            ("read_kmer_len", READ_KMER.to_string()),
+            ("bases_trimmed", of_all(total.n_restored, n_rows, &MARIANAS_TRIM.to_string(), "0")),
+            ("family_source", of_all(
+                total.n_families_by_name, families, "marianas_name", if families == 0 { "none" } else { "fgbio_tags" },
+            )),
+            ("row_group_rows", ROW_GROUP_ROWS.to_string()),
+            ("sort_key", "contigs in the BAM's order; start; read 1's place in the BAM".to_string()),
+        ]
     }
 }
 
-/// The fragment BED, written one contig at a time.
+/// That the file at `path` cannot be written. Named by its name alone: its folders are named for the
+/// sample.
+fn unwritable(path: &Path) -> impl Fn(io::Error) -> String + '_ {
+    move |e| format!("{} cannot be written: {e}", crate::bed::shown(path))
+}
+
+/// Where a run writes its fragments: the BED, and beside it the fragments file with what the caller
+/// says of it.
+struct OutputPaths<'a> {
+    bed: &'a Path,
+    export: Option<(&'a Path, BTreeMap<String, String>)>,
+}
+
+/// The fragment BED and, when the run exports, the fragments file beside it: row *i* of the one is
+/// line *i* of the other, for both are written from here.
 ///
-/// A contig's rows are sorted once its last chunk is in. They must be sorted because a fragment
+/// Rows are sorted by their start as the chunks come in. They must be sorted because a fragment
 /// whose read 1 is the rightmost starts before that read, by up to the longest fragment, and so
 /// before the chunk its row comes from: sorting each chunk alone is not enough. Unsorted output
 /// makes tabix indexing fail outright, which takes every downstream feature with it. Fragments of
 /// one start stay in the order of their read 1 in the BAM.
-struct FragmentBed<'a> {
-    writer: bgzf::io::Writer<File>,
+struct FragmentFiles<'a> {
+    paths: &'a OutputPaths<'a>,
+    bed: bgzf::io::Writer<File>,
+    export: Option<FragmentWriter>,
     /// Every chunk, in the BAM's order, which is the order the contigs are written in.
     chunks: &'a [Chunk],
-    /// The first chunk not taken yet, and its contig's rows from the chunks before it.
+    /// The longest fragment: how far before a chunk its rows can start.
+    longest: u64,
+    /// The first chunk not taken yet, and the rows of its contig that are not written yet.
     next: usize,
-    contig: Vec<Row>,
+    waiting: Rows,
     /// Rows of the chunks after `next` that are in already, by chunk.
-    early: HashMap<usize, Vec<Row>>,
+    early: HashMap<usize, Rows>,
 }
 
-impl<'a> FragmentBed<'a> {
-    fn create(path: &Path, chunks: &'a [Chunk]) -> io::Result<Self> {
-        let writer = bgzf::io::Writer::new(File::create(path)?);
-        Ok(Self { writer, chunks, next: 0, contig: Vec::new(), early: HashMap::new() })
+impl<'a> FragmentFiles<'a> {
+    /// `created` gets the path of each file as it comes to be, for whoever removes them on an error.
+    fn create(paths: &'a OutputPaths, chunks: &'a [Chunk], longest: u32, created: &mut Vec<&'a Path>)
+        -> Result<Self, String> {
+        let mut create = |path: &'a Path| {
+            let file = File::create(path).map_err(unwritable(path))?;
+            created.push(path);
+            Ok::<_, String>(file)
+        };
+        let bed = bgzf::io::Writer::new(create(paths.bed)?);
+        let export = match paths.export {
+            Some((path, _)) => Some(FragmentWriter::new(create(path)?, ROW_GROUP_ROWS).map_err(unwritable(path))?),
+            None => None,
+        };
+        let longest = u64::from(longest);
+        Ok(Self { paths, bed, export, chunks, longest, next: 0, waiting: Rows::default(), early: HashMap::new() })
     }
 
-    /// Take the rows of chunk number `chunk`, and write every contig that is complete with them.
-    fn add(&mut self, chunk: usize, rows: Vec<Row>) -> io::Result<()> {
+    /// Take the rows of chunk number `chunk`, and write those that no later chunk can precede.
+    fn add(&mut self, chunk: usize, rows: Rows) -> Result<(), String> {
         self.early.insert(chunk, rows);
-        while let Some(rows) = self.early.remove(&self.next) {
+        while let Some(mut rows) = self.early.remove(&self.next) {
             let Chunk { tid, chrom, .. } = &self.chunks[self.next];
             self.next += 1;
-            self.contig.extend(rows);
-            if self.chunks.get(self.next).is_none_or(|next| next.tid != *tid) {
-                self.contig.sort_unstable_by_key(|row| (row.start, row.read));
-                for row in self.contig.drain(..) {
-                    writeln!(self.writer, "{chrom}\t{}\t{}\t{:.4}", row.start, row.end, row.gc)?;
+            rows.extend(std::mem::take(&mut self.waiting)); // the few of them, to the many of the chunk
+            rows.bed.sort_unstable_by_key(|row| (row.start, row.read));
+            let settled = match self.chunks.get(self.next) {
+                Some(next) if next.tid == *tid => {
+                    let first_to_come = next.start.saturating_sub(self.longest);
+                    rows.bed.partition_point(|row| row.start < first_to_come)
                 }
+                _ => rows.bed.len(), // the contig is complete
+            };
+            self.waiting = rows.split_off(settled);
+            for row in &rows.bed {
+                writeln!(self.bed, "{chrom}\t{}\t{}\t{:.4}", row.start, row.end, row.gc.unwrap_or(0.0))
+                    .map_err(unwritable(self.paths.bed))?;
+            }
+            if let (Some(writer), Some((path, _))) = (&mut self.export, &self.paths.export) {
+                writer.write(chrom, rows.bed.iter().map(|row| &rows.exports[row.export])).map_err(unwritable(path))?;
             }
         }
         Ok(())
     }
 
-    /// Write the end-of-file marker.
-    fn finish(self) -> io::Result<()> {
-        self.writer.finish().map(drop)
+    /// Write the ends of the files. `metadata` is what the pass says of itself in the fragments
+    /// file, beside what the caller gave.
+    fn finish(self, metadata: Vec<(&str, String)>) -> Result<(), String> {
+        self.bed.finish().map_err(unwritable(self.paths.bed))?;
+        if let (Some(writer), Some((path, settings))) = (self.export, &self.paths.export) {
+            let mut all = settings.clone();
+            all.extend(metadata.into_iter().map(|(key, value)| (key.to_string(), value)));
+            writer.finish(all).map_err(unwritable(path))?;
+        }
+        Ok(())
     }
 }
 
-/// Read every chunk on rayon's threads, add up their counts, and write the BED as they come in.
-fn extract(extraction: &Extraction, chunks: &[Chunk], bed_path: Option<&Path>, pb: &ProgressBar)
+/// Read every chunk on rayon's threads, add up their counts, and write the fragments as they come in.
+fn extract(extraction: &Extraction, chunks: &[Chunk], paths: Option<&OutputPaths>, pb: &ProgressBar)
     -> Result<ChunkResult, String> {
-    // Named by its name alone: its folders are named for the sample.
-    let name = bed_path.and_then(Path::file_name).unwrap_or_default().to_string_lossy();
-    let unwritable = |e: io::Error| format!("{name} cannot be written: {e}");
-    let mut bed = bed_path.map(|path| FragmentBed::create(path, chunks)).transpose().map_err(unwritable)?;
-
-    let total = std::thread::scope(|scope| {
-        // While a contig is written, each thread can finish one chunk and go on with the next.
-        let (sender, results) = sync_channel(rayon::current_num_threads());
+    let mut created = Vec::new();
+    let files = paths.map(|paths| FragmentFiles::create(paths, chunks, extraction.filter.max_len, &mut created));
+    let total = files.transpose().and_then(|mut files| std::thread::scope(|scope| {
+        // While rows are written, each thread can finish one chunk and go on with the next. Not when
+        // the run exports: writing is then the slowest part, and what waits for it only takes memory.
+        let (sender, results) = sync_channel(if extraction.export { 1 } else { rayon::current_num_threads() });
         scope.spawn(move || {
             // Handed out one by one in the BAM's order, so that few wait for one before them. A
             // send fails once the loop below has ended on an error, and that ends the pass.
@@ -504,26 +684,32 @@ fn extract(extraction: &Extraction, chunks: &[Chunk], bed_path: Option<&Path>, p
         let mut total = ChunkResult::default();
         for (i, result) in results {
             let mut result = result?;
-            if let Some(bed) = &mut bed {
-                bed.add(i, std::mem::take(&mut result.rows)).map_err(unwritable)?;
+            if let Some(files) = &mut files {
+                files.add(i, std::mem::take(&mut result.rows))?;
             }
             total.merge_counts(result);
             pb.inc(1);
         }
-        bed.map_or(Ok(()), FragmentBed::finish).map_err(unwritable)?;
+        if let Some(files) = files {
+            files.finish(extraction.metadata(&total))?;
+        }
         Ok(total)
-    });
-    // The BED of a pass that failed holds part of the sample, and bgzf ends it as a whole one.
-    total.map_err(|cause: String| match bed_path.map(std::fs::remove_file) {
-        Some(Err(e)) => format!("{cause}; {name} holds part of the sample and cannot be removed: {e}"),
-        _ => cause,
+    }));
+    // What a pass that failed wrote holds part of the sample, and bgzf ends a BED as a whole one.
+    total.map_err(|mut cause: String| {
+        for path in created {
+            if let Err(e) = std::fs::remove_file(path) {
+                cause += &format!("; {} holds part of the sample and cannot be removed: {e}", crate::bed::shown(path));
+            }
+        }
+        cause
     })
 }
 
 /// Unified Parallel Engine
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (bam_path, fasta_path, mapq=20, min_len=65, max_len=400, kmer=4, threads=0, output_bed_path=None, output_motif_prefix=None, blacklist=None, targets=None, skip_duplicates=true, require_proper_pair=true, silent=false, gc_correct=true))]
+#[pyo3(signature = (bam_path, fasta_path, mapq=20, min_len=65, max_len=400, kmer=4, threads=0, output_bed_path=None, output_motif_prefix=None, blacklist=None, targets=None, skip_duplicates=true, require_proper_pair=true, silent=false, gc_correct=true, output_fragments_path=None, fragments_settings=None))]
 pub fn process_bam_parallel(
     py: Python<'_>,
     bam_path: String,
@@ -541,6 +727,8 @@ pub fn process_bam_parallel(
     require_proper_pair: bool,
     silent: bool,
     gc_correct: bool,
+    output_fragments_path: Option<String>,
+    fragments_settings: Option<BTreeMap<String, String>>,
 ) -> PyResult<(
     u64,                      // fragment count
     HashMap<String, u64>,     // end_motifs (off-target)
@@ -553,6 +741,17 @@ pub fn process_bam_parallel(
     HashMap<(u8, u8), u64>,   // gc_expected_ontarget: what the on-target model is fitted against
 )> {
     
+    let paths = match (&output_bed_path, &output_fragments_path) {
+        (None, Some(_)) => {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>("the fragments file is written with the BED"));
+        }
+        (None, None) => None,
+        (Some(bed), export) => Some(OutputPaths {
+            bed: Path::new(bed),
+            export: export.as_deref().map(|path| (Path::new(path), fragments_settings.unwrap_or_default())),
+        }),
+    };
+
     // 1. Configure Global Thread Pool if needed
     if threads > 0 {
         let _ = rayon::ThreadPoolBuilder::new().num_threads(threads).build_global();
@@ -593,6 +792,7 @@ pub fn process_bam_parallel(
         kmer,
         count_motifs: output_motif_prefix.is_some(),
         output_bed: output_bed_path.is_some(),
+        export: output_fragments_path.is_some(),
     };
 
     // 2. Scan Header for Chunks
@@ -656,7 +856,7 @@ pub fn process_bam_parallel(
         info!("Writing BED to {}...", path);
     }
     // Release the GIL first: the threads log through pyo3-log, which takes it
-    let total = py.allow_threads(|| extract(&extraction, &chunks, output_bed_path.as_deref().map(Path::new), &pb))
+    let total = py.allow_threads(|| extract(&extraction, &chunks, paths.as_ref(), &pb))
         .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
 
     pb.finish_with_message("Done processing chunks.");
@@ -679,6 +879,10 @@ pub fn process_bam_parallel(
     if total.n_restored_without_motif > 0 {
         warn!("{} fragment ends have no motif: Marianas trimmed them off the reads, and the contig or the \
                reference stops short of them", total.n_restored_without_motif);
+    }
+    if total.n_families_by_name > 0 && total.n_families_by_tag > 0 {
+        warn!("The fragments file holds the family counts of two consensus callers: {} fragments by Marianas's read \
+               names and {} by fgbio's tags", total.n_families_by_name, total.n_families_by_tag);
     }
     let on_count: u64 = total.on_target.end_motifs.values().sum();
     if on_count > 0 {
