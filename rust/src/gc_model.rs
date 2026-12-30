@@ -344,6 +344,8 @@ pub struct FitQc {
 pub struct Provenance {
     /// The reference assembly's label (for example `hg19`).
     pub genome: String,
+    /// The reference it was fitted against ([`crate::gc_reference::ModelReference::sha256`]).
+    pub reference_sha256: String,
     /// SHA-256 of the territory ([`crate::gc_reference::Territory::digest`]).
     pub territory_sha256: String,
     /// SHA-256 of the support ([`CellSet::digest`]).
@@ -358,14 +360,14 @@ pub struct Provenance {
 }
 
 impl Provenance {
-    /// The compatibility hash: genome, territory, support, trim, GC definition version, fit version
+    /// The compatibility hash: genome, reference, territory, support, trim, GC definition version, fit version
     /// and fit configuration. Not the krewlyzer version.
     pub fn digest(&self) -> String {
         let c = &self.fit_config;
         let canonical = format!(
-            "genome={}\nterritory_sha256={}\nsupport_sha256={}\ntrim_k={}\ngc_definition_version={}\n\
-             fit_version={}\nbandwidth_length_bp={:?}\nbandwidth_gc={:?}\ncap={:?}\nmin_fragments={}\n",
-            self.genome, self.territory_sha256, self.support_sha256, self.trim_k,
+            "genome={}\nreference_sha256={}\nterritory_sha256={}\nsupport_sha256={}\ntrim_k={}\n\
+             gc_definition_version={}\nfit_version={}\nbandwidth_length_bp={:?}\nbandwidth_gc={:?}\ncap={:?}\nmin_fragments={}\n",
+            self.genome, self.reference_sha256, self.territory_sha256, self.support_sha256, self.trim_k,
             self.gc_definition_version, self.fit_version, c.bandwidth_length_bp, c.bandwidth_gc, c.cap,
             c.min_fragments
         );
@@ -622,7 +624,12 @@ pub(crate) fn require_every_cell(seen: &[bool], path: &Path) -> Result<()> {
 /// The SHA-256 of `data`, in hex.
 pub(crate) fn sha256_hex(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+    hex(&Sha256::digest(data))
+}
+
+/// A digest's bytes, in hex.
+pub(crate) fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -688,30 +695,33 @@ impl Default for FitConfig {
 
 /// A sample's fragments counted per cell, for one territory at one trim: add with
 /// [`Self::add_insert`] each fragment the territory contains
-/// ([`crate::gc_reference::Territory::contains`]). [`fit`] refuses a tally whose territory digest or
-/// trim is not the expected table's.
+/// ([`crate::gc_reference::Territory::contains`]). [`fit`] refuses a tally whose reference, territory
+/// or trim is not the expected table's.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tally {
     counts: GcGrid<u64>,
+    reference_sha256: String,
     territory_sha256: String,
     outside_lengths: u64,
     without_key: u64,
 }
 
 impl Tally {
-    pub fn new(min_len: u16, max_len: u16, trim_k: u16, territory_sha256: &str) -> Result<Self> {
+    pub fn new(min_len: u16, max_len: u16, trim_k: u16, reference_sha256: &str, territory_sha256: &str)
+               -> Result<Self> {
         Ok(Self {
             counts: GcGrid::new(min_len, max_len, trim_k, 0)?,
+            reference_sha256: reference_sha256.to_string(),
             territory_sha256: territory_sha256.to_string(),
             outside_lengths: 0,
             without_key: 0,
         })
     }
 
-    /// An empty tally over an expected table's cells, territory and trim.
+    /// An empty tally over an expected table's cells, reference, territory and trim.
     pub fn for_expected(expected: &crate::gc_reference::ExpectedTable) -> Self {
-        let g = expected.counts();
-        Self::new(g.min_len(), g.max_len(), g.trim_k(), &expected.provenance().territory_sha256)
+        let (g, p) = (expected.counts(), expected.provenance());
+        Self::new(g.min_len(), g.max_len(), g.trim_k(), &p.reference_sha256, &p.territory_sha256)
             .expect("an existing grid's shape is valid")
     }
 
@@ -753,6 +763,10 @@ impl Tally {
         &self.counts
     }
 
+    pub fn reference_sha256(&self) -> &str {
+        &self.reference_sha256
+    }
+
     pub fn territory_sha256(&self) -> &str {
         &self.territory_sha256
     }
@@ -788,6 +802,8 @@ pub enum FitError {
     ShapeMismatch(String),
     /// The tally was counted over another territory than the expected table's.
     TerritoryMismatch { tally: String, expected: String },
+    /// The tally's fragments were keyed on another reference than the expected table's windows.
+    ReferenceMismatch { tally: String, expected: String },
     /// The fit configuration cannot define a model.
     InvalidConfig(String),
     /// The support was built from another expected table than the one being fitted against.
@@ -807,6 +823,9 @@ impl std::fmt::Display for FitError {
             FitError::TerritoryMismatch { tally, expected } => write!(
                 f, "cannot fit a GC model: the tally was counted over territory {tally}, the \
                     expected table over {expected}"),
+            FitError::ReferenceMismatch { tally, expected } => write!(
+                f, "cannot fit a GC model: the fragments' GC was read from reference {tally}, the \
+                    expected counts from {expected}"),
             FitError::InvalidConfig(why) => write!(f, "cannot fit a GC model: {why}"),
             FitError::ForeignSupport { support_from, expected } => write!(
                 f, "cannot fit a GC model: the support was built from expected table {support_from}, \
@@ -890,6 +909,12 @@ fn fit_with_scales(
         return Err(FitError::TerritoryMismatch {
             tally: observed.territory_sha256().to_string(),
             expected: expected.provenance().territory_sha256.clone(),
+        });
+    }
+    if observed.reference_sha256() != expected.provenance().reference_sha256 {
+        return Err(FitError::ReferenceMismatch {
+            tally: observed.reference_sha256().to_string(),
+            expected: expected.provenance().reference_sha256.clone(),
         });
     }
     let fragments = observed.total();
@@ -1036,6 +1061,7 @@ fn fit_with_scales(
     let ep = expected.provenance();
     let provenance = Provenance {
         genome: ep.genome.clone(),
+        reference_sha256: ep.reference_sha256.clone(),
         territory_sha256: ep.territory_sha256.clone(),
         support_sha256: support.digest(),
         trim_k: exp.trim_k(),
@@ -1249,6 +1275,7 @@ pub(crate) mod tests {
     fn provenance(territory: &str, support: &CellSet) -> Provenance {
         Provenance {
             genome: "synthetic".into(),
+            reference_sha256: sha256_hex(b"reference"),
             territory_sha256: sha256_hex(territory.as_bytes()),
             support_sha256: support.digest(),
             trim_k: 2,
@@ -1449,6 +1476,7 @@ pub(crate) mod tests {
         // must fail here first.
         let p = Provenance {
             genome: "hg19".into(),
+            reference_sha256: sha256_hex(b"reference"),
             territory_sha256: sha256_hex(b"territory"),
             support_sha256: sha256_hex(b"support"),
             trim_k: 10,
@@ -1458,7 +1486,7 @@ pub(crate) mod tests {
             krewlyzer_version: "0.9.2".into(),
         };
         // Cross-checked with Python hashlib over the same canonical string.
-        assert_eq!(p.digest(), "b6bc527ccb7ad2ba5d0b7e277efe7581521fcbb4408107860af54c4441d51bd4");
+        assert_eq!(p.digest(), "37290dae6358e98dd2674d05e0a589ab38b6f6287952d67ba423c2fa3d49b283");
     }
 
     #[test]
@@ -1472,6 +1500,9 @@ pub(crate) mod tests {
         let mut d = a.provenance().clone();
         d.trim_k = 5;
         assert_ne!(a.provenance().digest(), d.digest());
+        let mut r = a.provenance().clone();
+        r.reference_sha256 = sha256_hex(b"one base changed");
+        assert_ne!(a.provenance().digest(), r.digest());
         let mut e = a.provenance().clone();
         e.fit_config.cap = 20.0;
         assert_ne!(a.provenance().digest(), e.digest());
@@ -1562,7 +1593,7 @@ pub(crate) mod fit_tests {
         for (i, key) in keys.iter().enumerate() {
             g.cells_mut()[i] = shape(key.length - 2 * K, key.gc).round() as u64;
         }
-        ExpectedTable::from_counts(g, "synthetic", "territory-a")
+        ExpectedTable::from_counts(g, "synthetic", "reference-a", "territory-a")
     }
 
     /// Every cell with an expected window: a wider support than [`CellSet::from_expected`] gives, so
@@ -1811,17 +1842,21 @@ pub(crate) mod fit_tests {
     }
 
     #[test]
-    fn a_tally_for_another_territory_trim_or_length_range_is_refused() {
+    fn a_tally_for_another_territory_reference_trim_or_length_range_is_refused() {
         let e = expected_table(genome_shaped);
         let s = nonzero_support(&e);
         let good = tally_from(&e, &mean_tally(&e, 2e6, &steep(4.0)), None);
-        let mut other = Tally::new(LO, HI, K, "territory-b").unwrap();
-        for (k, &c) in good.counts().keys().zip(good.counts().cells()) {
-            other.add(k, c).unwrap();
-        }
-        assert!(matches!(fit(&other, &e, &s, &FitConfig::default()), Err(FitError::TerritoryMismatch { .. })));
+        let refused = |reference: &str, territory: &str| {
+            let mut other = Tally::new(LO, HI, K, reference, territory).unwrap();
+            for (k, &c) in good.counts().keys().zip(good.counts().cells()) {
+                other.add(k, c).unwrap();
+            }
+            fit(&other, &e, &s, &FitConfig::default()).unwrap_err()
+        };
+        assert!(matches!(refused("reference-a", "territory-b"), FitError::TerritoryMismatch { .. }));
+        assert!(matches!(refused("reference-b", "territory-a"), FitError::ReferenceMismatch { .. }));
         for (hi, k) in [(HI, K + 1), (HI - 1, K)] {
-            let shape = Tally::new(LO, hi, k, "territory-a").unwrap();
+            let shape = Tally::new(LO, hi, k, "reference-a", "territory-a").unwrap();
             assert!(matches!(fit(&shape, &e, &s, &FitConfig::default()), Err(FitError::ShapeMismatch(_))),
                     "lengths to {hi} at trim {k}");
         }
@@ -1907,7 +1942,8 @@ pub(crate) mod fit_tests {
         let s = nonzero_support(&e);
         let m = fit(&tally_from(&e, &mean_tally(&e, 2e6, &steep(4.0)), None), &e, &s, &FitConfig::default()).unwrap();
         let p = m.provenance();
-        assert_eq!((p.genome.as_str(), p.territory_sha256.as_str()), ("synthetic", "territory-a"));
+        assert_eq!((p.genome.as_str(), p.reference_sha256.as_str(), p.territory_sha256.as_str()),
+                   ("synthetic", "reference-a", "territory-a"));
         assert_eq!(p.support_sha256, s.digest());
         assert_eq!((p.trim_k, p.gc_definition_version, p.fit_version), (K, GC_DEFINITION_VERSION, FIT_VERSION));
         assert_eq!(p.fit_config, FitConfig::default());
@@ -1929,7 +1965,7 @@ pub(crate) mod fit_tests {
         // Two cells at one length have no neighbours on both sides: unknown, not zero.
         let mut two = GcGrid::new(100, 100, K, 0u64).unwrap();
         two.row_mut(100)[40..42].fill(1_000_000);
-        let e = ExpectedTable::from_counts(two, "synthetic", "territory-a");
+        let e = ExpectedTable::from_counts(two, "synthetic", "reference-a", "territory-a");
         let mut t = Tally::for_expected(&e);
         t.add(GcKey { length: 100, gc: 40 }, 100_000).unwrap();
         t.add(GcKey { length: 100, gc: 41 }, 900_000).unwrap();
@@ -2103,8 +2139,7 @@ mod sparse_tests {
 mod truth_tests {
     use super::fit_tests::{share_recovered, Rng, TRUTH_SHARE};
     use super::*;
-    use crate::gc_reference::{expected_tests::write_fasta, ExpectedTable, Territory};
-    use crate::contigs::ContigNames;
+    use crate::gc_reference::{expected_tests::write_fasta, ExpectedTable, ModelReference, Territory};
     use crate::intervals::Intervals;
 
     const GENOME_BP: usize = 600_000;
@@ -2144,12 +2179,13 @@ mod truth_tests {
 
     fn case() -> Case {
         let seq = genome();
-        let names = ContigNames::new([("1".to_string(), GENOME_BP as u64)]);
-        let territory = Territory::off_target(&names, &Intervals::from_iter::<[(&str, u64, u64); 0]>([])).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let fasta = dir.path().join("ref.fa");
         write_fasta(&fasta, &[("1", &seq)]);
-        let expected = ExpectedTable::count(&fasta, "synthetic", &territory, LO, HI, DEFAULT_TRIM_K).unwrap();
+        let reference = ModelReference::open(&fasta).unwrap();
+        let nothing = Intervals::from_iter::<[(&str, u64, u64); 0]>([]);
+        let territory = Territory::off_target(reference.names(), &nothing).unwrap();
+        let expected = ExpectedTable::count(&reference, "synthetic", &territory, LO, HI, DEFAULT_TRIM_K).unwrap();
         let support = CellSet::from_expected(&expected, SUPPORT_SHARE).unwrap();
         Case { expected, support, seq }
     }

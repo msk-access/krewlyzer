@@ -102,6 +102,24 @@ impl ContigNames {
         self.lengths.keys().map(String::as_str).find(|n| *n != fasta_name && norm_chrom(n) == norm_chrom(fasta_name))
     }
 
+    /// The autosomes the FASTA holds, each as its name without `chr`, the FASTA's name for it and
+    /// its length. Refuses a FASTA that holds one under both spellings: a fragment's contig would
+    /// not say which of the two sequences it lies on.
+    pub fn autosomes(&self) -> Result<Vec<(String, String, u64)>, String> {
+        let mut found = Vec::new();
+        for contig in (1..=22).map(|n| n.to_string()) {
+            let Some(name) = self.resolve(&contig, 0).name().map(str::to_string) else { continue };
+            if let Some(other) = self.other_spelling(&name) {
+                return Err(format!(
+                    "the reference FASTA holds both {name} and {other}: which of them a fragment lies on \
+                     cannot be told"));
+            }
+            let length = self.lengths[&name];
+            found.push((contig, name, length));
+        }
+        Ok(found)
+    }
+
     /// Resolve one BAM contig. `bam_len` of 0 means unknown and skips the length check.
     pub fn resolve(&self, bam_name: &str, bam_len: u64) -> Resolution {
         let fasta = if self.lengths.contains_key(bam_name) {

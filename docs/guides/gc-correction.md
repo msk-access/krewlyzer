@@ -314,7 +314,8 @@ definition version 1. Lengths run from 40 to 600 bp.
 regions its fragments were counted over. One rule holds for both: a window or a fragment counts when
 it lies on an autosome (chromosomes 1-22), shares no base with an excluded interval and, for the
 on-target model, shares at least one with a target. At each length, only the GC counts holding 99.5%
-of those windows are fitted: the support.
+of those windows are fitted: the support. The fit refuses windows and fragments of two references,
+told apart by a checksum of the autosomes' bases.
 
 **The fit.** At each length:
 

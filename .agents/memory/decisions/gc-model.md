@@ -41,6 +41,9 @@ more. A weight of 1 reads as "no bias here".
   over, not a sample of positions. **One rule** says what is in it, for a window and for a fragment
   (`gc_reference.rs`, `Territory`): on an autosome, touching no excluded interval and, on target,
   touching a target. X and Y are left out, for a sample's copies of them would read as GC bias.
+- **A model names the reference it was fitted against** by a checksum of its autosomes' bases
+  (`gc_reference.rs`, `ModelReference`), not by their names and lengths, which a masked or patched
+  copy shares. Every letter but A, C, G and T is hashed as N, the way the key reads it.
 - **The support comes from the reference**, not from donors: at each length, the fewest GC cells that
   hold 99.5% of the expected windows. It needs no PON and does not move with depth.
 - **Neighbouring lengths share information**: a Gaussian local-linear smoother over length and GC,

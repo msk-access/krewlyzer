@@ -9,7 +9,7 @@
 //! 3. [`ExpectedTable`] - exhaustive expected counts per exact (length, GC count) over a
 //!    [`Territory`], for the GC model of `gc_model.rs`, which no feature uses yet.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::io::BufRead;
 use std::fs::File;
 use std::collections::HashMap;
@@ -512,8 +512,9 @@ use std::collections::BTreeMap;
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
-use crate::gc_model::{base_class, sha256_hex, GcGrid, GC_DEFINITION_VERSION};
+use crate::gc_model::{base_class, hex, sha256_hex, GcGrid, GC_DEFINITION_VERSION};
 use crate::intervals::Intervals;
 
 /// Which windows of a genome, and which fragments, a GC model is fitted on: those that lie on an
@@ -561,19 +562,10 @@ impl Territory {
         Self::new("on-target", names, Some(targets), excluded)
     }
 
-    /// Refuses a FASTA that holds an autosome under both spellings: a fragment's contig would not
-    /// say which of the two sequences it lies on.
     fn new(population: &'static str, names: &ContigNames, targets: Option<&Intervals>, excluded: &Intervals)
            -> Result<Self> {
         let mut autosomes = BTreeMap::new();
-        for contig in (1..=22).map(|n| n.to_string()) {
-            let Some(name) = names.resolve(&contig, 0).name().map(str::to_string) else { continue };
-            if let Some(other) = names.other_spelling(&name) {
-                return Err(anyhow::anyhow!(
-                    "the reference FASTA holds both {name} and {other}: which of them a fragment lies on \
-                     cannot be told"));
-            }
-            let length = names.length(&name).expect("a resolved contig has a length");
+        for (contig, name, length) in names.autosomes().map_err(anyhow::Error::msg)? {
             let mut open = Vec::new();
             let mut from = 0;
             for (start, end) in Autosome::covered(excluded, &contig, length) {
@@ -620,9 +612,53 @@ impl Territory {
     }
 }
 
-/// How many window starts one read of the reference covers. A whole chromosome at once would take
-/// 9 bytes a base, over 2 GB for chromosome 1, in its thread.
-const COUNT_BLOCK_BP: u64 = 4_000_000;
+/// How many bases one read of the reference covers, and how many window starts one thread counts at
+/// a time: a whole chromosome would take 9 bytes a base, over 2 GB for chromosome 1.
+const READ_BLOCK_BP: u64 = 4_000_000;
+
+/// The reference a GC model is fitted against: a FASTA (with its `.fai`), its contigs, and the
+/// checksum of its autosomes.
+pub struct ModelReference {
+    fasta: PathBuf,
+    names: ContigNames,
+    sha256: String,
+}
+
+impl ModelReference {
+    /// Open `fasta` and hash its autosomes, one in each thread: SHA-256 over each one's name
+    /// without `chr`, length and the SHA-256 of its bases. The bases are hashed as the model reads
+    /// them, in upper case and with every letter but A, C, G and T as N, so copies of one assembly
+    /// that differ only in how they write an unknown base are one reference.
+    pub fn open(fasta: &Path) -> Result<Self> {
+        let started = std::time::Instant::now();
+        let names = ContigNames::from_faidx(&open_reference(fasta).map_err(anyhow::Error::msg)?);
+        let autosomes = names.autosomes().map_err(anyhow::Error::msg)?;
+        let lines = autosomes.par_iter()
+            .map_init(|| open_reference(fasta), |reader, (contig, name, length)| {
+                let reader = reader.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+                let mut hasher = Sha256::new();
+                for from in (0..*length).step_by(READ_BLOCK_BP as usize) {
+                    let to = (from + READ_BLOCK_BP).min(*length);
+                    let mut bases = reader.fetch_seq(name, from as usize, to as usize - 1).map_err(anyhow::Error::msg)?;
+                    bases.iter_mut().filter(|b| !base_class(**b).0).for_each(|b| *b = b'N');
+                    hasher.update(&bases);
+                }
+                Ok(format!("{contig}\t{length}\t{}\n", hex(&hasher.finalize())))
+            })
+            .collect::<Result<Vec<String>>>()?;
+        info!("gc_reference: hashed {} autosomes of the reference in {:.1} s", lines.len(),
+              started.elapsed().as_secs_f64());
+        Ok(Self { fasta: fasta.to_path_buf(), names, sha256: sha256_hex(lines.concat().as_bytes()) })
+    }
+
+    pub fn names(&self) -> &ContigNames {
+        &self.names
+    }
+
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+}
 
 /// The window starts `[from, to)` of one autosome.
 struct Block<'a> {
@@ -692,6 +728,8 @@ impl Block<'_> {
 #[serde(deny_unknown_fields)]
 pub struct ExpectedProvenance {
     pub genome: String,
+    /// The reference counted ([`ModelReference::sha256`]).
+    pub reference_sha256: String,
     pub territory_sha256: String,
     pub trim_k: u16,
     pub gc_definition_version: u32,
@@ -707,18 +745,18 @@ pub struct ExpectedTable {
 }
 
 impl ExpectedTable {
-    /// Count every window of `territory`, at every length in `min_len..=max_len`, in the reference
-    /// `fasta` (with its `.fai`), a block of it in each thread.
-    pub fn count(fasta: &Path, genome: &str, territory: &Territory, min_len: u16, max_len: u16, trim_k: u16)
-                 -> Result<Self> {
+    /// Count every window of `territory`, at every length in `min_len..=max_len`, in `reference`, a
+    /// block of it in each thread.
+    pub fn count(reference: &ModelReference, genome: &str, territory: &Territory, min_len: u16, max_len: u16,
+                 trim_k: u16) -> Result<Self> {
         let started = std::time::Instant::now();
         let empty = GcGrid::new(min_len, max_len, trim_k, 0u64)?;
         let blocks: Vec<Block> = territory.autosomes.values().flat_map(|on| {
-            (0..on.length).step_by(COUNT_BLOCK_BP as usize)
-                .map(move |from| Block { on, from, to: (from + COUNT_BLOCK_BP).min(on.length) })
+            (0..on.length).step_by(READ_BLOCK_BP as usize)
+                .map(move |from| Block { on, from, to: (from + READ_BLOCK_BP).min(on.length) })
         }).collect();
         let counts = blocks.par_iter()
-            .map_init(|| open_reference(fasta), |reader, block| {
+            .map_init(|| open_reference(&reference.fasta), |reader, block| {
                 let mut counts = empty.clone();
                 let reader = reader.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
                 block.count(reader, &mut counts).map(|()| counts)
@@ -734,6 +772,7 @@ impl ExpectedTable {
             counts,
             provenance: ExpectedProvenance {
                 genome: genome.to_string(),
+                reference_sha256: reference.sha256.clone(),
                 territory_sha256: territory.digest(),
                 trim_k,
                 gc_definition_version: GC_DEFINITION_VERSION,
@@ -748,9 +787,11 @@ impl ExpectedTable {
 
     /// A table from counts made by hand, for tests of the fit (which needs no sequence).
     #[cfg(test)]
-    pub(crate) fn from_counts(counts: GcGrid<u64>, genome: &str, territory_sha256: &str) -> Self {
+    pub(crate) fn from_counts(counts: GcGrid<u64>, genome: &str, reference_sha256: &str, territory_sha256: &str)
+                              -> Self {
         let provenance = ExpectedProvenance {
             genome: genome.to_string(),
+            reference_sha256: reference_sha256.to_string(),
             territory_sha256: territory_sha256.to_string(),
             trim_k: counts.trim_k(),
             gc_definition_version: GC_DEFINITION_VERSION,
@@ -763,14 +804,15 @@ impl ExpectedTable {
         &self.provenance
     }
 
-    /// SHA-256 of the table: its genome, territory digest, trim, GC definition version, length
+    /// SHA-256 of the table: its genome, reference and territory digests, trim, GC definition version, length
     /// range and every count in index order (not the krewlyzer version that built it). A support
     /// records it, so a fit can refuse a support built from another table.
     pub fn digest(&self) -> String {
         let p = &self.provenance;
         let mut bytes = format!(
-            "genome={}\nterritory_sha256={}\ntrim_k={}\ngc_definition_version={}\nlengths={}..={}\n",
-            p.genome, p.territory_sha256, p.trim_k, p.gc_definition_version,
+            "genome={}\nreference_sha256={}\nterritory_sha256={}\ntrim_k={}\ngc_definition_version={}\n\
+             lengths={}..={}\n",
+            p.genome, p.reference_sha256, p.territory_sha256, p.trim_k, p.gc_definition_version,
             self.counts.min_len(), self.counts.max_len()).into_bytes();
         for c in self.counts.cells() {
             bytes.extend_from_slice(&c.to_le_bytes());
@@ -841,7 +883,6 @@ const EXPECTED_META_LENGTHS: &str = "krewlyzer.gc_expected.lengths";
 pub(crate) mod expected_tests {
     use super::*;
     use crate::gc_model::gc_key;
-    use std::path::PathBuf;
 
     /// The next value of a SplitMix64 sequence: every case here is the same on every run.
     fn next(state: &mut u64) -> u64 {
@@ -873,11 +914,10 @@ pub(crate) mod expected_tests {
         std::fs::write(path, text).unwrap();
     }
 
-    /// A reference FASTA on disk, the names it gives its contigs, and the sequences in it.
+    /// A reference on disk, and the sequences in it.
     struct Genome {
         _dir: tempfile::TempDir,
-        fasta: PathBuf,
-        names: ContigNames,
+        reference: ModelReference,
         contigs: Vec<(String, Vec<u8>)>,
     }
 
@@ -886,14 +926,14 @@ pub(crate) mod expected_tests {
             let dir = tempfile::tempdir().unwrap();
             let fasta = dir.path().join("ref.fa");
             write_fasta(&fasta, &contigs.iter().map(|(n, s)| (*n, s.as_slice())).collect::<Vec<_>>());
-            let names = ContigNames::from_faidx(&open_reference(&fasta).unwrap());
+            let reference = ModelReference::open(&fasta).unwrap();
             let contigs = contigs.into_iter().map(|(n, s)| (n.to_string(), s)).collect();
-            Self { _dir: dir, fasta, names, contigs }
+            Self { _dir: dir, reference, contigs }
         }
 
         /// Every window counted in `territory`, at lengths `min_len..=max_len` and trim `k`.
         fn count(&self, territory: &Territory, min_len: u16, max_len: u16, k: u16) -> ExpectedTable {
-            ExpectedTable::count(&self.fasta, "synthetic", territory, min_len, max_len, k).unwrap()
+            ExpectedTable::count(&self.reference, "synthetic", territory, min_len, max_len, k).unwrap()
         }
     }
 
@@ -909,7 +949,7 @@ pub(crate) mod expected_tests {
     fn table(contig: &str, min_len: u16, max_len: u16, k: u16) -> ExpectedTable {
         let g = Genome::new(vec![("1", synthetic(1_000, 1)), ("2", synthetic(1_000, 2))]);
         let other = if contig == "1" { "2" } else { "1" };
-        let territory = Territory::off_target(&g.names, &intervals(&[(other, 0, 1_000)])).unwrap();
+        let territory = Territory::off_target(g.reference.names(), &intervals(&[(other, 0, 1_000)])).unwrap();
         g.count(&territory, min_len, max_len, k)
     }
 
@@ -938,8 +978,8 @@ pub(crate) mod expected_tests {
                 }).collect()
             };
             let (targets, excluded) = (random(6), random(8));
-            let on = Territory::on_target(&g.names, &intervals(&targets), &intervals(&excluded)).unwrap();
-            let off = Territory::off_target(&g.names, &intervals(&excluded)).unwrap();
+            let on = Territory::on_target(g.reference.names(), &intervals(&targets), &intervals(&excluded)).unwrap();
+            let off = Territory::off_target(g.reference.names(), &intervals(&excluded)).unwrap();
             let empty = GcGrid::new(lo, hi, k, 0u64).unwrap();
             let (mut want_on, mut want_off) = (empty.clone(), empty);
             for (name, seq) in &g.contigs {
@@ -978,10 +1018,10 @@ pub(crate) mod expected_tests {
     /// is counted once.
     #[test]
     fn windows_across_two_blocks_are_counted_once() {
-        let edge = COUNT_BLOCK_BP;
+        let edge = READ_BLOCK_BP;
         let g = Genome::new(vec![("1", vec![b'A'; edge as usize + 1_000])]);
         let around = |reach: u64| Territory::off_target(
-            &g.names, &intervals(&[("1", 0, edge - reach), ("1", edge + reach, edge + 1_000)])).unwrap();
+            g.reference.names(), &intervals(&[("1", 0, edge - reach), ("1", edge + reach, edge + 1_000)])).unwrap();
         for (reach, windows) in [(20, 1), (100, 161), (500, 961)] {
             assert_eq!(total(&g.count(&around(reach), 40, 40, 0)), windows, "{reach} bp on each side");
         }
@@ -994,8 +1034,8 @@ pub(crate) mod expected_tests {
         contigs.extend(others.map(|name| (name, vec![b'A'; 100])));
         let g = Genome::new(contigs);
         let everywhere: Intervals = g.contigs.iter().map(|(name, _)| (name, 0, 100)).collect();
-        for t in [Territory::off_target(&g.names, &intervals(&[])).unwrap(),
-                  Territory::on_target(&g.names, &everywhere, &intervals(&[])).unwrap()] {
+        for t in [Territory::off_target(g.reference.names(), &intervals(&[])).unwrap(),
+                  Territory::on_target(g.reference.names(), &everywhere, &intervals(&[])).unwrap()] {
             assert_eq!(total(&g.count(&t, 40, 40, 0)), 61, "the windows of chr1 alone");
             assert!(t.contains("chr1", 0, 40) && t.contains("1", 0, 40), "either spelling");
             for name in others {
@@ -1045,22 +1085,75 @@ pub(crate) mod expected_tests {
         assert!(Territory::off_target(&sex_only, &intervals(&[])).is_ok(), "contigs that are not counted do not matter");
     }
 
+    /// A table says what it was counted over, and its digest differs with it: also when only an A
+    /// became a T, which changes no count.
     #[test]
-    fn two_territories_give_two_tables_and_two_checksums() {
+    fn a_table_is_bound_to_its_territory_and_its_reference() {
         let (a, b) = (table("1", 40, 120, 2), table("2", 40, 120, 2));
         assert_ne!(a.counts(), b.counts());
         assert_ne!(a.provenance().territory_sha256, b.provenance().territory_sha256);
+        assert_ne!(a.digest(), b.digest());
+        let [with_a, with_t] = [b'A', b'T'].map(|base| {
+            let mut seq = vec![b'A'; 200];
+            seq[100] = base;
+            let g = Genome::new(vec![("1", seq)]);
+            let everywhere = Territory::off_target(g.reference.names(), &intervals(&[])).unwrap();
+            let counted = g.count(&everywhere, 40, 60, 2);
+            assert_eq!(counted.provenance().reference_sha256, g.reference.sha256());
+            counted
+        });
+        assert_eq!(with_a.counts(), with_t.counts());
+        assert_ne!(with_a.digest(), with_t.digest());
+    }
+
+    /// Another copy of the same autosomes is the same reference; one base more, less or other is
+    /// not, though the contigs keep their names and lengths.
+    #[test]
+    fn the_reference_checksum_is_of_the_autosomes_bases() {
+        let dir = tempfile::tempdir().unwrap();
+        let checksum = |name: &str, fasta: &str| {
+            let path = dir.path().join(format!("{name}.fa"));
+            std::fs::write(&path, fasta).unwrap();
+            ModelReference::open(&path).unwrap().sha256().to_string()
+        };
+        let reference = checksum("reference", ">1\nACGTNACGTA\nCC\n>22\nGGGTTTAAAC\n>X\nACGT\n");
+        for (same, fasta) in [
+            ("lower case", ">1\nacgtnacgta\ncc\n>22\nGGGTTTAAAC\n>X\nACGT\n"),
+            ("other spelling", ">chr1\nACGTNACGTA\nCC\n>chr22\nGGGTTTAAAC\n>chrX\nACGT\n"),
+            ("other line width", ">1\nACGT\nNACG\nTACC\n>22\nGGGTTTAAAC\n>X\nACGT\n"),
+            ("other order and decoys", ">22\nGGGTTTAAAC\n>hs37d5\nAAAA\n>1\nACGTNACGTA\nCC\n>X\nACGA\n"),
+            ("another letter for an unknown base", ">1\nACGTRACGTA\nCC\n>22\nGGGTTTAAAC\n"),
+        ] {
+            assert_eq!(checksum(same, fasta), reference, "{same}");
+        }
+        for (different, fasta) in [
+            ("one base changed", ">1\nACGTNACGTA\nCC\n>22\nGGGTTTAAAG\n>X\nACGT\n"),
+            ("one base masked", ">1\nACGTNACGTA\nCC\n>22\nGGGTTTAAAN\n>X\nACGT\n"),
+            ("one base more", ">1\nACGTNACGTA\nCC\n>22\nGGGTTTAAACA\n>X\nACGT\n"),
+            ("an autosome less", ">1\nACGTNACGTA\nCC\n>X\nACGT\n"),
+            ("names exchanged", ">22\nACGTNACGTA\nCC\n>1\nGGGTTTAAAC\n>X\nACGT\n"),
+        ] {
+            assert_ne!(checksum(different, fasta), reference, "{different}");
+        }
+        // Longer than one block of the read: every base is hashed once, and in order.
+        let long = synthetic(READ_BLOCK_BP as usize + 1_000, 3);
+        let path = dir.path().join("long.fa");
+        write_fasta(&path, &[("1", &long)]);
+        let read_as: Vec<u8> = long.iter().map(|b| b.to_ascii_uppercase())
+            .map(|b| if b"ACGT".contains(&b) { b } else { b'N' }).collect();
+        let whole = sha256_hex(format!("1\t{}\t{}\n", long.len(), sha256_hex(&read_as)).as_bytes());
+        assert_eq!(ModelReference::open(&path).unwrap().sha256(), whole);
     }
 
     #[test]
     fn a_reference_that_cannot_be_read_is_named() {
         let g = Genome::new(vec![("1", synthetic(200, 1))]);
-        let territory = Territory::off_target(&g.names, &intervals(&[])).unwrap();
-        let absent = g.fasta.with_file_name("absent.fa");
-        let error = ExpectedTable::count(&absent, "synthetic", &territory, 40, 60, 5).unwrap_err();
+        let territory = Territory::off_target(g.reference.names(), &intervals(&[])).unwrap();
+        let absent = g._dir.path().join("absent.fa");
+        let error = ModelReference::open(&absent).map(|_| ()).unwrap_err();
         assert!(format!("{error:#}").contains("absent.fa"), "{error:#}");
         let shorter = Genome::new(vec![("1", synthetic(150, 1))]);
-        let error = ExpectedTable::count(&shorter.fasta, "synthetic", &territory, 40, 60, 5).unwrap_err();
+        let error = ExpectedTable::count(&shorter.reference, "synthetic", &territory, 40, 60, 5).unwrap_err();
         assert!(format!("{error:#}").contains("1:0-200"), "another reference than the territory's: {error:#}");
     }
 
