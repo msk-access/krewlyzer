@@ -515,7 +515,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::blacklist::Blacklist;
-use crate::gc_model::{base_class, hex, sha256_hex, GcGrid, GC_DEFINITION_VERSION};
+use crate::gc_model::{base_class, hex, sha256_hex, GcGrid, DEFAULT_TRIM_K, GC_DEFINITION_VERSION};
 use crate::intervals::Intervals;
 use crate::targets::Targets;
 
@@ -914,13 +914,29 @@ impl ExpectedTable {
     }
 }
 
+/// Count the windows the off-target model is fitted on and save them in `output_path`, for
+/// [`ExpectedTable::saved_or_counted`]. Returns how many there are, over every length.
+#[pyfunction]
+#[pyo3(signature = (reference_path, genome, targets, excluded, output_path))]
+pub fn write_expected_counts(py: Python<'_>, reference_path: PathBuf, genome: &str, targets: Option<Py<Targets>>,
+                             excluded: Vec<Py<Blacklist>>, output_path: PathBuf) -> PyResult<u64> {
+    py.allow_threads(|| -> Result<u64> {
+        let reference = ModelReference::open(&reference_path)?;
+        let excluded: Vec<&Blacklist> = excluded.iter().map(Py::get).collect();
+        let territory = off_target_territory(reference.names(), targets.as_ref().map(Py::get), &excluded)?;
+        let (table, _) = ExpectedTable::saved_or_counted(None, &reference, genome, &territory, DEFAULT_TRIM_K)?;
+        table.write_parquet(&output_path)?;
+        Ok(table.counts.cells().iter().sum())
+    }).map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{e:#}")))
+}
+
 const EXPECTED_META_PROVENANCE: &str = "krewlyzer.gc_expected.provenance";
 const EXPECTED_META_LENGTHS: &str = "krewlyzer.gc_expected.lengths";
 
 #[cfg(test)]
 pub(crate) mod expected_tests {
     use super::*;
-    use crate::gc_model::{gc_key, DEFAULT_TRIM_K};
+    use crate::gc_model::gc_key;
 
     /// The next value of a SplitMix64 sequence: every case here is the same on every run.
     fn next(state: &mut u64) -> u64 {

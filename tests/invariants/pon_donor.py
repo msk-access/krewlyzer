@@ -13,7 +13,6 @@ bundled data: no Git LFS asset is needed.
 from __future__ import annotations
 
 import gzip
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
@@ -21,6 +20,7 @@ from typing import Iterable, List, Optional, Tuple
 import pytest
 
 from conftest import own_data_dir, pin_own_commit
+from krewlyzer import _core
 
 from .runall import SAMPLE
 from .synth import (
@@ -298,20 +298,11 @@ def make_cohort(directory: Path, mode: str) -> Cohort:
 
     data = own_data_dir(directory / "data")
     _write_data_dir(data, assets)
-    built = directory / "gc_reference"
-    _invoke(
-        "build-gc-reference",
-        reference,
-        "-o",
-        built,
-        "-e",
-        assets.blacklist,
-        "-n",
-        GENOME,
-    )
+    regions = directory / "valid_regions.bed.gz"
+    _core.gc.generate_valid_regions(str(reference), str(assets.blacklist), str(regions))
     gc = data / "gc" / GENOME_DIR / f"ref_genome_GC_{GENOME}.parquet"
     gc.parent.mkdir(parents=True)
-    shutil.copy(built / gc.name, gc)
+    _core.gc.generate_ref_genome_gc(str(reference), str(regions), str(gc))
 
     beds = directory / "beds"
     with pytest.MonkeyPatch.context() as mp:

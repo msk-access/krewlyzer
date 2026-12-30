@@ -17,9 +17,8 @@ Panel mode addresses both by:
 
 ### GC Reference Assets
 
-A panel needs no GC assets of its own. The genome's GC reference, shipped for GRCh37 and GRCh38
-(`build-gc-reference` makes one for another genome), is what the off-target model is fitted
-against; the on-target model is fitted at extraction, against the fragments the panel's targets
+A panel needs no GC assets of its own. The genome's GC reference, shipped for GRCh37 and GRCh38,
+is what the off-target model is fitted against; the on-target model is fitted at extraction, against the fragments the panel's targets
 could yield. A new panel needs only its targets BED.
 
 ### At PON Build Time

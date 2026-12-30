@@ -41,6 +41,9 @@ All notable changes to this project will be documented in this file.
   On a synthetic 600 kb reference, an injected bias is recovered within 5% in cells holding 99.2% of
   2,000,000 fragments; at a tenth of that depth, 97.9%, short of the 98% asked for, which a test
   pins. `docs/guides/gc-correction.md` describes the model.
+  The data folder gains what it leaves out of its regions: for a whole genome, the places a
+  100-base read cannot be placed in (hg19 and hg38, from UCSC's tracks); for XS1 and XS2, the
+  off-target repeats their probes also capture (hg19).
 - **Simulated BAMs with known answers, and extraction scored on them (#92).** Each of 31 fragments
   is one case extraction can get wrong (`tests/invariants/truth.py`): clips, indels, either mate
   missing or of low MAPQ, mates across a chunk boundary, end-motif mismatches, family tags, a
@@ -162,12 +165,12 @@ All notable changes to this project will be documented in this file.
   `AssetManager.get_wps_anchors` and `krewlyzer._core.wps.calculate_wps`, a per-base writer no
   command called.
 
-- **`build-gc-reference --target-regions` (`-T`).** It wrote
+- **`build-gc-reference`'s panel mode.** With `--target-regions` it wrote
   `ref_genome_GC_{genome}.ontarget.parquet`: the expected counts over the 100 kb genome bins that
   touch a target, whose GC is the genome's, not the targets'. Nothing read it. The on-target GC
   model is now fitted at extraction against the fragments its targets could yield, so the panel
-  mode is gone with its two outputs and `_core.gc.generate_valid_regions_ontarget`; `-T` is
-  refused as an unknown option (exit 2). The genome's GC reference is unchanged.
+  mode is gone with its two outputs and `_core.gc.generate_valid_regions_ontarget`. The genome's
+  GC reference is unchanged, and `-T` has another meaning (see Changed).
 
 - **`krewlyzer.pon.calculate_on_target_rate`.** No command called it. It was a sixth reader of
   the targets file, with its own rule (a fragment on-target by its midpoint). With it go
@@ -244,6 +247,12 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **`build-gc-reference` counts what the new GC model is fitted against (breaking).** It writes one
+  file, `{genome}.{assay}.gc_expected.parquet`, in place of `valid_regions_{genome}.bed.gz` and
+  `ref_genome_GC_{genome}.parquet`, which stay shipped for today's factors until the model replaces
+  them. `--genome`, `--assay` and `--target-regions` say which regions it is for; `--bin-size` and
+  `--genome-name` are gone. It took the blacklist's genome from the FASTA's file name and went on
+  without a blacklist when it found none; both are errors now.
 - **XS1: the 3 bases that Marianas trims from each end of a fragment are put back (#92). Every XS1
   value that depends on a fragment's ends or length changes.** Marianas deletes 3 bases from both
   ends of each consensus read it writes, after it has removed the UMI. XS1 fragments were therefore

@@ -41,6 +41,9 @@ more. A weight of 1 reads as "no bias here".
   over, not a sample of positions. **One rule** says what is in it, for a window and for a fragment
   (`gc_reference.rs`, `Territory`): on an autosome, touching no excluded interval and, on target,
   touching a target. X and Y are left out, for a sample's copies of them would read as GC bias.
+- **What is excluded off target** (`gc_assets.py`, `resolve_off_target_territory`): the blacklist; for
+  a panel, 20,000 bp round each target and the repeats its probes also capture; for a whole genome,
+  the places a 100-base read cannot be placed in (see "Places no read can be placed in").
 - **A model names the reference it was fitted against** by a checksum of its autosomes' bases
   (`gc_reference.rs`, `ModelReference`), not by their names and lengths, which a masked or patched
   copy shares. Every letter but A, C, G and T is hashed as N, the way the key reads it.
@@ -82,6 +85,23 @@ fragments come within 10%, with borrowing or without (7% without a weight), and 
 at the cap.
 
 A fit that borrows took 10 to 20 s on two threads, against 1.2 s.
+
+## Places no read can be placed in
+
+Extraction drops reads that match several places, so a window there can be expected and never seen.
+UCSC's tracks give the places: CRG for hg19, Umap for hg38. They are 2.66% of a panel's territory. The
+rule for panels was written before the run (30 December 2026): leave them out if the share of fragments
+within 10% falls by no more than 0.001 in any group of samples.
+
+| | XS1 healthy | XS1 clinical | XS1 IGO | XS2 healthy | XS2 clinical | XS2 IGO |
+|---|---|---|---|---|---|---|
+| Share within 10%, places kept | 0.9431 | 0.9487 | 0.8961 | 0.9394 | 0.9130 | 0.7146 |
+| Places left out | 0.9443 | 0.9483 | 0.8975 | 0.9395 | **0.9082** | 0.7150 |
+| Depth in the places, against the usual | 0.06 | 0.08 | 0.11 | 0.91 | 1.03 | 0.70 |
+
+It fell by 0.0048 in one group, so **only a whole genome leaves them out**. No whole-genome sample was
+measured. There the reason decides: whether the places are nearly empty, as in XS1, or not, as in XS2,
+leaving them out takes the same places from the observed and the expected counts.
 
 ## Why not the alternatives
 

@@ -41,7 +41,7 @@ See [run-all](run-all.md) for the unified command that runs all features.
 | `mfsd` | Mutant Fragment Size Distribution |
 | `uxm` | Fragment-level Methylation |
 | `build-pon` | Build Panel of Normals |
-| `build-gc-reference` | Build GC reference assets |
+| `build-gc-reference` | Counts a GC model is fitted against |
 
 ## Inspection and Validation
 
@@ -7818,29 +7818,29 @@ describe.
 
 ## Building GC Reference Assets
 
-The `build-gc-reference` command pre-computes the genome's GC reference, which the off-target
-model is fitted against (shipped for GRCh37 and GRCh38). A panel needs nothing more: its
-on-target model is fitted at extraction, against the fragments its targets could yield.
+`build-gc-reference` counts what the off-target model (below; no feature uses it yet) is fitted
+against: at each length, how many windows of its regions hold each number of G and C bases.
 
 ```bash
-krewlyzer build-gc-reference hg19.fa -o data/gc/ -e hg19-blacklist.bed
+krewlyzer build-gc-reference hg19.fa -o gc/                                          # whole genome
+krewlyzer build-gc-reference hg19.fa -o gc/ --assay xs1                              # a bundled assay
+krewlyzer build-gc-reference hg19.fa -o gc/ --assay mypanel -T mypanel.targets.bed   # your own targets
 ```
 
-### Output Files
-
-| File | Description |
-|------|-------------|
-| `valid_regions_{genome}.bed.gz` | 100kb bins for GC estimation |
-| `ref_genome_GC_{genome}.parquet` | Expected fragment counts |
-
-### Options
+It writes one file, `{genome}.{assay}.gc_expected.parquet` (`{genome}.wgs.gc_expected.parquet`
+without targets), with the columns `length`, `gc` and `expected`. A run looks for it in the data
+folder, under `gc/GRCh37/` or `gc/GRCh38/`.
 
 | Option | Description |
 |--------|-------------|
 | `-o, --output` | Output directory (required) |
-| `-e, --exclude-regions` | Blacklist BED to exclude |
-| `--bin-size` | Bin size in bp (default: 100kb) |
-| `-n, --genome-name` | Genome name (default: from FASTA) |
+| `-G, --genome` | `hg19` (default), `GRCh37`, `hg38` or `GRCh38` |
+| `-A, --assay` | The assay the table is for, as runs name it (default: whole genome) |
+| `-T, --target-regions` | Targets BED (default: the assay's bundled one); needs `--assay` |
+| `-e, --exclude-regions` | Blacklist BED (default: the genome's bundled one) |
+
+The GC reference that today's factors are fitted against, `ref_genome_GC_{genome}.parquet`, is
+shipped for GRCh37 and GRCh38.
 
 ## Correction Factors File
 
@@ -7927,11 +7927,19 @@ definition version 1. Lengths run from 40 to 1,000 bp.
 **What was expected.** The model is fitted against counts of every window of every length in the
 regions its fragments were counted over. One rule holds for both: a window or a fragment counts when
 it lies on an autosome (chromosomes 1-22), shares no base with an excluded interval and, for the
-on-target model, shares at least one with a target. The off-target model also leaves out everything
-within 20,000 bases of a target, because capture reaches past the target's end. A saved table of these
-counts is used only for the reference and regions it was counted for; otherwise the run counts anew. At each length, only the GC counts holding 99.5%
-of those windows are fitted: the support. The fit refuses windows and fragments of two references,
-told apart by a checksum of the autosomes' bases.
+on-target model, shares at least one with a target. What the off-target model excludes beside the blacklist depends on the run:
+
+- **Whole genome:** the places a 100-base read cannot be placed in, because extraction drops reads
+  that match several places. They come from UCSC's tracks: for hg19, 100-base stretches unique with up
+  to 2 mismatches (CRG); for hg38, with none (Umap).
+- **Panel:** everything within 20,000 bases of a target, because capture reaches past the target's
+  end, and the repeats the assay's probes also capture, listed for XS1 and XS2 on hg19. Other targets
+  have no such list: their off-target model may take that capture for GC bias, and the log says so.
+
+A saved table of these counts is used only for the reference and regions it was counted for; otherwise
+the run counts anew. At each length, only the GC counts holding 99.5% of the windows are fitted: the
+support. The fit refuses windows and fragments of two references, told apart by a checksum of the
+autosomes' bases.
 
 **The fit.** At each length:
 
@@ -8215,9 +8223,8 @@ Panel mode addresses both by:
 
 ### GC Reference Assets
 
-A panel needs no GC assets of its own. The genome's GC reference, shipped for GRCh37 and GRCh38
-(`build-gc-reference` makes one for another genome), is what the off-target model is fitted
-against; the on-target model is fitted at extraction, against the fragments the panel's targets
+A panel needs no GC assets of its own. The genome's GC reference, shipped for GRCh37 and GRCh38,
+is what the off-target model is fitted against; the on-target model is fitted at extraction, against the fragments the panel's targets
 could yield. A new panel needs only its targets BED.
 
 ### At PON Build Time

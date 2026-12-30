@@ -43,7 +43,7 @@ _CLONE_HINT = (
 #: Which data this code reads: the sha256 of the bundled files' sha256 list. `data/DIGEST` holds
 #: the same, so a data folder says whose data it is. A test recomputes it and names the new value
 #: after a data file changes.
-DATA_DIGEST = "d84fedc23307704133ee065b86716d9afa9d76a0891f858579e9d3d022cd3086"
+DATA_DIGEST = "4496f75bf9d28c26043d5a46c3f6468e2c25e5c0973f72d3c3691326f5e516cb"
 
 
 class DataDirError(Exception):
@@ -145,6 +145,10 @@ def genome_build(genome: str) -> str:
     )
 
 
+#: (genome, assay) with a list of the off-target repeats the assay's probes also capture.
+GC_MASKED = (("GRCh37", "xs1"), ("GRCh37", "xs2"))
+
+
 class AssetManager:
     """
     Manages access to bundled data assets for specific genomes.
@@ -193,6 +197,21 @@ class AssetManager:
     def gc_reference(self) -> Path:
         """GC reference Parquet for GC correction"""
         return self._get_path("gc", f"ref_genome_GC_{self.file_prefix}.parquet")
+
+    @property
+    def not_unique(self) -> Path:
+        """The places a 100-base read cannot be placed uniquely in (`scripts/build_not_unique.py`)"""
+        return self._get_path("gc", f"{self.file_prefix}.not_unique.bed.gz")
+
+    def gc_mask(self, assay: Optional[str]) -> Optional[Path]:
+        """The off-target repeats the assay's probes also capture; None when no list was made for it"""
+        if (self.genome_dir, assay) not in GC_MASKED:
+            return None
+        return self._get_path("gc", f"{assay}.gc_mask.bed.gz")
+
+    def gc_expected(self, assay: str) -> Path:
+        """Where the off-target model's expected counts for the assay (or ``wgs``) are saved, if they are"""
+        return self._get_path("gc", f"{self.file_prefix}.{assay}.gc_expected.parquet")
 
     @property
     def bins_100kb(self) -> Path:

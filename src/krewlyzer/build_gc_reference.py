@@ -1,11 +1,10 @@
 """
-Build GC Reference Assets CLI.
+Build the GC reference of a genome or a panel.
 
-Generates pre-computed GC correction assets:
-1. valid_regions.bed - Curated 100kb bins excluding problematic regions
-2. ref_genome_GC.parquet - Expected fragment counts per (length, GC)
-
-These assets are generated once per reference genome and shipped with krewlyzer.
+The off-target GC model compares a sample's fragments with every fragment its territory could give:
+at each length, how many windows have each number of G and C bases. Counting them takes minutes on
+many cores, so krewlyzer ships the counts for its assays, and this command makes them for others. A
+run that finds none, or finds some counted over another territory, counts its own.
 """
 
 import typer
@@ -20,145 +19,85 @@ logger = logging.getLogger("build_gc_reference")
 
 # Rust backend is required
 from krewlyzer import _core
+from krewlyzer.assets import AssetManager
+from krewlyzer.core.asset_resolution import (
+    resolve_exclude_regions,
+    resolve_target_regions,
+)
+from krewlyzer.core.gc_assets import resolve_off_target_territory
 
 
 def build_gc_reference(
     reference: Path = typer.Argument(..., help="Path to reference FASTA file"),
     output_dir: Path = typer.Option(
-        ..., "--output", "-o", help="Output directory for GC assets"
+        ..., "--output", "-o", help="Output directory for the table"
+    ),
+    genome: str = typer.Option(
+        "hg19", "--genome", "-G", help="Genome build (hg19/GRCh37/hg38/GRCh38)"
+    ),
+    assay: Optional[str] = typer.Option(
+        None,
+        "--assay",
+        "-A",
+        help="Assay the table is for, as runs name it: xs1, xs2, or your own with "
+        "--target-regions (default: whole genome)",
+    ),
+    target_regions: Optional[Path] = typer.Option(
+        None,
+        "--target-regions",
+        "-T",
+        help="Targets BED (default: the assay's bundled one)",
     ),
     exclude_regions: Optional[Path] = typer.Option(
-        None, "--exclude-regions", "-e", help="Path to exclude regions BED file"
-    ),
-    bin_size: int = typer.Option(
-        100000, "--bin-size", help="Size of each bin in bp (default: 100kb)"
-    ),
-    genome_name: Optional[str] = typer.Option(
         None,
-        "--genome-name",
-        "-n",
-        help="Genome name (default: derived from reference filename)",
+        "--exclude-regions",
+        "-e",
+        help="Blacklist BED (default: the genome's bundled one)",
     ),
     verbose: bool = typer.Option(
         False, "--verbose", "-v", help="Enable verbose/debug logging"
     ),
 ):
     """
-    Build GC reference assets for a reference genome.
+    Count what the off-target GC model is fitted against, for one genome or panel.
 
-    This command generates two files:
-    1. valid_regions_{genome}.bed - Curated bins for GC estimation
-    2. ref_genome_GC_{genome}.parquet - Expected fragment counts per (length, GC)
+    Writes {genome}.{assay}.gc_expected.parquet ({genome}.wgs.gc_expected.parquet without targets):
+    for each fragment length and number of G and C bases, how many windows of the reference have
+    them, on chromosomes 1-22, without the blacklist and, for a whole genome, the places a 100-base
+    read cannot be placed in, or, for a panel, 20,000 bases round each target and the repeats its
+    probes also capture.
 
-    The off-target GC model is fitted against these. A panel needs nothing more:
-    its on-target model is fitted at extraction, against the fragments its
-    targets could yield.
+    A run uses the table only when its reference and regions are the ones it was counted for.
 
     Example:
-        krewlyzer build-gc-reference hg38.fa -o data/gc/ -e exclude-regions.bed
+        krewlyzer build-gc-reference hg19.fa -o gc/ --assay mypanel -T mypanel.targets.bed
     """
-    # Set log level based on verbose flag
     if verbose:
         logging.getLogger().setLevel(logging.DEBUG)
         logger.setLevel(logging.DEBUG)
-        logger.debug("Verbose logging enabled")
-
-    # Input validation
-    if not reference.exists():
-        logger.error(f"Reference FASTA not found: {reference}")
-        raise typer.Exit(1)
-
-    # Check for .fai index
-    fai_path = Path(str(reference) + ".fai")
-    if not fai_path.exists():
-        logger.error(f"Reference index not found: {fai_path}")
-        logger.error("Run 'samtools faidx <reference>' to create the index")
-        raise typer.Exit(1)
-
-    # Default exclude regions from existing data
-    if exclude_regions is None:
-        # Shared resolver, so KREWLYZER_DATA_DIR is honoured here too. This
-        # degraded loudly rather than silently -- the warning below fires -- but
-        # a pip user with the env var set still got that warning and blacklist-
-        # free output for no good reason.
-        from krewlyzer.assets import bundled_data_dir
-
-        data_dir = bundled_data_dir()
-        # Try existing exclude regions based on genome name hint
-        ref_name_lower = reference.name.lower()
-        if "hg38" in ref_name_lower or "grch38" in ref_name_lower:
-            exclude_regions = data_dir / "exclude-regions" / "hg38-blacklist.v2.bed.gz"
-        else:
-            # Default to hg19 for hg19/b37/GRCh37
-            exclude_regions = data_dir / "exclude-regions" / "hg19-blacklist.v2.bed.gz"
-
-        if exclude_regions.exists():
-            logger.info(f"Using default exclude regions: {exclude_regions}")
-        else:
-            logger.warning(f"No exclude regions file found at {exclude_regions}")
-            logger.warning(
-                "No exclude regions file provided or found. Regions may include problematic areas."
-            )
-            # Create empty exclude regions file
-            exclude_regions = output_dir / "empty_exclude_regions.bed"
-            output_dir.mkdir(parents=True, exist_ok=True)
-            exclude_regions.write_text("# Empty exclude regions\n")
-
-    if not exclude_regions.exists():
-        logger.error(f"Exclude regions file not found: {exclude_regions}")
-        raise typer.Exit(1)
-
-    # Derive genome name
-    if genome_name is None:
-        genome_name = reference.stem.replace(".fa", "").replace(".fasta", "")
-        # Common aliases
-        if "GRCh38" in genome_name or "hg38" in genome_name:
-            genome_name = "hg38"
-        elif "GRCh37" in genome_name or "hg19" in genome_name or "b37" in genome_name:
-            genome_name = "hg19"
-        logger.info(f"Derived genome name: {genome_name}")
-
-    # Create output directory
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    # Output paths
-    valid_regions_path = output_dir / f"valid_regions_{genome_name}.bed.gz"
-    ref_gc_path = output_dir / f"ref_genome_GC_{genome_name}.parquet"
 
     try:
-        # Step 1: Generate valid regions
-        logger.info("[1/2] Generating valid regions...")
-        logger.info(f"  Reference: {reference}")
-        logger.info(f"  Exclude regions: {exclude_regions}")
-        logger.info(f"  Bin size: {bin_size:,} bp")
-
-        region_count = _core.gc.generate_valid_regions(
+        if target_regions is not None and assay is None:
+            raise ValueError(
+                "--target-regions needs --assay: runs look for the table by the assay's name"
+            )
+        assets = AssetManager(genome)
+        blacklist, _ = resolve_exclude_regions(exclude_regions, assets, log=logger)
+        targets, _ = resolve_target_regions(
+            target_regions, assay, False, assets, log=logger
+        )
+        territory = resolve_off_target_territory(assets, assay, targets, blacklist)
+        assert territory.saved is not None  # targets came with an assay
+        output_dir.mkdir(parents=True, exist_ok=True)
+        out = output_dir / territory.saved.name
+        windows = _core.gc.write_expected_counts(
             str(reference),
-            str(exclude_regions),
-            str(valid_regions_path),
-            bin_size,
+            assets.file_prefix,
+            targets,
+            territory.excluded,
+            str(out),
         )
-
-        logger.info(f"  Generated {region_count:,} valid regions: {valid_regions_path}")
-
-        # Step 2: Generate ref_genome_GC
-        logger.info("[2/2] Generating ref_genome_GC...")
-        logger.info("  This may take several minutes for whole genome...")
-
-        fragment_count = _core.gc.generate_ref_genome_gc(
-            str(reference),
-            str(valid_regions_path),
-            str(ref_gc_path),
-        )
-
-        logger.info(
-            f"  Counted {fragment_count:,} theoretical fragments: {ref_gc_path}"
-        )
-
-        logger.info("GC reference assets generated successfully!")
-        logger.info(f"  Valid regions: {valid_regions_path}")
-        logger.info(f"  Ref genome GC: {ref_gc_path}")
-
-    except Exception as e:
-        logger.error(f"Failed to build GC reference assets: {e}")
-        raise typer.Exit(1)
+    except (ValueError, OSError, RuntimeError) as e:
+        logger.error(f"No GC reference written: {e}")
+        raise typer.Exit(1) from None
+    logger.info(f"Counted {windows:,} windows: {out}")
