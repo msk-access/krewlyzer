@@ -120,8 +120,8 @@ def test_clips_are_on_the_side_the_truth_says(sample, reads):
 
 
 def _differ(read, reference):
-    """How many bases differ; None when an N leaves it unknown."""
-    if "N" in read + reference:
+    """How many bases differ; None when an N, or the contig's end, leaves it unknown."""
+    if "N" in read + reference or len(reference) < len(read):
         return None
     return sum(a != b for a, b in zip(read, reference))
 

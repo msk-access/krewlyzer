@@ -502,7 +502,7 @@ MEANINGS: Dict[str, Meaning] = {
             "Every other table sums over fragments, and a model of single fragments needs them one by one. The BED keeps four values of each; the rest is gone once the BAM has been read."
         ),
         how=(
-            "Written with `--fragment-export` in the pass that writes the BED, from the same rows in the same order. Left and right are the reads by position, not read 1 and read 2; a read that is missing leaves its columns empty."
+            "Written with `--fragment-export` in the pass that writes the BED, from the same rows in the same order. Left and right are the reads at the fragment's start and end, not read 1 and read 2; a read that is missing leaves its columns empty."
         ),
         what=(
             "Read `joined` first: it says whether both reads were found and agree on the fragment. Clipped bases at a read's end mean that the fragment's end lies further out than `start` or `end`."

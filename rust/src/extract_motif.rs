@@ -173,8 +173,8 @@ pub(crate) fn fragment_gc(fasta: &Reference, name: &str, start: u64, end: u64) -
 }
 
 /// How many of the first [`READ_KMER`] bases `mate` aligns are not the reference's; `None` where the
-/// reference has another letter than A, C, G and T. `insert` is the reference from `start` on, which
-/// holds them unless the read reaches past its fragment.
+/// reference has another letter than A, C, G and T, or ends. `insert` is the reference from `start`
+/// on, which holds them unless the read reaches past its fragment.
 fn end_mismatch(mate: &Mate, detail: &ReadDetail, insert: Option<(u64, &[u8])>, reference: Option<(&Reference, &str)>)
     -> Option<u8> {
     let (kmer, at) = detail.end_kmer?;
@@ -183,7 +183,7 @@ fn end_mismatch(mate: &Mate, detail: &ReadDetail, insert: Option<(u64, &[u8])>, 
         bases.get(at.checked_sub(start)? as usize..(end - start) as usize).map(<[u8]>::to_vec)
     });
     let mut bases = inside.or_else(|| reference_bases(reference?, at, end))?;
-    if !is_acgt(&bases) {
+    if bases.len() < READ_KMER || !is_acgt(&bases) {
         return None;
     }
     if mate.reverse {

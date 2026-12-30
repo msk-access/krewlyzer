@@ -33,24 +33,29 @@ def _ids(result, category=None):
 
 
 @pytest.mark.parametrize(
-    "always_0",
+    "alike",
     [
-        (),
-        (
-            "has_supplementary",
-            "soft_clip_end_left",
-            "soft_clip_end_right",
-            "soft_clip_inner_left",
-            "soft_clip_inner_right",
-        ),
+        {},
+        {
+            "has_supplementary": 0,
+            "soft_clip_end_left": 0,
+            "soft_clip_end_right": 0,
+            "soft_clip_inner_left": 0,
+            "soft_clip_inner_right": 0,
+        },
+        {"mean_bq_left": float("nan"), "mean_bq_right": float("nan")},
     ],
-    ids=["varied", "an_aligner_that_neither_splits_nor_clips_a_read"],
+    ids=[
+        "varied",
+        "an_aligner_that_neither_splits_nor_clips_a_read",
+        "bams_without_base_qualities",
+    ],
 )
-def test_wellformed_cohort_passes(always_0, tmp_path):
-    """``always_0``: columns of the fragments file that are 0 in every sample, and may be."""
+def test_wellformed_cohort_passes(alike, tmp_path):
+    """``alike``: columns of the fragments file that hold this in every sample, and may."""
     for sample in write_cohort(tmp_path, n_samples=3):
         path = tmp_path / sample / f"{sample}{FRAGMENTS_TABLE}"
-        pd.read_parquet(path).assign(**dict.fromkeys(always_0, 0)).to_parquet(path)
+        pd.read_parquet(path).assign(**alike).to_parquet(path)
     result = run(tmp_path)
     assert result.exit_code == EXIT_PASS, [
         f.message for f in result.findings if f.severity is Severity.ERROR

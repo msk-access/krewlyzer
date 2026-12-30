@@ -314,6 +314,7 @@ _HARD_CLIP = "0 unless a tool hard-clipped primary reads, as fgbio's ClipBam doe
 _FAMILY = "only Marianas read names and fgbio tags hold it"
 _FGBIO = "only fgbio tags hold it"
 _TAG = "an aligner may not write the tag"
+_QUALITY = "a BAM may hold no base qualities (`*` in SAM)"
 
 _FRAGMENTS_COLS: Tuple[ColumnRule, ...] = (
     label("chrom", "the first rows, which are what is checked, lie on one contig"),
@@ -345,7 +346,7 @@ _FRAGMENTS_COLS: Tuple[ColumnRule, ...] = (
     *_of_each_read("ins_bp"),
     *_of_each_read("del_bp"),
     *_of_each_read("mapq"),
-    *_of_each_read("mean_bq"),
+    *_of_each_read("mean_bq", sparse_reason=_QUALITY),
     *_of_each_read("nm", sparse_reason=_TAG),
     *_of_each_read("as", sparse_reason=_TAG),
     *_of_each_read("soft_clip_end", vary=Vary.NEVER, constant_reason=_SOFT_CLIP),

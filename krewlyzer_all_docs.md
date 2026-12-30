@@ -11700,9 +11700,11 @@ One row for each line of the fragment BED, in the same order: row *i* of the fil
 BED. It holds what is lost of a fragment's two reads once the BAM has been read. No feature is
 computed from it. It is as sensitive as the BAM.
 
-"Left" and "right" are the two reads by position, not read 1 and read 2: `r1_is_left` says which is
-which. A read that was not found leaves its columns empty. A column is empty, never 0, where there is
-nothing to measure.
+"Left" and "right" are the reads at the fragment's `start` and `end`, not read 1 and read 2:
+`r1_is_left` says which is which. As for the interval, the sign of read 1's template length decides:
+read 1 is the left read unless it is negative. Where two reads run past each other, the right one can
+begin before the left one. A read that was not found leaves its columns empty. A column is empty,
+never 0, where there is nothing to measure.
 
 #### Columns
 
@@ -11710,7 +11712,7 @@ nothing to measure.
 |--------|-------------|
 | `chrom`, `start`, `end` | The BED's fragment, `chrom` without `chr` |
 | `joined` | How the two reads joined: `pairs_agree` (their outermost bases are the fragment), `pairs_disagree`, `mate_absent`, or `mate_rejected` (found, but the filters refuse it; its columns are filled) |
-| `outer_start_shift`, `outer_end_shift` | How far the outermost aligned bases of both reads lie from `start` and `end` |
+| `outer_start_shift`, `outer_end_shift` | How far the outermost bases of both reads lie from `start` and `end`: 0 and 0 for `pairs_agree`. The 3 bases Marianas trims from each end of a read are put back first, as in `start` and `end` |
 | `r1_is_left` | Whether read 1 is the left read |
 | `proper_pair`, `is_duplicate` | Read 1's flags |
 | `has_supplementary` | Whether either read has a supplementary alignment (an `SA` tag) |
@@ -11722,7 +11724,7 @@ nothing to measure.
 | `soft_clip_end_*`, `hard_clip_end_*` | Clipped bases at the read's 5' end, which is the fragment's end: above 0, the molecule ends further out than the fragment |
 | `soft_clip_inner_*`, `hard_clip_inner_*` | Clipped bases at the read's 3' end |
 | `read_kmer_*` | The read's 8 bases from its first aligned one, 5' to 3', 2 bits each (A C G T = 0 1 2 3, the first base highest). Empty with an N, an insertion or a deletion among them |
-| `end_mismatch_*` | How many of those 8 are not the reference's. Empty with `read_kmer_*`, and where the reference has an N or lacks the contig |
+| `end_mismatch_*` | How many of those 8 are not the reference's. Empty with `read_kmer_*`, and where the reference has an N, ends, or lacks the contig |
 | `family_pos_*`, `family_neg_*` | Raw reads of each strand behind the consensus read, from its Marianas name or from fgbio's `aD` and `bD` |
 | `consensus_depth_max`, `consensus_depth_min`, `consensus_error` | Read 1's fgbio `cD`, `cM` and `cE` |
 | `gc` | GC fraction of the fragment on the reference, to the BED's 4 decimals. Empty where the BED says 0 because the reference has no A, C, G or T there |
@@ -11898,8 +11900,9 @@ tool that writes the table writes through it.
 **`extract` rewrites this table only in a folder it wrote alone.** It refuses, before writing
 anything, a folder holding any table the output contract declares other than its own record and
 factor table and UXM's, which never reads the BED (in any format), or a record holding a provenance
-column or a stage status (see *Optional stages* below). Either means something read this BED, and a
-new BED would leave that table under its recorded `ran`. The record alone is not enough to tell: a
+column or a stage status other than `fragment_export`'s, which is extraction's own (see *Optional
+stages* below). Either means something read this BED, and a new BED would leave that table under its
+recorded `ran`. The record alone is not enough to tell: a
 run-all killed before its final stamp, or a folder from before provenance was recorded, has feature
 tables beside a record that looks like extraction's. The output format is one
 of these settings for every tool, `mfsd` included: every CLI defaults to `-F tsv` and Nextflow
@@ -11962,9 +11965,10 @@ only the stages whose outputs it rewrote, each as it ended -- `not_requested`
 included, as `motif --skip-pon` records `mds_z` for the `MDS` it rewrote without
 one -- and only into the copies of this table in the format(s) it wrote its own
 tables in; it creates none. `extract` never clears them:
-into a folder whose record holds a status or a provenance column, written by run-all or by a
-single tool, it stops before writing anything, because a new fragment BED would leave every
-table made from the old one under its recorded `ran`. To re-extract, use a fresh folder. All
+into a folder whose record holds a status (its own `fragment_export` aside) or a provenance column,
+written by run-all or by a single tool, it stops before writing anything, because a new fragment BED
+would leave every table made from the old one under its recorded `ran`. To re-extract, use a fresh
+folder. All
 are absent from directories written before this release, and Nextflow tool-level
 mode writes no metadata table at all, so it records none. `validate-output`
 reads them: see [`validate-output`](../cli/index.md#validate-output).

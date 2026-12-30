@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
+import pyarrow.parquet as pq
 import pytest
 
 from krewlyzer.validate.describe import (
@@ -181,15 +182,23 @@ def test_a_table_with_a_row_a_fragment_is_read_in_part(
     sample_dir, tmp_path, monkeypatch
 ):
     """It can hold 60 million rows. The report still gives their number, and the page is made
-    without reading them."""
+    without reading them: here all but the first 100,000 cannot be read."""
     from typer.testing import CliRunner
 
     from krewlyzer.cli import app
 
     n = 300_000
+    export = sample_dir / f"{SAMPLE}.fragments.parquet"
     pd.DataFrame({"chrom": ["1"] * n, "start": range(n)}).to_parquet(
-        sample_dir / f"{SAMPLE}.fragments.parquet"
+        export, row_group_size=100_000
     )
+    footer = pq.read_metadata(export)
+    rest = footer.row_group(1).column(0).dictionary_page_offset
+    with export.open("r+b") as fh:
+        fh.seek(rest)
+        fh.write(b"\xff" * (export.stat().st_size - footer.serialized_size - 8 - rest))
+    with pytest.raises(OSError):
+        pq.ParquetFile(export).read()
     read_in_full = []
     in_full = pd.read_parquet
     monkeypatch.setattr(

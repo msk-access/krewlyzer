@@ -240,10 +240,12 @@ def _cases() -> List[Case]:
             family=("fgbio", "GGGG-TTTT", 2, 2, 4, 2, 0.0),
         ),
     ]
-    # Reference trouble: an insert of N only; a contig the FASTA lacks.
+    # Reference trouble: an insert of N only; a contig the FASTA lacks, or that ends too soon.
     c += [
         Case("all_n_insert", MAIN.name, N_BLOCK[0] + 100, 167),
         Case("contig_absent_from_fasta", ABSENT.name, 2_000, 167),
+        # The right read's CIGAR reaches 3 bases past the contig's end.
+        Case("read_past_the_contig", MAIN.name, MAIN.length - 164, 167),
     ]
     # A fragment whose mates straddle the extractor's chunk boundary.
     c.append(Case("mate_in_next_chunk", CHUNK_CONTIG.name, CHUNK - 200, 400))
@@ -286,7 +288,7 @@ def _ref(seqs: Dict[str, str], chrom: str, a: int, b: int) -> str:
     # reads well-formed, and the truth records that no reference exists.
     if chrom not in seqs:
         return ("ACGT" * ((b - a) // 4 + 1))[: b - a]
-    return seqs[chrom][a:b]
+    return seqs[chrom][a:b].ljust(b - a, "N")  # past its end, it says no base
 
 
 # --------------------------------------------------------------------------
