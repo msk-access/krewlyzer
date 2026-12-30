@@ -38,6 +38,7 @@ on:
       - 'scripts/build_*.py'
       - 'tests/unit/test_gene_bed_assets.py'
       - 'tests/unit/test_build_targets.py'
+      - 'tests/invariants/test_build_gc_reference.py'
       - 'tests/integration/test_region_entropy.py'
       - '.github/workflows/full-assets.yml'
   push:
@@ -47,6 +48,7 @@ on:
       - 'scripts/build_*.py'
       - 'tests/unit/test_gene_bed_assets.py'
       - 'tests/unit/test_build_targets.py'
+      - 'tests/invariants/test_build_gc_reference.py'
       - 'tests/integration/test_region_entropy.py'
       - '.github/workflows/full-assets.yml'
   workflow_dispatch:

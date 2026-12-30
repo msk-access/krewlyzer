@@ -8,13 +8,16 @@ bases round each target. What is left in by mistake, the fit takes for GC bias.
 from __future__ import annotations
 
 import gzip
+import hashlib
+import json
 from pathlib import Path
 
 import pyarrow.parquet as pq
 import pytest
 from typer.testing import CliRunner
 
-from conftest import own_data_dir
+from conftest import own_data_dir, requires_full_assets
+from krewlyzer.assets import AssetManager
 from krewlyzer.cli import app
 
 from .runall import lfs_pointer
@@ -115,3 +118,48 @@ def test_a_table_is_not_built_without_a_list_it_needs(
     assert (Path(damaged).name if damaged else "needs --assay") in caplog.text
     assert how != "pointer" or "git lfs pull" in caplog.text
     assert not (tmp_path / "out").exists()
+
+
+#: The lengths of hg19's chromosomes 1 to 22.
+HG19 = (
+    *(249_250_621, 243_199_373, 198_022_430, 191_154_276, 180_915_260, 171_115_067),
+    *(159_138_663, 146_364_022, 141_213_431, 135_534_747, 135_006_516, 133_851_895),
+    *(115_169_878, 107_349_540, 102_531_392, 90_354_753, 81_195_210, 78_077_248),
+    *(59_128_983, 63_025_520, 48_129_895, 51_304_566),
+)
+
+
+@requires_full_assets
+@pytest.mark.parametrize("assay", ["wgs", "xs1", "xs2"])
+def test_a_shipped_table_is_for_the_shipped_lists(assay):
+    """A run uses a saved table only for the windows it was counted over. After a change to a list or
+    to the targets every run would count its own, minutes on many cores, with one line in its log.
+    """
+    assets = AssetManager("hg19")
+    left_out = [(assets.exclude_regions, 0)]
+    if assay == "wgs":
+        left_out.append((assets.not_unique, 0))
+    else:
+        left_out += [(assets.gc_mask(assay), 0), (assets.get_target_bed(assay), 20_000)]
+    cuts = {}
+    for path, flank in left_out:
+        for line in gzip.open(path, "rt"):
+            contig, start, end = line.split("\t")[:3]
+            cuts.setdefault(contig.removeprefix("chr"), []).append(
+                (max(int(start) - flank, 0), int(end) + flank)
+            )
+    # What `Territory::digest` hashes: each autosome's stretches between the cuts, then what a window
+    # must touch, which off target is anything.
+    text = ["off-target\n"]
+    for contig, length in sorted(zip(map(str, range(1, 23)), HG19)):
+        text.append(f"{contig}\n")
+        at = 0
+        for start, end in [*sorted(cuts[contig]), (length, length)]:
+            if at < min(start, length):
+                text.append(f"open\t{at}\t{min(start, length)}\n")
+            at = max(at, end)
+        text.append(f"wanted\t0\t{length}\n")
+    metadata = pq.read_metadata(assets.gc_expected(assay)).metadata
+    provenance = json.loads(metadata[b"krewlyzer.gc_expected.provenance"])
+    digest = hashlib.sha256("".join(text).encode()).hexdigest()
+    assert provenance["territory_sha256"] == digest

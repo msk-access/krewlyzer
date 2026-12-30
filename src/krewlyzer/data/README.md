@@ -89,6 +89,10 @@ For the GC model that replaces them (no feature uses it yet):
   also capture: 375 families of UCSC's hg19 repeat table (`rmsk`), each copy with 250 bases on either
   side, and the 1 kb windows still over 10 times the usual depth for their GC. Which they are was
   read from the pooled depth of healthy donors, as a PON is
+- `hg19.wgs.gc_expected.parquet`, `hg19.xs1.gc_expected.parquet`, `hg19.xs2.gc_expected.parquet` -
+  how many windows of each length and GC count the model's regions hold, made by
+  `krewlyzer build-gc-reference`. A run uses one only for the regions it was counted for, so make
+  them again after a change to the lists above, the blacklist or an assay's targets
 
 ### exclude-regions
 Blacklist regions excluded from analysis (centromeres, telomeres, low-mappability).

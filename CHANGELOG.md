@@ -43,7 +43,8 @@ All notable changes to this project will be documented in this file.
   pins. `docs/guides/gc-correction.md` describes the model.
   The data folder gains what it leaves out of its regions: for a whole genome, the places a
   100-base read cannot be placed in (hg19 and hg38, from UCSC's tracks); for XS1 and XS2, the
-  off-target repeats their probes also capture (hg19).
+  off-target repeats their probes also capture (hg19). It also gains the counted windows of XS1,
+  XS2 and whole genomes on hg19, so that a run need not count them.
 - **Simulated BAMs with known answers, and extraction scored on them (#92).** Each of 31 fragments
   is one case extraction can get wrong (`tests/invariants/truth.py`): clips, indels, either mate
   missing or of low MAPQ, mates across a chunk boundary, end-motif mismatches, family tags, a

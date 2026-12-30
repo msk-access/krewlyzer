@@ -215,7 +215,8 @@ krewlyzer build-gc-reference hg19.fa -o gc/ --assay mypanel -T mypanel.targets.b
 
 It writes one file, `{genome}.{assay}.gc_expected.parquet` (`{genome}.wgs.gc_expected.parquet`
 without targets), with the columns `length`, `gc` and `expected`. A run looks for it in the data
-folder, under `gc/GRCh37/` or `gc/GRCh38/`.
+folder, under `gc/GRCh37/` or `gc/GRCh38/`. The tables for XS1, XS2 and whole genomes on hg19 are
+shipped. Each took 2 to 4 minutes on 16 cores.
 
 | Option | Description |
 |--------|-------------|
