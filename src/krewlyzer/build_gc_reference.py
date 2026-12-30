@@ -21,6 +21,7 @@ logger = logging.getLogger("build_gc_reference")
 from krewlyzer import _core
 from krewlyzer.assets import AssetManager
 from krewlyzer.core.asset_resolution import (
+    is_wgs_assay,
     resolve_exclude_regions,
     resolve_target_regions,
 )
@@ -77,9 +78,9 @@ def build_gc_reference(
         logger.setLevel(logging.DEBUG)
 
     try:
-        if target_regions is not None and assay is None:
+        if target_regions is not None and (assay is None or is_wgs_assay(assay)):
             raise ValueError(
-                "--target-regions needs --assay: runs look for the table by the assay's name"
+                "--target-regions needs --assay with the panel's name: runs look for the table by it"
             )
         assets = AssetManager(genome)
         blacklist, _ = resolve_exclude_regions(exclude_regions, assets, log=logger)

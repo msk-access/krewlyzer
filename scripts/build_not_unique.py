@@ -27,7 +27,7 @@ import numpy as np
 #: The read length of both tracks.
 READ = 100
 
-#: How much of a contig is read from a track at a time.
+#: How much of a contig is read at a time from a track with a value at each base.
 _BLOCK = 10_000_000
 
 _CONTIGS = [f"chr{c}" for c in [*range(1, 23), "X", "Y"]]
@@ -44,9 +44,11 @@ def _crg(rows: Iterable[tuple]) -> np.ndarray:
 
 def _umap(rows: Iterable[tuple]) -> np.ndarray:
     found = _stretches((row[:2] for row in rows), 1)
-    if len(found) and (shortest := int(np.diff(found).min())) < READ:
+    # The shortest stretch of a contig is one read, so its length tells where the track ends them.
+    if len(found) and (shortest := int(np.diff(found).min())) != READ:
         raise ValueError(
-            f"a stretch of {shortest - 1} bases: this track does not end its stretches one base early"
+            f"the shortest stretch has {shortest - 1} bases: this track does not end its stretches "
+            "one base early"
         )
     return found
 
@@ -80,9 +82,10 @@ def main() -> None:
     lines, bases = [], 0
     for contig in _CONTIGS:
         length = track.chroms(contig)
+        step = _BLOCK if track.isBigWig() else length
         blocks = []
-        for start in range(0, length, _BLOCK):
-            end = min(start + _BLOCK, length)
+        for start in range(0, length, step):
+            end = min(start + step, length)
             rows = (
                 track.intervals(contig, start, end)
                 if track.isBigWig()

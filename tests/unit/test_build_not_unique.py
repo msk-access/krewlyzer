@@ -29,7 +29,7 @@ def _load():
         ("crg", [(0, 901, 0.5)], [(0, 1000)]),
         # hg38: the unique 100 bases themselves, each stretch written one base short at its end.
         ("umap", [(50, 149)], [(0, 50), (150, 1000)]),
-        ("umap", [(300, 699), (0, 199), (150, 300)], [(700, 1000)]),
+        ("umap", [(300, 699), (0, 199), (150, 249), (200, 300)], [(700, 1000)]),
         ("umap", [], [(0, 1000)]),
     ],
     ids=[
@@ -47,7 +47,9 @@ def test_a_base_is_listed_when_no_unique_100_bases_cover_it(track, rows, expecte
     assert list(zip(starts.tolist(), ends.tolist())) == expected
 
 
-def test_a_umap_stretch_too_short_to_hold_100_bases_is_refused():
-    """Another copy of the track may end its stretches elsewhere; one base more would then be wrong."""
-    with pytest.raises(ValueError, match="98 bases"):
-        _load().UNIQUE["umap"]([(0, 199), (500, 598)])
+@pytest.mark.parametrize("end", [598, 600])
+def test_a_umap_track_that_ends_its_stretches_elsewhere_is_refused(end):
+    """The shortest stretch is one read. A copy of the track with the bug mended ends it after 100
+    bases, and one base more would then be wrong."""
+    with pytest.raises(ValueError, match=f"{end - 500} bases"):
+        _load().UNIQUE["umap"]([(0, 200), (500, end)])

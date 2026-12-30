@@ -1108,6 +1108,8 @@ pub(crate) mod expected_tests {
             Territory::off_target(n, &intervals(excluded)).unwrap().digest()
         };
         let digest = off(&hg, &[("1", 100, 300), ("2", 2_000, 3_000)]);
+        // The shipped tables name their territory by it: with another text no run would use one.
+        assert_eq!(digest, "a99e37e405525dd229a4786acfacfda2c8c345385d95d7c1cf18f12a670ec000");
         for same in [
             off(&hg, &[("chr2", 2_000, 3_000), ("chr1", 100, 300)]),
             off(&hg, &[("1", 100, 200), ("1", 150, 180), ("1", 200, 300), ("2", 2_000, 9_000)]),
@@ -1281,6 +1283,10 @@ pub(crate) mod expected_tests {
         let absent = g._dir.path().join("absent.fa");
         let error = ModelReference::open(&absent).map(|_| ()).unwrap_err();
         assert!(format!("{error:#}").contains("absent.fa"), "{error:#}");
+        let refseq = g._dir.path().join("refseq.fa");
+        write_fasta(&refseq, &[("NC_000001.10", &synthetic(200, 1))]);
+        let error = ModelReference::open(&refseq).map(|_| ()).expect_err("no autosome under a name krewlyzer knows");
+        assert!(format!("{error:#}").contains("NC_000001.10"), "{error:#}");
         let shorter = Genome::new(vec![("1", synthetic(150, 1))]);
         let error = ExpectedTable::count(&shorter.reference, "synthetic", &territory, 40, 60, 5).unwrap_err();
         assert!(format!("{error:#}").contains("1:0-200"), "another reference than the territory's: {error:#}");

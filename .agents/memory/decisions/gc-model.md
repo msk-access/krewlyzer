@@ -58,8 +58,9 @@ more. A weight of 1 reads as "no bias here".
   chromosomes of XS1 and XS2 samples (December 2026). None gained the 1% asked for in both panels.
 - **A length with few fragments borrows**, and the model covers 40-1,000 bp (see "Lengths with few
   fragments"). So every length has a weight, or the fit is refused.
-- **A model names what it was fitted with** (genome, territory, support, trim, definition version, fit
-  version, fit settings), and the loader refuses a table that does not. Two models are comparable when
+- **A model names what it was fitted with** (genome, reference checksum, territory, support, trim,
+  definition version, fit version, fit settings), and the loader refuses a table that does not. Two
+  models are comparable when
   the hash of these is equal; a contig hashes the same with or without `chr`.
 
 ## Lengths with few fragments

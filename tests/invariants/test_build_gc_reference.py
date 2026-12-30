@@ -100,6 +100,7 @@ def test_the_table_counts_the_windows_its_model_is_fitted_on(
         (MASK, "pointer", ["--assay", "xs1"]),
         (TARGETS, "missing", ["--assay", "xs1"]),
         (None, None, ["-T", "own.bed"]),
+        (None, None, ["-T", "own.bed", "--assay", "WGS"]),
     ],
 )
 def test_a_table_is_not_built_without_a_list_it_needs(

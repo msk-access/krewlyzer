@@ -344,9 +344,9 @@ autosomes' bases.
 fragment without a key, or outside the model, has no weight; it is never 1. The model reports the
 share of weight taken from the support's edge or held at the cap, the share of fragments at lengths
 that borrowed, and the fragments it could not key or place. For each length it holds the SD used and
-the fragments behind it. A saved model names its genome, regions,
-support, trim, GC definition, fit version (2) and fit settings. One without them, with another GC
-definition, or whose rows contradict each other is not loaded.
+the fragments behind it. A saved model names its genome, reference checksum, regions, support, trim,
+GC definition, fit version (2) and fit settings. One without them, with another GC definition, or
+whose rows contradict each other is not loaded.
 
 ---
 

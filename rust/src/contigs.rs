@@ -104,7 +104,8 @@ impl ContigNames {
 
     /// The autosomes the FASTA holds, each as its name without `chr`, the FASTA's name for it and
     /// its length. Refuses a FASTA that holds one under both spellings: a fragment's contig would
-    /// not say which of the two sequences it lies on.
+    /// not say which of the two sequences it lies on. Refuses one that holds none (RefSeq calls
+    /// chromosome 1 `NC_000001`): nothing would be counted, and no word said.
     pub fn autosomes(&self) -> Result<Vec<(String, String, u64)>, String> {
         let mut found = Vec::new();
         for contig in (1..=22).map(|n| n.to_string()) {
@@ -116,6 +117,14 @@ impl ContigNames {
             }
             let length = self.lengths[&name];
             found.push((contig, name, length));
+        }
+        if found.is_empty() {
+            let mut names: Vec<&str> = self.lengths.keys().map(String::as_str).collect();
+            names.sort_unstable();
+            names.truncate(3);
+            return Err(format!(
+                "the reference FASTA holds none of the chromosomes 1 to 22, with or without chr (it has {}...)",
+                names.join(", ")));
         }
         Ok(found)
     }
