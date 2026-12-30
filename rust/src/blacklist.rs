@@ -35,6 +35,11 @@ impl Blacklist {
         self.0.len()
     }
 
+    /// Every region, duplicates kept, as `(contig without chr, start, end)`, sorted.
+    pub fn intervals(&self) -> impl Iterator<Item = (&str, u64, u64)> + '_ {
+        self.0.intervals.iter()
+    }
+
     /// Whether a region overlaps `[start, end)` on `contig` (with or without `chr`). A fragment of
     /// length 0 inside a region does.
     pub fn overlaps(&self, contig: &str, start: u64, end: u64) -> bool {

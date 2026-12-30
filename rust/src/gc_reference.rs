@@ -514,8 +514,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::blacklist::Blacklist;
 use crate::gc_model::{base_class, hex, sha256_hex, GcGrid, GC_DEFINITION_VERSION};
 use crate::intervals::Intervals;
+use crate::targets::Targets;
 
 /// Which windows of a genome, and which fragments, a GC model is fitted on: those that lie on an
 /// autosome, touch no excluded interval and, on target, touch a target. To touch is to share at
@@ -610,6 +612,19 @@ impl Territory {
         }
         sha256_hex(text.as_bytes())
     }
+}
+
+/// Within so many bases of a target a fragment is not off-target to the model: capture reaches past
+/// the target's end.
+pub const TARGET_FLANK: u64 = 20_000;
+
+/// The windows the off-target model is fitted on: those that lie [`TARGET_FLANK`] or more from every
+/// target (a whole genome has none) and touch no region of the `excluded` lists.
+pub fn off_target_territory(names: &ContigNames, targets: Option<&Targets>, excluded: &[&Blacklist])
+                            -> Result<Territory> {
+    let near = targets.into_iter().flat_map(Targets::intervals)
+        .map(|(contig, start, end)| (contig, start.saturating_sub(TARGET_FLANK), end.saturating_add(TARGET_FLANK)));
+    Territory::off_target(names, &near.chain(excluded.iter().flat_map(|list| list.intervals())).collect())
 }
 
 /// How many bases one read of the reference covers, and how many window starts one thread counts at
@@ -781,6 +796,29 @@ impl ExpectedTable {
         })
     }
 
+    /// The table of `territory` at every length the model covers: the `saved` one, and true, when it was
+    /// counted over the same territory, reference, trim and lengths, else a fresh count.
+    pub fn saved_or_counted(saved: Option<&Path>, reference: &ModelReference, genome: &str, territory: &Territory,
+                            trim_k: u16) -> Result<(Self, bool)> {
+        let (min_len, max_len) = GcGrid::<u64>::lengths_for(trim_k);
+        if let Some(path) = saved {
+            let table = Self::load_parquet(path)?;
+            let (p, c) = (&table.provenance, &table.counts);
+            let others: Vec<&str> = [
+                (p.reference_sha256 != reference.sha256, "reference"),
+                (p.territory_sha256 != territory.digest(), "territory"),
+                (p.trim_k != trim_k, "trim"),
+                ((c.min_len(), c.max_len()) != (min_len, max_len), "lengths"),
+            ].into_iter().filter_map(|(differs, what)| differs.then_some(what)).collect();
+            if others.is_empty() {
+                return Ok((table, true));
+            }
+            info!("gc_reference: {} was counted for another {}: counting anew", crate::bed::shown(path),
+                  others.join(" and "));
+        }
+        Ok((Self::count(reference, genome, territory, min_len, max_len, trim_k)?, false))
+    }
+
     pub fn counts(&self) -> &GcGrid<u64> {
         &self.counts
     }
@@ -882,7 +920,7 @@ const EXPECTED_META_LENGTHS: &str = "krewlyzer.gc_expected.lengths";
 #[cfg(test)]
 pub(crate) mod expected_tests {
     use super::*;
-    use crate::gc_model::gc_key;
+    use crate::gc_model::{gc_key, DEFAULT_TRIM_K};
 
     /// The next value of a SplitMix64 sequence: every case here is the same on every run.
     fn next(state: &mut u64) -> u64 {
@@ -1143,6 +1181,81 @@ pub(crate) mod expected_tests {
             .map(|b| if b"ACGT".contains(&b) { b } else { b'N' }).collect();
         let whole = sha256_hex(format!("1\t{}\t{}\n", long.len(), sha256_hex(&read_as)).as_bytes());
         assert_eq!(ModelReference::open(&path).unwrap().sha256(), whole);
+    }
+
+    /// A targets file or a blacklist with these lines, as a run reads it.
+    fn read<T>(from: impl Fn(&Path) -> std::result::Result<T, crate::region_file::RegionFileError>, body: &str) -> T {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("regions.bed");
+        std::fs::write(&path, body).unwrap();
+        from(&path).unwrap()
+    }
+
+    #[test]
+    fn off_target_starts_20_kb_from_a_target_and_leaves_out_every_list() {
+        let names = ContigNames::new([("1", 100_000), ("2", 100_000)].map(|(n, l)| (n.to_string(), l)));
+        let targets = read(Targets::read, "chr1\t50000\t50100\n1\t100\t200\n");
+        let lists = [read(Blacklist::read, "1\t80000\t80010\n"), read(Blacklist::read, "chr2\t500\t600\n")];
+        let panel = off_target_territory(&names, Some(&targets), &[&lists[0], &lists[1]]).unwrap();
+        for (contig, start, end, inside) in [
+            ("1", 20_199, 20_300, false), ("1", 20_200, 20_300, true), // 20,000 bases after the target at 100-200
+            ("1", 29_900, 30_000, true), ("1", 29_900, 30_001, false), // and before the one at 50,000-50,100
+            ("1", 79_900, 80_001, false), ("2", 550, 700, false), ("2", 600, 700, true),
+        ] {
+            assert_eq!(panel.contains(contig, start, end), inside, "{contig}:{start}-{end}");
+        }
+        // A whole genome has no targets: only the lists are left out.
+        let genome = off_target_territory(&names, None, &[&lists[1]]).unwrap();
+        assert!(genome.contains("1", 100, 200) && !genome.contains("2", 550, 700));
+    }
+
+    /// A saved table is used for the territory, reference and trim it was counted over, and for no
+    /// other: whatever differs, the counts are those of a fresh count. One that cannot be read is an
+    /// error, not a reason to count.
+    #[test]
+    fn a_saved_table_is_used_only_for_its_own_territory() {
+        let mut seq = synthetic(30_000, 5);
+        let g = Genome::new(vec![("1", seq.clone())]);
+        seq[25_000] = if seq[25_000].eq_ignore_ascii_case(&b'A') { b'C' } else { b'A' };
+        let one_base_changed = Genome::new(vec![("1", seq)]);
+        let targets = ["1\t0\t100\n", "1\t0\t150\n"].map(|b| read(Targets::read, b));
+        let blacklists = ["1\t28000\t28500\n", "1\t28000\t28501\n"].map(|b| read(Blacklist::read, b));
+        let masks = ["1\t22000\t22100\n", "1\t22001\t22100\n"].map(|b| read(Blacklist::read, b));
+        let over = |g: &Genome, t: usize, b: usize, m: usize| {
+            off_target_territory(g.reference.names(), Some(&targets[t]), &[&blacklists[b], &masks[m]]).unwrap()
+        };
+        let own = over(&g, 0, 0, 0);
+        let (min_len, max_len) = GcGrid::<u64>::lengths_for(DEFAULT_TRIM_K);
+        let saved = g.count(&own, min_len, max_len, DEFAULT_TRIM_K);
+        let path = g._dir.path().join("saved.parquet");
+        saved.write_parquet(&path).unwrap();
+        let get = |saved: Option<&Path>, g: &Genome, territory: &Territory, k: u16| {
+            ExpectedTable::saved_or_counted(saved, &g.reference, "synthetic", territory, k).unwrap()
+        };
+        assert_eq!(get(Some(&path), &g, &own, DEFAULT_TRIM_K), (saved.clone(), true));
+        assert_eq!(get(None, &g, &own, DEFAULT_TRIM_K), (saved.clone(), false));
+        for (what, g, territory, k) in [
+            ("other targets", &g, over(&g, 1, 0, 0), DEFAULT_TRIM_K),
+            ("another blacklist", &g, over(&g, 0, 1, 0), DEFAULT_TRIM_K),
+            ("another mask", &g, over(&g, 0, 0, 1), DEFAULT_TRIM_K),
+            ("one base of the reference", &one_base_changed, over(&one_base_changed, 0, 0, 0), DEFAULT_TRIM_K),
+            ("another trim", &g, own.clone(), DEFAULT_TRIM_K + 1),
+        ] {
+            let (table, was_saved) = get(Some(&path), g, &territory, k);
+            assert!(!was_saved, "{what}");
+            let (min_len, max_len) = GcGrid::<u64>::lengths_for(k);
+            assert_eq!(table, g.count(&territory, min_len, max_len, k), "{what}");
+            assert_ne!(table.digest(), saved.digest(), "{what}");
+        }
+        // A table of other lengths, and one of the lengths asked for but of another trim.
+        g.count(&own, min_len, 600, DEFAULT_TRIM_K).write_parquet(&path).unwrap();
+        assert_eq!(get(Some(&path), &g, &own, DEFAULT_TRIM_K), (saved, false));
+        g.count(&own, min_len + 2, max_len, DEFAULT_TRIM_K).write_parquet(&path).unwrap();
+        let (table, was_saved) = get(Some(&path), &g, &own, DEFAULT_TRIM_K + 1);
+        assert_eq!((table.provenance().trim_k, was_saved), (DEFAULT_TRIM_K + 1, false));
+        std::fs::write(&path, b"cut short").unwrap();
+        let error = ExpectedTable::saved_or_counted(Some(&path), &g.reference, "synthetic", &own, DEFAULT_TRIM_K);
+        assert!(format!("{:#}", error.unwrap_err()).contains("saved.parquet"));
     }
 
     #[test]

@@ -402,14 +402,20 @@ CLAIMS: Tuple[Claim, ...] = (
         "gc_model.kernel_reach_sd",
         "4.0",
         RustConst("gc_model.rs", "KERNEL_REACH_SD"),
-        "the smoother reads nothing beyond this many SDs, so a length with no fragment "
-        "in reach has no weight rather than an extrapolated one (GC guide)",
+        "the smoother reads nothing beyond this many SDs, so a fit with a length that has "
+        "no fragment in reach is refused rather than extrapolated (GC guide)",
     ),
     Claim(
         "gc_model.min_fragments_behind",
         "2512.0",
         RustConst("gc_model.rs", "MIN_FRAGMENTS_BEHIND"),
         "a length with fewer behind it is smoothed over more neighbours (GC guide)",
+    ),
+    Claim(
+        "gc_reference.target_flank",
+        "20_000",
+        RustConst("gc_reference.rs", "TARGET_FLANK"),
+        "off target, the model leaves out everything within 20,000 bases of a target (GC guide)",
     ),
     Claim(
         "gc_model.weight_cap",

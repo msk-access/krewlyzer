@@ -313,7 +313,9 @@ definition version 1. Lengths run from 40 to 1,000 bp.
 **What was expected.** The model is fitted against counts of every window of every length in the
 regions its fragments were counted over. One rule holds for both: a window or a fragment counts when
 it lies on an autosome (chromosomes 1-22), shares no base with an excluded interval and, for the
-on-target model, shares at least one with a target. At each length, only the GC counts holding 99.5%
+on-target model, shares at least one with a target. The off-target model also leaves out everything
+within 20,000 bases of a target, because capture reaches past the target's end. A saved table of these
+counts is used only for the reference and regions it was counted for; otherwise the run counts anew. At each length, only the GC counts holding 99.5%
 of those windows are fitted: the support. The fit refuses windows and fragments of two references,
 told apart by a checksum of the autosomes' bases.
 
