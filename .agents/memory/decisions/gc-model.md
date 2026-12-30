@@ -37,8 +37,10 @@ more. A weight of 1 reads as "no bias here".
 - **One key**, for the observed counts, the expected counts and the lookup: the exact length, and the
   number of G and C bases once `k` bp are trimmed from each end. A base other than A, C, G or T in
   the trimmed window means no key. This is GC definition version 1.
-- **Expected counts** are every window of every length that lies inside one interval of the territory
-  the fragments were counted over, not a sample of positions.
+- **Expected counts** are every window of every length in the territory the fragments were counted
+  over, not a sample of positions. **One rule** says what is in it, for a window and for a fragment
+  (`gc_reference.rs`, `Territory`): on an autosome, touching no excluded interval and, on target,
+  touching a target. X and Y are left out, for a sample's copies of them would read as GC bias.
 - **The support comes from the reference**, not from donors: at each length, the fewest GC cells that
   hold 99.5% of the expected windows. It needs no PON and does not move with depth.
 - **Neighbouring lengths share information**: a Gaussian local-linear smoother over length and GC,
@@ -95,9 +97,8 @@ not about donors.
   for 18% of the expected windows at 40-70 bp, against 0.2% at 131-220 bp. With 150,000 fragments it is
   46%. The model does not say which lengths are thin. Before a feature uses it, it should report the
   fragments behind each length, or give no weight below a floor.
-- **On target**, extraction counts a fragment that overlaps a target, and `extract_motif.rs` counts
-  the expected windows the same way. A territory counts only windows inside one interval. One rule and
-  one builder should remain when a feature uses the model.
+- **On target**, `extract_motif.rs` still counts the expected windows of today's factors with a rule
+  and a builder of its own. They go with those factors, when a feature uses the model.
 
 ## What would reopen this
 

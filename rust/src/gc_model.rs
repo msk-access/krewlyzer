@@ -2103,8 +2103,9 @@ mod sparse_tests {
 mod truth_tests {
     use super::fit_tests::{share_recovered, Rng, TRUTH_SHARE};
     use super::*;
-    use crate::gc_reference::{ExpectedTable, Territory};
+    use crate::gc_reference::{expected_tests::write_fasta, ExpectedTable, Territory};
     use crate::contigs::ContigNames;
+    use crate::intervals::Intervals;
 
     const GENOME_BP: usize = 600_000;
     const BLOCK_BP: usize = 3_000;
@@ -2144,10 +2145,11 @@ mod truth_tests {
     fn case() -> Case {
         let seq = genome();
         let names = ContigNames::new([("1".to_string(), GENOME_BP as u64)]);
-        let territory = Territory::resolve(&[("1".to_string(), 0, GENOME_BP as u64)], &names).unwrap();
-        let expected = ExpectedTable::count(&territory, "synthetic", LO, HI, DEFAULT_TRIM_K, |iv| {
-            Ok(seq[iv.start as usize..iv.end as usize].to_vec())
-        }).unwrap();
+        let territory = Territory::off_target(&names, &Intervals::from_iter::<[(&str, u64, u64); 0]>([])).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let fasta = dir.path().join("ref.fa");
+        write_fasta(&fasta, &[("1", &seq)]);
+        let expected = ExpectedTable::count(&fasta, "synthetic", &territory, LO, HI, DEFAULT_TRIM_K).unwrap();
         let support = CellSet::from_expected(&expected, SUPPORT_SHARE).unwrap();
         Case { expected, support, seq }
     }

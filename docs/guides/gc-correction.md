@@ -310,9 +310,11 @@ are trimmed from each end, in upper or lower case. Another base in that window (
 fragment no key, and so does a window under 20 bp. The trimmed bases are never read. This is GC
 definition version 1. Lengths run from 40 to 600 bp.
 
-**What was expected.** The model is fitted against counts of every window of every length that lies
-inside one interval of the regions its fragments were counted over. At each length, only the GC
-counts holding 99.5% of those windows are fitted: the support.
+**What was expected.** The model is fitted against counts of every window of every length in the
+regions its fragments were counted over. One rule holds for both: a window or a fragment counts when
+it lies on an autosome (chromosomes 1-22), shares no base with an excluded interval and, for the
+on-target model, shares at least one with a target. At each length, only the GC counts holding 99.5%
+of those windows are fitted: the support.
 
 **The fit.** At each length:
 

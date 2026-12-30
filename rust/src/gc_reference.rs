@@ -508,121 +508,182 @@ pub fn generate_ref_genome_gc(
 // Expected counts over a territory, for `gc_model.rs`.
 // =================================================================================================
 
-use crate::gc_model::{base_class, sha256_hex, GcGrid, GC_DEFINITION_VERSION};
+use std::collections::BTreeMap;
+
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// One interval of a [`Territory`], under the reference FASTA's own contig name.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct TerritoryInterval {
-    pub contig: String,
-    pub contig_len: u64,
-    pub start: u64,
-    pub end: u64,
-}
+use crate::gc_model::{base_class, sha256_hex, GcGrid, GC_DEFINITION_VERSION};
+use crate::intervals::Intervals;
 
-/// The genomic intervals a GC model is fitted over, resolved against the reference FASTA through
-/// [`ContigNames`] (the one contig-naming rule). Sorted, and never overlapping: a window counts
-/// only if it lies wholly inside **one** interval, and adjacent intervals are not merged.
+/// Which windows of a genome, and which fragments, a GC model is fitted on: those that lie on an
+/// autosome, touch no excluded interval and, on target, touch a target. To touch is to share at
+/// least one base. [`Self::contains`] is the rule for a fragment, and [`ExpectedTable::count`]
+/// counts exactly the windows it accepts.
+///
+/// Autosomes only: a sample has one or two copies of X and none or one of Y, so there depth and
+/// GC cannot be told apart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Territory {
-    intervals: Vec<TerritoryInterval>,
+    /// Of which population: a model of one is never one of the other, even over the same windows.
+    population: &'static str,
+    /// The autosomes the reference holds, keyed without `chr`.
+    autosomes: BTreeMap<String, Autosome>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Autosome {
+    /// The reference FASTA's name for it.
+    name: String,
+    length: u64,
+    /// The stretches between the excluded intervals, in order: a window lies inside one of them.
+    open: Vec<(u64, u64)>,
+    /// What a window must touch, in order and apart from each other: the targets, or everything.
+    wanted: Vec<(u64, u64)>,
+}
+
+impl Autosome {
+    /// The stretches of `[0, length)` that `intervals` cover on this contig, in order.
+    fn covered(intervals: &Intervals, contig: &str, length: u64) -> Vec<(u64, u64)> {
+        let merged = intervals.contig(contig).map_or_else(Vec::new, |c| c.merged());
+        merged.into_iter().map(|(s, e)| (s, e.min(length))).filter(|(s, e)| s < e).collect()
+    }
 }
 
 impl Territory {
-    /// Resolve BED-style records `(contig, start, end)` (0-based, half-open) against the FASTA.
-    /// Refuses a contig the FASTA lacks under either spelling or holds under both ([`Self::digest`]
-    /// could not tell the two apart), an empty interval or one past its contig's end, and
-    /// overlapping intervals.
-    pub fn resolve(records: &[(String, u64, u64)], names: &ContigNames) -> Result<Self> {
-        let mut intervals = Vec::with_capacity(records.len());
-        for (name, start, end) in records {
-            let contig = names.resolve(name, 0).name().map(str::to_string).ok_or_else(|| anyhow::anyhow!(
-                "territory contig {name} is not in the reference FASTA under either spelling; the \
-                 territory was built for another reference"))?;
-            if let Some(other) = names.other_spelling(&contig) {
-                return Err(anyhow::anyhow!(
-                    "the reference FASTA holds both {contig} and {other}: a territory on one cannot be \
-                     told from the same intervals on the other"));
-            }
-            let contig_len = names.length(&contig).expect("a resolved contig has a length");
-            if start >= end || *end > contig_len {
-                return Err(anyhow::anyhow!(
-                    "territory interval {name}:{start}-{end} is empty or runs past the end of {contig} \
-                     ({contig_len} bp)"));
-            }
-            intervals.push(TerritoryInterval { contig, contig_len, start: *start, end: *end });
-        }
-        intervals.sort();
-        for pair in intervals.windows(2) {
-            if pair[0].contig == pair[1].contig && pair[1].start < pair[0].end {
-                return Err(anyhow::anyhow!(
-                    "territory intervals {}:{}-{} and {}:{}-{} overlap; windows in the overlap would \
-                     be counted twice", pair[0].contig, pair[0].start, pair[0].end,
-                    pair[1].contig, pair[1].start, pair[1].end));
-            }
-        }
-        Ok(Self { intervals })
+    /// The windows that touch no `excluded` interval.
+    pub fn off_target(names: &ContigNames, excluded: &Intervals) -> Result<Self> {
+        Self::new("off-target", names, None, excluded)
     }
 
-    pub fn intervals(&self) -> &[TerritoryInterval] {
-        &self.intervals
+    /// The windows that touch a target and no `excluded` interval.
+    pub fn on_target(names: &ContigNames, targets: &Intervals, excluded: &Intervals) -> Result<Self> {
+        Self::new("on-target", names, Some(targets), excluded)
     }
 
-    /// Whether `[start, end)` on `contig` (the FASTA's own name, as [`ContigNames`] resolves it)
-    /// lies wholly inside **one** interval: the rule [`count_windows`] applies to the expected
-    /// counts, so a tally built with it counts the same fragments. Adjacent intervals are not
-    /// merged.
+    /// Refuses a FASTA that holds an autosome under both spellings: a fragment's contig would not
+    /// say which of the two sequences it lies on.
+    fn new(population: &'static str, names: &ContigNames, targets: Option<&Intervals>, excluded: &Intervals)
+           -> Result<Self> {
+        let mut autosomes = BTreeMap::new();
+        for contig in (1..=22).map(|n| n.to_string()) {
+            let Some(name) = names.resolve(&contig, 0).name().map(str::to_string) else { continue };
+            if let Some(other) = names.other_spelling(&name) {
+                return Err(anyhow::anyhow!(
+                    "the reference FASTA holds both {name} and {other}: which of them a fragment lies on \
+                     cannot be told"));
+            }
+            let length = names.length(&name).expect("a resolved contig has a length");
+            let mut open = Vec::new();
+            let mut from = 0;
+            for (start, end) in Autosome::covered(excluded, &contig, length) {
+                if from < start {
+                    open.push((from, start));
+                }
+                from = end;
+            }
+            if from < length {
+                open.push((from, length));
+            }
+            let wanted = targets.map_or_else(|| vec![(0, length)], |t| Autosome::covered(t, &contig, length));
+            autosomes.insert(contig, Autosome { name, length, open, wanted });
+        }
+        Ok(Self { population, autosomes })
+    }
+
+    /// Whether a fragment at `[start, end)` on `contig` (with or without `chr`) is one the model is
+    /// fitted on.
     pub fn contains(&self, contig: &str, start: u64, end: u64) -> bool {
-        // The last interval on `contig` starting at or before `start` is the only candidate:
-        // intervals are sorted and never overlap.
-        let i = self.intervals.partition_point(|iv| (iv.contig.as_str(), iv.start) <= (contig, start));
-        i > 0 && {
-            let iv = &self.intervals[i - 1];
-            iv.contig == contig && start < end && end <= iv.end
-        }
+        let Some(on) = self.autosomes.get(norm_chrom(contig)) else { return false };
+        // Neither list's intervals overlap or touch, so one interval of each can hold the answer:
+        // the last to start by `start`, and the first to end after it.
+        let open = on.open.partition_point(|&(s, _)| s <= start);
+        let wanted = on.wanted.partition_point(|&(_, e)| e <= start);
+        start < end
+            && open > 0 && end <= on.open[open - 1].1
+            && on.wanted.get(wanted).is_some_and(|&(s, _)| s < end)
     }
 
-    /// SHA-256 over every interval's contig (without `chr`: the same territory on a FASTA that
-    /// spells it the other way is the same territory), contig length, start and end, sorted. The
-    /// contig length is in it so that the same coordinates on another assembly differ.
+    /// SHA-256 over the population and, for each autosome, its name without `chr` and its open and
+    /// wanted stretches: the same windows give one digest however the intervals were written.
     pub fn digest(&self) -> String {
-        let mut lines: Vec<String> = self.intervals.iter()
-            .map(|iv| format!("{}\t{}\t{}\t{}\n", norm_chrom(&iv.contig), iv.contig_len, iv.start, iv.end))
-            .collect();
-        lines.sort();
-        sha256_hex(lines.concat().as_bytes())
+        let mut text = format!("{}\n", self.population);
+        for (contig, on) in &self.autosomes {
+            text.push_str(&format!("{contig}\n"));
+            for (what, stretches) in [("open", &on.open), ("wanted", &on.wanted)] {
+                for (start, end) in stretches {
+                    text.push_str(&format!("{what}\t{start}\t{end}\n"));
+                }
+            }
+        }
+        sha256_hex(text.as_bytes())
     }
 }
 
-/// Add every window of `seq` to `counts`: for each length of the grid (outer) and each start
-/// position (inner), the window's key over its trimmed window ([`crate::gc_model::gc_key`]),
-/// from prefix sums of GC and of bases that are not A/C/G/T. A window containing any such base in
-/// its trimmed window is not counted.
-pub fn count_windows(seq: &[u8], counts: &mut GcGrid<u64>) {
-    // Prefix sums: gc[i] and bad[i] count G/C and non-ACGT bases in seq[..i].
-    let n = seq.len();
-    let mut gc = Vec::with_capacity(n + 1);
-    let mut bad = Vec::with_capacity(n + 1);
-    gc.push(0u32);
-    bad.push(0u32);
-    for &b in seq {
-        let (counts_base, is_gc) = base_class(b);
-        gc.push(gc[gc.len() - 1] + is_gc as u32);
-        bad.push(bad[bad.len() - 1] + !counts_base as u32);
-    }
-    let k = counts.trim_k() as usize;
-    for len in counts.min_len()..=counts.max_len() {
-        let l = len as usize;
-        if l > n {
-            break;
+/// How many window starts one read of the reference covers. A whole chromosome at once would take
+/// 9 bytes a base, over 2 GB for chromosome 1, in its thread.
+const COUNT_BLOCK_BP: u64 = 4_000_000;
+
+/// The window starts `[from, to)` of one autosome.
+struct Block<'a> {
+    on: &'a Autosome,
+    from: u64,
+    to: u64,
+}
+
+impl Block<'_> {
+    /// Add every window that starts in this block and that [`Territory::contains`] accepts to
+    /// `counts`, each under its key ([`crate::gc_model::gc_key`]). One without a key, for a base
+    /// that is not A/C/G/T in its trimmed window, is not counted.
+    fn count(&self, fasta: &crate::inputs::Reference, counts: &mut GcGrid<u64>) -> Result<()> {
+        let Autosome { name, length, open, wanted } = self.on;
+        let reach = (self.to + counts.max_len() as u64 - 1).min(*length);
+        let first = open.partition_point(|&(_, e)| e <= self.from);
+        let open: Vec<(u64, u64)> = open[first..].iter().copied().take_while(|&(s, _)| s < self.to).collect();
+        // A window that starts in the block touches only what ends after the block's start.
+        let first = wanted.partition_point(|&(_, e)| e <= self.from);
+        let wanted: Vec<(u64, u64)> = wanted[first..].iter().copied().take_while(|&(s, _)| s < reach).collect();
+        if open.is_empty() || wanted.is_empty() {
+            return Ok(());
         }
-        let row = counts.row_mut(len);
-        for p in 0..=n - l {
-            let (a, b) = (p + k, p + l - k);
-            if bad[b] == bad[a] {
-                row[(gc[b] - gc[a]) as usize] += 1;
+        let seq = fasta.fetch_seq(name, self.from as usize, reach as usize - 1).map_err(anyhow::Error::msg)?;
+        if seq.len() as u64 != reach - self.from {
+            return Err(anyhow::anyhow!(
+                "the reference FASTA holds {} of the {} bases of {name}:{}-{reach}: it is not the one the \
+                 territory was made for", seq.len(), reach - self.from, self.from));
+        }
+        // gc[i] and bad[i]: how many G/C, and how many bases that are not A/C/G/T, before base i.
+        let (mut gc, mut bad) = (vec![0u32; seq.len() + 1], vec![0u32; seq.len() + 1]);
+        for (i, &base) in seq.iter().enumerate() {
+            let (counts_base, is_gc) = base_class(base);
+            gc[i + 1] = gc[i] + is_gc as u32;
+            bad[i + 1] = bad[i] + !counts_base as u32;
+        }
+        let trim = counts.trim_k() as usize;
+        for len in counts.min_len()..=counts.max_len() {
+            let row = counts.row_mut(len);
+            let len = len as u64;
+            for &(open_start, open_end) in &open {
+                let Some(last) = open_end.checked_sub(len) else { continue };
+                // Past the last start already counted: a window can touch two targets.
+                let mut next = open_start.max(self.from);
+                let last = last.min(self.to - 1);
+                let near = wanted.partition_point(|&(_, e)| e <= open_start);
+                for &(start, end) in wanted[near..].iter().take_while(|&&(s, _)| s < open_end) {
+                    let from = next.max((start + 1).saturating_sub(len));
+                    let to = (last + 1).min(end);
+                    for p in from..to {
+                        let a = (p - self.from) as usize + trim;
+                        let b = (p + len - self.from) as usize - trim;
+                        if bad[b] == bad[a] {
+                            row[(gc[b] - gc[a]) as usize] += 1;
+                        }
+                    }
+                    next = next.max(to);
+                }
             }
         }
+        Ok(())
     }
 }
 
@@ -646,27 +707,29 @@ pub struct ExpectedTable {
 }
 
 impl ExpectedTable {
-    /// Count every window of every length in `min_len..=max_len` over the territory, fetching each
-    /// interval's sequence with `fetch`.
-    pub fn count<F>(territory: &Territory, genome: &str, min_len: u16, max_len: u16, trim_k: u16,
-                    mut fetch: F) -> Result<Self>
-    where
-        F: FnMut(&TerritoryInterval) -> Result<Vec<u8>>,
-    {
-        let mut counts = GcGrid::new(min_len, max_len, trim_k, 0u64)?;
+    /// Count every window of `territory`, at every length in `min_len..=max_len`, in the reference
+    /// `fasta` (with its `.fai`), a block of it in each thread.
+    pub fn count(fasta: &Path, genome: &str, territory: &Territory, min_len: u16, max_len: u16, trim_k: u16)
+                 -> Result<Self> {
         let started = std::time::Instant::now();
-        for iv in territory.intervals() {
-            let seq = fetch(iv)?;
-            if seq.len() as u64 != iv.end - iv.start {
-                return Err(anyhow::anyhow!(
-                    "fetched {} bp for {}:{}-{}, expected {}", seq.len(), iv.contig, iv.start, iv.end,
-                    iv.end - iv.start));
-            }
-            count_windows(&seq, &mut counts);
-        }
-        info!("gc_reference: counted {} windows over {} intervals, lengths {}..={} at trim {}, in {:.1} s",
-              counts.cells().iter().sum::<u64>(), territory.intervals().len(), min_len, max_len, trim_k,
-              started.elapsed().as_secs_f64());
+        let empty = GcGrid::new(min_len, max_len, trim_k, 0u64)?;
+        let blocks: Vec<Block> = territory.autosomes.values().flat_map(|on| {
+            (0..on.length).step_by(COUNT_BLOCK_BP as usize)
+                .map(move |from| Block { on, from, to: (from + COUNT_BLOCK_BP).min(on.length) })
+        }).collect();
+        let counts = blocks.par_iter()
+            .map_init(|| open_reference(fasta), |reader, block| {
+                let mut counts = empty.clone();
+                let reader = reader.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+                block.count(reader, &mut counts).map(|()| counts)
+            })
+            .try_reduce(|| empty.clone(), |mut sum, block| {
+                sum.cells_mut().iter_mut().zip(block.cells()).for_each(|(a, b)| *a += b);
+                Ok(sum)
+            })?;
+        info!("gc_reference: counted {} {} windows on {} autosomes, lengths {min_len}..={max_len} at trim \
+               {trim_k}, in {:.1} s", counts.cells().iter().sum::<u64>(), territory.population,
+              territory.autosomes.len(), started.elapsed().as_secs_f64());
         Ok(Self {
             counts,
             provenance: ExpectedProvenance {
@@ -771,196 +834,241 @@ impl ExpectedTable {
     }
 }
 
-/// [`ExpectedTable::count`] over a reference FASTA (with `.fai`): `records` are BED-style
-/// intervals, resolved through [`ContigNames`].
-pub fn expected_counts(fasta: &Path, genome: &str, records: &[(String, u64, u64)],
-                       min_len: u16, max_len: u16, trim_k: u16) -> Result<ExpectedTable> {
-    let fa = open_reference(fasta).map_err(anyhow::Error::msg)?;
-    let territory = Territory::resolve(records, &ContigNames::from_faidx(&fa))?;
-    ExpectedTable::count(&territory, genome, min_len, max_len, trim_k, |iv| {
-        fa.fetch_seq(&iv.contig, iv.start as usize, iv.end as usize - 1).map_err(anyhow::Error::msg)
-    })
-}
-
 const EXPECTED_META_PROVENANCE: &str = "krewlyzer.gc_expected.provenance";
 const EXPECTED_META_LENGTHS: &str = "krewlyzer.gc_expected.lengths";
 
 #[cfg(test)]
-mod expected_tests {
+pub(crate) mod expected_tests {
     use super::*;
     use crate::gc_model::gc_key;
+    use std::path::PathBuf;
 
-    /// A deterministic pseudo-random sequence (SplitMix64) with lowercase bases and a few Ns.
+    /// The next value of a SplitMix64 sequence: every case here is the same on every run.
+    fn next(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9e3779b97f4a7c15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        z ^ (z >> 31)
+    }
+
+    /// `n` pseudo-random bases, some lower case, some G/C-rich, a few not A/C/G/T.
     fn synthetic(n: usize, seed: u64) -> Vec<u8> {
-        let mut x = seed;
-        (0..n).map(|_| {
-            x = x.wrapping_add(0x9e3779b97f4a7c15);
-            let mut z = x;
-            z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-            z ^= z >> 31;
-            match z % 1000 { 0 => b'N', 1 => b'n', 2 => b'R', 3..=150 => b'g', r => b"ACGTacgt"[(r % 8) as usize] }
+        let mut state = seed;
+        (0..n).map(|_| match next(&mut state) % 1000 {
+            0 => b'N', 1 => b'n', 2 => b'R', 3..=150 => b'g', r => b"ACGTacgt"[(r % 8) as usize],
         }).collect()
     }
 
-    fn names() -> ContigNames {
-        ContigNames::new([("1".to_string(), 5_000), ("2".to_string(), 3_000)])
+    /// Write `contigs` as a FASTA of 60 bases a line.
+    pub(crate) fn write_fasta(path: &Path, contigs: &[(&str, &[u8])]) {
+        let mut text = Vec::new();
+        for (name, seq) in contigs {
+            text.extend_from_slice(format!(">{name}\n").as_bytes());
+            for line in seq.chunks(60) {
+                text.extend_from_slice(line);
+                text.push(b'\n');
+            }
+        }
+        std::fs::write(path, text).unwrap();
     }
 
-    fn genome() -> HashMap<String, Vec<u8>> {
-        HashMap::from([("1".to_string(), synthetic(5_000, 1)), ("2".to_string(), synthetic(3_000, 2))])
+    /// A reference FASTA on disk, the names it gives its contigs, and the sequences in it.
+    struct Genome {
+        _dir: tempfile::TempDir,
+        fasta: PathBuf,
+        names: ContigNames,
+        contigs: Vec<(String, Vec<u8>)>,
     }
 
-    fn table(records: &[(String, u64, u64)], min_len: u16, max_len: u16, k: u16) -> ExpectedTable {
-        let g = genome();
-        let t = Territory::resolve(records, &names()).unwrap();
-        ExpectedTable::count(&t, "synthetic", min_len, max_len, k, |iv| {
-            Ok(g[&iv.contig][iv.start as usize..iv.end as usize].to_vec())
-        }).unwrap()
+    impl Genome {
+        fn new(contigs: Vec<(&str, Vec<u8>)>) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let fasta = dir.path().join("ref.fa");
+            write_fasta(&fasta, &contigs.iter().map(|(n, s)| (*n, s.as_slice())).collect::<Vec<_>>());
+            let names = ContigNames::from_faidx(&open_reference(&fasta).unwrap());
+            let contigs = contigs.into_iter().map(|(n, s)| (n.to_string(), s)).collect();
+            Self { _dir: dir, fasta, names, contigs }
+        }
+
+        /// Every window counted in `territory`, at lengths `min_len..=max_len` and trim `k`.
+        fn count(&self, territory: &Territory, min_len: u16, max_len: u16, k: u16) -> ExpectedTable {
+            ExpectedTable::count(&self.fasta, "synthetic", territory, min_len, max_len, k).unwrap()
+        }
     }
 
-    fn recs(r: &[(&str, u64, u64)]) -> Vec<(String, u64, u64)> {
-        r.iter().map(|(c, s, e)| (c.to_string(), *s, *e)).collect()
+    fn total(table: &ExpectedTable) -> u64 {
+        table.counts().cells().iter().sum()
     }
 
+    fn intervals(records: &[(&str, u64, u64)]) -> Intervals {
+        records.iter().copied().collect()
+    }
+
+    /// The table of contig 1 or 2 of a small genome, for the tests of the file it is kept in.
+    fn table(contig: &str, min_len: u16, max_len: u16, k: u16) -> ExpectedTable {
+        let g = Genome::new(vec![("1", synthetic(1_000, 1)), ("2", synthetic(1_000, 2))]);
+        let other = if contig == "1" { "2" } else { "1" };
+        let territory = Territory::off_target(&g.names, &intervals(&[(other, 0, 1_000)])).unwrap();
+        g.count(&territory, min_len, max_len, k)
+    }
+
+    /// The rule itself, read off the intervals as given: a window counts when it lies on its
+    /// contig, touches no excluded interval and, on target, touches a target.
+    /// [`Territory::contains`] must say the same for a fragment and [`ExpectedTable::count`] must
+    /// count exactly these windows, whatever the intervals: overlapping, nested, touching each
+    /// other or running past the contig's end.
     #[test]
-    fn counts_equal_a_brute_force_count_for_every_cell() {
-        // The last interval is shorter than the shortest length: it adds nothing.
-        let r = recs(&[("1", 100, 1_400), ("chr2", 0, 900), ("1", 2_000, 2_150), ("2", 2_000, 2_020)]);
-        let (lo, hi, k) = (30, 160, 5);
-        let got = table(&r, lo, hi, k);
-        let mut want = GcGrid::new(lo, hi, k, 0u64).unwrap();
-        let g = genome();
-        for (c, s, e) in &r {
-            let seq = &g[norm_chrom(c)][*s as usize..*e as usize];
-            for len in lo..=hi {
-                for p in 0..seq.len().saturating_sub(len as usize - 1) {
-                    if let Some(key) = gc_key(&seq[p..p + len as usize], k) {
-                        let i = want.index(key.length, key.gc).unwrap();
-                        want.cells_mut()[i] += 1;
+    fn counted_windows_are_those_contains_accepts() {
+        const LEN: u64 = 200;
+        let (lo, hi, k) = (30u16, 60u16, 5u16);
+        let (mut on_windows, mut off_windows) = (0, 0);
+        for seed in 0..50 {
+            let mut state = 1_000 + seed;
+            let mut contigs: Vec<(&str, Vec<u8>)> =
+                [("1", 1), ("chr2", 2), ("22", 3)].map(|(name, i)| (name, synthetic(LEN as usize, 10 * seed + i))).into();
+            let n_run = (next(&mut state) % 150) as usize;
+            contigs[0].1[n_run..n_run + 12].fill(b'N');
+            let g = Genome::new(contigs);
+            let mut random = |most: u64| -> Vec<(&str, u64, u64)> {
+                (0..next(&mut state) % (most + 1)).map(|_| {
+                    let contig = ["1", "chr1", "2", "chr2", "22", "chr22"][(next(&mut state) % 6) as usize];
+                    let start = next(&mut state) % (LEN + 10);
+                    (contig, start, start + 1 + next(&mut state) % 40)
+                }).collect()
+            };
+            let (targets, excluded) = (random(6), random(8));
+            let on = Territory::on_target(&g.names, &intervals(&targets), &intervals(&excluded)).unwrap();
+            let off = Territory::off_target(&g.names, &intervals(&excluded)).unwrap();
+            let empty = GcGrid::new(lo, hi, k, 0u64).unwrap();
+            let (mut want_on, mut want_off) = (empty.clone(), empty);
+            for (name, seq) in &g.contigs {
+                let touches = |records: &[(&str, u64, u64)], start: u64, end: u64| {
+                    records.iter().any(|&(c, s, e)| norm_chrom(c) == norm_chrom(name) && s < end && start < e)
+                };
+                for length in lo..=hi {
+                    for start in 0..=LEN + 5 {
+                        let end = start + length as u64;
+                        let in_off = end <= LEN && !touches(&excluded, start, end);
+                        let in_on = in_off && touches(&targets, start, end);
+                        let at = format!("{name}:{start}-{end}, seed {seed}");
+                        assert_eq!(off.contains(name, start, end), in_off, "off target, {at}");
+                        assert_eq!(on.contains(name, start, end), in_on, "on target, {at}");
+                        if !in_off {
+                            continue;
+                        }
+                        let Some(key) = gc_key(&seq[start as usize..end as usize], k) else { continue };
+                        let i = want_off.index(key.length, key.gc).unwrap();
+                        want_off.cells_mut()[i] += 1;
+                        want_on.cells_mut()[i] += in_on as u64;
                     }
                 }
             }
+            let (got_on, got_off) = (g.count(&on, lo, hi, k), g.count(&off, lo, hi, k));
+            assert_eq!(got_off.counts(), &want_off, "off target, seed {seed}");
+            assert_eq!(got_on.counts(), &want_on, "on target, seed {seed}");
+            on_windows += total(&got_on);
+            off_windows += total(&got_off);
         }
-        assert!(want.cells().iter().sum::<u64>() > 100_000, "the case must exercise many windows");
-        assert_eq!(got.counts(), &want);
+        assert!(on_windows > 50_000 && off_windows > 2 * on_windows,
+                "the cases must exercise both rules: {on_windows} on target, {off_windows} off");
+    }
+
+    /// The reference is read a block at a time: a window that begins in one and ends in the next
+    /// is counted once.
+    #[test]
+    fn windows_across_two_blocks_are_counted_once() {
+        let edge = COUNT_BLOCK_BP;
+        let g = Genome::new(vec![("1", vec![b'A'; edge as usize + 1_000])]);
+        let around = |reach: u64| Territory::off_target(
+            &g.names, &intervals(&[("1", 0, edge - reach), ("1", edge + reach, edge + 1_000)])).unwrap();
+        for (reach, windows) in [(20, 1), (100, 161), (500, 961)] {
+            assert_eq!(total(&g.count(&around(reach), 40, 40, 0)), windows, "{reach} bp on each side");
+        }
     }
 
     #[test]
-    fn a_window_with_n_in_its_trimmed_window_is_never_counted() {
-        // 100 bp of A with one N at 50, windows of 40 bp at k = 0: 61 windows, 40 of them cover it.
-        let mut seq = vec![b'A'; 100];
-        seq[50] = b'N';
-        let mut g = GcGrid::new(40, 40, 0, 0u64).unwrap();
-        count_windows(&seq, &mut g);
-        assert_eq!(g.cells().iter().sum::<u64>(), 21);
-        // At k = 5 a window whose N falls in a trimmed-off end still counts: 61 - 30 = 31.
-        let mut g = GcGrid::new(40, 40, 5, 0u64).unwrap();
-        count_windows(&seq, &mut g);
-        assert_eq!(g.cells().iter().sum::<u64>(), 31);
+    fn sex_and_other_contigs_are_not_counted() {
+        let others = ["chrX", "Y", "MT", "GL000191.1", "23", "0"];
+        let mut contigs = vec![("chr1", vec![b'A'; 100])];
+        contigs.extend(others.map(|name| (name, vec![b'A'; 100])));
+        let g = Genome::new(contigs);
+        let everywhere: Intervals = g.contigs.iter().map(|(name, _)| (name, 0, 100)).collect();
+        for t in [Territory::off_target(&g.names, &intervals(&[])).unwrap(),
+                  Territory::on_target(&g.names, &everywhere, &intervals(&[])).unwrap()] {
+            assert_eq!(total(&g.count(&t, 40, 40, 0)), 61, "the windows of chr1 alone");
+            assert!(t.contains("chr1", 0, 40) && t.contains("1", 0, 40), "either spelling");
+            for name in others {
+                assert!(!t.contains(name, 0, 40), "{name}");
+            }
+        }
+    }
+
+    /// The digest says which windows are counted, so a table and a tally are compared by it: two
+    /// territories have one digest exactly when they hold the same windows of the same population.
+    #[test]
+    fn a_territory_has_one_digest_however_it_is_written() {
+        let names = |contigs: &[(&str, u64)]| ContigNames::new(contigs.iter().map(|&(n, l)| (n.to_string(), l)));
+        let hg = names(&[("1", 5_000), ("2", 3_000), ("X", 900)]);
+        let off = |n: &ContigNames, excluded: &[(&str, u64, u64)]| {
+            Territory::off_target(n, &intervals(excluded)).unwrap().digest()
+        };
+        let digest = off(&hg, &[("1", 100, 300), ("2", 2_000, 3_000)]);
+        for same in [
+            off(&hg, &[("chr2", 2_000, 3_000), ("chr1", 100, 300)]),
+            off(&hg, &[("1", 100, 200), ("1", 150, 180), ("1", 200, 300), ("2", 2_000, 9_000)]),
+            off(&hg, &[("1", 100, 300), ("2", 2_000, 3_000), ("X", 5, 10), ("GL000191.1", 5, 10)]),
+            off(&names(&[("chr1", 5_000), ("chr2", 3_000)]), &[("1", 100, 300), ("2", 2_000, 3_000)]),
+        ] {
+            assert_eq!(same, digest);
+        }
+        let targets = intervals(&[("1", 0, 5_000), ("2", 0, 3_000)]);
+        let on = Territory::on_target(&hg, &targets, &intervals(&[("1", 100, 300), ("2", 2_000, 3_000)])).unwrap();
+        for different in [
+            off(&hg, &[("1", 100, 301), ("2", 2_000, 3_000)]),
+            off(&names(&[("1", 5_001), ("2", 3_000)]), &[("1", 100, 300), ("2", 2_000, 3_000)]),
+            off(&names(&[("1", 5_000)]), &[("1", 100, 300), ("2", 2_000, 3_000)]),
+            on.digest(),
+        ] {
+            assert_ne!(different, digest);
+        }
+    }
+
+    /// With both spellings of an autosome in the FASTA, a fragment's contig does not say which of
+    /// the two sequences it lies on.
+    #[test]
+    fn a_reference_with_both_spellings_of_an_autosome_is_refused() {
+        let with = |extra: &str| ContigNames::new(["1", "chr1", "2", extra].map(|n| (n.to_string(), 5_000)));
+        let refused = Territory::off_target(&with("3"), &intervals(&[])).unwrap_err().to_string();
+        assert!(refused.contains("holds both"), "{refused}");
+        let sex_only = ContigNames::new(["1", "X", "chrX"].map(|n| (n.to_string(), 5_000)));
+        assert!(Territory::off_target(&sex_only, &intervals(&[])).is_ok(), "contigs that are not counted do not matter");
     }
 
     #[test]
     fn two_territories_give_two_tables_and_two_checksums() {
-        let a = table(&recs(&[("1", 0, 2_000)]), 40, 120, 2);
-        let b = table(&recs(&[("1", 2_000, 4_000)]), 40, 120, 2);
+        let (a, b) = (table("1", 40, 120, 2), table("2", 40, 120, 2));
         assert_ne!(a.counts(), b.counts());
         assert_ne!(a.provenance().territory_sha256, b.provenance().territory_sha256);
     }
 
     #[test]
-    fn adjacent_intervals_are_not_merged() {
-        let whole = table(&recs(&[("1", 0, 200)]), 40, 40, 0);
-        let split = table(&recs(&[("1", 0, 100), ("1", 100, 200)]), 40, 40, 0);
-        let n = |t: &ExpectedTable| t.counts().cells().iter().sum::<u64>();
-        assert!(n(&split) < n(&whole), "split {} vs whole {}", n(&split), n(&whole));
-    }
-
-    #[test]
-    fn contains_agrees_with_count_windows_window_by_window() {
-        // A 300 bp contig; intervals with a gap, two adjacent ones, and one at the contig's end.
-        let n = ContigNames::new([("1".to_string(), 300)]);
-        let t = Territory::resolve(&recs(&[("1", 10, 60), ("1", 80, 130), ("1", 130, 170), ("1", 250, 300)]), &n)
-            .unwrap();
-        for len in [20u16, 25, 50, 51] {
-            for start in 0..=(300 - len as u64) {
-                let end = start + len as u64;
-                // A genome of N except this window: the builder counts exactly this window, or none.
-                let mut seq = vec![b'N'; 300];
-                seq[start as usize..end as usize].fill(b'A');
-                let table = ExpectedTable::count(&t, "g", len, len, 0, |iv| {
-                    Ok(seq[iv.start as usize..iv.end as usize].to_vec())
-                }).unwrap();
-                let counted = table.counts().cells().iter().sum::<u64>();
-                assert!(counted <= 1);
-                assert_eq!(t.contains("1", start, end), counted == 1, "length {len} at {start}");
-            }
-        }
-        assert!(!t.contains("2", 10, 30), "another contig");
-        assert!(!t.contains("chr1", 10, 30), "contains takes the FASTA's own name");
-    }
-
-    #[test]
-    fn territory_contigs_resolve_through_contig_names() {
-        let n = names();
-        let ucsc = Territory::resolve(&recs(&[("chr1", 10, 20)]), &n).unwrap();
-        let plain = Territory::resolve(&recs(&[("1", 10, 20)]), &n).unwrap();
-        assert_eq!(ucsc.intervals()[0].contig, "1", "fetch under the FASTA's own name");
-        assert_eq!(ucsc.digest(), plain.digest(), "the spelling is not part of the territory");
-        let chr_fasta = ContigNames::new([("chr1".to_string(), names().length("1").unwrap())]);
-        let respelled = Territory::resolve(&recs(&[("1", 10, 20)]), &chr_fasta).unwrap();
-        assert_eq!(respelled.intervals()[0].contig, "chr1");
-        assert_eq!(respelled.digest(), plain.digest(), "nor is the FASTA's");
-        for bad in [recs(&[("3", 0, 10)]), recs(&[("1", 10, 10)]), recs(&[("1", 4_990, 5_001)]),
-                    recs(&[("1", 0, 100), ("chr1", 50, 150)])] {
-            assert!(Territory::resolve(&bad, &n).is_err(), "{bad:?} must be refused");
-        }
-        // A FASTA with both spellings: the digest could not tell a territory on one from one on the other.
-        let both = ContigNames::new([("1".to_string(), 5_000), ("chr1".to_string(), 5_000), ("2".to_string(), 3_000)]);
-        for on in ["1", "chr1"] {
-            let refused = Territory::resolve(&recs(&[(on, 10, 20)]), &both).unwrap_err().to_string();
-            assert!(refused.contains("holds both"), "{refused}");
-        }
-        assert!(Territory::resolve(&recs(&[("2", 10, 20)]), &both).is_ok(), "contigs with one spelling are unaffected");
-        // Another assembly with the same coordinates: another digest.
-        let other = ContigNames::new([("1".to_string(), 6_000)]);
-        assert_ne!(Territory::resolve(&recs(&[("1", 10, 20)]), &other).unwrap().digest(), plain.digest());
-        // Order in the BED does not matter.
-        let ab = Territory::resolve(&recs(&[("1", 0, 10), ("2", 0, 10)]), &n).unwrap();
-        let ba = Territory::resolve(&recs(&[("2", 0, 10), ("1", 0, 10)]), &n).unwrap();
-        assert_eq!(ab.digest(), ba.digest());
-    }
-
-    #[test]
-    fn the_fasta_builder_matches_the_in_memory_count() {
-        let dir = tempfile::tempdir().unwrap();
-        let fa = dir.path().join("ref.fa");
-        let g = genome();
-        let mut text = String::new();
-        for c in ["1", "2"] {
-            text.push_str(&format!(">{c}\n"));
-            for line in g[c].chunks(60) {
-                text.push_str(std::str::from_utf8(line).unwrap());
-                text.push('\n');
-            }
-        }
-        std::fs::write(&fa, text).unwrap();
-        let r = recs(&[("chr1", 100, 1_400), ("2", 0, 900)]);
-        let from_file = expected_counts(&fa, "synthetic", &r, 30, 90, 5).unwrap();
-        assert_eq!(from_file, table(&r, 30, 90, 5));
-        // The territory's spelling of a contig changes nothing.
-        let respelled = recs(&[("1", 100, 1_400), ("chr2", 0, 900)]);
-        assert_eq!(expected_counts(&fa, "synthetic", &respelled, 30, 90, 5).unwrap(), from_file);
-        assert!(expected_counts(&fa, "synthetic", &recs(&[("chr9", 0, 10)]), 30, 90, 5).is_err());
-        let absent = expected_counts(&dir.path().join("absent.fa"), "synthetic", &r, 30, 90, 5).unwrap_err();
-        assert!(format!("{absent:#}").contains("absent.fa"), "{absent:#}");
+    fn a_reference_that_cannot_be_read_is_named() {
+        let g = Genome::new(vec![("1", synthetic(200, 1))]);
+        let territory = Territory::off_target(&g.names, &intervals(&[])).unwrap();
+        let absent = g.fasta.with_file_name("absent.fa");
+        let error = ExpectedTable::count(&absent, "synthetic", &territory, 40, 60, 5).unwrap_err();
+        assert!(format!("{error:#}").contains("absent.fa"), "{error:#}");
+        let shorter = Genome::new(vec![("1", synthetic(150, 1))]);
+        let error = ExpectedTable::count(&shorter.fasta, "synthetic", &territory, 40, 60, 5).unwrap_err();
+        assert!(format!("{error:#}").contains("1:0-200"), "another reference than the territory's: {error:#}");
     }
 
     #[test]
     fn the_expected_table_round_trips_and_refuses_another_version() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("e.parquet");
-        let t = table(&recs(&[("1", 0, 1_000)]), 30, 60, 2);
+        let t = table("1", 30, 60, 2);
         t.write_parquet(&p).unwrap();
         assert_eq!(ExpectedTable::load_parquet(&p).unwrap(), t);
         let mut v = t.clone();
@@ -995,7 +1103,7 @@ mod expected_tests {
         use std::sync::Arc;
         let dir = tempfile::tempdir().unwrap();
         let good = dir.path().join("e.parquet");
-        let t = table(&recs(&[("1", 0, 1_000)]), 30, 60, 2);
+        let t = table("1", 30, 60, 2);
         t.write_parquet(&good).unwrap();
         let (meta, _) = crate::gc_model::read_parquet_with_metadata(&good).unwrap();
         let keys: Vec<_> = t.counts().keys().collect();
