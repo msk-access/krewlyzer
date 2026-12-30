@@ -50,11 +50,38 @@ more. A weight of 1 reads as "no bias here".
   weighted by the expected counts.
 - **Raw weights are capped at 10-fold** either way, before each length is normalised.
 - **What the model cannot place has no weight.** An unresolved GC, or a cell outside the model, gives
-  no value, never 1. Below 100,000 fragments there is no model. (A length with few fragments does get
-  weights: see "What is open".)
+  no value, never 1. Below 100,000 fragments there is no model.
+- **The trim and the bandwidths** (10 bp; 5 bp and 0.02) were compared with others on the held-out
+  chromosomes of XS1 and XS2 samples (December 2026). None gained the 1% asked for in both panels.
+- **A length with few fragments borrows**, and the model covers 40-1,000 bp (see "Lengths with few
+  fragments"). So every length has a weight, or the fit is refused.
 - **A model names what it was fitted with** (genome, territory, support, trim, definition version, fit
   version, fit settings), and the loader refuses a table that does not. Two models are comparable when
   the hash of these is equal; a contig hashes the same with or without `chr`.
+
+## Lengths with few fragments
+
+The 100,000 is for all lengths together, so a length can have a handful. A length with fewer than 2,512
+fragments behind it, its neighbours' counted by the kernel, is smoothed over more of them (fit version
+2). On donors of both panels a length's weights are within 10% from 2,512 on (90th percentile, odd
+chromosomes against even).
+
+The rules were written before the run (30 December 2026: XS1 and XS2 samples, off target, without the
+captured repeats). Medians on healthy samples, at 5 bp everywhere and with borrowing:
+
+| | XS1 | XS2 |
+|---|---|---|
+| Error of a weight at the lengths that borrow, odd chromosomes against even | 22.6% → 9.4% | 24.5% → 12.7% |
+| Their log-likelihood gain per fragment on the chromosomes left out | 0.0672 → 0.0717 | 0.2134 → 0.2156 |
+| 65-600 bp: fragments within 10% of the expected GC, on the chromosomes left out | 94.3% → 94.3% | 93.8% → 93.9% |
+
+The second row is there because two smoother fits always agree better, however wrong. At 601-1,000 bp
+the observed GC is 46% (XS1) and 51% (XS2) from the expected without a weight, 2.5% and 2.0% with one.
+In clinical and IGO samples borrowing lowers the first row by 26% to 47%. In XS2 IGO only 71% of the
+fragments come within 10%, with borrowing or without (7% without a weight), and 2.9% of their weight is
+at the cap.
+
+A fit that borrows took 10 to 20 s on two threads, against 1.2 s.
 
 ## Why not the alternatives
 
@@ -89,26 +116,10 @@ not about donors.
 
 ## What is open
 
-- **The trim and the bandwidths** (10 bp; 5 bp and 0.02) are defaults until held-out donor data choose
-  them.
 - **Depth.** Over a synthetic 600 kb reference the injected bias is recovered within 5% in cells
   holding 99.2% of 2,000,000 fragments, but 97.9% of about 200,000, short of the 98% asked for. A test
   pins the shortfall. A fixed-size subsample would make the table independent of depth, at the cost of
   noise in every table; it was not decided.
-- **Lengths with few fragments.** The 100,000 is for all lengths together, so a length can have a
-  handful. Since fit version 2 a length with fewer than 2,512 fragments behind it, its neighbours'
-  counted by the kernel, is smoothed over more of them. On donors of both panels a length's weights
-  are within 10% from 2,512 on (90th percentile, odd chromosomes against even). On a synthetic
-  40-1,000 bp reference, the share of the expected windows whose weight is over 20% off the truth,
-  at 5 bp everywhere and with borrowing:
-
-  | Fragments | 40-70 bp | 131-220 bp | 401-1,000 bp |
-  |---|---|---|---|
-  | 1,000,000 (1,413 at 40-70 bp, 3,000 over 400) | 8.2% → 3.4% | 0.1% → 0.1% | 50% → 0.1% |
-  | 150,000 (212 and 450) | 42% → 13% | 3.7% → 1.7% | 82% → 23% |
-
-  The injected bias does not change with length over 250 bp, which favours a wide kernel there.
-  Samples decide whether borrowing stays, and whether the model goes beyond 600 bp.
 - **On target**, `extract_motif.rs` still counts the expected windows of today's factors with a rule
   and a builder of its own. They go with those factors, when a feature uses the model.
 

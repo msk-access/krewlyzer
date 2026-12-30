@@ -7940,14 +7940,14 @@ told apart by a checksum of the autosomes' bases.
    neighbours: its SD along length is 10 bp, 15 bp and so on, the first that has enough.
 3. A raw weight of one over the smoothed ratio, held between 1/10 and 10. A GC count outside the
    support takes the nearest one inside it.
-4. The length's weights divided by their mean over its fragments, so the weights change no fitted
-   length's total.
+4. The length's weights divided by their mean over its fragments, so the weights change no length's
+   total.
 
 **What it refuses.** Below 100,000 fragments, the default minimum, there is no model, and a
 fragment without a key, or outside the model, has no weight; it is never 1. The model reports the
 share of weight taken from the support's edge or held at the cap, the share of fragments at lengths
-that borrowed, the lengths it could not fit, and the fragments it could not key or place. For each
-length it holds the SD used and the fragments behind it. A saved model names its genome, regions,
+that borrowed, and the fragments it could not key or place. For each length it holds the SD used and
+the fragments behind it. A saved model names its genome, regions,
 support, trim, GC definition, fit version (2) and fit settings. One without them, with another GC
 definition, or whose rows contradict each other is not loaded.
 

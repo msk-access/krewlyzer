@@ -337,8 +337,6 @@ pub struct FitQc {
     /// Lengths with no fragment in the tally: their weights are smoothed from neighbours but not
     /// normalised (there is nothing to normalise against).
     pub lengths_unobserved: u32,
-    /// Lengths no fragment within the kernel's reach informs: they have no weight (`None`).
-    pub lengths_unfitted: u32,
     /// Share of the fitted fragments at lengths that were smoothed over more than
     /// [`FitConfig::bandwidth_length_bp`], for want of fragments.
     pub widened_fragment_share: f64,
@@ -400,7 +398,7 @@ impl Provenance {
 /// what the fit could not do.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GcModel {
-    weights: GcGrid<Option<f64>>,
+    weights: GcGrid<f64>,
     capped: GcGrid<bool>,
     support: CellSet,
     /// One entry per length, from the shortest.
@@ -423,7 +421,7 @@ struct Shape {
 
 impl GcModel {
     pub(crate) fn from_parts(
-        weights: GcGrid<Option<f64>>,
+        weights: GcGrid<f64>,
         capped: GcGrid<bool>,
         support: CellSet,
         smoothing: Vec<LengthFit>,
@@ -445,30 +443,19 @@ impl GcModel {
         if smoothing.len() != usize::from(weights.max_len() - weights.min_len()) + 1 {
             return Err(anyhow!("GC model: the smoothing of {} lengths for {}", smoothing.len(), weights.shape_string()));
         }
-        let mut unfitted = 0;
         for (length, fit) in (weights.min_len()..=weights.max_len()).zip(&smoothing) {
             let (sd, behind) = (fit.bandwidth_bp, fit.fragments_behind);
             if !(sd.is_finite() && sd > 0.0 && behind.is_finite() && behind >= 0.0) {
                 return Err(anyhow!("GC model: length {length} has no smoothing a fit gives: {fit:?}"));
             }
             let (row, flags) = (weights.row(length), capped.row(length));
-            let fitted = row.iter().flatten().count();
-            if fitted != 0 && fitted != row.len() {
-                return Err(anyhow!("GC model: length {length}: {fitted} of its {} GC counts have a weight; a \
-                                    fitted length has all of them", row.len()));
-            }
-            unfitted += (fitted == 0) as u32;
             // One divisor a length, after the cap: a capped weight is the length's largest or smallest.
-            let (least, most) = row.iter().flatten()
+            let (least, most) = row.iter()
                 .fold((f64::INFINITY, 0.0), |(a, b): (f64, f64), &w| (a.min(w), b.max(w)));
-            if let Some(gc) = (0..row.len()).find(|&g| flags[g] && !row[g].is_some_and(|w| w == least || w == most)) {
+            if let Some(gc) = (0..row.len()).find(|&g| flags[g] && row[g] != least && row[g] != most) {
                 return Err(anyhow!("GC model: length {length} gc {gc} is flagged as held at the cap, but its \
                                     weight is not the length's largest or smallest"));
             }
-        }
-        if unfitted != qc.lengths_unfitted {
-            return Err(anyhow!("GC model: {unfitted} length(s) without a weight, where its fit reported {}",
-                               qc.lengths_unfitted));
         }
         Ok(Self { weights, capped, support, smoothing, provenance, qc })
     }
@@ -481,15 +468,15 @@ impl GcModel {
 
     /// The weight of a fragment of `length` bp whose key has GC count `gc`.
     ///
-    /// `None` when the GC is unresolved (`gc` is `None`), when the length is outside the model or
-    /// had nothing to fit from ([`FitQc::lengths_unfitted`]), or when `gc` exceeds the length's
-    /// trimmed window. What to do with `None` is the caller's policy: this lookup never answers 1.0.
+    /// `None` when the GC is unresolved (`gc` is `None`), when the length is outside the model, or
+    /// when `gc` exceeds the length's trimmed window. What to do with `None` is the caller's policy:
+    /// this lookup never answers 1.0.
     pub fn weight(&self, length: u16, gc: Option<u16>) -> Option<f64> {
         let gc = gc?;
-        self.weights.get(length, gc).copied().flatten()
+        self.weights.get(length, gc).copied()
     }
 
-    pub fn weights(&self) -> &GcGrid<Option<f64>> {
+    pub fn weights(&self) -> &GcGrid<f64> {
         &self.weights
     }
     pub fn capped(&self) -> &GcGrid<bool> {
@@ -505,8 +492,8 @@ impl GcModel {
         &self.qc
     }
 
-    /// Write the model as Parquet: one row per cell (`length`, `gc`, `weight` as float64 or null,
-    /// `in_support`, `capped`), with the provenance, QC and shape in the file's key-value metadata.
+    /// Write the model as Parquet: one row per cell (`length`, `gc`, `weight`, `in_support`,
+    /// `capped`, `bandwidth_bp`, `fragments_behind`), with the provenance, QC and shape in the file's key-value metadata.
     pub fn write_parquet<P: AsRef<Path>>(&self, path: P) -> Result<()> {
         let path = path.as_ref();
         let keys: Vec<GcKey> = self.weights.keys().collect();
@@ -514,7 +501,7 @@ impl GcModel {
         let schema = Arc::new(Schema::new(vec![
             Field::new("length", DataType::UInt16, false),
             Field::new("gc", DataType::UInt16, false),
-            Field::new("weight", DataType::Float64, true),
+            Field::new("weight", DataType::Float64, false),
             Field::new("in_support", DataType::Boolean, false),
             Field::new("capped", DataType::Boolean, false),
             Field::new("bandwidth_bp", DataType::Float64, false),
@@ -567,7 +554,7 @@ impl GcModel {
             return Err(anyhow!("GC model {}: shape trim {} differs from provenance trim {}",
                 shown(path), shape.trim_k, provenance.trim_k));
         }
-        let mut weights = GcGrid::new(shape.min_len, shape.max_len, shape.trim_k, None)
+        let mut weights = GcGrid::new(shape.min_len, shape.max_len, shape.trim_k, 0.0)
             .with_context(|| format!("GC model {}", shown(path)))?;
         let mut support = GcGrid::new(shape.min_len, shape.max_len, shape.trim_k, false)?;
         let mut capped = GcGrid::new(shape.min_len, shape.max_len, shape.trim_k, false)?;
@@ -576,7 +563,7 @@ impl GcModel {
         for batch in &batches {
             let length = column::<UInt16Array>(batch, "length", path)?;
             let gc = column::<UInt16Array>(batch, "gc", path)?;
-            let weight = nullable_column::<Float64Array>(batch, "weight", path)?;
+            let weight = column::<Float64Array>(batch, "weight", path)?;
             let in_support = column::<BooleanArray>(batch, "in_support", path)?;
             let cap = column::<BooleanArray>(batch, "capped", path)?;
             let bandwidth = column::<Float64Array>(batch, "bandwidth_bp", path)?;
@@ -591,14 +578,12 @@ impl GcModel {
                     return Err(anyhow!("GC model {}: length {} has two smoothings: {first:?} and {fit:?}",
                                        shown(path), length.value(r)));
                 }
-                if !weight.is_null(r) {
-                    let w = weight.value(r);
-                    if !(w.is_finite() && w > 0.0) {
-                        return Err(anyhow!("GC model {}: weight {} at length {} gc {} is not a \
-                            finite positive number", shown(path), w, length.value(r), gc.value(r)));
-                    }
-                    weights.cells_mut()[i] = Some(w);
+                let w = weight.value(r);
+                if !(w.is_finite() && w > 0.0) {
+                    return Err(anyhow!("GC model {}: weight {} at length {} gc {} is not a finite positive \
+                                        number", shown(path), w, length.value(r), gc.value(r)));
                 }
+                weights.cells_mut()[i] = w;
                 support.cells_mut()[i] = in_support.value(r);
                 capped.cells_mut()[i] = cap.value(r);
             }
@@ -658,18 +643,12 @@ pub(crate) fn parse_meta<T: for<'de> Deserialize<'de>>(
 /// `value(i)` at a null slot returns whatever bytes are there, so an unchecked null would be read
 /// as a count.
 pub(crate) fn column<'a, A: Array + 'static>(batch: &'a RecordBatch, name: &str, path: &Path) -> Result<&'a A> {
-    let col = nullable_column::<A>(batch, name, path)?;
+    let col = batch.column_by_name(name)
+        .ok_or_else(|| anyhow!("GC table {} has no `{}` column", shown(path), name))?;
     if col.null_count() > 0 {
         return Err(anyhow!("GC table {}: required column `{}` has {} null value(s)", shown(path), name,
                            col.null_count()));
     }
-    Ok(col)
-}
-
-/// A column whose nulls mean something (a model's `weight`: null where a length is unfitted).
-pub(crate) fn nullable_column<'a, A: Array + 'static>(batch: &'a RecordBatch, name: &str, path: &Path) -> Result<&'a A> {
-    let col = batch.column_by_name(name)
-        .ok_or_else(|| anyhow!("GC table {} has no `{}` column", shown(path), name))?;
     col.as_any().downcast_ref::<A>().ok_or_else(|| anyhow!(
         "GC table {}: column `{}` is {:?}, not the type this krewlyzer writes", shown(path), name, col.data_type()))
 }
@@ -887,8 +866,8 @@ pub enum FitError {
     InvalidConfig(String),
     /// The support was built from another expected table than the one being fitted against.
     ForeignSupport { support_from: String, expected: String },
-    /// No length had anything within the kernel's reach: every weight would be `None`.
-    NothingFitted,
+    /// A length with no fragment of the support within the kernel's reach: it would have no weight.
+    NothingInReach { length: u16 },
 }
 
 impl std::fmt::Display for FitError {
@@ -909,8 +888,8 @@ impl std::fmt::Display for FitError {
             FitError::ForeignSupport { support_from, expected } => write!(
                 f, "cannot fit a GC model: the support was built from expected table {support_from}, \
                     not {expected}"),
-            FitError::NothingFitted => write!(
-                f, "cannot fit a GC model: no length had a fragment in the support within the \
+            FitError::NothingInReach { length } => write!(
+                f, "cannot fit a GC model: length {length} has no fragment in the support within the \
                     kernel's reach"),
         }
     }
@@ -1041,7 +1020,7 @@ fn fit_with_scales(
     // the support, or with nothing in reach) takes its length's nearest fitted GC value, ties to the
     // lower GC count, and inherits that value's cap flag.
     let shape = |fill| GcGrid::new(exp.min_len(), exp.max_len(), exp.trim_k(), fill).expect("same shape");
-    let mut weights: GcGrid<Option<f64>> = GcGrid::new(exp.min_len(), exp.max_len(), exp.trim_k(), None)
+    let mut weights = GcGrid::new(exp.min_len(), exp.max_len(), exp.trim_k(), 0.0)
         .expect("same shape as the expected table");
     let mut capped = shape(false);
     let mut clamped = shape(false);
@@ -1053,7 +1032,7 @@ fn fit_with_scales(
             (c, c != r)
         })).collect();
         if raw.iter().all(Option::is_none) {
-            continue; // nothing in reach: the length is unfitted
+            return Err(FitError::NothingInReach { length: len });
         }
         let mut left = vec![None; raw.len()];
         let mut last = None;
@@ -1080,7 +1059,7 @@ fn fit_with_scales(
                 (None, None) => unreachable!("the row has a fitted cell"),
             };
             let (w, was_capped) = raw[src].expect("src is fitted");
-            w_row[g] = Some(w);
+            w_row[g] = w;
             c_row[g] = was_capped;
             k_row[g] = src != g;
         }
@@ -1104,20 +1083,14 @@ fn fit_with_scales(
             widened += row_obs.iter().sum::<u64>();
         }
         let row_w = weights.row_mut(len);
-        if row_w.iter().all(Option::is_none) {
-            qc.lengths_unfitted += 1;
-            continue;
-        }
         let (mut num, mut den) = (0.0, 0.0);
         for (w, &o) in row_w.iter().zip(row_obs) {
-            if let Some(w) = w {
-                num += o as f64 * w;
-                den += o as f64;
-            }
+            num += o as f64 * w;
+            den += o as f64;
         }
         if den > 0.0 {
             let c = num / den;
-            row_w.iter_mut().flatten().for_each(|w| *w /= c);
+            row_w.iter_mut().for_each(|w| *w /= c);
             scales[li] = c;
         }
     }
@@ -1125,23 +1098,18 @@ fn fit_with_scales(
     // Shares of the fitted fragments' final weight that came from the support's edge or the cap.
     let (mut total, mut from_edge, mut at_cap) = (0.0, 0.0, 0.0);
     for (i, w) in weights.cells().iter().enumerate() {
-        if let Some(w) = w {
-            let ow = obs.cells()[i] as f64 * w;
-            total += ow;
-            if clamped.cells()[i] {
-                from_edge += ow;
-            }
-            if capped.cells()[i] {
-                at_cap += ow;
-            }
+        let ow = obs.cells()[i] as f64 * w;
+        total += ow;
+        if clamped.cells()[i] {
+            from_edge += ow;
+        }
+        if capped.cells()[i] {
+            at_cap += ow;
         }
     }
     if total > 0.0 {
         qc.clamped_weight_share = from_edge / total;
         qc.capped_weight_share = at_cap / total;
-    }
-    if qc.lengths_unfitted as usize == lengths.len() {
-        return Err(FitError::NothingFitted);
     }
     let bias = smoothing_bias(&lengths, &smoothed, exp, obs, &smoothing, cfg.bandwidth_gc);
     qc.smoothing_bias_mean = bias.map(|(mean, _)| mean);
@@ -1159,9 +1127,9 @@ fn fit_with_scales(
         fit_config: cfg.clone(),
         krewlyzer_version: env!("CARGO_PKG_VERSION").to_string(),
     };
-    info!("gc_model: fitted {} fragments over {} lengths ({} unobserved, {} unfitted); {:.2}% at lengths that \
+    info!("gc_model: fitted {} fragments over {} lengths ({} unobserved); {:.2}% at lengths that \
            borrowed from more neighbours; smoothing bias {}",
-          fragments, lengths.len(), qc.lengths_unobserved, qc.lengths_unfitted, 100.0 * qc.widened_fragment_share,
+          fragments, lengths.len(), qc.lengths_unobserved, 100.0 * qc.widened_fragment_share,
           bias.map_or("not estimable".to_string(), |(mean, p95)| format!("mean {mean:.4}, p95 {p95:.4}")));
     GcModel::from_parts(weights, capped, support.clone(), smoothing, provenance, qc)
         .map(|m| (m, scales))
@@ -1410,25 +1378,23 @@ pub(crate) mod tests {
         }
     }
 
-    /// A small model with a non-trivial weight surface, a hole in the support, an unfitted length
-    /// and a bandwidth that takes 17 digits, as one chosen from data would. Built by hand: the file
-    /// format is under test here, not the fit.
+    /// A small model with a non-trivial weight surface, a hole in the support and a bandwidth that takes
+    /// 17 digits, as one chosen from data would. Built by hand: the file format is under test here, not
+    /// the fit.
     fn small_model(territory: &str) -> GcModel {
-        let mut weights = GcGrid::new(24, 30, 2, None).unwrap();
+        let mut weights = GcGrid::new(24, 30, 2, 0.0).unwrap();
         let mut support = GcGrid::new(24, 30, 2, false).unwrap();
         let mut capped = GcGrid::new(24, 30, 2, false).unwrap();
         let keys: Vec<GcKey> = weights.keys().collect();
         for (i, k) in keys.iter().enumerate() {
-            if k.length != 27 {
-                weights.cells_mut()[i] = Some(1.0 / 3.0 + (k.gc as f64).sqrt() * 0.1 + k.length as f64 * 1e-3);
-            }
+            weights.cells_mut()[i] = 1.0 / 3.0 + (k.gc as f64).sqrt() * 0.1 + k.length as f64 * 1e-3;
             support.cells_mut()[i] = (5..=15).contains(&k.gc) && k.gc != 9;
-            capped.cells_mut()[i] = k.gc == 0 && k.length != 27;
+            capped.cells_mut()[i] = k.gc == 0;
         }
         let support = CellSet::from_grid(support, 0.995, "expected-table");
         let qc = FitQc { fragments: 123_456, clamped_weight_share: 0.0123, capped_weight_share: 0.004,
                          smoothing_bias_mean: Some(0.001), smoothing_bias_p95: None,
-                         lengths_unobserved: 0, lengths_unfitted: 1, fragments_outside_lengths: 0,
+                         lengths_unobserved: 0, fragments_outside_lengths: 0,
                          fragments_without_key: 0, widened_fragment_share: 0.2 };
         let smoothing = (0..7).map(|i| LengthFit { bandwidth_bp: 5.0 * (1 + i / 3) as f64,
                                                    fragments_behind: 2_512.0 + 1.0 / (i + 1) as f64 }).collect();
@@ -1444,11 +1410,10 @@ pub(crate) mod tests {
         let m = small_model("1\t1000\t0\t1000\n");
         m.write_parquet(&p).unwrap();
         let back = GcModel::load_parquet(&p).unwrap();
-        let bits = |g: &GcGrid<Option<f64>>| g.cells().iter().map(|w| w.map(f64::to_bits)).collect::<Vec<_>>();
+        let bits = |g: &GcGrid<f64>| g.cells().iter().map(|w| w.to_bits()).collect::<Vec<_>>();
         assert_eq!(bits(back.weights()), bits(m.weights()));
         assert_eq!(back, m);
         assert_eq!(back.provenance().digest(), m.provenance().digest(), "still comparable with itself");
-        assert_eq!(back.weight(27, Some(10)), None, "an unfitted length stays unfitted");
     }
 
     #[test]
@@ -1461,7 +1426,7 @@ pub(crate) mod tests {
         let schema = Arc::new(Schema::new(vec![
             Field::new("length", DataType::UInt16, false),
             Field::new("gc", DataType::UInt16, false),
-            Field::new("weight", DataType::Float64, true),
+            Field::new("weight", DataType::Float64, false),
             Field::new("in_support", DataType::Boolean, false),
             Field::new("capped", DataType::Boolean, false),
         ]));
@@ -1501,7 +1466,7 @@ pub(crate) mod tests {
     }
 
     /// One written row: length, gc, weight, in_support, capped, bandwidth_bp, fragments_behind.
-    type Row = (u16, u16, Option<f64>, bool, bool, f64, f64);
+    type Row = (u16, u16, f64, bool, bool, f64, f64);
     type Edit = Box<dyn Fn(&mut Vec<Row>)>;
 
     /// Rewrite a model's rows through `edit`, keeping its metadata, and load the result.
@@ -1520,7 +1485,7 @@ pub(crate) mod tests {
         let schema = Arc::new(Schema::new(vec![
             Field::new("length", DataType::UInt16, false),
             Field::new("gc", DataType::UInt16, false),
-            Field::new("weight", DataType::Float64, true),
+            Field::new("weight", DataType::Float64, false),
             Field::new("in_support", DataType::Boolean, false),
             Field::new("capped", DataType::Boolean, false),
             Field::new("bandwidth_bp", DataType::Float64, false),
@@ -1529,7 +1494,7 @@ pub(crate) mod tests {
         let arrays: Vec<ArrayRef> = vec![
             Arc::new(UInt16Array::from_iter_values(rows.iter().map(|r| r.0))),
             Arc::new(UInt16Array::from_iter_values(rows.iter().map(|r| r.1))),
-            Arc::new(Float64Array::from(rows.iter().map(|r| r.2).collect::<Vec<_>>())),
+            Arc::new(Float64Array::from_iter_values(rows.iter().map(|r| r.2))),
             Arc::new(BooleanArray::from(rows.iter().map(|r| r.3).collect::<Vec<_>>())),
             Arc::new(BooleanArray::from(rows.iter().map(|r| r.4).collect::<Vec<_>>())),
             Arc::new(Float64Array::from_iter_values(rows.iter().map(|r| r.5))),
@@ -1549,22 +1514,15 @@ pub(crate) mod tests {
     fn a_model_that_contradicts_itself_is_refused() {
         let m = small_model("t");
         assert_eq!(load_edited(&m, |_| {}), "loaded", "the unedited rows load");
-        let cases: [(&str, &str, Edit); 15] = [
+        let cases: [(&str, &str, Edit); 12] = [
             ("repeated", "appears twice", Box::new(|r| { let x = r[3]; r.push(x); })),
             ("missing", "missing", Box::new(|r| { r.pop(); })),
             ("foreign", "outside its own shape", Box::new(|r| r[0].1 = 999)),
-            ("zero weight", "finite positive", Box::new(|r| r[0].2 = Some(0.0))),
-            ("negative weight", "finite positive", Box::new(|r| r[0].2 = Some(-1.0))),
-            ("infinite weight", "finite positive", Box::new(|r| r[0].2 = Some(f64::INFINITY))),
-            ("NaN weight", "finite positive", Box::new(|r| r[0].2 = Some(f64::NAN))),
-            ("a null in a fitted length", "length 24: 20 of its 21", Box::new(|r| r[2].2 = None)),
-            ("a length without its weights", "2 length(s) without a weight", Box::new(|r| {
-                r.iter_mut().filter(|row| row.0 == 25).for_each(|row| (row.2, row.4) = (None, false));
-            })),
+            ("zero weight", "finite positive", Box::new(|r| r[0].2 = 0.0)),
+            ("negative weight", "finite positive", Box::new(|r| r[0].2 = -1.0)),
+            ("infinite weight", "finite positive", Box::new(|r| r[0].2 = f64::INFINITY)),
+            ("NaN weight", "finite positive", Box::new(|r| r[0].2 = f64::NAN)),
             ("a cap flag on a weight between others", "length 24 gc 2", Box::new(|r| r[2].4 = true)),
-            ("a cap flag without a weight", "length 27 gc 0", Box::new(|r| {
-                r.iter_mut().find(|row| row.0 == 27).unwrap().4 = true;
-            })),
             ("two bandwidths in a length", "length 24 has two", Box::new(|r| r[2].5 = 15.0)),
             ("two counts behind a length", "length 24 has two", Box::new(|r| r[2].6 = 1.0)),
             ("a bandwidth of zero", "length 24", Box::new(|r| r.iter_mut().for_each(|row| row.5 = 0.0))),
@@ -1585,7 +1543,7 @@ pub(crate) mod tests {
         m.write_parquet(&src).unwrap();
         let (meta, _) = read_parquet_with_metadata(&src).unwrap();
         let keys: Vec<GcKey> = m.weights().keys().collect();
-        for null_in in ["gc", "in_support"] {
+        for null_in in ["gc", "weight", "in_support"] {
             let schema = Arc::new(Schema::new(vec![
                 Field::new("length", DataType::UInt16, false),
                 Field::new("gc", DataType::UInt16, true),
@@ -1595,12 +1553,14 @@ pub(crate) mod tests {
             ]));
             let gc: Vec<Option<u16>> = keys.iter().enumerate()
                 .map(|(i, k)| if null_in == "gc" && i == 3 { None } else { Some(k.gc) }).collect();
+            let weight: Vec<Option<f64>> = m.weights().cells().iter().enumerate()
+                .map(|(i, &w)| (null_in != "weight" || i != 3).then_some(w)).collect();
             let sup: Vec<Option<bool>> = m.support().grid().cells().iter().enumerate()
                 .map(|(i, &b)| if null_in == "in_support" && i == 3 { None } else { Some(b) }).collect();
             let arrays: Vec<ArrayRef> = vec![
                 Arc::new(UInt16Array::from_iter_values(keys.iter().map(|k| k.length))),
                 Arc::new(UInt16Array::from(gc)),
-                Arc::new(Float64Array::from(m.weights().cells().to_vec())),
+                Arc::new(Float64Array::from(weight)),
                 Arc::new(BooleanArray::from(sup)),
                 Arc::new(BooleanArray::from(m.capped().cells().to_vec())),
             ];
@@ -1835,8 +1795,7 @@ pub(crate) mod fit_tests {
                 let r = weighted_ratio(&m_thin, &thin, len);
                 assert!((r - 1.0).abs() < 1e-9, "{name} reference, thin, length {len}: Σobs·w / Σobs = {r:.12}");
             }
-            let row: Vec<f64> = m.weights().row(167).iter().flatten().copied().collect();
-            let (lo, hi) = row.iter().fold((f64::MAX, f64::MIN), |(a, b), &w| (a.min(w), b.max(w)));
+            let (lo, hi) = m.weights().row(167).iter().fold((f64::MAX, f64::MIN), |(a, b), &w| (a.min(w), b.max(w)));
             assert!(hi / lo > 2.0, "{name} reference: the weights must not be flat: {lo:.3}..{hi:.3}");
         }
     }
@@ -1849,7 +1808,7 @@ pub(crate) mod fit_tests {
         let s = nonzero_support(&e);
         let a = fit(&t, &e, &s, &FitConfig::default()).unwrap();
         let b = fit(&t, &e, &s, &FitConfig::default()).unwrap();
-        let bits = |m: &GcModel| m.weights().cells().iter().map(|w| w.map(f64::to_bits)).collect::<Vec<_>>();
+        let bits = |m: &GcModel| m.weights().cells().iter().map(|w| w.to_bits()).collect::<Vec<_>>();
         assert_eq!(bits(&a), bits(&b));
         assert_eq!(a.qc(), b.qc());
     }
@@ -2087,24 +2046,6 @@ pub(crate) mod fit_tests {
     }
 
     #[test]
-    fn a_fit_with_every_length_unfitted_is_refused() {
-        // A support of only zero-expected cells (the extreme GC counts) informs nothing.
-        let e = expected_table(genome_shaped);
-        let mut g = GcGrid::new(LO, HI, K, false).unwrap();
-        for len in LO..=HI {
-            let row = e.counts().row(len);
-            let out = g.row_mut(len);
-            for (gc, &c) in row.iter().enumerate() {
-                out[gc] = c == 0;
-            }
-            assert!(out.iter().any(|&b| b), "length {len} needs a zero-expected cell");
-        }
-        let s = CellSet::from_grid(g, 1.0, &e.digest());
-        let t = tally_from(&e, &mean_tally(&e, 2e6, &steep(4.0)), None);
-        assert_eq!(fit(&t, &e, &s, &FitConfig::default()).unwrap_err(), FitError::NothingFitted);
-    }
-
-    #[test]
     fn the_provenance_names_its_inputs() {
         let e = expected_table(genome_shaped);
         let s = nonzero_support(&e);
@@ -2142,20 +2083,29 @@ pub(crate) mod fit_tests {
     }
 
     #[test]
-    fn lengths_beyond_the_kernels_reach_are_unfitted_and_reported() {
-        // No fragment at 100-150 bp, and no borrowing: the middle lengths are more than 4 SD (20 bp)
-        // from any data.
+    fn a_length_is_fitted_from_its_neighbours_or_the_fit_is_refused() {
+        // No fragment at 100-150 bp. Borrowing reaches over the gap; at 5 bp, lengths 120-130 are more
+        // than 4 SD (20 bp) from 99 and from 151.
         let e = expected_table(genome_shaped);
+        let s = nonzero_support(&e);
         let mut t = tally_from(&e, &mean_tally(&e, 2e6, &steep(4.0)), None);
         for len in 100..=150 {
             t.counts.row_mut(len).iter_mut().for_each(|c| *c = 0);
         }
-        let m = fit(&t, &e, &nonzero_support(&e), &fixed()).unwrap();
-        // 120-130 are unreachable: each is more than 20 bp from 99 and from 151.
-        assert_eq!(m.qc().lengths_unfitted, 11);
+        let m = fit(&t, &e, &s, &FitConfig::default()).unwrap();
         assert_eq!(m.qc().lengths_unobserved, 51);
-        assert_eq!(m.weight(125, Some(60)), None);
-        assert!(m.weight(110, Some(50)).is_some_and(f64::is_finite), "unobserved, but smoothed from its neighbours");
+        assert!(m.weights().row(125).iter().all(|w| w.is_finite() && *w > 0.0));
+        assert_eq!(fit(&t, &e, &s, &fixed()).unwrap_err(), FitError::NothingInReach { length: 120 });
+        // A support of only zero-expected cells (the extreme GC counts) informs no length at all.
+        let mut g = GcGrid::new(LO, HI, K, false).unwrap();
+        for len in LO..=HI {
+            let zero: Vec<bool> = e.counts().row(len).iter().map(|&c| c == 0).collect();
+            assert!(zero.contains(&true), "length {len} needs a zero-expected cell");
+            g.row_mut(len).copy_from_slice(&zero);
+        }
+        let s = CellSet::from_grid(g, 1.0, &e.digest());
+        let t = tally_from(&e, &mean_tally(&e, 2e6, &steep(4.0)), None);
+        assert_eq!(fit(&t, &e, &s, &FitConfig::default()).unwrap_err(), FitError::NothingInReach { length: LO });
     }
 }
 
@@ -2287,11 +2237,11 @@ mod sparse_tests {
         let m = fit(&t, &e, &s, &FitConfig::default()).unwrap();
         for len in LO..=HI {
             let row = m.weights().row(len);
-            let most = row.iter().flatten().fold(0.0, |a: f64, &w| a.max(w));
+            let most = row.iter().fold(0.0, |a: f64, &w| a.max(w));
             // Three smoothing widths below the first fragment.
             let far_below = (0.26 * e.counts().gc_max(len) as f64) as usize;
             for (g, cell) in row.iter().zip(m.capped().row(len)).take(far_below).enumerate() {
-                assert_eq!(cell, (&Some(most), &true), "length {len} gc {g}");
+                assert_eq!(cell, (&most, &true), "length {len} gc {g}");
             }
         }
     }
@@ -2309,8 +2259,8 @@ mod sparse_tests {
         // leaves a capped cell at C times the first divisor instead.
         let mut outside_bounds = 0;
         for (li, len) in (LO..=HI).enumerate() {
-            for (w, &c) in m.weights().row(len).iter().zip(m.capped().row(len)) {
-                let (w, raw) = (w.unwrap(), w.unwrap() * scales[li]);
+            for (&w, &c) in m.weights().row(len).iter().zip(m.capped().row(len)) {
+                let raw = w * scales[li];
                 assert!(raw >= (1.0 / cfg.cap) * (1.0 - 1e-12) && raw <= cfg.cap * (1.0 + 1e-12),
                         "length {len}: raw {raw}");
                 if c {
@@ -2324,8 +2274,7 @@ mod sparse_tests {
         }
         assert!(outside_bounds > 0, "the cap bounds raw weights, so some normalised ones lie outside it");
         for len in LO..=HI {
-            let row: Vec<f64> = m.weights().row(len).iter().flatten().copied().collect();
-            let (lo, hi) = row.iter().fold((f64::MAX, f64::MIN), |(a, b), &w| (a.min(w), b.max(w)));
+            let (lo, hi) = m.weights().row(len).iter().fold((f64::MAX, f64::MIN), |(a, b), &w| (a.min(w), b.max(w)));
             // Both ends raw in [1/C, C] and divided by one scale: their ratio is at most C².
             assert!(hi / lo <= cfg.cap * cfg.cap * (1.0 + 1e-12), "length {len}: {hi} / {lo}");
             assert!((weighted_ratio(&m, &t, len) - 1.0).abs() < 1e-9, "length {len} keeps its total");
@@ -2564,10 +2513,10 @@ mod truth_tests {
     /// A model with given weights over the case's support, for showing what the truth tests reject.
     fn model_with(c: &Case, w: impl Fn(u16, u16) -> f64) -> GcModel {
         let g = c.expected.counts();
-        let mut weights = GcGrid::new(g.min_len(), g.max_len(), g.trim_k(), None).unwrap();
+        let mut weights = GcGrid::new(g.min_len(), g.max_len(), g.trim_k(), 0.0).unwrap();
         let keys: Vec<GcKey> = g.keys().collect();
         for (i, k) in keys.iter().enumerate() {
-            weights.cells_mut()[i] = Some(w(k.length, k.gc));
+            weights.cells_mut()[i] = w(k.length, k.gc);
         }
         let capped = GcGrid::new(g.min_len(), g.max_len(), g.trim_k(), false).unwrap();
         let fitted = fit(&sample(c, 200_000, &|_, _| 1.0, &|_| 1.0, 9), &c.expected, &c.support,

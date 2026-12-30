@@ -33,7 +33,7 @@ All notable changes to this project will be documented in this file.
   changes. `gc_model.rs` fits one weight per length and GC count, against every window of the
   regions the fragments were counted over (`gc_reference.rs`, `ExpectedTable`), smoothed over
   neighbouring lengths and GC counts: over more of them where fewer than 2,512 fragments are behind
-  a length. It covers 40-1,000 bp. Every fitted length keeps its total weight. Today's factors do
+  a length. It covers 40-1,000 bp. Every length keeps its total weight. Today's factors do
   not: on one length bin with genome-shaped expected counts, a moderate GC bias (`exp(4 GC)`) raises
   the bin's total by 21% at 100,000 fragments and 39% at 10,000,000. A fragment the model cannot
   place, one with an N in its trimmed window among them, has no weight. Today's code ignores the N
