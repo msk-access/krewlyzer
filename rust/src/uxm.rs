@@ -25,7 +25,6 @@
 use pyo3::exceptions::{PyIOError, PyValueError};
 use pyo3::prelude::*;
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::{BufRead, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use rust_htslib::bam::{self, Read};
@@ -37,7 +36,7 @@ use log::{info, warn};
 
 use crate::contigs::ContigNames;
 use crate::inputs::open_bam;
-use crate::output_utils::fmt6;
+use crate::output_utils::{fmt6, write_whole};
 
 /// One marker region, 0-based half-open as in its BED.
 #[derive(Debug, Clone, PartialEq)]
@@ -250,25 +249,15 @@ fn count_marker(
     Ok((counts, seen))
 }
 
-/// The whole table or none: written beside `output_file`, then renamed over it.
 fn write_table(output_file: &Path, markers: &[Marker], counts: &[Counts]) -> std::io::Result<()> {
-    let mut name = output_file.file_name().unwrap_or_default().to_os_string();
-    name.push(".partial");
-    let partial = output_file.with_file_name(name);
-    let written = (|| {
-        let mut out = BufWriter::new(File::create(&partial)?);
+    write_whole(output_file, |file| {
+        let mut out = BufWriter::new(file);
         writeln!(out, "region\ttotal\tU\tX\tM")?;
         for (marker, c) in markers.iter().zip(counts) {
             writeln!(out, "{}", table_row(&marker.region(), *c))?;
         }
-        out.flush()?;
-        drop(out);
-        std::fs::rename(&partial, output_file)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&partial);
-    }
-    written
+        out.flush()
+    })
 }
 
 /// Calculate UXM (fragment-level methylation) and write its table. Raises, writing nothing, when

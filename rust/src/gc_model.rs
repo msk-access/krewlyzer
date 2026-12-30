@@ -32,6 +32,7 @@ use log::info;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use serde::{Deserialize, Serialize};
 
+use crate::bed::shown;
 use crate::output_utils::write_parquet_with_metadata;
 
 /// The version of the GC *definition*: [`gc_key`], the trimmed window and the N rule. A model or
@@ -422,6 +423,27 @@ impl GcModel {
         if support.digest() != provenance.support_sha256 {
             return Err(anyhow!("GC model: the support does not match its digest in the provenance"));
         }
+        let mut unfitted = 0;
+        for length in weights.min_len()..=weights.max_len() {
+            let (row, flags) = (weights.row(length), capped.row(length));
+            let fitted = row.iter().flatten().count();
+            if fitted != 0 && fitted != row.len() {
+                return Err(anyhow!("GC model: length {length}: {fitted} of its {} GC counts have a weight; a \
+                                    fitted length has all of them", row.len()));
+            }
+            unfitted += (fitted == 0) as u32;
+            // One divisor a length, after the cap: a capped weight is the length's largest or smallest.
+            let (least, most) = row.iter().flatten()
+                .fold((f64::INFINITY, 0.0), |(a, b): (f64, f64), &w| (a.min(w), b.max(w)));
+            if let Some(gc) = (0..row.len()).find(|&g| flags[g] && !row[g].is_some_and(|w| w == least || w == most)) {
+                return Err(anyhow!("GC model: length {length} gc {gc} is flagged as held at the cap, but its \
+                                    weight is not the length's largest or smallest"));
+            }
+        }
+        if unfitted != qc.lengths_unfitted {
+            return Err(anyhow!("GC model: {unfitted} length(s) without a weight, where its fit reported {}",
+                               qc.lengths_unfitted));
+        }
         Ok(Self { weights, capped, support, provenance, qc })
     }
 
@@ -489,27 +511,27 @@ impl GcModel {
 
     /// Load a model written by [`Self::write_parquet`]. **Refuses**, rather than reinterprets, a
     /// table with no provenance, another GC definition version, a shape that is not the one its
-    /// metadata states, a missing, repeated or foreign cell, a non-finite or non-positive weight,
-    /// or a support that does not match its digest.
+    /// metadata states, a missing, repeated or foreign cell, a non-finite or non-positive weight, a
+    /// support that does not match its digest, or weights and cap flags no fit gives together.
     pub fn load_parquet<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = path.as_ref();
         let (meta, batches) = read_parquet_with_metadata(path)?;
         let provenance: Provenance = parse_meta(&meta, META_PROVENANCE, path)?;
         if provenance.gc_definition_version != GC_DEFINITION_VERSION {
             return Err(anyhow!(
-                "GC model {:?} was written under GC definition version {}; this krewlyzer reads \
+                "GC model {} was written under GC definition version {}; this krewlyzer reads \
                  version {} only. Refit the model; it is not reinterpreted.",
-                path, provenance.gc_definition_version, GC_DEFINITION_VERSION
+                shown(path), provenance.gc_definition_version, GC_DEFINITION_VERSION
             ));
         }
         let qc: FitQc = parse_meta(&meta, META_QC, path)?;
         let shape: Shape = parse_meta(&meta, META_SHAPE, path)?;
         if shape.trim_k != provenance.trim_k {
-            return Err(anyhow!("GC model {:?}: shape trim {} differs from provenance trim {}",
-                path, shape.trim_k, provenance.trim_k));
+            return Err(anyhow!("GC model {}: shape trim {} differs from provenance trim {}",
+                shown(path), shape.trim_k, provenance.trim_k));
         }
         let mut weights = GcGrid::new(shape.min_len, shape.max_len, shape.trim_k, None)
-            .with_context(|| format!("GC model {:?}", path))?;
+            .with_context(|| format!("GC model {}", shown(path)))?;
         let mut support = GcGrid::new(shape.min_len, shape.max_len, shape.trim_k, false)?;
         let mut capped = GcGrid::new(shape.min_len, shape.max_len, shape.trim_k, false)?;
         let mut seen = vec![false; weights.len()];
@@ -524,8 +546,8 @@ impl GcModel {
                 if !weight.is_null(r) {
                     let w = weight.value(r);
                     if !(w.is_finite() && w > 0.0) {
-                        return Err(anyhow!("GC model {:?}: weight {} at length {} gc {} is not a \
-                            finite positive number", path, w, length.value(r), gc.value(r)));
+                        return Err(anyhow!("GC model {}: weight {} at length {} gc {} is not a \
+                            finite positive number", shown(path), w, length.value(r), gc.value(r)));
                     }
                     weights.cells_mut()[i] = Some(w);
                 }
@@ -537,7 +559,7 @@ impl GcModel {
         let source: String = parse_meta(&meta, META_SUPPORT_SOURCE, path)?;
         let support = CellSet::from_grid(support, read_share(&meta, path)?, &source);
         Self::from_parts(weights, capped, support, provenance, qc)
-            .with_context(|| format!("GC model {:?}", path))
+            .with_context(|| format!("GC model {}", shown(path)))
     }
 }
 
@@ -556,9 +578,9 @@ fn read_share(meta: &HashMap<String, String>, path: &Path) -> Result<f64> {
 // ---------------------------------------------------------------------------------------------
 
 pub(crate) fn read_parquet_with_metadata(path: &Path) -> Result<(HashMap<String, String>, Vec<RecordBatch>)> {
-    let file = File::open(path).with_context(|| format!("opening GC table {:?}", path))?;
+    let file = File::open(path).with_context(|| format!("opening GC table {}", shown(path)))?;
     let builder = ParquetRecordBatchReaderBuilder::try_new(file)
-        .with_context(|| format!("GC table {:?}: not a readable Parquet file", path))?;
+        .with_context(|| format!("GC table {}: not a readable Parquet file", shown(path)))?;
     let mut meta = HashMap::new();
     if let Some(kvs) = builder.metadata().file_metadata().key_value_metadata() {
         for kv in kvs {
@@ -568,7 +590,7 @@ pub(crate) fn read_parquet_with_metadata(path: &Path) -> Result<(HashMap<String,
         }
     }
     let batches = builder.build()?.collect::<std::result::Result<Vec<_>, _>>()
-        .with_context(|| format!("GC table {:?}: reading rows", path))?;
+        .with_context(|| format!("GC table {}: reading rows", shown(path)))?;
     Ok((meta, batches))
 }
 
@@ -578,8 +600,8 @@ pub(crate) fn parse_meta<T: for<'de> Deserialize<'de>>(
     path: &Path,
 ) -> Result<T> {
     let raw = meta.get(key).ok_or_else(|| anyhow!(
-        "GC table {:?} has no `{}` metadata: it carries no provenance and is refused", path, key))?;
-    serde_json::from_str(raw).with_context(|| format!("GC table {:?}: malformed `{}` metadata", path, key))
+        "GC table {} has no `{}` metadata: it carries no provenance and is refused", shown(path), key))?;
+    serde_json::from_str(raw).with_context(|| format!("GC table {}: malformed `{}` metadata", shown(path), key))
 }
 
 /// A required column by name, with exactly the type the writer uses and **no null**: a wrong type
@@ -589,7 +611,7 @@ pub(crate) fn parse_meta<T: for<'de> Deserialize<'de>>(
 pub(crate) fn column<'a, A: Array + 'static>(batch: &'a RecordBatch, name: &str, path: &Path) -> Result<&'a A> {
     let col = nullable_column::<A>(batch, name, path)?;
     if col.null_count() > 0 {
-        return Err(anyhow!("GC table {:?}: required column `{}` has {} null value(s)", path, name,
+        return Err(anyhow!("GC table {}: required column `{}` has {} null value(s)", shown(path), name,
                            col.null_count()));
     }
     Ok(col)
@@ -598,17 +620,17 @@ pub(crate) fn column<'a, A: Array + 'static>(batch: &'a RecordBatch, name: &str,
 /// A column whose nulls mean something (a model's `weight`: null where a length is unfitted).
 pub(crate) fn nullable_column<'a, A: Array + 'static>(batch: &'a RecordBatch, name: &str, path: &Path) -> Result<&'a A> {
     let col = batch.column_by_name(name)
-        .ok_or_else(|| anyhow!("GC table {:?} has no `{}` column", path, name))?;
+        .ok_or_else(|| anyhow!("GC table {} has no `{}` column", shown(path), name))?;
     col.as_any().downcast_ref::<A>().ok_or_else(|| anyhow!(
-        "GC table {:?}: column `{}` is {:?}, not the type this krewlyzer writes", path, name, col.data_type()))
+        "GC table {}: column `{}` is {:?}, not the type this krewlyzer writes", shown(path), name, col.data_type()))
 }
 
 /// Mark one row's cell as seen, refusing a cell outside the shape or a repeated one.
 pub(crate) fn claim_cell<T>(grid: &GcGrid<T>, seen: &mut [bool], length: u16, gc: u16, path: &Path) -> Result<usize> {
     let i = grid.index(length, gc).ok_or_else(|| anyhow!(
-        "GC table {:?}: cell length {} gc {} is outside its own shape ({})", path, length, gc, grid.shape_string()))?;
+        "GC table {}: cell length {} gc {} is outside its own shape ({})", shown(path), length, gc, grid.shape_string()))?;
     if std::mem::replace(&mut seen[i], true) {
-        return Err(anyhow!("GC table {:?}: cell length {} gc {} appears twice", path, length, gc));
+        return Err(anyhow!("GC table {}: cell length {} gc {} appears twice", shown(path), length, gc));
     }
     Ok(i)
 }
@@ -616,7 +638,7 @@ pub(crate) fn claim_cell<T>(grid: &GcGrid<T>, seen: &mut [bool], length: u16, gc
 pub(crate) fn require_every_cell(seen: &[bool], path: &Path) -> Result<()> {
     let missing = seen.iter().filter(|s| !**s).count();
     if missing > 0 {
-        return Err(anyhow!("GC table {:?}: {} cells of its shape are missing", path, missing));
+        return Err(anyhow!("GC table {}: {} cells of its shape are missing", shown(path), missing));
     }
     Ok(())
 }
@@ -1299,7 +1321,7 @@ pub(crate) mod tests {
                 weights.cells_mut()[i] = Some(1.0 / 3.0 + (k.gc as f64).sqrt() * 0.1 + k.length as f64 * 1e-3);
             }
             support.cells_mut()[i] = (5..=15).contains(&k.gc) && k.gc != 9;
-            capped.cells_mut()[i] = k.gc == 0;
+            capped.cells_mut()[i] = k.gc == 0 && k.length != 27;
         }
         let support = CellSet::from_grid(support, 0.995, "expected-table");
         let qc = FitQc { fragments: 123_456, clamped_weight_share: 0.0123, capped_weight_share: 0.004,
@@ -1411,20 +1433,32 @@ pub(crate) mod tests {
         }
     }
 
+    /// Rows no fit writes. The error names the file, without its folders, and the length.
     #[test]
-    fn a_malformed_cell_set_is_refused() {
+    fn a_model_that_contradicts_itself_is_refused() {
         let m = small_model("t");
         assert_eq!(load_edited(&m, |_| {}), "loaded", "the unedited rows load");
-        let cases: [(&str, &str, Edit); 5] = [
+        let cases: [(&str, &str, Edit); 11] = [
             ("repeated", "appears twice", Box::new(|r| { let x = r[3]; r.push(x); })),
             ("missing", "missing", Box::new(|r| { r.pop(); })),
             ("foreign", "outside its own shape", Box::new(|r| r[0].1 = 999)),
             ("zero weight", "finite positive", Box::new(|r| r[0].2 = Some(0.0))),
+            ("negative weight", "finite positive", Box::new(|r| r[0].2 = Some(-1.0))),
+            ("infinite weight", "finite positive", Box::new(|r| r[0].2 = Some(f64::INFINITY))),
             ("NaN weight", "finite positive", Box::new(|r| r[0].2 = Some(f64::NAN))),
+            ("a null in a fitted length", "length 24: 20 of its 21", Box::new(|r| r[2].2 = None)),
+            ("a length without its weights", "2 length(s) without a weight", Box::new(|r| {
+                r.iter_mut().filter(|row| row.0 == 25).for_each(|row| (row.2, row.4) = (None, false));
+            })),
+            ("a cap flag on a weight between others", "length 24 gc 2", Box::new(|r| r[2].4 = true)),
+            ("a cap flag without a weight", "length 27 gc 0", Box::new(|r| {
+                r.iter_mut().find(|row| row.0 == 27).unwrap().4 = true;
+            })),
         ];
         for (what, needle, edit) in cases {
             let err = load_edited(&m, edit);
             assert!(err.contains(needle), "{what}: {err}");
+            assert!(err.contains("edited.parquet") && !err.contains("/edited.parquet"), "{what}: {err}");
         }
     }
 
@@ -2039,6 +2073,54 @@ mod sparse_tests {
             }
         }
         assert!((weighted_ratio(&b, &t, len) - 1.0).abs() < 1e-9, "the outlier's weight is normalised too");
+    }
+
+    /// Every cell the support leaves out, at its edges or in a hole, has the weight and the cap flag
+    /// of the nearest cell inside it, the lower GC count when two are as near.
+    #[test]
+    fn a_cell_outside_the_support_takes_the_nearest_value_and_its_cap_flag() {
+        let e = expected_table(genome_shaped);
+        let mut cells = support(&e).grid().clone();
+        for len in LO..=HI {
+            // Holes of three cells: the middle one is as near to both sides.
+            let row = cells.row_mut(len);
+            let edge = row.iter().position(|&b| b).unwrap();
+            for hole in [edge + 1, edge + 12] {
+                row[hole..hole + 3].fill(false);
+            }
+        }
+        let s = CellSet::from_grid(cells, SUPPORT_SHARE, &e.digest());
+        let m = fit(&tally_from(&e, &mean_tally(&e, 2e6, &steep(16.0)), None), &e, &s, &FitConfig::default()).unwrap();
+        let mut inherited = 0;
+        for len in LO..=HI {
+            let inside: Vec<u16> = (0..=e.counts().gc_max(len)).filter(|&g| s.contains(len, g)).collect();
+            for g in 0..=e.counts().gc_max(len) {
+                let nearest = *inside.iter().min_by_key(|&&i| (i.abs_diff(g), i)).unwrap();
+                assert_eq!(m.weight(len, Some(g)), m.weight(len, Some(nearest)), "length {len} gc {g}");
+                assert_eq!(m.capped().get(len, g), m.capped().get(len, nearest), "length {len} gc {g}");
+                inherited += (g != nearest && *m.capped().get(len, g).unwrap()) as u32;
+            }
+        }
+        assert!(inherited > 0, "the case must hand on a cap flag");
+    }
+
+    /// Where a sample has no fragment, the line fitted to the neighbours can pass below zero. That
+    /// asks for more weight than the cap allows, not for the least there is.
+    #[test]
+    fn a_ratio_smoothed_below_zero_takes_the_largest_weight() {
+        let e = expected_table(genome_shaped);
+        let s = support(&e);
+        let t = tally_from(&e, &mean_tally(&e, 2e6, &|_, x| if x < 0.32 { 0.0 } else { 1.0 }), None);
+        let m = fit(&t, &e, &s, &FitConfig::default()).unwrap();
+        for len in LO..=HI {
+            let row = m.weights().row(len);
+            let most = row.iter().flatten().fold(0.0, |a: f64, &w| a.max(w));
+            // Three smoothing widths below the first fragment.
+            let far_below = (0.26 * e.counts().gc_max(len) as f64) as usize;
+            for (g, cell) in row.iter().zip(m.capped().row(len)).take(far_below).enumerate() {
+                assert_eq!(cell, (&Some(most), &true), "length {len} gc {g}");
+            }
+        }
     }
 
     #[test]

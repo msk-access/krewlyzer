@@ -700,6 +700,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A Parquet table of FSD, OCF or the GC factors is written whole or not at all (#92).** The table
+  was written in place, so a write that failed part way, on a full disk for one, left an empty or
+  cut file where an earlier run's table had been. It is now written beside the table and renamed
+  over it, and an earlier table stays when the write fails.
 - **mFSD no longer reads a contig's name as a family size.** With `--duplex`, a Marianas read on a
   contig with a colon in its name, such as an HLA allele of GRCh38, took its family size from the
   wrong fields: a fragment of 12 raw reads weighed 4.69, as one of 109 would. Such a name gives no

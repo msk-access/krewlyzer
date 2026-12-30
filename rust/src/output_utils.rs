@@ -33,10 +33,29 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use log::{debug, info};
 
+/// The whole file or none: `write` fills a file beside `output_path`, which is then renamed over it.
+/// When anything fails, an earlier `output_path` stays as it was and the partial file goes.
+pub(crate) fn write_whole<E: From<std::io::Error>>(
+    output_path: &Path,
+    write: impl FnOnce(std::fs::File) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    let mut name = output_path.file_name().unwrap_or_default().to_os_string();
+    name.push(".partial");
+    let partial = output_path.with_file_name(name);
+    let written = std::fs::File::create(&partial)
+        .map_err(E::from)
+        .and_then(write)
+        .and_then(|()| std::fs::rename(&partial, output_path).map_err(E::from));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
+}
+
 /// Write typed Arrow arrays to a Parquet file (Snappy compressed).
 ///
 /// Constructs a single `RecordBatch` from the provided schema and arrays,
-/// then writes it using `ArrowWriter` with Snappy compression.
+/// then writes it using `ArrowWriter` with Snappy compression, whole or not at all.
 ///
 /// # Arguments
 /// * `output_path` - Destination `.parquet` file path (created or overwritten).
@@ -73,9 +92,6 @@ pub(crate) fn write_parquet_with_metadata(
     let batch = RecordBatch::try_new(schema.clone(), arrays)
         .context("Building RecordBatch for Parquet output")?;
 
-    let file = std::fs::File::create(output_path)
-        .with_context(|| format!("Creating Parquet file: {:?}", output_path))?;
-
     let metadata: Vec<KeyValue> =
         metadata.into_iter().map(|(k, v)| KeyValue::new(k.to_string(), Some(v))).collect();
     let props = WriterProperties::builder()
@@ -83,11 +99,14 @@ pub(crate) fn write_parquet_with_metadata(
         .set_key_value_metadata(Some(metadata))
         .build();
 
-    let mut writer = ArrowWriter::try_new(file, batch.schema(), Some(props))
-        .context("Creating ArrowWriter")?;
-
-    writer.write(&batch).context("Writing RecordBatch to Parquet")?;
-    writer.close().context("Finalizing Parquet file")?;
+    write_whole(output_path, |file| -> Result<()> {
+        let mut writer = ArrowWriter::try_new(file, batch.schema(), Some(props))
+            .context("Creating ArrowWriter")?;
+        writer.write(&batch).context("Writing RecordBatch to Parquet")?;
+        writer.close().context("Finalizing Parquet file")?;
+        Ok(())
+    })
+    .with_context(|| format!("Writing Parquet file: {:?}", output_path))?;
 
     info!("output_utils: wrote {} rows → {:?}", batch.num_rows(), output_path);
     Ok(())
@@ -233,7 +252,7 @@ pub fn fmt6(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arrow::array::Float64Array;
+    use arrow::array::{Array, DurationSecondArray, Float64Array};
     use arrow::datatypes::{DataType, Field, Schema};
     use std::sync::Arc;
     use tempfile::tempdir;
@@ -308,6 +327,23 @@ mod tests {
         let arrays: Vec<ArrayRef> = vec![Arc::new(Float64Array::from(vec![1.0, 2.5, 3.0]))];
         write_parquet_batch(&path, Arc::new(schema), arrays).unwrap();
         assert!(path.exists());
+    }
+
+    /// A reader takes a file that is there for a whole one: a write that fails part way leaves the
+    /// earlier table as it was, and nothing else in the folder.
+    #[test]
+    fn a_failed_write_leaves_the_earlier_table() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("test.parquet");
+        let schema = Schema::new(vec![Field::new("score", DataType::Float64, false)]);
+        write_parquet_batch(&path, Arc::new(schema), vec![Arc::new(Float64Array::from(vec![1.0]))]).unwrap();
+        let earlier = std::fs::read(&path).unwrap();
+        // A type Parquet cannot hold: the writer refuses it once the file is open.
+        let seconds = DurationSecondArray::from(vec![1]);
+        let schema = Schema::new(vec![Field::new("took", seconds.data_type().clone(), false)]);
+        write_parquet_batch(&path, Arc::new(schema), vec![Arc::new(seconds)]).unwrap_err();
+        assert_eq!(std::fs::read(&path).unwrap(), earlier);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing beside it");
     }
 
     #[test]

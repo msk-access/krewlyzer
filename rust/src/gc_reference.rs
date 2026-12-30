@@ -855,9 +855,9 @@ impl ExpectedTable {
         let provenance: ExpectedProvenance = parse_meta(&meta, EXPECTED_META_PROVENANCE, path)?;
         if provenance.gc_definition_version != GC_DEFINITION_VERSION {
             return Err(anyhow::anyhow!(
-                "expected table {:?} was written under GC definition version {}; this krewlyzer \
+                "expected table {} was written under GC definition version {}; this krewlyzer \
                  reads version {} only. Rebuild it; it is not reinterpreted.",
-                path, provenance.gc_definition_version, GC_DEFINITION_VERSION));
+                crate::bed::shown(path), provenance.gc_definition_version, GC_DEFINITION_VERSION));
         }
         let (min_len, max_len): (u16, u16) = parse_meta(&meta, EXPECTED_META_LENGTHS, path)?;
         let mut counts = GcGrid::new(min_len, max_len, provenance.trim_k, 0u64)?;
@@ -1093,7 +1093,7 @@ pub(crate) mod expected_tests {
         assert_ne!(a.counts(), b.counts());
         assert_ne!(a.provenance().territory_sha256, b.provenance().territory_sha256);
         assert_ne!(a.digest(), b.digest());
-        let [with_a, with_t] = [b'A', b'T'].map(|base| {
+        let [with_a, with_t] = b"AT".map(|base| {
             let mut seq = vec![b'A'; 200];
             seq[100] = base;
             let g = Genome::new(vec![("1", seq)]);
@@ -1189,8 +1189,9 @@ pub(crate) mod expected_tests {
         assert!(err.contains(EXPECTED_META_PROVENANCE), "{err}");
     }
 
+    /// A count that is null, or a cell that is not there, would read as "no window has this GC".
     #[test]
-    fn a_null_expected_count_is_refused() {
+    fn an_expected_table_without_every_count_is_refused() {
         use arrow::array::{ArrayRef, UInt16Array, UInt64Array};
         use arrow::datatypes::{DataType, Field, Schema};
         use std::sync::Arc;
@@ -1199,24 +1200,32 @@ pub(crate) mod expected_tests {
         let t = table("1", 30, 60, 2);
         t.write_parquet(&good).unwrap();
         let (meta, _) = crate::gc_model::read_parquet_with_metadata(&good).unwrap();
-        let keys: Vec<_> = t.counts().keys().collect();
-        let schema = Arc::new(Schema::new(vec![
-            Field::new("length", DataType::UInt16, false),
-            Field::new("gc", DataType::UInt16, false),
-            Field::new("expected", DataType::UInt64, true),
-        ]));
-        let expected: Vec<Option<u64>> = t.counts().cells().iter().enumerate()
-            .map(|(i, &c)| if i == 5 { None } else { Some(c) }).collect();
-        let arrays: Vec<ArrayRef> = vec![
-            Arc::new(UInt16Array::from_iter_values(keys.iter().map(|k| k.length))),
-            Arc::new(UInt16Array::from_iter_values(keys.iter().map(|k| k.gc))),
-            Arc::new(UInt64Array::from(expected)),
-        ];
-        let bad = dir.path().join("null.parquet");
         let meta: Vec<(&str, String)> = meta.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-        crate::output_utils::write_parquet_with_metadata(&bad, schema, arrays, meta).unwrap();
-        let err = format!("{:#}", ExpectedTable::load_parquet(&bad).unwrap_err());
-        assert!(err.contains("`expected`") && err.contains("null"), "{err}");
+        let load = |rows: Vec<(u16, u16, Option<u64>)>| {
+            let schema = Arc::new(Schema::new(vec![
+                Field::new("length", DataType::UInt16, false),
+                Field::new("gc", DataType::UInt16, false),
+                Field::new("expected", DataType::UInt64, true),
+            ]));
+            let arrays: Vec<ArrayRef> = vec![
+                Arc::new(UInt16Array::from_iter_values(rows.iter().map(|r| r.0))),
+                Arc::new(UInt16Array::from_iter_values(rows.iter().map(|r| r.1))),
+                Arc::new(rows.iter().map(|r| r.2).collect::<UInt64Array>()),
+            ];
+            let path = dir.path().join("edited.parquet");
+            crate::output_utils::write_parquet_with_metadata(&path, schema, arrays, meta.clone()).unwrap();
+            ExpectedTable::load_parquet(&path)
+        };
+        let rows: Vec<_> = t.counts().keys().zip(t.counts().cells()).map(|(k, &c)| (k.length, k.gc, Some(c))).collect();
+        assert_eq!(load(rows.clone()).unwrap(), t, "the unedited rows load");
+        let (mut null, mut short) = (rows.clone(), rows);
+        null[5].2 = None;
+        short.remove(5);
+        for (rows, needles) in [(null, ["`expected`", "null"]), (short, ["1 cells", "missing"])] {
+            let err = format!("{:#}", load(rows).unwrap_err());
+            assert!(needles.iter().all(|n| err.contains(n)), "{err}");
+            assert!(err.contains("edited.parquet") && !err.contains("/edited.parquet"), "{err}");
+        }
     }
 }
 
