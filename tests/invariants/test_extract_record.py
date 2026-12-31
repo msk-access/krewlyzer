@@ -290,7 +290,7 @@ def _extraction(directory, gc_observations):
     from krewlyzer.core.sample_processor import ExtractionResult
 
     raw = directory / f"{SAMPLE}.bed"
-    raw.write_text("chr1\t1000\t1167\t0.5\t1.0\n")
+    raw.write_text("chr1\t1000\t1167\t0.5\t73\n")
     bed_gz = directory / f"{SAMPLE}.bed.gz"
     pysam.tabix_compress(str(raw), str(bed_gz), force=True)
     raw.unlink()

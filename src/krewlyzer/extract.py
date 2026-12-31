@@ -7,7 +7,7 @@ First step in the pipeline - generates .bed.gz for downstream feature extraction
 Uses Rust backend for accelerated extraction.
 
 Output Files:
-    - {sample}.bed.gz: Fragments (chrom, start, end, GC fraction)
+    - {sample}.bed.gz: Fragments (chrom, start, end, GC fraction, GC count)
     - {sample}.fragments.parquet: With --fragment-export, a row for each of them with what its
       two reads say of it
     - {sample}.correction_factors.{parquet,tsv.gz,tsv}: LOESS-based GC correction factors

@@ -362,7 +362,7 @@ FSC counts fragments in 6 non-overlapping size channels across 5 Mb windows — 
 | `long` | float | GC-corrected count, 261–400 bp |
 | `ultra_long` | float | GC-corrected count, 401–1000 bp |
 | `total` | float | GC-corrected total, 65–1000 bp |
-| `mean_gc` | float | Mean GC fraction of fragments in window |
+| `mean_gc` | float | Mean GC fraction of the window's fragments, without those of unknown GC; empty when none is known |
 | `*_log2` | float | log₂(channel / PON_mean), with `--pon-model` |
 | `*_reliability` | float | 1/(PON_variance + k) — weight for PON columns |
 
@@ -1182,7 +1182,7 @@ never 0, where there is nothing to measure.
 | `end_mismatch_*` | How many of those 8 are not the reference's. Empty with `read_kmer_*`, and where the reference has an N, ends, or lacks the contig |
 | `family_pos_*`, `family_neg_*` | Raw reads of each strand behind the consensus read, from its Marianas name or from fgbio's `aD` and `bD` |
 | `consensus_depth_max`, `consensus_depth_min`, `consensus_error` | Read 1's fgbio `cD`, `cM` and `cE` |
-| `gc` | GC fraction of the fragment on the reference, to the BED's 4 decimals. Empty where the BED says 0 because the reference has no A, C, G or T there |
+| `gc`, `gc_count` | The BED's [GC fraction and GC count](../features/core/extract.md#the-fragment-bed), empty where the BED says `NA` and `.` |
 | `target_overlap_bp` | Bases of the fragment inside a target, each counted once |
 | `target_distance` | Bases between the fragment and the nearest target on its contig, 0 when they overlap or touch |
 

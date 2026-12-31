@@ -307,7 +307,7 @@ def fragment_files(tmp_path):
     with text.open("w") as fh:
         for i in range(20_000):
             start = 1_000_000 + i * 100
-            fh.write(f"chr1\t{start}\t{start + 167}\t0.4{i % 10}00\n")
+            fh.write(f"chr1\t{start}\t{start + 167}\t0.4{i % 10}00\t{59 + i % 10}\n")
     return _broken_bgzf(text, ".bed.gz")
 
 

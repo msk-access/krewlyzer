@@ -1372,7 +1372,7 @@ mod tests {
     #[test]
     fn load_valid_regions_reads_every_line_of_a_valid_bed() {
         let dir = tempfile::tempdir().unwrap();
-        for path in test_beds::valid(dir.path()) {
+        for path in test_beds::valid(dir.path(), &test_beds::lines(N_REGIONS)) {
             let regions = load_valid_regions(&path).unwrap();
             assert_eq!(regions.len(), N_REGIONS, "{}", test_beds::name(&path));
         }
@@ -1383,7 +1383,7 @@ mod tests {
     #[test]
     fn load_valid_regions_refuses_a_bed_it_cannot_read_to_the_end() {
         let dir = tempfile::tempdir().unwrap();
-        let wrong: Vec<String> = test_beds::damaged(dir.path()).iter().filter_map(|path| {
+        let wrong: Vec<String> = test_beds::damaged(dir.path(), &test_beds::lines(N_REGIONS)).iter().filter_map(|path| {
             let name = test_beds::name(path);
             match load_valid_regions(path) {
                 Ok(regions) => Some(format!("{}: read as {} of {} regions, without an error",

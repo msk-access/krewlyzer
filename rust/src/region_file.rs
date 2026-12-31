@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn reads_every_line_of_a_plain_gzip_or_bgzf_file() {
         let dir = tempfile::tempdir().unwrap();
-        for path in test_beds::valid(dir.path()) {
+        for path in test_beds::valid(dir.path(), &test_beds::lines(N_REGIONS)) {
             for (class, read) in CLASSES {
                 assert_eq!(read(&path).unwrap(), N_REGIONS, "{class}, {}", test_beds::name(&path));
             }
@@ -222,7 +222,7 @@ mod tests {
     fn refuses_a_file_it_cannot_read_to_the_end() {
         let dir = tempfile::tempdir().unwrap();
         let mut wrong = Vec::new();
-        for path in test_beds::damaged(dir.path()) {
+        for path in test_beds::damaged(dir.path(), &test_beds::lines(N_REGIONS)) {
             let name = test_beds::name(&path);
             for (class, read) in CLASSES {
                 match read(&path) {

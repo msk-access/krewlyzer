@@ -40,6 +40,8 @@ from .truth import (
     CHUNK_CONTIG,
     MAIN,
     MARIANAS_TRIM,
+    N_BLOCK,
+    gc_count,
     make_truth_reference,
     revcomp,
 )
@@ -104,6 +106,7 @@ EXPORTED = (
     "start",
     "end",
     "gc",
+    "gc_count",
     "left_reverse",
     "right_reverse",
     "proper_pair",
@@ -119,7 +122,8 @@ def _counters() -> Tuple[Dict, Dict]:
 class Extraction:
     """What an extraction gives. Each pair is (off-target, on-target)."""
 
-    rows: List[Tuple[str, int, int, str]] = field(default_factory=list)
+    #: The BED's: contig, start, end, GC fraction, GC count.
+    rows: List[Tuple[str, int, int, str, str]] = field(default_factory=list)
     #: The fragments file's, as the columns ``EXPORTED``.
     exported: List[Tuple] = field(default_factory=list)
     end_motifs: Tuple[Dict, Dict] = field(default_factory=_counters)
@@ -160,6 +164,12 @@ def _place(rng: random.Random, length: int) -> Tuple[Contig, int, int]:
         contig, start = SHORT, rng.randint(0, SHORT.length)
     elif zone < 0.85:
         contig, start = ABSENT, rng.randint(4_000, 8_000)
+    elif zone < 0.90:  # some of its bases unknown: none counted, some, or all
+        a, b = N_BLOCK
+        contig = MAIN
+        start = rng.choice((a - length, b)) + rng.randint(-15, 15)
+        if length < b - a and rng.random() < 0.2:
+            start = rng.randint(a, b - length)
     else:
         contig, start = MAIN, rng.randint(0, MAIN.length)
     start = max(0, min(start, contig.length - length))
@@ -333,7 +343,7 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
     out = Extraction()
     n_absent = n_restored = n_from_reference = 0
     context = math.ceil(settings.kmer / 2)
-    rows: Dict[str, List[Tuple[int, int, Optional[str], _Read]]] = {
+    rows: Dict[str, List[Tuple[int, int, Optional[str], Optional[int], _Read]]] = {
         c.name: [] for c in CONTIGS
     }
     named: Dict[Tuple[str, int, str], List[_Read]] = defaultdict(list)
@@ -422,7 +432,8 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
                     length_bin = min(max(length - 60, 0) // 5, 67)
                     out.gc[on][length_bin, math.floor((gc or 0.0) * 100 + 0.5)] += 1
                 shown = None if gc is None else f"{gc:.4f}"
-                rows[contig].append((start, end, shown, this))
+                counted = gc_count(seqs, contig, start, end)
+                rows[contig].append((start, end, shown, counted, this))
 
             # One end motif and one breakpoint motif per read, from its 5' end. A trimmed read no
             # longer holds the fragment's end: there the reference says what it was.
@@ -453,13 +464,13 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
     fragments = [f for reads in named.values() for f in _fragments(reads)]
     second = {id(f[True]): f.get(False) for f in fragments if True in f}
     for contig in CONTIGS:  # the header's order; by start, ties in the BAM's order
-        for start, end, shown, first in sorted(
+        for start, end, shown, counted, first in sorted(
             rows[contig.name], key=lambda row: row[0]
         ):
-            # The BED has 0 where there is no GC, the fragments file nothing.
-            out.rows.append((contig.name, start, end, shown or "0.0000"))
+            in_bed = "." if counted is None else str(counted)
+            out.rows.append((contig.name, start, end, shown or "NA", in_bed))
             out.exported.append(
-                (contig.name.removeprefix("chr"), start, end, shown)
+                (contig.name.removeprefix("chr"), start, end, shown, counted)
                 + _exported(first, second[id(first)])
             )
     joined = Counter(_how_joined(f.get(True), f.get(False)) for f in fragments)
@@ -527,8 +538,8 @@ def extracted(
     rows = []
     with gzip.open(bed, "rt") as fh:
         for line in fh:
-            contig, a, b, gc_text = line.rstrip("\n").split("\t")
-            rows.append((contig, int(a), int(b), gc_text))
+            contig, a, b, gc_text, counted = line.rstrip("\n").split("\t")
+            rows.append((contig, int(a), int(b), gc_text, counted))
     exported = []
     if export:
         for row in pq.read_table(
@@ -575,6 +586,17 @@ def test_extraction_does_what_its_rules_say(settings, bams, reference, tmp_path)
     assert len(want.rows) > 500, "the random BAM holds too few usable fragments"
     assert min(want.counts[how] for how in JOINED) > 0, "it lacks a way to join"
     assert sum(want.counts[how] for how in WRITTEN) == len(want.rows)
+    # An unknown base inside the counted part voids the count, not the fraction; one in the outer
+    # bases voids neither; and where the reference says nothing there is neither.
+    unknown = Counter((row[3] == "NA", row[4] == ".") for row in want.rows)
+    assert (
+        min(unknown[False, True], unknown[True, True]) > 0 and not unknown[True, False]
+    )
+    a, b = N_BLOCK
+    assert any(
+        row[0] == MAIN.name and row[1] < b and row[2] > a and row[4] != "."
+        for row in want.rows
+    ), "no fragment has an unknown base in its outer bases alone"
     assert extracted(bam, fasta, settings, tmp_path) == want
 
     # Without the export: nothing else changes.

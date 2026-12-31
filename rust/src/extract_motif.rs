@@ -26,6 +26,7 @@ use noodles::bgzf;
 
 // Use shared utilities to avoid code duplication
 use crate::motif_utils::{calculate_gc, is_acgt, reverse_complement};
+use crate::bed::{NO_GC, NO_GC_COUNT};
 use crate::blacklist::Blacklist;
 use crate::contigs::ContigNames;
 use crate::filters::FilterPolicy;
@@ -33,6 +34,7 @@ use crate::fragment::{
     owner_position, FragmentRecord, Joined, Mate, MatePairer, OwnEnd, Placement, ReadDetail, MARIANAS_TRIM, READ_KMER,
 };
 use crate::fragments::{FragmentRow, FragmentWriter, Side, ROW_GROUP_ROWS};
+use crate::gc_model::{gc_key, DEFAULT_TRIM_K};
 use crate::targets::Targets;
 use crate::inputs::{open_bam, open_reference, undecodable_read, Reference};
 
@@ -58,8 +60,10 @@ struct Chunk {
 struct Row {
     start: u64,
     end: u64,
-    /// `None` when the reference has no A, C, G or T there. The BED says 0.
+    /// `None` when the reference has no A, C, G or T there.
     gc: Option<f64>,
+    /// By [`gc_key`]: `None` when the reference does not know each base it counts.
+    gc_count: Option<u16>,
     /// The place of its read 1 in the BAM: position, and number among the reads that start there.
     read: (i64, u32),
     /// Where in [`Rows::exports`] its row of the fragments file is, when the run writes one.
@@ -73,6 +77,21 @@ struct Row {
 struct Rows {
     bed: Vec<Row>,
     exports: Vec<FragmentRow>,
+}
+
+impl Row {
+    /// This row's line of the BED, for `crate::engine` to read.
+    fn write(&self, bed: &mut impl Write, chrom: &str) -> io::Result<()> {
+        write!(bed, "{chrom}\t{}\t{}\t", self.start, self.end)?;
+        match self.gc {
+            Some(gc) => write!(bed, "{gc:.4}\t"),
+            None => write!(bed, "{NO_GC}\t"),
+        }?;
+        match self.gc_count {
+            Some(n) => writeln!(bed, "{n}"),
+            None => writeln!(bed, "{NO_GC_COUNT}"),
+        }
+    }
 }
 
 impl Rows {
@@ -483,15 +502,20 @@ impl Extraction<'_> {
         if !self.output_bed { return; }
 
         // None when the reference lacks the contig or the fetch fails. Such a fragment is still
-        // written (GC 0.0 in the BED, as before) but enters no GC observation: counted at 0% it
-        // would bias the model's lowest bin.
+        // written, without a GC, but enters no GC observation: counted at 0% it would bias the
+        // model's lowest bin.
         let (start, end) = first.at.span();
         let reference = fasta.zip(chunk.fasta_name.as_deref());
-        let insert = reference.and_then(|reference| reference_bases(reference, start, end));
+        let insert = reference.and_then(|reference| reference_bases(reference, start, end)).map(|mut bases| {
+            bases.resize((end - start) as usize, b'N'); // unknown past the contig's end
+            bases
+        });
         if insert.is_none() && chunk.fasta_name.is_some() { result.n_gc_fetch_failed += 1; }
         let gc = insert.as_deref().and_then(calculate_gc);
+        let gc_count = insert.as_deref().and_then(|insert| gc_key(insert, DEFAULT_TRIM_K)).map(|key| key.gc);
 
-        let export = self.fragment_row(record, first, joined, insert.as_deref(), gc, &chunk.chrom, reference);
+        let export =
+            self.fragment_row(record, first, joined, insert.as_deref(), (gc, gc_count), &chunk.chrom, reference);
         if let Some(row) = export {
             let has_family = |read: &Side| read.detail.family.is_some();
             if has_family(&row.first) || row.second.as_ref().is_some_and(has_family) {
@@ -501,7 +525,7 @@ impl Extraction<'_> {
             result.rows.exports.push(row);
         }
         let export = result.rows.bed.len();
-        result.rows.bed.push(Row { start, end, gc, read: (first.pos, first.nth_at_pos), export });
+        result.rows.bed.push(Row { start, end, gc, gc_count, read: (first.pos, first.nth_at_pos), export });
 
         // GC observation for correction factor computation, in the bins and at the GC percent
         // `on_target_expected` counts its fragments in. An insert of N alone counts at 0%.
@@ -516,8 +540,8 @@ impl Extraction<'_> {
     /// The fragments file's row for a fragment written from `first`. `None` when the run writes no
     /// such file, and so keeps no read's detail.
     fn fragment_row(
-        &self, record: &FragmentRecord, first: &Mate, joined: Joined, insert: Option<&[u8]>, gc: Option<f64>,
-        chrom: &str, reference: Option<(&Reference, &str)>,
+        &self, record: &FragmentRecord, first: &Mate, joined: Joined, insert: Option<&[u8]>,
+        (gc, gc_count): (Option<f64>, Option<u16>), chrom: &str, reference: Option<(&Reference, &str)>,
     ) -> Option<FragmentRow> {
         let (start, end) = first.at.span();
         let side = |mate: &Mate| {
@@ -537,6 +561,7 @@ impl Extraction<'_> {
                 ((outermost.0 - start as i64) as i32, (outermost.1 - end as i64) as i32)
             }),
             gc: gc.and_then(|gc| format!("{gc:.4}").parse().ok()), // the BED's digits
+            gc_count,
             target_overlap: self.targets.map(|t| t.overlap_bp(chrom, start, end) as u32),
             target_distance: self.targets.and_then(|t| t.distance(chrom, start, end)).map(|gap| gap as u32),
         })
@@ -565,6 +590,7 @@ impl Extraction<'_> {
             ("family_source", of_all(
                 total.n_families_by_name, families, "marianas_name", if families == 0 { "none" } else { "fgbio_tags" },
             )),
+            ("gc_count_trim", DEFAULT_TRIM_K.to_string()),
             ("row_group_rows", ROW_GROUP_ROWS.to_string()),
             ("sort_key", "contigs in the BAM's order; start; read 1's place in the BAM".to_string()),
         ]
@@ -642,8 +668,7 @@ impl<'a> FragmentFiles<'a> {
             };
             self.waiting = rows.split_off(settled);
             for row in &rows.bed {
-                writeln!(self.bed, "{chrom}\t{}\t{}\t{:.4}", row.start, row.end, row.gc.unwrap_or(0.0))
-                    .map_err(unwritable(self.paths.bed))?;
+                row.write(&mut self.bed, chrom).map_err(unwritable(self.paths.bed))?;
             }
             if let (Some(writer), Some((path, _))) = (&mut self.export, &self.paths.export) {
                 writer.write(chrom, rows.bed.iter().map(|row| &rows.exports[row.export])).map_err(unwritable(path))?;

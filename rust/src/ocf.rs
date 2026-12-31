@@ -756,7 +756,7 @@ mod split_table_tests {
 
     fn fragment(chrom_map: &mut ChromosomeMap, start: u64, end: u64) -> Fragment {
         let chrom_id = chrom_map.get_id("1");
-        Fragment { chrom_id, start, end, length: end - start, gc: 0.5, weight: 1.0 }
+        Fragment { chrom_id, start, end, length: end - start, gc: Some(0.5), gc_count: None }
     }
 
     fn plant(dir: &Path) {

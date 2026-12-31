@@ -398,6 +398,20 @@ def _gc(seqs: Dict[str, str], chrom: str, start: int, end: int) -> Optional[floa
     return None if acgt == 0 else (s.count("G") + s.count("C")) / acgt
 
 
+#: Bases at each end of a fragment that its GC count leaves out.
+GC_TRIM = 10
+
+
+def gc_count(seqs: Dict[str, str], chrom: str, start: int, end: int) -> Optional[int]:
+    """G and C of the fragment without its outer ``GC_TRIM`` bases on each side: what the GC model
+    looks a fragment up by. None where one of those bases is unknown, or fewer than 20 are left.
+    """
+    if chrom not in seqs or end - start < 2 * GC_TRIM + 20:
+        return None
+    counted = _ref(seqs, chrom, start, end)[GC_TRIM:-GC_TRIM]
+    return None if "N" in counted else counted.count("G") + counted.count("C")
+
+
 def _cigar_str(cigar: Sequence[Tuple[int, int]]) -> str:
     return "".join(f"{n}{'MIDNSHP=X'[op]}" for op, n in cigar)
 
@@ -482,6 +496,7 @@ def _truth(case: Case, left: _Built, right: _Built, seqs: Dict[str, str]) -> Dic
         "consensus_depth_min": fgbio[1] if fgbio else None,
         "consensus_error": fgbio[2] if fgbio else None,
         "gc": _gc(seqs, case.chrom, case.start, case.end),
+        "gc_count": gc_count(seqs, case.chrom, case.start, case.end),
         "target_overlap_bp": overlap,
         "target_distance": distance,
         "reference_available": case.chrom in seqs,

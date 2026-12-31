@@ -32,8 +32,8 @@ ROWS = [(170, 175, 50, 100, 100, 2.0), (170, 175, 30, 100, 100, 0.5)]
 def _bed(tmp_path):
     bed = tmp_path / "s.bed.gz"
     with gzip.open(bed, "wt") as f:
-        f.write("chr1\t100\t270\t0.5\n")
-        f.write("chr1\t110\t280\t0.5\n")
+        f.write("chr1\t100\t270\t0.5\t75\n")
+        f.write("chr1\t110\t280\t0.5\t75\n")
     genes = {
         "Gene1": [SimpleNamespace(chrom="chr1", start=0, end=500, name="Gene1_t1")]
     }

@@ -71,7 +71,7 @@ def _run_layout(tmp_path, name, ref, obs):
     d.mkdir()
     bed = d / "s.bed.gz"
     with gzip.open(bed, "wt") as f:
-        f.write("chr1\t100\t270\t0.5\n")
+        f.write("chr1\t100\t270\t0.5\t75\n")
     n = _core.gc.compute_and_write_gc_factors(
         obs,
         str(ref),

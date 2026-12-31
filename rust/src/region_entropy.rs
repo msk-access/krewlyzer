@@ -367,7 +367,7 @@ impl FragmentConsumer for RegionEntropyConsumer {
                 let label_id = node.metadata.to_owned();
 
                 // Calculate GC weight
-                let gc_pct = (frag.gc * 100.0).round() as u8;
+                let gc_pct = (frag.gc.unwrap_or(0.0) * 100.0).round() as u8;
                 let weight = self
                     .factors
                     .as_ref()
@@ -790,7 +790,7 @@ mod region_bed_tests {
     #[test]
     fn region_consumer_names_a_region_bed_it_cannot_read() {
         let dir = tempfile::tempdir().unwrap();
-        let wrong: Vec<String> = test_beds::damaged(dir.path()).iter().filter_map(|path| {
+        let wrong: Vec<String> = test_beds::damaged(dir.path(), &test_beds::lines(N_REGIONS)).iter().filter_map(|path| {
             let name = test_beds::name(path);
             match read_sites(path, &mut ChromosomeMap::new(), None) {
                 Ok(s) => Some(format!("{}: read as {} of {} labels, without an error",
@@ -893,7 +893,7 @@ mod population_tests {
         let mut p = PopulationEntropy::new(sites(dir.path(), panel, &mut chrom_map), None, None);
         let chrom_id = chrom_map.get_id("1");
         for (start, end) in [(110, 140), (140, 175)] {
-            p.consume(&Fragment { chrom_id, start, end, length: end - start, gc: 0.5, weight: 1.0 });
+            p.consume(&Fragment { chrom_id, start, end, length: end - start, gc: Some(0.5), gc_count: None });
         }
         p
     }
@@ -952,7 +952,7 @@ mod population_tests {
         let mut chrom_map = ChromosomeMap::new();
         let mut p = PopulationEntropy::new(sites(dir.path(), true, &mut chrom_map), None, None);
         let chrom_id = chrom_map.get_id("1");
-        p.consume(&Fragment { chrom_id, start: 110, end: 140, length: 30, gc: 0.5, weight: 1.0 });
+        p.consume(&Fragment { chrom_id, start: 110, end: 140, length: 30, gc: Some(0.5), gc_count: None });
         let names = ["s.TFBS.tsv", "s.TFBS.sync.tsv", "s.TFBS.ontarget.tsv", "s.TFBS.ontarget.sync.tsv"];
         for name in names {
             std::fs::write(dir.path().join(name), "earlier run\n").unwrap();

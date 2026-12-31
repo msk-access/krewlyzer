@@ -108,10 +108,16 @@ pub struct BinResult {
     /// pyo3-log into Python, which deadlocks under the GIL when it fires at
     /// volume. Reported once, with a count, at write time.
     pub unclassified_count: f64,
-    pub mean_gc: f64,
-    // Internal use for mean calc
-    pub gc_sum: f64,
-    pub gc_count: f64,
+    // Internal use for mean calc: over the fragments whose GC is known
+    gc_sum: f64,
+    gc_weight: f64,
+}
+
+impl BinResult {
+    /// The mean GC fraction of the bin's fragments, NaN when none has a known one.
+    fn mean_gc(&self) -> f64 {
+        self.gc_sum / self.gc_weight
+    }
 }
 
 /// Parse a BED file (plain or BGZF-compressed) to get regions (bins)
@@ -241,11 +247,10 @@ impl FscConsumer {
         writeln!(writer, "chrom\tstart\tend\tultra_short\tcore_short\tmono_nucl\tdi_nucl\tlong\tultra_long\ttotal\tmean_gc")?;
 
         for bin in counts {
-            let mean_gc = if bin.gc_count > 0.0 { bin.gc_sum / bin.gc_count } else { 0.0 };
             writeln!(writer, "{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:.4}",
                 bin.chrom, bin.start, bin.end,
                 bin.ultra_short_count, bin.core_short_count, bin.mono_nucl_count, 
-                bin.di_nucl_count, bin.long_count, bin.ultra_long_count, bin.total_count, mean_gc
+                bin.di_nucl_count, bin.long_count, bin.ultra_long_count, bin.total_count, bin.mean_gc()
             )?;
         }
         warn_if_unclassified(
@@ -325,8 +330,10 @@ impl FragmentConsumer for FscConsumer {
                         };
                         
                         res.total_count += weight;
-                        res.gc_sum += fragment.gc * weight;
-                        res.gc_count += weight;
+                        if let Some(gc) = fragment.gc {
+                            res.gc_sum += gc * weight;
+                            res.gc_weight += weight;
+                        }
                         
                         // 6 non-overlapping channels for ML features
                         match SizeChannel::of(fragment.length) {
@@ -361,7 +368,7 @@ impl FragmentConsumer for FscConsumer {
             my_bin.unclassified_count += other_bin.unclassified_count;
             my_bin.total_count += other_bin.total_count;
             my_bin.gc_sum += other_bin.gc_sum;
-            my_bin.gc_count += other_bin.gc_count;
+            my_bin.gc_weight += other_bin.gc_weight;
         }
         
         // Merge on-target counts
@@ -376,7 +383,7 @@ impl FragmentConsumer for FscConsumer {
             my_bin.unclassified_count += other_bin.unclassified_count;
             my_bin.total_count += other_bin.total_count;
             my_bin.gc_sum += other_bin.gc_sum;
-            my_bin.gc_count += other_bin.gc_count;
+            my_bin.gc_weight += other_bin.gc_weight;
         }
     }
 }
@@ -427,27 +434,18 @@ pub fn count_fragments_by_bins(
     
     // 2. Run Engine (Using logic similar to Unified Pipeline but for single consumer)
     let engine = FragmentAnalyzer::new(consumer, 100_000); // 100k chunks
-    let mut final_consumer = engine.process_file(bed_path, &mut chrom_map, false)
-        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-        
+    let results = engine.process_file(bed_path, &mut chrom_map, false)
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?
+        .counts;
+
     // 3. Convert Results
-    // Calculate mean GC (Logic ported from legacy struct handling)
-    for bin in &mut final_consumer.counts {
-        bin.mean_gc = if bin.gc_count > 0.0 {
-            bin.gc_sum / bin.gc_count
-        } else {
-            f64::NAN
-        };
-    }
-    
-    let results = final_consumer.counts;
     let ultra_shorts: Vec<u32> = results.iter().map(|r| r.ultra_short_count as u32).collect();
     let core_shorts: Vec<u32> = results.iter().map(|r| r.core_short_count as u32).collect();
     let mono_nucls: Vec<u32> = results.iter().map(|r| r.mono_nucl_count as u32).collect();
     let di_nucls: Vec<u32> = results.iter().map(|r| r.di_nucl_count as u32).collect();
     let longs: Vec<u32> = results.iter().map(|r| r.long_count as u32).collect();
     let totals: Vec<u32> = results.iter().map(|r| r.total_count as u32).collect();
-    let gcs: Vec<f64> = results.iter().map(|r| r.mean_gc).collect();
+    let gcs: Vec<f64> = results.iter().map(BinResult::mean_gc).collect();
     
     Ok((
         ultra_shorts.into_pyarray(py).into(),
@@ -834,7 +832,7 @@ impl FragmentConsumer for GeneFscConsumer {
                 let region_idx = node.metadata.to_owned();
                 
                 // Calculate GC weight
-                let gc_pct = (fragment.gc * 100.0).round() as u8;
+                let gc_pct = (fragment.gc.unwrap_or(0.0) * 100.0).round() as u8;
                 let weight = self.factors.as_ref()
                     .map(|f| f.get_factor(fragment.length, gc_pct))
                     .unwrap_or(1.0);
@@ -994,13 +992,32 @@ mod tests {
             let chrom_id = chrom_map.get_id(norm_chrom("chr1"));
             // One fragment over the target, one inside the gene and off target.
             for start in [10, 500] {
-                let fragment = Fragment { chrom_id, start, end: start + 167, length: 167, gc: 0.5, weight: 1.0 };
+                let fragment = Fragment { chrom_id, start, end: start + 167, length: 167, gc: Some(0.5), gc_count: None };
                 consumer.consume(&fragment);
             }
             let expected = if panel { 1 } else { 2 };
             assert_eq!(consumer.region_counts[0].total, expected as f64, "panel={panel}");
             assert_eq!(consumer.total_fragments, expected, "panel={panel}");
         }
+    }
+
+    /// A bin's mean GC is over the fragments whose GC is known; without one it has none, not 0.
+    #[test]
+    fn a_bins_mean_gc_leaves_out_fragments_of_unknown_gc() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("S.fsc_counts.tsv");
+        let bins: Vec<Region> = (0..3).map(|i| Region::new("1".into(), i * 1000, (i + 1) * 1000)).collect();
+        let mut chrom_map = ChromosomeMap::new();
+        let mut consumer = FscConsumer::new(&bins, &mut chrom_map, PopulationModels::default(), None);
+        let chrom_id = chrom_map.get_id("1");
+        for (start, gc) in [(100, Some(0.4)), (200, Some(0.6)), (300, None), (1_300, None)] {
+            consumer.consume(&Fragment { chrom_id, start, end: start + 167, length: 167, gc, gc_count: None });
+        }
+        consumer.write_output(&path).unwrap();
+        let table = std::fs::read_to_string(&path).unwrap();
+        let total_and_gc: Vec<Vec<&str>> =
+            table.lines().skip(1).map(|row| row.split('\t').skip(9).collect()).collect();
+        assert_eq!(total_and_gc, [["3.0", "0.5000"], ["1.0", "NaN"], ["0.0", "NaN"]]);
     }
 
     /// Without targets the writer has no on-target name to own.

@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - **`--fragment-export` on `extract` and `run-all`: a file with a row for each fragment (#92).**
-  `{sample}.fragments.parquet` has one row for each line of the BED, in its order, and 48 columns
+  `{sample}.fragments.parquet` has one row for each line of the BED, in its order, and 49 columns
   with what the fragment's two reads say of it: how they joined, their spans, indels, MAPQ, base
   quality, `NM` and `AS`; the soft- and hard-clipped bases at each end; the first 8 bases of each
   read, and how many differ from the reference; the raw reads of each strand behind a consensus read
@@ -51,8 +51,7 @@ All notable changes to this project will be documented in this file.
   missing or of low MAPQ, mates across a chunk boundary, end-motif mismatches, family tags, a
   target's edge, an insert of N only, a contig the FASTA lacks. Extraction places 29 of them
   correctly. It loses the two whose R1 is missing or of low MAPQ, because it writes a fragment from
-  its R1 alone; the same fault in R2 loses no fragment. For the insert of N and the absent contig it
-  writes a GC of 0.0, though they have none. All four are pinned, so a fix has to say so.
+  its R1 alone; the same fault in R2 loses no fragment. Both are pinned, so a fix has to say so.
 - **build-pon admits only donors made by its own code, and the PON records the commit (#99).**
   A donor folder or a BED whose record names another commit, names none (a package built
   without one, or a source tree git could not name), says its code had uncommitted changes, or
@@ -249,6 +248,15 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **The fragment BED has a fifth column, each fragment's GC count, and a fragment of unknown GC no
+  longer has GC 0 (#92, breaking).** `gc_count` is how many of the fragment's bases are G or C,
+  without the outer 10 on each side: with the length, what the new GC model looks a fragment up by.
+  It is `.` where the reference does not know one of those bases. The GC fraction beside it is `NA`
+  where the reference knows none of the fragment's bases; it was 0, which nothing told from a
+  measured 0. `mean_gc` in `fsc_counts` leaves such fragments out, and is empty for a bin without a
+  known GC, where it was 0. **A BED of an earlier version is refused: extract the sample again.** A
+  line that cannot be read is an error that names it. Such lines were skipped, or counted at GC 0,
+  without a word. `{sample}.fragments.parquet` has the column too.
 - **`build-gc-reference` counts what the new GC model is fitted against (breaking).** It writes one
   file, `{genome}.{assay}.gc_expected.parquet`, in place of `valid_regions_{genome}.bed.gz` and
   `ref_genome_GC_{genome}.parquet`, which stay shipped for today's factors until the model replaces

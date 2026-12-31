@@ -314,7 +314,8 @@ def temp_bedgz(tmp_path):
 
     with gzip.open(bed, "wt") as f:
         for chrom, start, end, gc in fragments:
-            f.write(f"{chrom}\t{start}\t{end}\t{gc:.4f}\n")
+            counted = round(gc * (end - start - 20))
+            f.write(f"{chrom}\t{start}\t{end}\t{gc:.4f}\t{counted}\n")
 
     pysam.tabix_index(str(bed), preset="bed", force=True)
     return bed

@@ -361,6 +361,7 @@ _FRAGMENTS_COLS: Tuple[ColumnRule, ...] = (
     ColumnRule("consensus_depth_min", sparse_reason=_FGBIO),
     ColumnRule("consensus_error", sparse_reason=_FGBIO),
     metric("gc"),
+    metric("gc_count"),
     ColumnRule(
         "target_overlap_bp",
         vary=Vary.NEVER,

@@ -449,7 +449,7 @@ impl PopulationModels {
 
     /// The weight of `fragment` by its population's model: on-target when `on_target`.
     pub fn weight(&self, fragment: &crate::bed::Fragment, on_target: bool) -> f64 {
-        self.factor(on_target, fragment.length, fragment.gc)
+        self.factor(on_target, fragment.length, fragment.gc.unwrap_or(0.0))
     }
 
     /// The factor for a fragment of `length` bases and GC fraction `gc` in its population's

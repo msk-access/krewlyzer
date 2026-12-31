@@ -215,7 +215,7 @@ Output: `{sample}.FSC.tsv`
 | `long` | float | GC-weighted count (261–400 bp) |
 | `ultra_long` | float | GC-weighted count (401–1000 bp) |
 | `total` | float | GC-weighted total (65–1000 bp) |
-| `mean_gc` | float | Mean GC fraction of fragments in this window |
+| `mean_gc` | float | Mean GC fraction of this window's fragments, without those of unknown GC; empty when none is known |
 
 ### PoN Columns (when `--pon-model` provided)
 
