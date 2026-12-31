@@ -205,11 +205,14 @@ def _anchor_lines(contig: Contig, starts: Iterable[int]) -> List[str]:
 
 
 def _write_data_dir(data: Path, assets: AssetBundle) -> None:
-    """The files a build of the cohort reads from the bundled data, but its GC reference."""
+    """The files a build of the cohort reads from the bundled data, but its GC reference. The lists
+    its GC models leave out are empty: the synthetic genome holds no repeat."""
 
     def folder(category: str) -> Path:
         return data / category / GENOME_DIR
 
+    for left_out in (f"{GENOME}.not_unique", "xs2.gc_mask"):
+        _write_gz(folder("gc") / f"{left_out}.bed.gz", [])
     # Region-MDS genes: one exon per target block, two blocks per gene.
     _write_gz(
         folder("genes") / "xs2.genes.bed.gz",
@@ -301,7 +304,6 @@ def make_cohort(directory: Path, mode: str) -> Cohort:
     regions = directory / "valid_regions.bed.gz"
     _core.gc.generate_valid_regions(str(reference), str(assets.blacklist), str(regions))
     gc = data / "gc" / GENOME_DIR / f"ref_genome_GC_{GENOME}.parquet"
-    gc.parent.mkdir(parents=True)
     _core.gc.generate_ref_genome_gc(str(reference), str(regions), str(gc))
 
     beds = directory / "beds"

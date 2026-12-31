@@ -515,7 +515,7 @@ def extracted(
         blacklist = _write_regions(
             directory / "blacklist.bed", BLACKLIST, settings.prefix
         )
-    count, end, bp, gc, end_on, bp_on, gc_on, counts, _ = (
+    count, end, bp, gc, end_on, bp_on, gc_on, counts, *_ = (
         _core.extract_motif.process_bam_parallel(
             str(bam),
             str(reference),
