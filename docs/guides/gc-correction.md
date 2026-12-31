@@ -299,9 +299,10 @@ _core.gc.compute_and_write_gc_factors(
 
 ## The GC model (not used yet)
 
-!!! note "Library code only"
-    No feature uses this model, and it changes no output: every feature that corrects for GC uses the
-    factors described above. The code is in `gc_model.rs` and `gc_reference.rs`.
+!!! note "Written, not used"
+    Extraction fits this model for each population and writes it
+    ([GC models](../reference/output-files.md#gc-models)). No feature uses it: every feature that
+    corrects for GC uses the factors described above.
 
 The model replaces the factors' bins with exact values: a weight for each fragment length and each
 GC count.

@@ -541,6 +541,35 @@ MEANINGS: Dict[str, Meaning] = {
             "`total` per bin, as the whole-sample counts. Panel bins with few on-target fragments give the noisiest on-target ratios."
         ),
     ),
+    ".gc_model.parquet": Meaning(
+        "The GC model of the sample's off-target fragments, or of all of them for a whole genome: a "
+        "weight for each fragment length and number of G and C bases.",
+        None,
+        "Diagnostic output. A weight far from 1 is a fact about the library, not about the tumour.",
+        why=(
+            "PCR and capture prefer some GC contents, and short fragments differently from long ones. The weights take that out, so they are part of every value that is GC-corrected."
+        ),
+        how=(
+            "The sample's fragments are counted by length and by the G and C bases between their outer 10 bases on each side, and compared with every window of the reference such a fragment could come from: chromosomes 1 to 22, without the blacklist and, for a panel, without 20,000 bases round each target and the repeats its probes also capture. A length with few fragments borrows from its neighbours."
+        ),
+        what=(
+            "`fragments_behind`: how many fragments the weights of a length stand on, and `capped`: where the model asked for more than 10 times up or down and was held there. The record has the shares of the sample that either touches (`gc_widened_share_offtarget`, `gc_capped_share_offtarget`)."
+        ),
+    ),
+    ".gc_model.ontarget.parquet": Meaning(
+        "As the GC model, for the fragments that overlap a target. Written for a panel whose targets "
+        "hold enough fragments for a fit.",
+        None,
+        why=(
+            "Capture has a GC preference of its own, so the off-target weights are wrong for these fragments."
+        ),
+        how=(
+            "As the off-target model, against the windows that overlap a target and no blacklisted region."
+        ),
+        what=(
+            "How it differs from the off-target model: that difference is the capture's."
+        ),
+    ),
     ".correction_factors.parquet": Meaning(
         "The GC bias model extraction fitted: the correction factor for each "
         "fragment-length and GC-content bin. The sample's record "

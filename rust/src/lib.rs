@@ -17,7 +17,8 @@
 //! - **engine**: Generic fragment analysis engine with parallel processing
 //! - **pipeline**: Unified pipeline orchestration for run-all
 //! - **gc_correction**: LOESS-based GC bias correction
-//! - **gc_model**: the GC model that will replace it (key, fit, provenance); no feature uses it yet
+//! - **gc_model**: the GC model that will replace it: key, fit, provenance
+//! - **gc_models**: a run's GC models, one for each population; no feature uses them yet
 //! - **filters**: Read filtering (MAPQ, length, proper pair, duplicates)
 //! - **fragment**: One fragment, joined from both its reads
 //! - **intervals**: The one overlap rule, for the targets and the blacklist
@@ -55,7 +56,8 @@ pub mod pipeline;
 pub mod gc_correction;
 pub mod pon_builder;  // PON aggregation functions
 pub mod gc_reference;
-pub mod gc_model;        // GC key, weights and provenance (no feature uses it yet)
+pub mod gc_model;        // GC key, weights and provenance
+pub mod gc_models;       // The models of one run, one for each population
 pub mod region_entropy;  // TFBS/ATAC size entropy
 pub mod motif_utils;     // Shared motif/sequence utilities
 pub mod region_mds;      // Per-region MDS (Helzer et al.)
@@ -112,6 +114,7 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // The files of regions a run reads once and hands to every step
     m.add_class::<targets::Targets>()?;
     m.add_class::<blacklist::Blacklist>()?;
+    m.add_class::<gc_models::GcFit>()?;
 
     // Unified Pipeline (FSC/FSD/WPS/OCF)
     m.add_function(wrap_pyfunction!(pipeline::run_unified_pipeline, m)?)?;

@@ -1,0 +1,195 @@
+"""The GC models an extraction fits: the files it leaves beside the BED, and what the record says.
+
+A model belongs to the BED it was fitted on and to one population of its fragments. A file the
+record does not name, or a population without a model that nobody was told of, ends as features
+corrected with the wrong weights, or not at all, under a record that says otherwise.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pyarrow.parquet as pq
+import pytest
+
+from conftest import requires_data
+from krewlyzer.assets import AssetManager
+from krewlyzer.core.asset_resolution import read_blacklist
+
+from .pon_donor import extract
+from .runall import SAMPLE, record
+from .synth import BASELINE, Contig, SynthProfile, SynthSample, make_sample
+
+pytestmark = [pytest.mark.invariant, pytest.mark.rust]
+
+OFF, ON = f"{SAMPLE}.gc_model.parquet", f"{SAMPLE}.gc_model.ontarget.parquet"
+
+#: The record's numbers on a population's model.
+NUMBERS = ("fit_fragments", "unweighted_fragments")
+SHARES = ("capped_share", "clamped_share", "widened_share")
+
+
+@pytest.fixture(scope="module")
+def dense(tmp_path_factory) -> SynthSample:
+    """Fragments enough for a model on either half of a panel whose targets are all of chr1."""
+    profile = SynthProfile("dense", 300_000, ((167, 8, 1.0),), seed=7)
+    contigs = (Contig("chr1", 300_000), Contig("chr2", 300_000))
+    sample = make_sample(tmp_path_factory.mktemp("dense"), profile, contigs=contigs)
+    (sample.directory / "chr1.bed").write_text("chr1\t0\t300000\n")
+    return sample
+
+
+@pytest.fixture(scope="module")
+def sparse(tmp_path_factory) -> SynthSample:
+    return make_sample(tmp_path_factory.mktemp("sparse"), BASELINE)
+
+
+def _models(out: Path) -> dict:
+    return {p.name: p.read_bytes() for p in out.iterdir() if ".gc_model." in p.name}
+
+
+def _of(row: dict, population: str) -> dict:
+    """The record's columns on one population's model, by what they say."""
+    names = ("model", *(f"{n}" for n in (*NUMBERS, *SHARES)))
+    return {name: row[f"gc_{name}_{population}"] for name in names}
+
+
+def _warnings(caplog, population: str) -> list:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno >= logging.WARNING
+        and f"No {population} GC model" in r.getMessage()
+    ]
+
+
+def test_a_panel_gets_one_model_for_each_population_on_any_number_of_threads(
+    dense, tmp_path
+):
+    """The two files and their record, from two runs that differ in their threads alone."""
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(Path(__file__).parents[2] / "src"),
+    }
+    runs = {
+        threads: subprocess.Popen(
+            [
+                *(sys.executable, "-c", "from krewlyzer.cli import app; app()"),
+                *("extract", "-i", dense.bam, "-r", dense.reference, "-s", SAMPLE),
+                *("-T", dense.directory / "chr1.bed", "-x", dense.assets.blacklist),
+                *("-o", tmp_path / threads, "-F", "parquet", "--threads", threads),
+            ],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        for threads in ("1", "8")
+    }
+    for run in runs.values():
+        output, _ = run.communicate(timeout=300)
+        assert run.returncode == 0, output[-3000:]
+    one, eight = (_models(tmp_path / threads) for threads in runs)
+    assert set(one) == {OFF, ON}
+    assert one == eight
+    assert one[OFF] != one[ON]
+
+    row = record(tmp_path / "1")
+    hashes = set()
+    for population, name in (("offtarget", OFF), ("ontarget", ON)):
+        said = _of(row, population)
+        assert len(said["model"]) == 64 and int(said["model"], 16)
+        hashes.add(said["model"])
+        rows = pq.read_table(tmp_path / "1" / name).num_rows
+        assert rows > 100_000, "a weight for each length and GC count"
+        assert 100_000 <= said["fit_fragments"] < 200_000, population
+        # The synthetic reference has no N, and every fragment is of a length the model covers.
+        assert said["unweighted_fragments"] == 0
+        assert all(0 <= said[share] <= 1 for share in SHARES), said
+    assert len(hashes) == 2
+    assert row["gc_mask"] == "none", "targets of the test's own have no list of repeats"
+
+
+@requires_data
+@pytest.mark.parametrize("assay", [None, "xs1"], ids=["whole-genome", "panel"])
+def test_the_record_names_the_list_the_off_target_model_leaves_out(
+    sparse, tmp_path, assay
+):
+    out = tmp_path / "out"
+    targets = sparse.assets.targets if assay else None
+    result = extract(sparse, out, targets, *(["--assay", assay] if assay else []))
+    assert result.exit_code == 0, result.output
+    assets = AssetManager("hg19")
+    left_out = assets.gc_mask(assay) if assay else assets.not_unique
+    assert record(out)["gc_mask"] == read_blacklist(left_out).sha256
+
+
+def _panel_no_fragment_reaches(sample: SynthSample) -> Path:
+    targets = sample.directory / "unreached.bed"
+    targets.write_text("chr2\t299990\t299999\n")
+    return targets
+
+
+@requires_data
+@pytest.mark.parametrize(
+    "case, off, on",
+    [
+        ("too few", "fragments to fit it on", "fragments to fit it on"),
+        ("none on target", "fragments to fit it on", "0 fragments to fit it on"),
+        ("no autosome", "none of the chromosomes 1 to 22", "none of the chromosomes"),
+        ("whole genome", "fragments to fit it on", None),
+    ],
+)
+def test_a_population_without_a_model_is_warned_about_with_the_reason(
+    sparse, tmp_path, caplog, case, off, on
+):
+    """One warning each, the same reason in the record, and no file. A whole genome has no on-target
+    fragments, which is no fault."""
+    sample = sparse
+    if case == "no autosome":
+        contigs = (Contig("chrX", 300_000),)
+        sample = make_sample(tmp_path / "x", BASELINE, contigs=contigs)
+        targets = tmp_path / "x.bed"
+        targets.write_text("chrX\t0\t100000\n")
+    elif case == "none on target":
+        targets = _panel_no_fragment_reaches(sample)
+    else:
+        targets = None if case == "whole genome" else sample.assets.targets
+    out = tmp_path / "out"
+    with caplog.at_level(logging.WARNING):
+        result = extract(sample, out, targets)
+    assert result.exit_code == 0, result.output
+    assert _models(out) == {}
+    row = record(out)
+    for population, label, why in (
+        ("offtarget", "off-target", off),
+        ("ontarget", "on-target", on),
+    ):
+        said, warned = _of(row, population), _warnings(caplog, label)
+        if why is None:
+            assert (said["model"], warned) == ("none:not panel mode", [])
+            continue
+        assert said["model"].startswith("none:") and why in said["model"]
+        assert len(warned) == 1 and said["model"][len("none:") :] in warned[0]
+        assert said["unweighted_fragments"] == 0
+        assert all(math.isnan(said[share]) for share in SHARES), said
+
+
+def test_no_model_is_fitted_when_correction_is_off(dense, tmp_path, caplog):
+    out = tmp_path / "out"
+    with caplog.at_level(logging.WARNING):
+        result = extract(dense, out, dense.directory / "chr1.bed", "--no-gc-correct")
+    assert result.exit_code == 0, result.output
+    assert _models(out) == {}
+    row = record(out)
+    for population, label in (("offtarget", "off-target"), ("ontarget", "on-target")):
+        said = _of(row, population)
+        assert said["model"] == "none:gc correction disabled"
+        assert said["fit_fragments"] == 0
+        assert _warnings(caplog, label) == [], "the user asked for it"
+    assert row["gc_mask"] == "none"

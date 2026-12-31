@@ -46,6 +46,14 @@ All notable changes to this project will be documented in this file.
   100-base read cannot be placed in (hg19 and hg38, from UCSC's tracks); for XS1 and XS2, the
   off-target repeats their probes also capture (hg19). It also gains the counted windows of XS1,
   XS2 and whole genomes on hg19, so that a run need not count them.
+- **Extraction fits that GC model for each population of fragments (#92).** With GC correction on it
+  writes `{sample}.gc_model.parquet` and, for a panel, `{sample}.gc_model.ontarget.parquet`, fitted on
+  the BED's own lines, and warns of a population without one, with the reason. The record gains, for
+  each population, the model's hash or `none:<reason>`, how many fragments it was fitted on and has
+  no weight for, and three shares that say where the fit is thin; and `gc_mask`, the list its
+  regions leave out. Without a saved count of the model's windows (hg38, or targets krewlyzer does
+  not ship) the run counts them, which takes minutes for a whole genome;
+  `krewlyzer build-gc-reference` saves them.
 - **Simulated BAMs with known answers, and extraction scored on them (#92).** Each of 31 fragments
   is one case extraction can get wrong (`tests/invariants/truth.py`): clips, indels, either mate
   missing or of low MAPQ, mates across a chunk boundary, end-motif mismatches, family tags, a

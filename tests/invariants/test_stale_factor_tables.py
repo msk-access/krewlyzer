@@ -1,4 +1,4 @@
-"""A GC factor table must never outlive the BED it was fitted on.
+"""A GC factor table or model must never outlive the BED it was fitted on.
 
 The resolver finds a sample's table in any format, Parquet first. Nothing removed the tables an
 earlier run left in the same directory, so a rerun reused the old run's weights whenever it wrote
@@ -17,7 +17,12 @@ from pathlib import Path
 import pytest
 
 from conftest import requires_data
-from krewlyzer.core.gc_assets import FACTOR_KINDS, POPULATIONS, factor_table_base
+from krewlyzer.core.gc_assets import (
+    FACTOR_KINDS,
+    POPULATIONS,
+    factor_table_base,
+    gc_model_path,
+)
 from krewlyzer.core.sample_processor import extract_sample, extract_to_folder
 
 from .synth import make_sample
@@ -32,14 +37,16 @@ def _plant_stale_tables(directory: Path, sample: str):
         base = factor_table_base(directory, sample, population)
         for _, ext in FACTOR_KINDS:
             path = Path(f"{base}{ext}")
-            path.write_text("an earlier run's table\n")
             planted.append(path)
+        planted.append(gc_model_path(directory, sample, population))
+    for path in planted:
+        path.write_text("an earlier run's table\n")
     return planted
 
 
 # GC correction is on by default, and a run without the bundled GC reference fails.
 @requires_data
-def test_a_fresh_extraction_removes_the_earlier_runs_factor_tables(tmp_path):
+def test_a_fresh_extraction_removes_the_earlier_runs_gc_tables(tmp_path):
     sample = make_sample(tmp_path / "s")
     out = tmp_path / "out"
     planted = _plant_stale_tables(out, "s")

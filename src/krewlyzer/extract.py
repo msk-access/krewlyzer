@@ -328,6 +328,9 @@ def extract(
         logger.info(f"Metadata: {written['metadata']}")
         if result.fragments_path is not None:
             logger.info(f"Fragments file: {result.fragments_path}")
+        for kind in ("gc_model", "gc_model_ontarget"):
+            if kind in written:
+                logger.info(f"GC model: {written[kind]}")
         if "gc_factors" in written:
             logger.info(
                 f"Correction factors: {factor_table_base(output, sample_name, 'off_target')}.*"

@@ -58,6 +58,50 @@ class Blacklist(_RegionFile):
     @staticmethod
     def read(path: str | PathLike[str]) -> Blacklist: ...
 
+@final
+class GcFit:
+    """The GC model of one population of a run's fragments, or why it has none."""
+
+    @property
+    def reason(self) -> str | None:
+        """Why there is no model; None when there is one, and then ``sha256`` and the shares are set."""
+        ...
+
+    @property
+    def sha256(self) -> str | None:
+        """The model's compatibility hash: that of what it was fitted against and how, not of the
+        sample. Samples are comparable only when theirs are equal."""
+        ...
+
+    @property
+    def fit_fragments(self) -> int:
+        """The fragments it was fitted on, or that there were to fit one on."""
+        ...
+
+    @property
+    def unweighted_fragments(self) -> int:
+        """The population's fragments the model has no weight for; 0 without a model."""
+        ...
+
+    @property
+    def capped_share(self) -> float | None:
+        """The share of the fitted fragments' weight that is held at the cap."""
+        ...
+
+    @property
+    def clamped_share(self) -> float | None:
+        """The share of the fitted fragments' weight taken from the nearest GC with a fit."""
+        ...
+
+    @property
+    def widened_share(self) -> float | None:
+        """The share of the fitted fragments at lengths that borrowed from more neighbours."""
+        ...
+
+    def write(self, path: str | PathLike[str]) -> None:
+        """Write the model as Parquet. An ``OSError`` when it cannot be written, or there is none."""
+        ...
+
 def configure_threads(num_threads: int = 0) -> None:
     """Configure the global Rayon thread pool used by all Rust compute kernels.
 
@@ -162,6 +206,9 @@ class extract_motif:
         gc_correct: bool = True,
         output_fragments_path: str | None = None,
         fragments_settings: dict[str, str] | None = None,
+        gc_genome: str | None = None,
+        gc_mask: Blacklist | None = None,
+        gc_expected: str | PathLike[str] | None = None,
     ) -> tuple[
         int,  # fragment count
         dict[str, int],  # end_motifs (off-target)
@@ -174,15 +221,23 @@ class extract_motif:
         dict[
             tuple[int, int], int
         ],  # gc_expected_ontarget: what the on-target model is fitted against
+        dict[str, GcFit],  # the GC models, by population
     ]:
         """Extract fragments and motifs from a BAM in parallel.
 
-        Returns a 9-tuple of (fragment_count, end_motifs, bp_motifs, gc_obs, end_motifs_on,
-        bp_motifs_on, gc_obs_on, fragment_counts, gc_expected_on). ``gc_expected_on`` counts the
+        Returns a 10-tuple of (fragment_count, end_motifs, bp_motifs, gc_obs, end_motifs_on,
+        bp_motifs_on, gc_obs_on, fragment_counts, gc_expected_on, gc_fits). ``gc_expected_on`` counts the
         fragments the targets could yield (each bin's midpoint length, inside the contig, clear of
         the blacklist), keyed as ``gc_obs_on``; empty without targets, without the BED, or when
         ``gc_correct`` is false and no model is to be fitted against them. Target
         regions match with or without a leading `chr`.
+
+        ``gc_genome`` is the assembly's name, which the GC models carry. With it, a model is fitted for
+        each population on the BED's lines (without a BED it is a ``ValueError``): ``gc_fits`` has
+        ``off_target`` and, with targets, ``on_target``. The off-target one leaves out the regions of
+        ``gc_mask`` too, and takes its expected counts from ``gc_expected``, a file of
+        `gc.write_expected_counts`, when they are those of this run's territory and reference;
+        else it counts them.
 
         ``output_fragments_path`` is written as Parquet beside the BED, row for line, with the rest
         of what is known of each fragment; without a BED it is a ``ValueError``. Its file metadata

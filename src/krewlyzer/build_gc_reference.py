@@ -87,7 +87,7 @@ def build_gc_reference(
         targets, _ = resolve_target_regions(
             target_regions, assay, False, assets, log=logger
         )
-        territory = resolve_off_target_territory(assets, assay, targets, blacklist)
+        territory = resolve_off_target_territory(assets, assay, targets)
         assert territory.saved is not None  # targets came with an assay
         output_dir.mkdir(parents=True, exist_ok=True)
         out = output_dir / territory.saved.name
@@ -95,7 +95,7 @@ def build_gc_reference(
             str(reference),
             assets.file_prefix,
             targets,
-            territory.excluded,
+            [blacklist, *([territory.mask] if territory.mask else [])],
             str(out),
         )
     except (ValueError, OSError, RuntimeError) as e:

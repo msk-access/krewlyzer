@@ -366,7 +366,7 @@ def test_a_rerun_stopped_after_extraction_leaves_no_table_of_the_earlier_code(
         ("remove_earlier_tables", 1, True),
         # The BED's tables are left with no record, which the retry refuses.
         ("remove_earlier_tables", 2, False),
-        ("remove_factor_tables", 1, True),
+        ("remove_gc_tables", 1, True),
     ],
     ids=["first-removal", "second-removal", "factor-tables"],
 )

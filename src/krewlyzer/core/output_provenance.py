@@ -757,15 +757,20 @@ def refuse_links_where_extraction_writes(output_dir: Path, sample: str) -> None:
     Extraction now moves its files in (`sample_processor.extract_to_folder`), which replaces a link
     rather than writing through it. But a linked file is still read as b's by every check and
     stage, and the record is stamped in place, through a link into a/. Checked: the BED and its
-    index, the fragments file, every copy of the record, and every GC factor table (removed as a
-    run moves its own in).
+    index, the fragments file, every copy of the record, and every GC factor table and model (removed
+    as a run moves its own in).
 
     Called first by `extract` and run-all, before any check reads the folder. Raises
     `LinkedOutput` naming each link; the files they point to are left as they are.
     """
     from krewlyzer.validate.contract import FRAGMENTS_TABLE
 
-    from .gc_assets import FACTOR_KINDS, POPULATIONS, factor_table_base
+    from .gc_assets import (
+        FACTOR_KINDS,
+        POPULATIONS,
+        factor_table_base,
+        gc_model_path,
+    )
 
     folder = Path(output_dir)
     paths = [
@@ -778,6 +783,7 @@ def refuse_links_where_extraction_writes(output_dir: Path, sample: str) -> None:
         for population in POPULATIONS
         for _, ext in FACTOR_KINDS
     ]
+    paths += [gc_model_path(folder, sample, population) for population in POPULATIONS]
     linked = [p.name for p in paths if p.is_symlink()]
     if linked:
         raise LinkedOutput(

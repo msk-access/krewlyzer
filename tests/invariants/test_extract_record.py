@@ -107,7 +107,7 @@ def test_extract_into_a_run_all_folder_is_refused(sample, tmp_path):
     assert result.exit_code == 1, result.output
     assert "Traceback" not in result.output
     assert _files(out) == before, "a refused extract wrote into the folder"
-    assert record(out) == kept
+    pd.testing.assert_series_equal(pd.Series(record(out)), pd.Series(kept))
 
 
 def test_extract_into_a_folder_a_single_tool_recorded_into_is_refused(sample, tmp_path):

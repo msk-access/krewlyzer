@@ -13,13 +13,17 @@ tool takes its table by name (`--correction-factors`).
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Mapping, Optional
 import logging
 
-from krewlyzer._core import Blacklist, Targets
+from krewlyzer._core import Blacklist, GcFit, Targets
 
 from .asset_resolution import read_blacklist
-from .output_provenance import bed_as_extracted, extraction_wrote_none_beside
+from .output_provenance import (
+    bed_as_extracted,
+    extraction_wrote_none_beside,
+    regions_digest,
+)
 
 logger = logging.getLogger("krewlyzer.core.gc_assets")
 
@@ -108,17 +112,17 @@ def require_gc_reference(assets) -> Path:
 
 @dataclass(frozen=True)
 class OffTargetTerritory:
-    """What the off-target GC model leaves out beside the targets and 20,000 bases round each, and
-    where its expected counts are saved, if they are."""
+    """What the off-target GC model leaves out beside the run's blacklist and 20,000 bases round
+    each target, and where its expected counts are saved, if they are."""
 
-    excluded: "tuple[Blacklist, ...]"
+    mask: Optional[Blacklist]
     saved: Optional[Path]
 
 
 def resolve_off_target_territory(
-    assets, assay: Optional[str], targets: "Optional[Targets]", blacklist: Blacklist
+    assets, assay: Optional[str], targets: "Optional[Targets]"
 ) -> OffTargetTerritory:
-    """The lists a run's off-target GC model leaves out, each read once: its blacklist, and
+    """The list a run's off-target GC model leaves out beside its blacklist:
 
     - for a whole genome, the places a 100-base read cannot be placed in. Extraction drops reads
       that match several places, so few fragments or none may come from there, which would pass for
@@ -153,8 +157,29 @@ def resolve_off_target_territory(
             f"There is no list of captured repeats for {assay or 'these targets'}: probes also pull "
             "in off-target repeats, and the off-target GC model may take that for GC bias"
         )
-        return OffTargetTerritory((blacklist,), saved)
-    return OffTargetTerritory((blacklist, bundled(left_out)), saved)
+        return OffTargetTerritory(None, saved)
+    return OffTargetTerritory(bundled(left_out), saved)
+
+
+def saved_expected_counts(territory: OffTargetTerritory) -> Optional[Path]:
+    """The file the off-target model's expected counts are saved in; None when there is none, and
+    the extraction counts them. Raises ValueError for a Git LFS pointer."""
+    from krewlyzer.assets import is_lfs_pointer
+
+    saved = territory.saved
+    if saved is None or not saved.is_file():
+        logger.info(
+            "The counts the off-target GC model is fitted against are not saved for this genome and "
+            "these targets, so this run makes them: minutes for a whole genome. "
+            "`krewlyzer build-gc-reference` saves them"
+        )
+        return None
+    if is_lfs_pointer(saved):
+        raise ValueError(
+            f"{saved.name} is a Git LFS pointer, not the file: run `git lfs pull` in the data "
+            f"clone. {GC_REFERENCE_WAYS_OUT}"
+        )
+    return saved
 
 
 #: The populations a GC factor table is fitted on. Panel runs fit both.
@@ -165,6 +190,62 @@ FACTOR_KINDS = (("parquet", ".parquet"), ("tsv.gz", ".tsv.gz"), ("tsv", ".tsv"))
 NOT_EXTRACTIONS = "beside the BED but not extraction's, whose record says it wrote none"
 #: Why no table is used: the run turned GC correction off (`--no-gc-correct`).
 GC_DISABLED = "gc correction disabled"
+#: Why a run without targets has nothing on-target.
+NOT_PANEL = "not panel mode"
+
+
+def gc_model_path(directory: Path, sample: str, population: str) -> Path:
+    """The file of the GC model an extraction fitted for ``population``, one of `POPULATIONS`."""
+    from krewlyzer.validate.contract import GC_MODEL_TABLES
+
+    return Path(directory) / f"{sample}{GC_MODEL_TABLES[population]}"
+
+
+def write_gc_models(
+    fits: Mapping[str, GcFit], directory: Path, sample: str
+) -> Dict[str, Path]:
+    """Write the GC models an extraction fitted, and warn of each population without one, with the
+    reason. Returns the files written, by population."""
+    written = {}
+    for population, fit in fits.items():
+        label = population.replace("_", "-")
+        if fit.reason is not None:
+            logger.warning(f"No {label} GC model for {sample}: {fit.reason}")
+            continue
+        path = gc_model_path(directory, sample, population)
+        fit.write(path)
+        written[population] = path
+        logger.info(
+            f"Wrote the {label} GC model: {path.name}, fitted on {fit.fit_fragments:,} fragments"
+        )
+    return written
+
+
+def gc_model_fields(
+    fits: Mapping[str, GcFit], mask: Optional[Blacklist]
+) -> Dict[str, Any]:
+    """The record's columns on the GC models of an extraction: for each population its model's hash
+    or why it has none, and what the fit says of itself. ``fits`` is empty when correction was off.
+    """
+    fields: Dict[str, Any] = {"gc_mask": regions_digest(mask) or "none"}
+    for population in POPULATIONS:
+        tag = population.replace("_", "")  # off_target -> offtarget
+        fit = fits.get(population)
+        if fit is None:
+            reason: Optional[str] = NOT_PANEL if fits else GC_DISABLED
+        else:
+            reason = fit.reason
+        fields[f"gc_model_{tag}"] = (
+            f"none:{reason}" if fit is None or reason else fit.sha256
+        )
+        fields[f"gc_fit_fragments_{tag}"] = fit.fit_fragments if fit else 0
+        fields[f"gc_unweighted_fragments_{tag}"] = (
+            fit.unweighted_fragments if fit else 0
+        )
+        for share in ("capped_share", "clamped_share", "widened_share"):
+            value = getattr(fit, share) if fit else None
+            fields[f"gc_{share}_{tag}"] = float("nan") if value is None else value
+    return fields
 
 
 def factor_table_base(directory: Path, sample: str, population: str) -> Path:
@@ -181,8 +262,9 @@ def factor_table_base(directory: Path, sample: str, population: str) -> Path:
     return Path(directory) / f"{sample}{suffix}"
 
 
-def remove_factor_tables(directory: Path, sample: str) -> list:
-    """Remove a sample's factor tables, in every format, before a run's own take their place.
+def remove_gc_tables(directory: Path, sample: str) -> list:
+    """Remove a sample's factor tables, in every format, and its GC models, before a run's own take
+    their place.
 
     Called as an extraction moves its BED in (`sample_processor._move_extraction_in`), not
     before it starts: a run that fails leaves the earlier tables with the BED they were fitted on.
@@ -200,9 +282,13 @@ def remove_factor_tables(directory: Path, sample: str) -> list:
             if path.exists():
                 path.unlink()
                 removed.append(path)
+        model = gc_model_path(directory, sample, population)
+        if model.exists():
+            model.unlink()
+            removed.append(model)
     if removed:
         logger.info(
-            f"Removed {len(removed)} GC factor table(s) left by an earlier run: "
+            f"Removed {len(removed)} GC table(s) left by an earlier run: "
             + ", ".join(p.name for p in removed)
         )
     return removed
@@ -298,7 +384,7 @@ def resolve_feature_gc_tables(
     on = (
         resolve_gc_factors(bed_path, "on_target")
         if panel_mode
-        else GcFactorsChoice(None, "none", "not panel mode")
+        else GcFactorsChoice(None, "none", NOT_PANEL)
     )
     # Found must mean usable. The consumers of these tables (gene FSC, panel WPS, TFBS, ATAC) each
     # catch their own failure and carry on, so an unreadable table that merely existed made every
