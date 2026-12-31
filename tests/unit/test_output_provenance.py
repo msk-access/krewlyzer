@@ -215,7 +215,8 @@ def test_a_different_gc_choice_is_refused_and_two_nones_are_not(tmp_path):
         "gc_correction_applied_ontarget": False,
     }
     a, b = (
-        GcModelChoice(tmp_path / "S1.gc_model.parquet", sha * 64) for sha in ("a", "b")
+        GcModelChoice(tmp_path / "S1.gc_model.parquet", {"sha256": sha * 64})
+        for sha in ("a", "b")
     )
     none = GcModelChoice(reason="no .gc_model.parquet beside the BED")
 

@@ -120,7 +120,7 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // GC models: what they are fitted against, and their files
     let gc_mod = PyModule::new(m.py(), "gc")?;
     gc_mod.add_function(wrap_pyfunction!(gc_reference::write_expected_counts, &gc_mod)?)?;
-    gc_mod.add_function(wrap_pyfunction!(gc_models::gc_model_sha256, &gc_mod)?)?;
+    gc_mod.add_function(wrap_pyfunction!(gc_models::gc_model_identity, &gc_mod)?)?;
     m.add_submodule(&gc_mod)?;
     
     // PON Builder submodule (aggregation functions)

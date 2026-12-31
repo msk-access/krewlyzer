@@ -9,7 +9,7 @@ run_features' choice; the single `mfsd` tool reads a BAM, so it takes its models
 (`output_provenance.refuse_a_different_gc_choice`).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 import logging
@@ -135,6 +135,8 @@ def saved_expected_counts(territory: OffTargetTerritory) -> Optional[Path]:
 
 #: The populations a GC model is fitted on. Panel runs fit both.
 POPULATIONS = ("off_target", "on_target")
+#: What the GC model of each population is known by (`_core.gc.gc_model_identity`).
+GcIdentities = Dict[str, Dict[str, str]]
 #: Why no model is used: the run turned GC correction off (`--no-gc-correct`).
 GC_DISABLED = "gc correction disabled"
 #: Why a run without targets has nothing on-target.
@@ -178,7 +180,13 @@ def gc_model_fields(
     did (`output_provenance.gc_fields`). It is written before any feature exists, so that a single
     tool that would correct otherwise stops.
     """
-    fields: Dict[str, Any] = {"gc_mask": regions_digest(mask) or "none"}
+    identities = {population: fit.identity or {} for population, fit in fits.items()}
+    fields: Dict[str, Any] = {
+        "gc_mask": regions_digest(mask) or "none",
+        "gc_reference_sha256": next(
+            (each["reference_sha256"] for each in identities.values() if each), ""
+        ),
+    }
     for population in POPULATIONS:
         tag = population.replace("_", "")  # off_target -> offtarget
         fit = fits.get(population)
@@ -186,9 +194,9 @@ def gc_model_fields(
             reason: Optional[str] = NOT_PANEL if fits else GC_DISABLED
         else:
             reason = fit.reason
-        fields[f"gc_model_{tag}"] = (
-            f"none:{reason}" if fit is None or reason else fit.sha256
-        )
+        identity = identities.get(population, {})
+        fields[f"gc_model_{tag}"] = identity.get("sha256", f"none:{reason}")
+        fields[f"gc_territory_{tag}"] = identity.get("territory_sha256", "")
         fields[f"gc_correction_applied_{tag}"] = fit is not None and not reason
         fields[f"gc_fit_fragments_{tag}"] = fit.fit_fragments if fit else 0
         fields[f"gc_unweighted_fragments_{tag}"] = (
@@ -198,6 +206,31 @@ def gc_model_fields(
             value = getattr(fit, share) if fit else None
             fields[f"gc_{share}_{tag}"] = float("nan") if value is None else value
     return fields
+
+
+def recorded_identities(row: Mapping[str, Any]) -> GcIdentities:
+    """What each GC model of a sample is known by, from its record's ``row`` (`gc_model_fields`):
+    one for each population it must have a model of."""
+    return {
+        population: {
+            "sha256": row[f"gc_model_{population.replace('_', '')}"],
+            "reference_sha256": row["gc_reference_sha256"],
+            "territory_sha256": row[f"gc_territory_{population.replace('_', '')}"],
+        }
+        for population in gc_populations_needed(bool(row["panel_mode"]))
+    }
+
+
+def what_differs(ours: Mapping[str, str], theirs: Mapping[str, str]) -> str:
+    """In words, why the hashes of two GC models differ, from what each is known by."""
+    parts = {
+        "reference_sha256": "the reference",
+        "territory_sha256": (
+            "the regions they are fitted on (targets, blacklist and repeats)"
+        ),
+    }
+    differing = [words for part, words in parts.items() if ours[part] != theirs[part]]
+    return " and ".join(differing) or "how they are fitted"
 
 
 def remove_gc_models(directory: Path, sample: str) -> list:
@@ -231,7 +264,8 @@ class GcModelChoice:
     """The GC model a run weighs one population's fragments by, or why there is none."""
 
     path: Optional[Path] = None
-    sha256: str = ""  # the model's compatibility hash (`_core.gc.gc_model_sha256`)
+    #: What it is known by (`_core.gc.gc_model_identity`); empty without one.
+    identity: Mapping[str, str] = field(default_factory=dict)
     reason: str = (
         ""  # why there is none; never a filename (filenames carry the sample ID)
     )
@@ -239,6 +273,11 @@ class GcModelChoice:
     @property
     def found(self) -> bool:
         return self.path is not None
+
+    @property
+    def sha256(self) -> str:
+        """The model's compatibility hash, or "" without one."""
+        return self.identity.get("sha256", "")
 
     def __str__(self) -> str:
         """As a message says it, and as the record's `gc_model_*` does, but for a shorter hash."""
@@ -286,18 +325,19 @@ def resolve_gc_models(
                 reason=missing + (", though its record names one" if named else "")
             )
         try:
-            sha256 = _core.gc.gc_model_sha256(path)
+            identity = _core.gc.gc_model_identity(path)
         except ValueError as e:
             raise RuntimeError(
                 f"{e}; refusing to run rather than record a correction that did not happen"
             ) from None
-        if named and named != sha256:
+        choice = GcModelChoice(path, identity)
+        if named and named != choice.sha256:
             raise RuntimeError(
                 f"{path.name} is not the GC model the record beside the BED names "
                 f"({named[:12] if not named.startswith('none') else named}; the file's is "
-                f"{sha256[:12]}). Extract the sample again"
+                f"{choice}). Extract the sample again"
             )
-        return GcModelChoice(path, sha256)
+        return choice
 
     return {population: resolve(population) for population in POPULATIONS}
 

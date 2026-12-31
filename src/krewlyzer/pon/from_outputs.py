@@ -45,7 +45,11 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import pandas as pd
 
-from krewlyzer.core.gc_assets import gc_populations_needed
+from krewlyzer.core.gc_assets import (
+    GcIdentities,
+    gc_populations_needed,
+    recorded_identities,
+)
 from krewlyzer.core.output_provenance import (
     CONFIGURATION_FIELDS,
     comparable_setting,
@@ -263,6 +267,10 @@ class CollectedInputs:
     #: record says its motifs were unavailable, which only a fragment BED leaves them, and
     #: ``"bam"`` otherwise (`cohort_kind`).
     input_kinds: List[str] = field(default_factory=list)
+
+    #: The GC models each donor was corrected with, in the order of `sample_ids`. The build stops
+    #: unless they are the same (`build._stop_unless_corrected_alike`).
+    gc_models: List[GcIdentities] = field(default_factory=list)
 
     #: Per input above, one reason for each donor left out of it because its record says the stage
     #: that writes the input did not run: ``"gene_fsc failed (KeyError)"``. Reasons only, never
@@ -532,6 +540,16 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
         if not bool(row.get(f"gc_correction_applied_{tag}", False)):
             return f"not GC-corrected, {label} (it was run with --no-gc-correct)"
     return None
+
+
+def donor_gc_models(record: Path) -> GcIdentities:
+    """The GC models of a donor `gc_reason` admits, by population, as its record at ``record`` (a
+    path without its extension) names them. Raises `UnreadableTableError` when it cannot be read.
+    """
+    meta = _read_record(record)
+    assert meta is not None and not meta.empty, "gc_reason admits no donor without one"
+    row: Dict[Any, Any] = meta.iloc[0].to_dict()
+    return recorded_identities(row)
 
 
 BLACKLIST_COLUMN = "filters_blacklist_sha256"
@@ -994,6 +1012,7 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     donor = CollectedInputs(
         sample_ids=[stem],
         input_kinds=[kind],
+        gc_models=[donor_gc_models(sample_dir / f"{stem}.metadata")],
     )
 
     def path(name: str) -> Path:

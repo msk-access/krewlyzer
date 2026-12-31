@@ -347,9 +347,12 @@ appear.
 Every run resolves its PON and loads it before any work, and stops on one it cannot score
 against: a `--pon-model` that is not there, a PON it cannot load, one older than the version
 floor ([Version compatibility](../reference/pon-models.md#version-compatibility)), one built
-for another assay, or one built on other targets than the run's. `check-pon` takes run-all's PON
-and targets options, resolves them and loads the PON by the same code, and makes that refusal
-once, so a pipeline can make it before any sample starts: the
+for another assay, one built on other targets than the run's, or one that does not name the GC
+models its donors were corrected with
+([GC model compatibility](../reference/pon-models.md#gc-model-compatibility)). `check-pon` takes
+run-all's PON and targets options, resolves them and loads the PON by the same code, and makes that
+refusal once, so a pipeline can make it before any sample starts. It cannot compare a sample's own
+GC models, which extraction fits: each sample is held to them once it is extracted. The
 Nextflow pipeline runs it before any sample, and a refusal stops the run. Refused by each sample
 instead, a retry-then-ignore policy turned it into a run that finished with no samples.
 
@@ -7284,7 +7287,10 @@ Both BAM/CRAM and BED.gz inputs are supported:
     but extraction fits one, and a donor without them is refused: the build stops, or with
     `--allow-failures` leaves that donor out. Its record (`{sample}.metadata.*`) must name them, as a
     `--from-outputs` donor folder's must: a BED whose record says there was none, or was written
-    before extraction fitted them, is refused before any donor is read.
+    before extraction fitted them, is refused before any donor is read. BED donors whose models
+    differ stop the build there too, with `--allow-failures` or without: the donors of one PON are
+    corrected alike, so extract them with one reference, blacklist, assay and krewlyzer version,
+    the ones the build has. The build compares its BAM donors with them once those are extracted.
 
 !!! warning "A BED.gz donor needs its record, naming the PON's blacklist, read filters, genome and target BED"
     The build does not extract a BED, so neither its blacklist (`-x`, or the genome's bundled
@@ -7817,7 +7823,10 @@ shipped. Each took 2 to 4 minutes on 16 cores.
 
 A PON corrects nothing. Each sample is corrected with its own models, and a PON's baselines are
 fitted to donors corrected the same way: that is why uncorrected features, or a population
-without a model, are not scored against one ([above](#disable-gc-correction)). A run scored against a PON
+without a model, are not scored against one ([above](#disable-gc-correction)). The PON names the
+models its donors were corrected with, and a sample corrected with others is refused, with what
+differs: the reference, the regions, or how they are fitted
+([GC model compatibility](../reference/pon-models.md#gc-model-compatibility)). A run scored against a PON
 also refuses models from an extraction older than the PON's floor, or from one that recorded no
 release beside the BED ([Version compatibility](../reference/pon-models.md#version-compatibility)). FSC divides each
 channel by the PON's baseline for it, from its `gc_bias` block (`gc_bias_ontarget` on target),
@@ -11706,6 +11715,8 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `filters_skip_duplicates` / `filters_require_proper_pair` | bool | Whether the run skipped duplicate reads and required proper pairs (`--[no-]skip-duplicates` / `--[no-]require-proper-pair`), in extraction and in mFSD alike. New in this release, so a record holding them is one whose filters can be trusted |
 | `filters_blacklist_sha256` | str | The SHA-256 of the blacklist file the extraction applied (`--exclude-regions`, else the genome's bundled one), by its bytes: the same file at another path gives the same value, an edited one another. Empty when none was applied. New in this release |
 | `gc_model_offtarget` / `gc_model_ontarget` | str | The [GC model](#gc-models) of each population, by the SHA-256 of what it was fitted against and how: the reference, the regions, the trim and the fit. Two samples whose values differ were not corrected alike. `none:<reason>` for a population without one. Written by extraction; a later tool whose models differ stops before writing ([GC correction](../guides/gc-correction.md#which-model-a-feature-uses)). New in this release, as are the rows on the GC model that follow |
+| `gc_reference_sha256` | str | The reference the GC models were fitted against, by the SHA-256 of its autosomes' names (without `chr`), lengths and bases. With the next row, what says why two samples' models differ: samples that agree on both were fitted in different ways. Empty without a model, as is the next row |
+| `gc_territory_offtarget` / `gc_territory_ontarget` | str | The regions each population's model was fitted on, by the SHA-256 of their intervals: they follow from the targets, the blacklist and, off target, `gc_mask` |
 | `gc_correction_applied_offtarget` / `gc_correction_applied_ontarget` | bool | Whether that population's features are corrected with that model. `False` without one, and where run-all's `--no-gc-correct` left one unused. It does not describe a single `mfsd`, which takes its models by name |
 | `gc_fit_fragments_offtarget` / `gc_fit_fragments_ontarget` | int | The fragments the model was fitted on, or that there were for one: those in the regions it is fitted against, with a GC count and a length from 40 to 1,000 bp |
 | `gc_unweighted_fragments_offtarget` / `gc_unweighted_fragments_ontarget` | int | The population's fragments that the model has no weight for: the reference does not know all the bases that count, or the length is outside 40-1,000 bp. They are left out of every GC-weighted value; mFSD's raw counts hold them. 0 without a model |
@@ -12024,6 +12035,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | `input_kind` | `bam`, `bed` or `mixed` — what the cohort was read from, as its donors' records say (a donor whose motifs were `unavailable` was read from a fragment BED), so the gate can tell a block that was never asked for from one that failed. A PON `--from-outputs` built before it read the records says `outputs`, which the gate takes as read from BAMs: that route then refused a donor without motif tables, which only a BAM gives |
 | `n_samples` | The donors the PON was built from: not one it refused, or one that failed under `--allow-failures` |
 | `baseline_donors` | Per baseline, how many of those donors it was built from and why it left out any of the rest, as JSON: `{"fsc_gene_baseline": {"used": 20, "excluded": {"gene_fsc failed (KeyError)": 1}}, ...}`. `validate-pon` holds each baseline to the floor `n_samples` is held to |
+| `gc_models` | The [GC models](output-files.md#gc-models) every donor was corrected with, as JSON: for each population its hash, and the hashes of the reference and the regions it was fitted against. A sample corrected with others is refused (see [GC model compatibility](#gc-model-compatibility)) |
 | `build_date`, `assay`, `panel_mode` | As named |
 | `target_regions_file`, `target_regions_sha256` | The target BED the PON was built for, by name and by its intervals (`""` without one). Its donors were run with those intervals; a run on other targets is refused (see [Targets compatibility](#targets-compatibility)) |
 
@@ -12050,9 +12062,11 @@ write its features unscored.
 KREWLYZER_ALLOW_OLD_PON=1 krewlyzer run-all ...
 ```
 
-It lifts both version checks, the PON's and the GC models', and nothing else: models whose record
-cannot be read are still refused, and a panel PON built before the targets digest is still
-refused by the [targets check](#targets-compatibility) below.
+It lifts both version checks, the PON's and the GC models', and lets a PON that names no GC models
+score (see [GC model compatibility](#gc-model-compatibility)). It lifts nothing else: models whose
+record cannot be read, or that differ from the ones the PON names, are still refused, and a panel
+PON built before the targets digest is still refused by the
+[targets check](#targets-compatibility) below.
 
 The escape hatch exists on purpose. Without a documented way out, someone who
 genuinely wants an old model for comparison edits the Parquet instead, and then
@@ -12074,6 +12088,28 @@ targets, or pass `--skip-pon` to write the features unscored.
 There is no override, unlike the version check's `KREWLYZER_ALLOW_OLD_PON`, on purpose: a
 z-score against baselines fitted to other regions measures nothing, and `--skip-pon` already
 writes everything else.
+
+### GC model compatibility
+
+**A sample corrected with other GC models than the PON's donors is refused** before any table is
+scored. Two models of one hash were fitted against the same reference and the same regions, in the
+same way; the features of a sample whose hash differs are not on the scale of the PON's baselines.
+The PON names the model of each population its donors were corrected with (`gc_models`), and
+run-all, the tools on the unified pipeline and `region-entropy` compare the sample's own with them,
+off target and, for a panel, on target. The refusal says what differs:
+
+| It says they differ in | Look at |
+|---|---|
+| the reference | the FASTA the sample was extracted with (`--reference`) |
+| the regions they are fitted on | the targets, the blacklist (`--exclude-regions`), and the list of captured repeats, which the assay picks (`--assay`) |
+| how they are fitted | the krewlyzer version: a release that changes the fit changes the hash |
+
+Extract the sample as the donors were, pass a PON whose donors were extracted as it was, or pass
+`--skip-pon` to write its features unscored. `motif` and `region-mds` score features nothing
+GC-weights, and do not compare the models.
+
+A PON built before it named them cannot show how its donors were corrected, and is refused before
+any work, by run-all and by [`check-pon`](../cli/index.md#check-pon).
 
 ### σ that is not a measurement
 
@@ -12214,6 +12250,11 @@ setting that takes it. run-all's E1 setting (`fsc_e1_aggregation`), which made
 the gene FSC tables, is not the build's to decide: the donors must name it and
 agree on it, or the build stops, even with `--allow-failures`, as it does for two
 blacklists without `-x`.
+
+Nor are the donors' GC models the build's to decide. They must be the same for every donor, off
+target and, for a panel, on target (`gc_model_offtarget`, `gc_model_ontarget`), or the build stops,
+even with `--allow-failures`, and says how many donors have each. The PON names the ones they agree
+on.
 
 Every donor must have been made by the build's own code, as its record says
 (`krewlyzer_commit`, `krewlyzer_dirty`): a donor folder or a BED made by another

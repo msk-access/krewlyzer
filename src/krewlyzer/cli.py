@@ -161,7 +161,7 @@ def validate(
         validate_file(ocr_file, FileSchema.REGION_BED)
         validated_count += 1
     if gc_model:
-        _core.gc.gc_model_sha256(gc_model)
+        _core.gc.gc_model_identity(gc_model)
         validated_count += 1
     if bin_file:
         validate_file(bin_file, FileSchema.BED3)

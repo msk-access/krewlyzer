@@ -12,6 +12,7 @@ corrected tables are uncorrected either way, and this test would pass for nothin
 from __future__ import annotations
 
 import fnmatch
+import json
 import logging
 import shutil
 from pathlib import Path
@@ -39,7 +40,7 @@ from .runall import (
     write_arms,
     write_vcf,
 )
-from .synth import GC_FIT, make_sample
+from .synth import GC_FIT, gc_models_cell, make_sample
 from .tool_level import mode_options, run_bed_tools, run_extract, run_tools
 
 pytestmark = [
@@ -556,9 +557,21 @@ def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
     assert not differ, f"the rerun is not the fresh run, exactly: {differ}"
 
 
-def _pon(path: Path, targets: Optional[Path] = None) -> Path:
+#: ``gc_models`` of a PON whose donors were corrected as no sample here is.
+OTHER_MODELS = json.dumps(
+    {
+        population: dict.fromkeys(
+            ("sha256", "reference_sha256", "territory_sha256"), "0" * 64
+        )
+        for population in POPULATIONS
+    }
+)
+
+
+def _pon(path: Path, targets: Optional[Path] = None, donor: Optional[Path] = None):
     """A PON that loads: every PON is built from GC-corrected donors (`from_outputs.gc_reason`).
-    With ``targets``, a panel PON built on them."""
+    With ``targets``, a panel PON built on them. Its donors were corrected with the models in the
+    folder ``donor``; without one, with models no sample here has."""
     from krewlyzer._core import Targets
 
     row = {
@@ -567,6 +580,7 @@ def _pon(path: Path, targets: Optional[Path] = None) -> Path:
         "assay": "xs1",
         "n_samples": 21.0,
         "krewlyzer_version": format_version(MIN_PON_VERSION),
+        "gc_models": gc_models_cell(donor, SAMPLE) if donor else OTHER_MODELS,
     }
     if targets is not None:
         row.update(
@@ -601,13 +615,15 @@ def test_a_panel_wps_score_that_fails_fails_its_stage_alone(
     out = tmp_path / "out"
     with panel_layout(s, "panel") as (s, panel), pytest.MonkeyPatch.context() as mp:
         mp.setattr(wps_pon, "apply_wps_pon", fails_for_the_panel)
-        pon = _pon(tmp_path / "p.pon.parquet", targets=s.assets.targets)
+        fmt = ["--output-format", "parquet"]
+        extracted = run_extract(s, tmp_path / "extracted", fmt, panel=True)
+        pon = _pon(
+            tmp_path / "p.pon.parquet", targets=s.assets.targets, donor=extracted
+        )
         if route == "run-all":
             code = synth_run_all(s, out, pon_model=pon, skip_pon=False, **panel)
             assert code is None, caplog.text
         else:
-            fmt = ["--output-format", "parquet"]
-            extracted = run_extract(s, out, fmt, panel=True)
             args = ["wps", "-i", extracted / f"{SAMPLE}.bed.gz", "-o", extracted]
             args += ["-s", SAMPLE, "--wps-anchors", s.assets.anchors, "-P", pon]
             args += [*mode_options(s, True), *fmt]
@@ -658,9 +674,11 @@ def test_run_all_refuses_to_score_uncorrected_features_against_a_pon(sample, tmp
     # Passing with --skip-pon, which writes them unscored (`-P` and `--skip-pon` exclude each
     # other on the CLI, so the auto-PON is the case it serves).
     from krewlyzer.core.pon_integration import refuse_uncorrected_scoring
+    from krewlyzer.pon.model import PonModel
 
-    refuse_uncorrected_scoring(object(), gc_correct=False, skip_pon=True)
-    refuse_uncorrected_scoring(object(), gc_correct=True, skip_pon=False)
+    loaded = PonModel.load(pon)
+    refuse_uncorrected_scoring(loaded, gc_correct=False, skip_pon=True)
+    refuse_uncorrected_scoring(loaded, gc_correct=True, skip_pon=False)
     refuse_uncorrected_scoring(None, gc_correct=False, skip_pon=False)
 
 

@@ -189,7 +189,10 @@ Both BAM/CRAM and BED.gz inputs are supported:
     but extraction fits one, and a donor without them is refused: the build stops, or with
     `--allow-failures` leaves that donor out. Its record (`{sample}.metadata.*`) must name them, as a
     `--from-outputs` donor folder's must: a BED whose record says there was none, or was written
-    before extraction fitted them, is refused before any donor is read.
+    before extraction fitted them, is refused before any donor is read. BED donors whose models
+    differ stop the build there too, with `--allow-failures` or without: the donors of one PON are
+    corrected alike, so extract them with one reference, blacklist, assay and krewlyzer version,
+    the ones the build has. The build compares its BAM donors with them once those are extracted.
 
 !!! warning "A BED.gz donor needs its record, naming the PON's blacklist, read filters, genome and target BED"
     The build does not extract a BED, so neither its blacklist (`-x`, or the genome's bundled

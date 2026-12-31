@@ -1485,8 +1485,11 @@ _RECORD_TEXT = (
     EXTRACTION_VERSION,
     "krewlyzer_commit",
     "gc_mask",
+    "gc_reference_sha256",
     "gc_model_offtarget",
     "gc_model_ontarget",
+    "gc_territory_offtarget",
+    "gc_territory_ontarget",
 )
 
 

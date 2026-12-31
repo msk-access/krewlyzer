@@ -60,6 +60,15 @@ All notable changes to this project will be documented in this file.
   target's edge, an insert of N only, a contig the FASTA lacks. Extraction places 29 of them
   correctly. It loses the two whose R1 is missing or of low MAPQ, because it writes a fragment from
   its R1 alone; the same fault in R2 loses no fragment. Both are pinned, so a fix has to say so.
+- **A PON names the GC models its donors were corrected with, and scores only samples corrected with
+  the same (#92, breaking).** build-pon stops when its donors' models differ, saying how many have
+  each, and writes the ones they agree on into the PON (`gc_models`). A sample corrected with others
+  was scored all the same, under `pon_applied=True`. run-all, the tools on the unified pipeline and
+  `region-entropy` now refuse it before any table is scored, and say whether the models differ in
+  the reference, in the regions they are fitted on, or in how they are fitted. For that the record
+  gains `gc_reference_sha256`, `gc_territory_offtarget` and `gc_territory_ontarget`. A PON that
+  names no models is refused before any work, by run-all and by `check-pon`, which is every PON
+  built before this one: rebuild it, pass `--skip-pon`, or set `KREWLYZER_ALLOW_OLD_PON=1`.
 - **build-pon admits only donors made by its own code, and the PON records the commit (#99).**
   A donor folder or a BED whose record names another commit, names none (a package built
   without one, or a source tree git could not name), says its code had uncommitted changes, or

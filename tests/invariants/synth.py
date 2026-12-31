@@ -235,10 +235,13 @@ def write_bam(
     return path
 
 
-def write_gc_model(path: Path, base: float = 1.0, per_gc: float = 0.0) -> Path:
+def write_gc_model(
+    path: Path, base: float = 1.0, per_gc: float = 0.0, **provenance
+) -> Path:
     """A GC model in extraction's layout that weighs a fragment ``base + per_gc * gc``, where ``gc``
     is its count of G and C bases without the outer 10 at each end: a weight then names both the
-    model and the count it was looked up at. Its provenance is of no genome."""
+    model and the count it was looked up at. Its provenance is of no genome, but for ``provenance``.
+    """
     shape = {"min_len": 40, "max_len": 1000, "trim_k": 10}
     share, source = 0.995, "0" * 64
     windows = np.arange(shape["min_len"], shape["max_len"] + 1) - 2 * shape["trim_k"]
@@ -265,6 +268,7 @@ def write_gc_model(path: Path, base: float = 1.0, per_gc: float = 0.0) -> Path:
                 "fragments_behind": 2512.0,
             },
             "krewlyzer_version": "synthetic",
+            **provenance,
         },
         "qc": {
             "fragments": 100_000,
@@ -296,6 +300,22 @@ def write_gc_model(path: Path, base: float = 1.0, per_gc: float = 0.0) -> Path:
     )
     pq.write_table(pa.table(columns, schema=schema), path)
     return path
+
+
+def gc_models_cell(folder: Path, sample: str) -> str:
+    """The metadata cell ``gc_models`` of a PON whose donors were corrected as ``sample`` is: with
+    models known by the same as those beside its BED in ``folder``."""
+    from krewlyzer import _core
+    from krewlyzer.core.gc_assets import POPULATIONS, gc_model_path
+
+    models = {p: gc_model_path(folder, sample, p) for p in POPULATIONS}
+    return json.dumps(
+        {
+            population: _core.gc.gc_model_identity(path)
+            for population, path in models.items()
+            if path.exists()
+        }
+    )
 
 
 def write_truth_bed(path: Path, fragments: Sequence[FragmentSpec]) -> Path:

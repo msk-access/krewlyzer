@@ -18,6 +18,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from conftest import requires_data
+from krewlyzer import _core
 from krewlyzer.assets import AssetManager
 from krewlyzer.core.asset_resolution import read_blacklist
 
@@ -113,6 +114,11 @@ def test_a_panel_gets_one_model_for_each_population_on_any_number_of_threads(
         said = _of(row, population)
         assert len(said["model"]) == 64 and int(said["model"], 16)
         hashes.add(said["model"])
+        assert _core.gc.gc_model_identity(tmp_path / "1" / name) == {
+            "sha256": said["model"],
+            "reference_sha256": row["gc_reference_sha256"],
+            "territory_sha256": row[f"gc_territory_{population}"],
+        }
         rows = pq.read_table(tmp_path / "1" / name).num_rows
         assert rows > 100_000, "a weight for each length and GC count"
         assert 100_000 <= said["fit_fragments"] < 200_000, population

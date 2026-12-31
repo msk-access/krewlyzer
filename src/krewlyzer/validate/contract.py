@@ -884,7 +884,14 @@ CONTRACT: Tuple[TableRule, ...] = (
                         "a cohort-wide `none:` is the finding to read"
                     ),
                 )
-                for name in ("gc_mask", "gc_model_offtarget", "gc_model_ontarget")
+                for name in (
+                    "gc_mask",
+                    "gc_reference_sha256",
+                    "gc_model_offtarget",
+                    "gc_model_ontarget",
+                    "gc_territory_offtarget",
+                    "gc_territory_ontarget",
+                )
             ),
             *(
                 ColumnRule(

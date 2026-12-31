@@ -128,9 +128,15 @@ BUILD_PON_FILTERS = {"require_proper_pair": False}
 
 
 def bed_donor(
-    sample: SynthSample, folder: Path, blacklist, *, record: bool = True, **filters
+    sample: SynthSample,
+    folder: Path,
+    blacklist,
+    *,
+    name: str = "BEDDONOR",
+    record: bool = True,
+    **filters,
 ) -> Path:
-    """A donor BED as `extract` leaves it: `{name}.bed.gz` beside its record, extracted with
+    """A donor BED as `extract` leaves it: ``{name}.bed.gz`` beside its record, extracted with
     the file ``blacklist`` (None for none) and the read filters build-pon extracts with, or ``filters``.
 
     Its record names an off-target GC model, as a fitted extraction's does. The sample has too few
@@ -146,27 +152,24 @@ def bed_donor(
         blacklist=None if blacklist is None else Blacklist.read(blacklist),
         write_bed=True,
         output_dir=folder,
-        sample_name="BEDDONOR",
+        sample_name=name,
         gc_correct=False,
         **{**BUILD_PON_FILTERS, **filters},
     )
     write_extraction_outputs(result, folder)
-    edit_record(
-        folder / "BEDDONOR.bed.gz",
-        gc_model_offtarget="0" * 64,
-        gc_correction_applied_offtarget=True,
-    )
+    bed = folder / f"{name}.bed.gz"
+    edit_record(bed, gc_model_offtarget="0" * 64, gc_correction_applied_offtarget=True)
     if not record:
-        for written in folder.glob("BEDDONOR.metadata.*"):
+        for written in folder.glob(f"{name}.metadata.*"):
             written.unlink()
-    return folder / "BEDDONOR.bed.gz"
+    return bed
 
 
 def edit_record(bed: Path, drop: Sequence[str] = (), **columns) -> None:
     """Remove ``drop`` from the record `bed_donor` wrote beside ``bed``, and set ``columns``."""
     import pandas as pd
 
-    path = bed.parent / "BEDDONOR.metadata.tsv"
+    path = bed.parent / f"{bed.name.removesuffix('.bed.gz')}.metadata.tsv"
     frame = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
     frame = frame.drop(columns=list(drop))
     for column, value in columns.items():
@@ -175,10 +178,11 @@ def edit_record(bed: Path, drop: Sequence[str] = (), **columns) -> None:
 
 
 def build_with_a_bed_donor(
-    sample: SynthSample, tmp_path: Path, bed: Path, caplog, *extra
+    sample: SynthSample, tmp_path: Path, bed: Path, caplog, *extra, beds=()
 ):
-    """`build-pon` in ``tmp_path / "build"`` on the sample's BAM and the donor ``bed``, with the
-    sample's blacklist. Returns the CLI result and the build's log."""
+    """`build-pon` in ``tmp_path / "build"`` on the sample's BAM and the donor ``bed``, with any
+    further ``beds`` and the sample's blacklist. Returns the CLI result and the build's log.
+    """
     with caplog.at_level(logging.INFO, logger="build-pon"):
         result = synth_build_pon(
             sample,
@@ -186,6 +190,6 @@ def build_with_a_bed_donor(
             "--exclude-regions",
             sample.assets.blacklist,
             *extra,
-            donors=[bed],
+            donors=[bed, *beds],
         )
     return result, caplog.text

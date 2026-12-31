@@ -174,10 +174,10 @@ impl GcFit {
 
 #[pymethods]
 impl GcFit {
-    /// The model's compatibility hash ([`crate::gc_model::Provenance::digest`]); `None` without a model.
+    /// What the model is known by ([`identity`]); `None` without a model.
     #[getter]
-    fn sha256(&self) -> Option<String> {
-        self.model.as_ref().ok().map(|model| model.provenance().digest())
+    fn identity(&self) -> Option<Identity> {
+        self.model.as_ref().ok().map(identity)
     }
 
     /// Why there is no model; `None` when there is one.
@@ -271,11 +271,25 @@ fn read_model(path: &Path) -> Result<GcModel> {
     Ok(model)
 }
 
-/// The compatibility hash of the GC model in the file `path` ([`crate::gc_model::Provenance::digest`]),
-/// which the sample's record holds. An error when no feature could weigh by it.
+type Identity = HashMap<&'static str, String>;
+
+/// What a model is known by: `sha256`, its compatibility hash
+/// ([`crate::gc_model::Provenance::digest`]), and the two parts of that hash that name what it was
+/// fitted against. Two models that differ in the hash alone were fitted in different ways.
+fn identity(model: &GcModel) -> Identity {
+    let provenance = model.provenance();
+    HashMap::from([
+        ("sha256", provenance.digest()),
+        ("reference_sha256", provenance.reference_sha256.clone()),
+        ("territory_sha256", provenance.territory_sha256.clone()),
+    ])
+}
+
+/// What the GC model in the file `path` is known by ([`identity`]). An error when no feature could
+/// weigh by it.
 #[pyfunction]
-pub fn gc_model_sha256(path: PathBuf) -> PyResult<String> {
+pub fn gc_model_identity(path: PathBuf) -> PyResult<Identity> {
     read_model(&path)
-        .map(|model| model.provenance().digest())
+        .map(|model| identity(&model))
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{e:#}")))
 }

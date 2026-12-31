@@ -64,13 +64,13 @@ class GcFit:
 
     @property
     def reason(self) -> str | None:
-        """Why there is no model; None when there is one, and then ``sha256`` and the shares are set."""
+        """Why there is no model; None when there is one, and then ``identity`` and the shares are
+        set."""
         ...
 
     @property
-    def sha256(self) -> str | None:
-        """The model's compatibility hash: that of what it was fitted against and how, not of the
-        sample. Samples are comparable only when theirs are equal."""
+    def identity(self) -> dict[str, str] | None:
+        """What the model is known by, as `gc.gc_model_identity` gives it."""
         ...
 
     @property
@@ -251,10 +251,11 @@ class extract_motif:
 
 class gc:
     @staticmethod
-    def gc_model_sha256(path: str | PathLike[str]) -> str:
-        """The compatibility hash of the GC model in a file, which the sample's record holds: of the
-        reference, the territory and the fit's settings, not of the sample. ``ValueError`` when no
-        feature could weigh its fragments by the file.
+    def gc_model_identity(path: str | PathLike[str]) -> dict[str, str]:
+        """What the GC model in a file is known by: ``sha256``, its compatibility hash, which is of
+        what it was fitted against and how, not of the sample; and two parts of it,
+        ``reference_sha256`` and ``territory_sha256``. Samples are comparable only when their hashes
+        are equal. ``ValueError`` when no feature could weigh its fragments by the file.
         """
         ...
 

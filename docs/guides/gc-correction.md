@@ -231,7 +231,10 @@ shipped. Each took 2 to 4 minutes on 16 cores.
 
 A PON corrects nothing. Each sample is corrected with its own models, and a PON's baselines are
 fitted to donors corrected the same way: that is why uncorrected features, or a population
-without a model, are not scored against one ([above](#disable-gc-correction)). A run scored against a PON
+without a model, are not scored against one ([above](#disable-gc-correction)). The PON names the
+models its donors were corrected with, and a sample corrected with others is refused, with what
+differs: the reference, the regions, or how they are fitted
+([GC model compatibility](../reference/pon-models.md#gc-model-compatibility)). A run scored against a PON
 also refuses models from an extraction older than the PON's floor, or from one that recorded no
 release beside the BED ([Version compatibility](../reference/pon-models.md#version-compatibility)). FSC divides each
 channel by the PON's baseline for it, from its `gc_bias` block (`gc_bias_ontarget` on target),

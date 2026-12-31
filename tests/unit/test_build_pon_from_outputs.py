@@ -405,6 +405,9 @@ def _sample_dir(
                 **{f"{stage}_error": "" for stage in STAGES},
                 "gc_model_offtarget": "a" * 64,
                 "gc_model_ontarget": "b" * 64,
+                "gc_reference_sha256": "c" * 64,
+                "gc_territory_offtarget": "d" * 64,
+                "gc_territory_ontarget": "e" * 64,
                 "gc_correction_applied_offtarget": True,
                 "gc_correction_applied_ontarget": True,
                 **READ_FILTERS,
@@ -616,7 +619,20 @@ def test_a_model_is_built_and_passes_its_own_gate(corpus, tmp_path):
     result = _build(corpus, output)
     assert result.exit_code == 0, result.output
     # The target BED it is for, by content: what a sample scored against it must have been run with.
-    assert PonModel.load(output).target_regions_sha256 == TARGETS_SHA
+    pon = PonModel.load(output)
+    assert pon.target_regions_sha256 == TARGETS_SHA
+    # And the GC models its donors were corrected with, and what those were fitted against.
+    assert pon.gc_models == {
+        population: {
+            "sha256": sha * 64,
+            "reference_sha256": "c" * 64,
+            "territory_sha256": territory * 64,
+        }
+        for population, sha, territory in (
+            ("off_target", "a", "d"),
+            ("on_target", "b", "e"),
+        )
+    }
 
     findings = check_pon(output)
     assert exit_code(findings) == 0, [f"{f.id} {f.table}.{f.column}" for f in findings]
@@ -1538,6 +1554,16 @@ def test_a_donor_with_no_blacklist_recorded_is_refused(corpus, recorded, says):
     [
         ("filters_blacklist_sha256", "0" * 64, "different blacklists"),
         ("fsc_e1_aggregation", True, "different fsc_e1_aggregation settings"),
+        (
+            "gc_model_offtarget",
+            "0" * 64,
+            f"2 different off-target GC models ({'a' * 12}...: 3, {'0' * 12}...: 1)",
+        ),
+        (
+            "gc_model_ontarget",
+            "0" * 64,
+            f"2 different on-target GC models ({'b' * 12}...: 3, {'0' * 12}...: 1)",
+        ),
     ],
 )
 def test_donors_that_disagree_on_a_setting_the_build_does_not_decide_stop_the_build(
@@ -1545,14 +1571,15 @@ def test_donors_that_disagree_on_a_setting_the_build_does_not_decide_stop_the_bu
 ):
     """Which of two values the PON is for is not the build's to guess, so --allow-failures does
     not choose one. Without `-x` the build takes the blacklist from its donors; it never decides
-    run-all's E1 setting, which the gene FSC tables it reads were made with."""
+    run-all's E1 setting, which the gene FSC tables it reads were made with, nor the GC models
+    extraction corrected them with."""
     victim = sorted(corpus.iterdir())[0]
     _set_record(victim, **{field: value})
 
     result = _build(corpus, tmp_path / "a.pon.parquet", "--allow-failures")
 
     assert result.exit_code == 1, result.output
-    assert says in result.output, result.output
+    assert says in " ".join(result.output.split()), result.output
     assert not (tmp_path / "a.pon.parquet").exists()
 
 

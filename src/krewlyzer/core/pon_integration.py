@@ -202,8 +202,8 @@ def refuse_uncorrected_scoring(
     populations: Sequence[str] = (),
     bed_path: Optional[Path] = None,
 ) -> None:
-    """Refuse to z-score GC-weighted features against a PON without the GC correction its donors
-    had.
+    """Refuse to z-score GC-weighted features against a PON unless they are corrected as its donors
+    were.
 
     Every PON baseline is fitted to GC-corrected donors (`from_outputs.gc_reason` refuses a donor
     without its GC models), so an uncorrected FSC, FSR, FSD, WPS, OCF, TFBS or ATAC
@@ -211,11 +211,15 @@ def refuse_uncorrected_scoring(
     every fragment under `--no-gc-correct`, and a population's fragments when it has no model:
     no model stands in for another, so they run uncorrected. ``choices`` are the run's models by
     population (`gc_assets.resolve_gc_models`), ``populations`` the ones it corrects with; without
-    them only the switch is checked, as run-all does before extraction. Corrected otherwise than
-    the donors is no better: models an extraction below the PON's floor fitted, by the release
-    recorded beside ``bed_path`` (`output_provenance.extraction_release`), are refused as an older
-    PON is (`provenance.check_extraction_version`), and so are models whose record cannot be read.
-    ``bed_path`` is the BED the models were found beside, and goes with ``choices``.
+    them only the switch and the PON are checked, as run-all does before extraction and `check-pon`
+    before any sample. Corrected otherwise than the donors is no better. A model whose hash is not
+    that of the donors' (`PonModel.gc_models`) is refused, saying what differs
+    (`gc_assets.what_differs`), and so is every sample against a PON that names none, unless old
+    PONs are allowed (`provenance.old_pon_allowed`). Models an extraction below the PON's floor
+    fitted, by the release recorded beside ``bed_path`` (`output_provenance.extraction_release`),
+    are refused as an older PON is (`provenance.check_extraction_version`), and so are models whose
+    record cannot be read. ``bed_path`` is the BED the models were found beside, and goes with
+    ``choices``.
 
     Called before any table is scored by run-all (before extraction for the switch, after it for
     the models), `run_features` and `region-entropy`; motif and region-MDS z-score tables nothing
@@ -232,7 +236,20 @@ def refuse_uncorrected_scoring(
             "uncorrected features cannot be z-scored against them. Pass --skip-pon to write "
             "them unscored, or drop --no-gc-correct."
         )
-    if choices is None:  # only the switch is known yet: run-all before extraction
+    from krewlyzer.pon.provenance import (
+        ALLOW_OLD_PON_ENV,
+        check_extraction_version,
+        old_pon_allowed,
+    )
+
+    if not pon.gc_models and not old_pon_allowed():
+        raise ConfigurationMismatch(
+            "The PON does not name the GC models its donors were corrected with, so nothing shows "
+            "that a sample is corrected as they were: it was built before krewlyzer recorded them. "
+            "Rebuild it with build-pon, or pass --skip-pon to write the features unscored. To "
+            f"score against it anyway, set {ALLOW_OLD_PON_ENV}=1."
+        )
+    if choices is None:  # no model is known yet: run-all before extraction
         return
     missing = [p for p in populations if not choices[p].found]
     if missing:
@@ -246,8 +263,7 @@ def refuse_uncorrected_scoring(
             "says why it fitted none. Pass --skip-pon to write the features unscored, or "
             "re-extract with GC correction and keep its models beside the BED."
         )
-    from krewlyzer.pon.provenance import check_extraction_version
-
+    from .gc_assets import what_differs
     from .output_provenance import extraction_release
 
     # A caller's error, not a record's: not to be reported as a record that cannot be read.
@@ -267,6 +283,18 @@ def refuse_uncorrected_scoring(
     complaint = check_extraction_version(release)
     if complaint:
         raise ConfigurationMismatch(complaint)
+    differing = [
+        f"{p.replace('_', '-')}, in {what_differs(choices[p].identity, pon.gc_models[p])}"
+        for p in (populations if pon.gc_models else ())
+        if choices[p].sha256 != pon.gc_models[p]["sha256"]
+    ]
+    if differing:
+        raise ConfigurationMismatch(
+            "This sample's GC models are not the ones the PON's donors were corrected with: they "
+            f"differ {'; '.join(differing)}. Its features are not on the PON's scale and cannot be "
+            "z-scored against it. Extract the sample as the donors were, pass a PON whose donors "
+            "were extracted as it was, or pass --skip-pon to write the features unscored."
+        )
 
 
 def compute_nrl_zscore(

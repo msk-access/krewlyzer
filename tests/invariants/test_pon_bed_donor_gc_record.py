@@ -2,7 +2,7 @@
 
 `build-pon --from-outputs` refuses a donor folder by the GC fields of its record (`gc_reason`): one
 written before extraction fitted GC models, one that says none was fitted, or one whose features
-were not corrected with it. A BED donor was judged only once its features were being computed. The
+were not corrected with it. Donors corrected with different models stop the build. A BED donor was judged only once its features were being computed. The
 same function now judges the record beside a BED, before any donor is read: the build stops, or with
 `--allow-failures` builds without it.
 
@@ -63,6 +63,29 @@ def test_a_bed_donor_is_refused_by_its_gc_record_before_any_donor_is_read(
     assert not kept_bed(
         sample, tmp_path / "build"
     ).exists(), "a refused build extracted a donor"
+
+
+def test_bed_donors_corrected_with_different_gc_models_stop_the_build_before_any_is_read(
+    sample, tmp_path, caplog
+):
+    """Features corrected with different models make no one baseline, and which one the PON is for
+    is not the build's to guess: --allow-failures does not choose one."""
+    bed = bed_donor(sample, tmp_path / "bed", sample.assets.blacklist)
+    other = bed_donor(
+        sample, tmp_path / "other", sample.assets.blacklist, name="OTHERDONOR"
+    )
+    edit_record(other, gc_model_offtarget="1" * 64)
+
+    result, logged = build_with_a_bed_donor(
+        sample, tmp_path, bed, caplog, "--allow-failures", beds=[other]
+    )
+
+    assert result.exit_code == 1, result.output
+    said = " ".join(result.output.split())
+    assert "2 different off-target GC models (" in said, said
+    assert f"{'0' * 12}...: 1" in said and f"{'1' * 12}...: 1" in said, said
+    assert "SAMPLE PROCESSING" not in logged, logged
+    assert not kept_bed(sample, tmp_path / "build").exists()
 
 
 def test_a_bed_donor_whose_record_cannot_be_read_is_refused_by_the_file_not_as_unrecorded(

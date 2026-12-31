@@ -332,9 +332,12 @@ appear.
 Every run resolves its PON and loads it before any work, and stops on one it cannot score
 against: a `--pon-model` that is not there, a PON it cannot load, one older than the version
 floor ([Version compatibility](../reference/pon-models.md#version-compatibility)), one built
-for another assay, or one built on other targets than the run's. `check-pon` takes run-all's PON
-and targets options, resolves them and loads the PON by the same code, and makes that refusal
-once, so a pipeline can make it before any sample starts: the
+for another assay, one built on other targets than the run's, or one that does not name the GC
+models its donors were corrected with
+([GC model compatibility](../reference/pon-models.md#gc-model-compatibility)). `check-pon` takes
+run-all's PON and targets options, resolves them and loads the PON by the same code, and makes that
+refusal once, so a pipeline can make it before any sample starts. It cannot compare a sample's own
+GC models, which extraction fits: each sample is held to them once it is extracted. The
 Nextflow pipeline runs it before any sample, and a refusal stops the run. Refused by each sample
 instead, a retry-then-ignore policy turned it into a run that finished with no samples.
 
