@@ -204,29 +204,30 @@ describe.
 
 ## Building GC Reference Assets
 
-The `build-gc-reference` command pre-computes the genome's GC reference, which the off-target
-model is fitted against (shipped for GRCh37 and GRCh38). A panel needs nothing more: its
-on-target model is fitted at extraction, against the fragments its targets could yield.
+`build-gc-reference` counts what the off-target model (below; no feature uses it yet) is fitted
+against: at each length, how many windows of its regions hold each number of G and C bases.
 
 ```bash
-krewlyzer build-gc-reference hg19.fa -o data/gc/ -e hg19-blacklist.bed
+krewlyzer build-gc-reference hg19.fa -o gc/                                          # whole genome
+krewlyzer build-gc-reference hg19.fa -o gc/ --assay xs1                              # a bundled assay
+krewlyzer build-gc-reference hg19.fa -o gc/ --assay mypanel -T mypanel.targets.bed   # your own targets
 ```
 
-### Output Files
-
-| File | Description |
-|------|-------------|
-| `valid_regions_{genome}.bed.gz` | 100kb bins for GC estimation |
-| `ref_genome_GC_{genome}.parquet` | Expected fragment counts |
-
-### Options
+It writes one file, `{genome}.{assay}.gc_expected.parquet` (`{genome}.wgs.gc_expected.parquet`
+without targets), with the columns `length`, `gc` and `expected`. A run looks for it in the data
+folder, under `gc/GRCh37/` or `gc/GRCh38/`. The tables for XS1, XS2 and whole genomes on hg19 are
+shipped. Each took 2 to 4 minutes on 16 cores.
 
 | Option | Description |
 |--------|-------------|
 | `-o, --output` | Output directory (required) |
-| `-e, --exclude-regions` | Blacklist BED to exclude |
-| `--bin-size` | Bin size in bp (default: 100kb) |
-| `-n, --genome-name` | Genome name (default: from FASTA) |
+| `-G, --genome` | `hg19` (default), `GRCh37`, `hg38` or `GRCh38` |
+| `-A, --assay` | The assay the table is for, as runs name it (default: whole genome) |
+| `-T, --target-regions` | Targets BED (default: the assay's bundled one); needs `--assay` |
+| `-e, --exclude-regions` | Blacklist BED (default: the genome's bundled one) |
+
+The GC reference that today's factors are fitted against, `ref_genome_GC_{genome}.parquet`, is
+shipped for GRCh37 and GRCh38.
 
 ## Correction Factors File
 
@@ -308,28 +309,45 @@ GC count.
 **The key.** A fragment's cell is its exact length and the number of G and C bases left once 10 bp
 are trimmed from each end, in upper or lower case. Another base in that window (an N, say) gives the
 fragment no key, and so does a window under 20 bp. The trimmed bases are never read. This is GC
-definition version 1. Lengths run from 40 to 600 bp.
+definition version 1. Lengths run from 40 to 1,000 bp.
 
-**What was expected.** The model is fitted against counts of every window of every length that lies
-inside one interval of the regions its fragments were counted over. At each length, only the GC
-counts holding 99.5% of those windows are fitted: the support.
+**What was expected.** The model is fitted against counts of every window of every length in the
+regions its fragments were counted over. One rule holds for both: a window or a fragment counts when
+it lies on an autosome (chromosomes 1-22), shares no base with an excluded interval and, for the
+on-target model, shares at least one with a target. What the off-target model excludes beside the blacklist depends on the run:
+
+- **Whole genome:** the places a 100-base read cannot be placed in, because extraction drops reads
+  that match several places. They come from UCSC's tracks: for hg19, 100-base stretches unique with up
+  to 2 mismatches (CRG); for hg38, with none (Umap).
+- **Panel:** everything within 20,000 bases of a target, because capture reaches past the target's
+  end, and the repeats the assay's probes also capture, listed for XS1 and XS2 on hg19. Other targets
+  have no such list: their off-target model may take that capture for GC bias, and the log says so.
+
+A saved table of these counts is used only for the reference and regions it was counted for; otherwise
+the run counts anew. At each length, only the GC counts holding 99.5% of the windows are fitted: the
+support. The fit refuses windows and fragments of two references, told apart by a checksum of the
+autosomes' bases.
 
 **The fit.** At each length:
 
 1. The ratio of the fragments' GC distribution to the expected one, over the support.
 2. That ratio smoothed over length and GC together, each point a line fitted to its neighbours
-   (Gaussian weights, SD 5 bp and 0.02 of GC fraction, nothing beyond 4 SD).
+   (Gaussian weights, SD 5 bp and 0.02 of GC fraction, nothing beyond 4 SD). A length needs 2,512
+   fragments behind it, each neighbour's counted by those weights. One with fewer borrows from more
+   neighbours: its SD along length is 10 bp, 15 bp and so on, the first that has enough.
 3. A raw weight of one over the smoothed ratio, held between 1/10 and 10. A GC count outside the
    support takes the nearest one inside it.
-4. The length's weights divided by their mean over its fragments, so the weights change no fitted
-   length's total.
+4. The length's weights divided by their mean over its fragments, so the weights do not change its
+   total. For a length that borrows, the mean is over the fragments behind it: its own few would
+   pull their weights back to 1. Its total can move a little.
 
-**What it refuses.** Below 100,000 fragments, the default minimum, there is no model (over all
-lengths: one with few fragments still gets weights, and rough ones), and a fragment without a key, or
-outside the model, has no weight; it is never 1. The model reports the share of weight taken from the
-support's edge or held at the cap, the lengths it could not fit, and the fragments it could not key
-or place. A saved model names its genome, regions, support, trim, GC definition, fit version (1) and
-fit settings, and one without them, or with another GC definition, is not loaded.
+**What it refuses.** Below 100,000 fragments, the default minimum, there is no model, and a
+fragment without a key, or outside the model, has no weight; it is never 1. The model reports the
+share of weight taken from the support's edge or held at the cap, the share of fragments at lengths
+that borrowed, and the fragments it could not key or place. For each length it holds the SD used and
+the fragments behind it. A saved model names its genome, reference checksum, regions, support, trim,
+GC definition, fit version (2) and fit settings. One without them, with another GC definition, or
+whose rows contradict each other is not loaded.
 
 ---
 

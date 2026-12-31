@@ -77,8 +77,22 @@ Methylation marker BED files from the Loyfer et al. atlas.
   no code reads them
 
 ### gc
-GC content reference files for LOESS bias correction.
-- `ref_genome_GC_hg19.parquet` / `ref_genome_GC_hg38.parquet`
+What GC correction is fitted against.
+- `ref_genome_GC_hg19.parquet` / `ref_genome_GC_hg38.parquet` - for the LOESS factors in use today
+
+For the GC model that replaces them (no feature uses it yet):
+- `hg19.not_unique.bed.gz` / `hg38.not_unique.bed.gz` - the places a 100-base read cannot be placed
+  in, left out for a whole genome. `scripts/build_not_unique.py` makes them from UCSC's tracks
+  `wgEncodeCrgMapabilityAlign100mer` (hg19, up to 2 mismatches) and Umap `k100.Unique.Mappability`
+  (hg38, no mismatch); the two therefore differ a little in what they call unique
+- `xs1.gc_mask.bed.gz` / `xs2.gc_mask.bed.gz` (GRCh37) - the off-target repeats each panel's probes
+  also capture: 375 families of UCSC's hg19 repeat table (`rmsk`), each copy with 250 bases on either
+  side, and the 1 kb windows still over 10 times the usual depth for their GC. Which they are was
+  read from the pooled depth of healthy donors, as a PON is
+- `hg19.wgs.gc_expected.parquet`, `hg19.xs1.gc_expected.parquet`, `hg19.xs2.gc_expected.parquet` -
+  how many windows of each length and GC count the model's regions hold, made by
+  `krewlyzer build-gc-reference`. A run uses one only for the regions it was counted for, so make
+  them again after a change to the lists above, the blacklist or an assay's targets
 
 ### exclude-regions
 Blacklist regions excluded from analysis (centromeres, telomeres, low-mappability).

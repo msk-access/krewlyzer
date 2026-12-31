@@ -106,7 +106,7 @@ krewlyzer run-all -i sample.bam -r hg19.fa -o results/ \
 | `uxm` | Fragment-level methylation | `.UXM.tsv` |
 | `mfsd` | Mutant vs wild-type sizes | `.mFSD.tsv` |
 | `build-pon` | Build Panel of Normals (`--from-outputs` re-aggregates existing runs) | `.pon.parquet` |
-| `build-gc-reference` | Build GC reference assets | `.gc_reference.tsv` |
+| `build-gc-reference` | Counts a GC model is fitted against | `.gc_expected.parquet` |
 | `run-all` | All features in one pass | All outputs |
 
 Pass `--output-format parquet` to any of them, or `--generate-json` to `run-all`

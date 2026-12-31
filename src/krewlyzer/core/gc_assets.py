@@ -16,6 +16,9 @@ from pathlib import Path
 from typing import Optional
 import logging
 
+from krewlyzer._core import Blacklist, Targets
+
+from .asset_resolution import read_blacklist
 from .output_provenance import bed_as_extracted, extraction_wrote_none_beside
 
 logger = logging.getLogger("krewlyzer.core.gc_assets")
@@ -101,6 +104,57 @@ def require_gc_reference(assets) -> Path:
     except RuntimeError as e:
         raise RuntimeError(f"{e}. {GC_REFERENCE_WAYS_OUT}") from None
     return path
+
+
+@dataclass(frozen=True)
+class OffTargetTerritory:
+    """What the off-target GC model leaves out beside the targets and 20,000 bases round each, and
+    where its expected counts are saved, if they are."""
+
+    excluded: "tuple[Blacklist, ...]"
+    saved: Optional[Path]
+
+
+def resolve_off_target_territory(
+    assets, assay: Optional[str], targets: "Optional[Targets]", blacklist: Blacklist
+) -> OffTargetTerritory:
+    """The lists a run's off-target GC model leaves out, each read once: its blacklist, and
+
+    - for a whole genome, the places a 100-base read cannot be placed in. Extraction drops reads
+      that match several places, so few fragments or none may come from there, which would pass for
+      GC bias. Not for a panel: its fits were not better without them (`.agents/memory/decisions/
+      gc-model.md`);
+    - for a panel, the repeats its probes also capture, which hold too many fragments. Targets
+      krewlyzer has no such list for (``assay`` is None, or not one of `assets.GC_MASKED`) run
+      without one, and are warned about.
+
+    Raises:
+        ValueError: a bundled list is missing, is a Git LFS pointer, or cannot be read.
+    """
+
+    def bundled(path: Path) -> Blacklist:
+        try:
+            return read_blacklist(path)
+        except ValueError as e:
+            reason = assets.missing_data_reason()
+            raise ValueError(
+                f"The GC model cannot be fitted without {path.name}. {e}"
+                + (f" ({reason})" if reason else "")
+                + f". {GC_REFERENCE_WAYS_OUT}"
+            ) from None
+
+    if targets is None:
+        left_out, saved = assets.not_unique, assets.gc_expected("wgs")
+    else:
+        left_out = assets.gc_mask(assay)
+        saved = assets.gc_expected(assay) if assay else None
+    if left_out is None:
+        logger.warning(
+            f"There is no list of captured repeats for {assay or 'these targets'}: probes also pull "
+            "in off-target repeats, and the off-target GC model may take that for GC bias"
+        )
+        return OffTargetTerritory((blacklist,), saved)
+    return OffTargetTerritory((blacklist, bundled(left_out)), saved)
 
 
 #: The populations a GC factor table is fitted on. Panel runs fit both.

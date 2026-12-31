@@ -26,7 +26,7 @@ See [run-all](run-all.md) for the unified command that runs all features.
 | `mfsd` | Mutant Fragment Size Distribution |
 | `uxm` | Fragment-level Methylation |
 | `build-pon` | Build Panel of Normals |
-| `build-gc-reference` | Build GC reference assets |
+| `build-gc-reference` | Counts a GC model is fitted against |
 
 ## Inspection and Validation
 

@@ -33,6 +33,18 @@ impl ContigIntervals {
         self.intervals.partition_point(|&(s, _)| s < end)
     }
 
+    /// The stretches the intervals cover, in order: those that overlap or touch are joined.
+    pub fn merged(&self) -> Vec<(u64, u64)> {
+        let mut out: Vec<(u64, u64)> = Vec::new();
+        for &(start, end) in &self.intervals {
+            match out.last_mut() {
+                Some(last) if start <= last.1 => last.1 = last.1.max(end),
+                _ => out.push((start, end)),
+            }
+        }
+        out
+    }
+
     /// Whether an interval overlaps `[start, end)`.
     pub fn overlaps(&self, start: u64, end: u64) -> bool {
         // One of the intervals that start before `end` does exactly when the largest end among
@@ -83,6 +95,11 @@ impl<S: AsRef<str>> FromIterator<(S, u64, u64)> for Intervals {
 }
 
 impl Intervals {
+    /// The intervals on `contig`, `None` when it has none.
+    pub fn contig(&self, contig: &str) -> Option<&ContigIntervals> {
+        self.contigs.get(norm_chrom(contig))
+    }
+
     /// Whether an interval overlaps `[start, end)` on `contig`.
     pub fn overlaps(&self, contig: &str, start: u64, end: u64) -> bool {
         self.contigs.get(norm_chrom(contig)).is_some_and(|c| c.overlaps(start, end))

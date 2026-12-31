@@ -25,8 +25,8 @@ The bin holds 1.4 to 2.0 million fragments. The size of the shift depends on tha
 10,000,000 fragments it runs from 1.21 to 1.39 at slope 4 and from 2.10 to 2.87 at slope 8.
 
 A size distribution weighted this way carries the GC bias it was meant to lose. The model divides
-each length's weights by their fragment-weighted mean, so every length keeps its total (to 1e-9 in
-its test).
+each length's weights by their fragment-weighted mean, so a length with enough fragments keeps its
+total (to 1e-9 in its test). One with few keeps it roughly (see "The scale of a thin length").
 
 **It leaves holes.** One midpoint length stands for each 5 bp bin, so some GC percents cannot occur
 at short lengths, and a cell with 50 fragments or fewer weighs 1, as does every fragment of 400 bp or
@@ -37,19 +37,95 @@ more. A weight of 1 reads as "no bias here".
 - **One key**, for the observed counts, the expected counts and the lookup: the exact length, and the
   number of G and C bases once `k` bp are trimmed from each end. A base other than A, C, G or T in
   the trimmed window means no key. This is GC definition version 1.
-- **Expected counts** are every window of every length that lies inside one interval of the territory
-  the fragments were counted over, not a sample of positions.
+- **Expected counts** are every window of every length in the territory the fragments were counted
+  over, not a sample of positions. **One rule** says what is in it, for a window and for a fragment
+  (`gc_reference.rs`, `Territory`): on an autosome, touching no excluded interval and, on target,
+  touching a target. X and Y are left out, for a sample's copies of them would read as GC bias.
+- **What is excluded off target** (`gc_assets.py`, `resolve_off_target_territory`): the blacklist; for
+  a panel, 20,000 bp round each target and the repeats its probes also capture; for a whole genome,
+  the places a 100-base read cannot be placed in (see "Places no read can be placed in").
+- **A model names the reference it was fitted against** by a checksum of its autosomes' bases
+  (`gc_reference.rs`, `ModelReference`), not by their names and lengths, which a masked or patched
+  copy shares. Every letter but A, C, G and T is hashed as N, the way the key reads it.
 - **The support comes from the reference**, not from donors: at each length, the fewest GC cells that
   hold 99.5% of the expected windows. It needs no PON and does not move with depth.
 - **Neighbouring lengths share information**: a Gaussian local-linear smoother over length and GC,
   weighted by the expected counts.
 - **Raw weights are capped at 10-fold** either way, before each length is normalised.
 - **What the model cannot place has no weight.** An unresolved GC, or a cell outside the model, gives
-  no value, never 1. Below 100,000 fragments there is no model. (A length with few fragments does get
-  weights: see "What is open".)
-- **A model names what it was fitted with** (genome, territory, support, trim, definition version, fit
-  version, fit settings), and the loader refuses a table that does not. Two models are comparable when
+  no value, never 1. Below 100,000 fragments there is no model.
+- **The trim and the bandwidths** (10 bp; 5 bp and 0.02) were compared with others on the held-out
+  chromosomes of XS1 and XS2 samples (December 2026). None gained the 1% asked for in both panels.
+- **A length with few fragments borrows**, and the model covers 40-1,000 bp (see "Lengths with few
+  fragments"). So every length has a weight, or the fit is refused.
+- **A model names what it was fitted with** (genome, reference checksum, territory, support, trim,
+  definition version, fit version, fit settings), and the loader refuses a table that does not. Two
+  models are comparable when
   the hash of these is equal; a contig hashes the same with or without `chr`.
+
+## Lengths with few fragments
+
+The 100,000 is for all lengths together, so a length can have a handful. A length with fewer than 2,512
+fragments behind it, its neighbours' counted by the kernel, is smoothed over more of them (fit version
+2). On donors of both panels a length's weights are within 10% from 2,512 on (90th percentile, odd
+chromosomes against even).
+
+The rules were written before the run (30 December 2026: XS1 and XS2 samples, off target, without the
+captured repeats). Medians on healthy samples, at 5 bp everywhere and with borrowing:
+
+| | XS1 | XS2 |
+|---|---|---|
+| Error of a weight at the lengths that borrow, odd chromosomes against even | 22.6% → 9.4% | 24.5% → 12.7% |
+| Their log-likelihood gain per fragment on the chromosomes left out | 0.0672 → 0.0717 | 0.2134 → 0.2156 |
+| 65-600 bp: fragments within 10% of the expected GC, on the chromosomes left out | 94.3% → 94.3% | 93.8% → 93.9% |
+
+The second row is there because two smoother fits always agree better, however wrong. In clinical and IGO samples borrowing lowers the first row by 26% to 47%. In XS2 IGO only 71% of the
+fragments come within 10%, with borrowing or without (7% without a weight), and 2.9% of their weight is
+at the cap.
+
+A fit that borrows took 10 to 20 s on two threads, against 1.2 s.
+
+## The scale of a thin length
+
+A length's only fragment, divided by its own weight, weighs 1 whatever its GC. So a length that borrows
+is divided by the mean weight of the fragments behind it, the ones its curve was smoothed over. The
+measurements above could not show this, for they fit on some chromosomes and score the others; a run
+weighs the fragments it fitted. As a run, the distance of the observed from the expected GC at
+601-1,000 bp, per 0.04 of GC, over a group's samples together:
+
+| | XS1 healthy | XS1 clinical | XS1 IGO | XS2 healthy | XS2 clinical | XS2 IGO |
+|---|---|---|---|---|---|---|
+| No weight | 48.7% | 53.5% | 89.0% | 53.6% | 69.0% | 113.8% |
+| Divided by its own mean | 7.2% | 14.0% | 37.9% | 6.0% | 9.8% | 16.1% |
+| By that of the fragments behind it | 2.1% | 3.2% | 9.4% | 1.3% | 1.3% | 8.0% |
+
+What it costs is the exact total of those lengths. The class of 601-1,000 bp moves by 0.8% in the median
+healthy sample and by 8.5% in the median XS1 IGO one, which has under one fragment a length there. A
+whole sample's total moves by at most 0.13% (95% of a group's samples). The November rule, within 1% at
+each length, holds from now on for the lengths that do not borrow.
+
+The rules were written before the run (30 December 2026): nearer to the expected GC at 601-1,000 bp as a
+run, the share of fragments within 10% on the chromosomes left out no more than 0.001 lower, and totals
+within 0.5% of a sample's and within 1% of a length's with 10,000 fragments, in every group. Three other
+scales failed one: the mean the model itself expects, for every length or for those that borrow, and the
+mean of the fragments behind for every length.
+
+## Places no read can be placed in
+
+Extraction drops reads that match several places, so a window there can be expected and never seen.
+UCSC's tracks give the places: CRG for hg19, Umap for hg38. They are 2.66% of a panel's territory. The
+rule for panels was written before the run (30 December 2026): leave them out if the share of fragments
+within 10% falls by no more than 0.001 in any group of samples.
+
+| | XS1 healthy | XS1 clinical | XS1 IGO | XS2 healthy | XS2 clinical | XS2 IGO |
+|---|---|---|---|---|---|---|
+| Share within 10%, places kept | 0.9431 | 0.9487 | 0.8961 | 0.9394 | 0.9130 | 0.7146 |
+| Places left out | 0.9443 | 0.9483 | 0.8975 | 0.9395 | **0.9082** | 0.7150 |
+| Depth in the places, against the usual | 0.06 | 0.08 | 0.11 | 0.91 | 1.03 | 0.70 |
+
+It fell by 0.0048 in one group, so **only a whole genome leaves them out**. No whole-genome sample was
+measured. There the reason decides: whether the places are nearly empty, as in XS1, or not, as in XS2,
+leaving them out takes the same places from the observed and the expected counts.
 
 ## Why not the alternatives
 
@@ -84,20 +160,12 @@ not about donors.
 
 ## What is open
 
-- **The trim and the bandwidths** (10 bp; 5 bp and 0.02) are defaults until held-out donor data choose
-  them.
 - **Depth.** Over a synthetic 600 kb reference the injected bias is recovered within 5% in cells
-  holding 99.2% of 2,000,000 fragments, but 97.7% of about 200,000, short of the 98% asked for. A test
+  holding 99.2% of 2,000,000 fragments, but 97.9% of about 200,000, short of the 98% asked for. A test
   pins the shortfall. A fixed-size subsample would make the table independent of depth, at the cost of
   noise in every table; it was not decided.
-- **Lengths with few fragments.** The 100,000 is for all lengths together. On a synthetic 40-600 bp
-  reference, with 1,000,000 fragments of which 1,413 are 40-70 bp, the weight is over 20% off the truth
-  for 18% of the expected windows at 40-70 bp, against 0.2% at 131-220 bp. With 150,000 fragments it is
-  46%. The model does not say which lengths are thin. Before a feature uses it, it should report the
-  fragments behind each length, or give no weight below a floor.
-- **On target**, extraction counts a fragment that overlaps a target, and `extract_motif.rs` counts
-  the expected windows the same way. A territory counts only windows inside one interval. One rule and
-  one builder should remain when a feature uses the model.
+- **On target**, `extract_motif.rs` still counts the expected windows of today's factors with a rule
+  and a builder of its own. They go with those factors, when a feature uses the model.
 
 ## What would reopen this
 

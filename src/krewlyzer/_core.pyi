@@ -14,7 +14,7 @@
 # path args to match actual usage throughout the Python codebase.
 
 from os import PathLike
-from typing import Any, final
+from typing import Any, Sequence, final
 
 # ---------------------------------------------------------------------------
 # Top-level functions
@@ -271,6 +271,23 @@ class gc:
 
         Returns:
             Total fragment count processed.
+        """
+        ...
+
+    @staticmethod
+    def write_expected_counts(
+        reference_path: str,
+        genome: str,
+        targets: Targets | None,
+        excluded: Sequence[Blacklist],
+        output_path: str,
+    ) -> int:
+        """Count the windows the off-target GC model is fitted on, by exact length and GC count, and
+        save them as Parquet: those that touch no region of ``excluded`` and lie 20,000 bases or more
+        from every target.
+
+        Returns:
+            How many windows there are, over every length.
         """
         ...
 
