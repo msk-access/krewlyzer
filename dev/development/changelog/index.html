@@ -3276,14 +3276,20 @@
 <li><strong>A <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model by exact fragment length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count, which no feature uses yet (#92).</strong> No output
   changes. <code>gc_model.rs</code> fits one weight per length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count, against every window of the
   regions the fragments were counted over (<code>gc_reference.rs</code>, <code>ExpectedTable</code>), smoothed over
-  neighbouring lengths and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> counts. Every fitted length keeps its total weight. Today's factors do
-  not: on one length bin with genome-shaped expected counts, a moderate <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias (<code>exp(4 GC)</code>) raises
-  the bin's total by 21% at 100,000 fragments and 39% at 10,000,000. A fragment the model cannot
-  place, one with an N in its trimmed window among them, has no weight. Today's code ignores the N
-  and looks up a factor by the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> of the other bases; it gives 1 where its table has no entry.
+  neighbouring lengths and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> counts: over more of them where fewer than 2,512 fragments are behind
+  a length. It covers 40-1,000 bp. A length keeps its total weight, or, where it borrows, the
+  fragments behind it keep theirs. Today's factors do not: on one length bin with genome-shaped
+  expected counts, a moderate <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias (<code>exp(4 GC)</code>) raises the bin's total by 21% at 100,000
+  fragments and 39% at 10,000,000. A fragment the model cannot place, one with an N in its trimmed
+  window among them, has no weight. Today's code ignores the N and looks up a factor by the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> of
+  the other bases; it gives 1 where its table has no entry.
   On a synthetic 600 kb reference, an injected bias is recovered within 5% in cells holding 99.2% of
-  2,000,000 fragments; at a tenth of that depth, 97.7%, short of the 98% asked for, which a test
-  pins. <code>docs/guides/gc-correction.md</code> describes the model.</li>
+  2,000,000 fragments; at a tenth of that depth, 97.9%, short of the 98% asked for, which a test
+  pins. <code>docs/guides/gc-correction.md</code> describes the model.
+  The data folder gains what it leaves out of its regions: for a whole genome, the places a
+  100-base read cannot be placed in (hg19 and hg38, from UCSC's tracks); for XS1 and XS2, the
+  off-target repeats their probes also capture (hg19). It also gains the counted windows of XS1,
+  XS2 and whole genomes on hg19, so that a run need not count them.</li>
 <li><strong>Simulated BAMs with known answers, and extraction scored on them (#92).</strong> Each of 31 fragments
   is one case extraction can get wrong (<code>tests/invariants/truth.py</code>): clips, indels, either mate
   missing or of low MAPQ, mates across a chunk boundary, end-motif mismatches, family tags, a
@@ -3407,12 +3413,12 @@
   command called.</p>
 </li>
 <li>
-<p><strong><code>build-gc-reference --target-regions</code> (<code>-T</code>).</strong> It wrote
+<p><strong><code>build-gc-reference</code>'s panel mode.</strong> With <code>--target-regions</code> it wrote
   <code>ref_genome_GC_{genome}.ontarget.parquet</code>: the expected counts over the 100 kb genome bins that
   touch a target, whose <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> is the genome's, not the targets'. Nothing read it. The on-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
   model is now fitted at extraction against the fragments its targets could yield, so the panel
-  mode is gone with its two outputs and <code>_core.gc.generate_valid_regions_ontarget</code>; <code>-T</code> is
-  refused as an unknown option (exit 2). The genome's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference is unchanged.</p>
+  mode is gone with its two outputs and <code>_core.gc.generate_valid_regions_ontarget</code>. The genome's
+  <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference is unchanged, and <code>-T</code> has another meaning (see Changed).</p>
 </li>
 <li>
 <p><strong><code>krewlyzer.pon.calculate_on_target_rate</code>.</strong> No command called it. It was a sixth reader of
@@ -3492,6 +3498,12 @@
   CLI's app is now the only one, and <code>tests/unit/test_cli_tracebacks.py</code> covers it.</p>
 <h3 id="changed">Changed</h3>
 <ul>
+<li><strong><code>build-gc-reference</code> counts what the new <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model is fitted against (breaking).</strong> It writes one
+  file, <code>{genome}.{assay}.gc_expected.parquet</code>, in place of <code>valid_regions_{genome}.bed.gz</code> and
+  <code>ref_genome_GC_{genome}.parquet</code>, which stay shipped for today's factors until the model replaces
+  them. <code>--genome</code>, <code>--assay</code> and <code>--target-regions</code> say which regions it is for; <code>--bin-size</code> and
+  <code>--genome-name</code> are gone. It took the blacklist's genome from the FASTA's file name and went on
+  without a blacklist when it found none; both are errors now.</li>
 <li><strong>XS1: the 3 bases that Marianas trims from each end of a fragment are put back (#92). Every XS1
   value that depends on a fragment's ends or length changes.</strong> Marianas deletes 3 bases from both
   ends of each consensus read it writes, after it has removed the UMI. XS1 fragments were therefore
@@ -3964,6 +3976,10 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>A Parquet table of <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> or the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factors is written whole or not at all (#92).</strong> The table
+  was written in place, so a write that failed part way, on a full disk for one, left an empty or
+  cut file where an earlier run's table had been. It is now written beside the table, under a name
+  no other file has, and renamed over it, and an earlier table stays when the write fails.</li>
 <li><strong><abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> no longer reads a contig's name as a family size.</strong> With <code>--duplex</code>, a Marianas read on a
   contig with a colon in its name, such as an HLA allele of GRCh38, took its family size from the
   wrong fields: a fragment of 12 raw reads weighed 4.69, as one of 109 would. Such a name gives no
