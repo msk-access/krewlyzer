@@ -334,11 +334,11 @@ pub struct FitQc {
     /// ratio is near zero). `None` when no observed cell has them: unknown, not zero.
     pub smoothing_bias_mean: Option<f64>,
     pub smoothing_bias_p95: Option<f64>,
-    /// Lengths with no fragment in the tally: their weights are smoothed from neighbours but not
-    /// normalised (there is nothing to normalise against).
+    /// Lengths with no fragment in the tally: their weights and their scale are their neighbours'.
     pub lengths_unobserved: u32,
     /// Share of the fitted fragments at lengths that were smoothed over more than
-    /// [`FitConfig::bandwidth_length_bp`], for want of fragments.
+    /// [`FitConfig::bandwidth_length_bp`], for want of fragments. Only these lengths' weighted totals
+    /// can differ from their counts.
     pub widened_fragment_share: f64,
 }
 
@@ -922,11 +922,14 @@ type SmoothedRow = Vec<Option<Local>>;
 ///    is a curvature bias of about `(h^2 / 2) |r''| / r`, reported in [`FitQc`].
 /// 3. Raw weight `= 1 / smoothed r`, capped to `[1/C, C]`.
 /// 4. Sparse cells: a cell outside the support takes its length's nearest in-support value.
-///    Observed fragments there never enter the smoother, so an outlier moves only its own length's
-///    normalising scale. Both the clamped and the capped share of the weight are reported.
+///    Observed fragments there never enter the smoother, so an outlier moves only the normalising
+///    scale of its own length and of the lengths that borrow from it. Both the clamped and the capped
+///    share of the weight are reported.
 /// 5. Normalise per length over the **whole** tally: `w(L, ·) /= Σ_g obs·w / Σ_g obs`, so the
-///    weighted total of every length equals its fragment count. The cap bounds the raw weights,
-///    not the normalised ones.
+///    weighted total of a length equals its fragment count. A length that borrows takes both sums over
+///    the fragments behind it instead, each neighbour's counted by the kernel of its smoothing, and
+///    keeps its count only roughly: its own few would pull their mean weight, and so the
+///    correction, back to 1. The cap bounds the raw weights, not the normalised ones.
 ///
 /// Dense arrays, every sum in index order; rows are computed in parallel but each one
 /// sequentially, and nothing is reduced across threads, so a rerun is bit-identical.
@@ -939,8 +942,8 @@ pub fn fit(
     fit_with_scales(observed, expected, support, cfg).map(|(m, _)| m)
 }
 
-/// [`fit`], also returning each length's normalising divisor (1.0 where nothing was normalised),
-/// so a test can recover the raw weights: `raw = weight * scale`.
+/// [`fit`], also returning each length's normalising divisor, so a test can recover the raw weights:
+/// `raw = weight * scale`.
 fn fit_with_scales(
     observed: &Tally,
     expected: &crate::gc_reference::ExpectedTable,
@@ -1065,8 +1068,20 @@ fn fit_with_scales(
         }
     }
 
-    // Normalise per length over the whole tally, in index order.
-    let mut scales = vec![1.0; lengths.len()];
+    // Each length's fragments and their summed raw weight, over the whole tally. A length that borrows,
+    // or has no fragment, is divided by the mean over the fragments behind it, any other by its own.
+    let (own_n, own_weight): (Vec<f64>, Vec<f64>) = lengths.iter()
+        .map(|&len| weights.row(len).iter().zip(obs.row(len))
+            .fold((0.0, 0.0), |(n, sum), (&raw, &o)| (n + o as f64, sum + o as f64 * raw)))
+        .unzip();
+    let scales: Vec<f64> = lengths.iter().enumerate().map(|(li, &len)| {
+        let sd = smoothing[li].bandwidth_bp;
+        if own_n[li] > 0.0 && sd <= cfg.bandwidth_length_bp {
+            own_weight[li] / own_n[li]
+        } else {
+            sum_behind(len, exp, sd, &own_weight) / sum_behind(len, exp, sd, &own_n)
+        }
+    }).collect();
     let mut widened = 0u64;
     let mut qc = FitQc {
         fragments,
@@ -1082,17 +1097,7 @@ fn fit_with_scales(
         if smoothing[li].bandwidth_bp > cfg.bandwidth_length_bp {
             widened += row_obs.iter().sum::<u64>();
         }
-        let row_w = weights.row_mut(len);
-        let (mut num, mut den) = (0.0, 0.0);
-        for (w, &o) in row_w.iter().zip(row_obs) {
-            num += o as f64 * w;
-            den += o as f64;
-        }
-        if den > 0.0 {
-            let c = num / den;
-            row_w.iter_mut().for_each(|w| *w /= c);
-            scales[li] = c;
-        }
+        weights.row_mut(len).iter_mut().for_each(|w| *w /= scales[li]);
     }
     qc.widened_fragment_share = widened as f64 / fragments as f64;
     // Shares of the fitted fragments' final weight that came from the support's edge or the cap.
@@ -1143,6 +1148,15 @@ fn lengths_in_reach(len: u16, grid: &GcGrid<u64>, hl: f64) -> std::ops::RangeInc
     first..=(len as i32 + reach).min(grid.max_len() as i32) as u16
 }
 
+/// `per_length`, one value for each length of the grid, summed over the lengths in reach of `len`, each
+/// counted by the kernel of SD `sd` along length.
+fn sum_behind(len: u16, grid: &GcGrid<u64>, sd: f64, per_length: &[f64]) -> f64 {
+    lengths_in_reach(len, grid, sd).map(|l2| {
+        let d = (l2 as i32 - len as i32) as f64;
+        per_length[usize::from(l2 - grid.min_len())] * (-0.5 * (d / sd).powi(2)).exp()
+    }).sum()
+}
+
 /// How `len` is smoothed: see [`FitConfig::fragments_behind`]. `in_support` holds each length's
 /// fragments in the support. The SD stops at the grid's own width, which only a tally of a few
 /// thousand fragments can reach: [`LengthFit::fragments_behind`] then says how many there were.
@@ -1150,10 +1164,7 @@ fn length_fit(len: u16, grid: &GcGrid<u64>, in_support: &[f64], cfg: &FitConfig)
     let widest = f64::from(grid.max_len() - grid.min_len());
     let at = |sd: f64| LengthFit {
         bandwidth_bp: sd,
-        fragments_behind: lengths_in_reach(len, grid, sd).map(|l2| {
-            let d = (l2 as i32 - len as i32) as f64;
-            in_support[usize::from(l2 - grid.min_len())] * (-0.5 * (d / sd).powi(2)).exp()
-        }).sum(),
+        fragments_behind: sum_behind(len, grid, sd, in_support),
     };
     let mut fit = at(cfg.bandwidth_length_bp);
     let mut multiple = 1.0;
@@ -1775,28 +1786,76 @@ pub(crate) mod fit_tests {
         num / den
     }
 
+    /// A length with enough fragments keeps their total. One that borrows has too few to say what its
+    /// scale is: the fragments behind it, its neighbours' counted by the kernel, keep theirs.
     #[test]
-    fn every_length_keeps_its_total_weight() {
+    fn a_length_or_the_fragments_behind_it_keep_their_total_weight() {
         // A bias whose slope varies with length (4 at 60 bp to 10 at 200 bp), on each reference.
         let f = |len: u16, x: f64| ((4.0 + 6.0 * (len - LO) as f64 / (HI - LO) as f64) * (x - 0.5)).exp();
         for (name, shape) in [("uniform", uniform_ref as fn(u16, u16) -> f64), ("genome", genome_shaped)] {
             let e = expected_table(shape);
-            let t = tally_from(&e, &mean_tally(&e, 5e6, &f), None);
-            let m = fit(&t, &e, &nonzero_support(&e), &FitConfig::default()).unwrap();
-            for len in LO..=HI {
-                let r = weighted_ratio(&m, &t, len);
-                assert!((r - 1.0).abs() < 1e-9, "{name} reference, length {len}: Σobs·w / Σobs = {r:.12}");
+            // The second has few enough fragments that the ends of the length range borrow.
+            for (n, some_borrow) in [(5e6, false), (3e5, true)] {
+                let t = tally_from(&e, &mean_tally(&e, n, &f), None);
+                let (m, scales) = fit_with_scales(&t, &e, &nonzero_support(&e), &FitConfig::default()).unwrap();
+                // Per length: its fragments, and their raw weights (the final ones times the divisor) summed.
+                let sums: Vec<(f64, f64)> = (LO..=HI).zip(&scales).map(|(l, c)| {
+                    let n: u64 = t.counts().row(l).iter().sum();
+                    (n as f64, n as f64 * weighted_ratio(&m, &t, l) * c)
+                }).collect();
+                let mut borrowed = 0;
+                for (len, scale) in (LO..=HI).zip(&scales) {
+                    let sd = m.smoothing(len).unwrap().bandwidth_bp;
+                    let borrows = sd > DEFAULT_BANDWIDTH_LENGTH_BP;
+                    let (mut fragments, mut weight) = (0.0, 0.0);
+                    for (l, (n, w)) in (LO..=HI).zip(&sums) {
+                        let d = l.abs_diff(len) as f64;
+                        let counted = if borrows { d <= 4.0 * sd } else { d == 0.0 };
+                        let k = if counted { (-0.5 * (d / sd).powi(2)).exp() } else { 0.0 };
+                        fragments += k * n;
+                        weight += k * w / scale;
+                    }
+                    let r = weight / fragments;
+                    assert!((r - 1.0).abs() < 1e-9, "{name} reference, {n} fragments, length {len} at {sd} bp: {r:.12}");
+                    borrowed += borrows as u16;
+                }
+                assert_eq!(borrowed > 0, some_borrow, "{name} reference, {n} fragments: {borrowed} lengths borrow");
+                assert!(borrowed < HI - LO, "{name} reference, {n} fragments: some length must not borrow");
+                let (lo, hi) = m.weights().row(167).iter().fold((f64::MAX, f64::MIN), |(a, b), &w| (a.min(w), b.max(w)));
+                assert!(hi / lo > 2.0, "{name} reference: the weights must not be flat: {lo:.3}..{hi:.3}");
             }
-            // With few enough fragments that the ends of the length range borrow.
-            let thin = tally_from(&e, &mean_tally(&e, 3e5, &f), None);
-            let m_thin = fit(&thin, &e, &nonzero_support(&e), &FitConfig::default()).unwrap();
-            assert!(m_thin.qc().widened_fragment_share > 0.0);
-            for len in LO..=HI {
-                let r = weighted_ratio(&m_thin, &thin, len);
-                assert!((r - 1.0).abs() < 1e-9, "{name} reference, thin, length {len}: Σobs·w / Σobs = {r:.12}");
-            }
-            let (lo, hi) = m.weights().row(167).iter().fold((f64::MAX, f64::MIN), |(a, b), &w| (a.min(w), b.max(w)));
-            assert!(hi / lo > 2.0, "{name} reference: the weights must not be flat: {lo:.3}..{hi:.3}");
+        }
+    }
+
+    /// Divided by its own weight, a length's only fragment would weigh 1 whatever its GC. And a length
+    /// without a fragment still has one scale with its neighbours: X and Y have fragments the tally lacks.
+    #[test]
+    fn a_length_with_one_fragment_or_none_is_scaled_as_its_neighbours_are() {
+        let e = expected_table(genome_shaped);
+        let without = |slope: f64, n: f64, len: u16| {
+            let mut lambda = mean_tally(&e, n, &steep(slope));
+            let i0 = e.counts().index(len, 0).unwrap();
+            lambda[i0..=i0 + e.counts().gc_max(len) as usize].fill(0.0);
+            tally_from(&e, &lambda, None)
+        };
+        let model = |t: &Tally| fit(t, &e, &nonzero_support(&e), &FitConfig::default()).unwrap();
+        // One fragment at 60 bp, of 30% or of 50% GC, between which a bias of exp(6 GC) is 3.32-fold.
+        let weigh = |gc: u16| {
+            let mut t = without(6.0, 3e5, LO);
+            t.add(GcKey { length: LO, gc }, 1).unwrap();
+            let m = model(&t);
+            assert!(m.smoothing(LO).unwrap().bandwidth_bp > DEFAULT_BANDWIDTH_LENGTH_BP, "it must borrow");
+            m.weight(LO, Some(gc)).unwrap()
+        };
+        let (poor, rich) = (weigh(15), weigh(25));
+        assert!((poor / rich / 3.32 - 1.0).abs() < 0.1, "{poor:.3} at 30% GC, {rich:.3} at 50%");
+        // No fragment at 167 bp, among lengths with thousands, some of whose weights are at the cap.
+        let m = model(&without(16.0, 2e6, 167));
+        assert_eq!(m.smoothing(167).unwrap().bandwidth_bp, DEFAULT_BANDWIDTH_LENGTH_BP);
+        for gc in 45..=90 {
+            let [below, at, above] = [166, 167, 168].map(|l| m.weight(l, Some(gc)).unwrap());
+            let r = at / (below * above).sqrt();
+            assert!((r - 1.0).abs() < 0.02, "gc {gc}: {at:.3} between {below:.3} and {above:.3}");
         }
     }
 
@@ -2277,7 +2336,6 @@ mod sparse_tests {
             let (lo, hi) = m.weights().row(len).iter().fold((f64::MAX, f64::MIN), |(a, b), &w| (a.min(w), b.max(w)));
             // Both ends raw in [1/C, C] and divided by one scale: their ratio is at most C².
             assert!(hi / lo <= cfg.cap * cfg.cap * (1.0 + 1e-12), "length {len}: {hi} / {lo}");
-            assert!((weighted_ratio(&m, &t, len) - 1.0).abs() < 1e-9, "length {len} keeps its total");
         }
         assert!(m.capped().cells().iter().any(|&c| c), "the case must reach the cap");
         assert!(m.qc().capped_weight_share > 0.0);

@@ -25,8 +25,8 @@ The bin holds 1.4 to 2.0 million fragments. The size of the shift depends on tha
 10,000,000 fragments it runs from 1.21 to 1.39 at slope 4 and from 2.10 to 2.87 at slope 8.
 
 A size distribution weighted this way carries the GC bias it was meant to lose. The model divides
-each length's weights by their fragment-weighted mean, so every length keeps its total (to 1e-9 in
-its test).
+each length's weights by their fragment-weighted mean, so a length with enough fragments keeps its
+total (to 1e-9 in its test). One with few keeps it roughly (see "The scale of a thin length").
 
 **It leaves holes.** One midpoint length stands for each 5 bp bin, so some GC percents cannot occur
 at short lengths, and a cell with 50 fragments or fewer weighs 1, as does every fragment of 400 bp or
@@ -79,13 +79,36 @@ captured repeats). Medians on healthy samples, at 5 bp everywhere and with borro
 | Their log-likelihood gain per fragment on the chromosomes left out | 0.0672 → 0.0717 | 0.2134 → 0.2156 |
 | 65-600 bp: fragments within 10% of the expected GC, on the chromosomes left out | 94.3% → 94.3% | 93.8% → 93.9% |
 
-The second row is there because two smoother fits always agree better, however wrong. At 601-1,000 bp
-the observed GC is 46% (XS1) and 51% (XS2) from the expected without a weight, 2.5% and 2.0% with one.
-In clinical and IGO samples borrowing lowers the first row by 26% to 47%. In XS2 IGO only 71% of the
+The second row is there because two smoother fits always agree better, however wrong. In clinical and IGO samples borrowing lowers the first row by 26% to 47%. In XS2 IGO only 71% of the
 fragments come within 10%, with borrowing or without (7% without a weight), and 2.9% of their weight is
 at the cap.
 
 A fit that borrows took 10 to 20 s on two threads, against 1.2 s.
+
+## The scale of a thin length
+
+A length's only fragment, divided by its own weight, weighs 1 whatever its GC. So a length that borrows
+is divided by the mean weight of the fragments behind it, the ones its curve was smoothed over. The
+measurements above could not show this, for they fit on some chromosomes and score the others; a run
+weighs the fragments it fitted. As a run, the distance of the observed from the expected GC at
+601-1,000 bp, per 0.04 of GC, over a group's samples together:
+
+| | XS1 healthy | XS1 clinical | XS1 IGO | XS2 healthy | XS2 clinical | XS2 IGO |
+|---|---|---|---|---|---|---|
+| No weight | 48.7% | 53.5% | 89.0% | 53.6% | 69.0% | 113.8% |
+| Divided by its own mean | 7.2% | 14.0% | 37.9% | 6.0% | 9.8% | 16.1% |
+| By that of the fragments behind it | 2.1% | 3.2% | 9.4% | 1.3% | 1.3% | 8.0% |
+
+What it costs is the exact total of those lengths. The class of 601-1,000 bp moves by 0.8% in the median
+healthy sample and by 8.5% in the median XS1 IGO one, which has under one fragment a length there. A
+whole sample's total moves by at most 0.13% (95% of a group's samples). The November rule, within 1% at
+each length, holds from now on for the lengths that do not borrow.
+
+The rules were written before the run (30 December 2026): nearer to the expected GC at 601-1,000 bp as a
+run, the share of fragments within 10% on the chromosomes left out no more than 0.001 lower, and totals
+within 0.5% of a sample's and within 1% of a length's with 10,000 fragments, in every group. Three other
+scales failed one: the mean the model itself expects, for every length or for those that borrow, and the
+mean of the fragments behind for every length.
 
 ## Places no read can be placed in
 

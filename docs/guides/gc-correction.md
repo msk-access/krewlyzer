@@ -337,8 +337,9 @@ autosomes' bases.
    neighbours: its SD along length is 10 bp, 15 bp and so on, the first that has enough.
 3. A raw weight of one over the smoothed ratio, held between 1/10 and 10. A GC count outside the
    support takes the nearest one inside it.
-4. The length's weights divided by their mean over its fragments, so the weights change no length's
-   total.
+4. The length's weights divided by their mean over its fragments, so the weights do not change its
+   total. For a length that borrows, the mean is over the fragments behind it: its own few would
+   pull their weights back to 1. Its total can move a little.
 
 **What it refuses.** Below 100,000 fragments, the default minimum, there is no model, and a
 fragment without a key, or outside the model, has no weight; it is never 1. The model reports the
