@@ -298,7 +298,7 @@ impl CellSet {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FitConfig {
-    /// Gaussian kernel SD along fragment length, in bp, where enough fragments are behind it.
+    /// Gaussian kernel SD along fragment length, in bp, where enough fragments are behind it. At least 1.
     pub bandwidth_length_bp: f64,
     /// Gaussian kernel SD along GC fraction (GC count over trimmed window).
     pub bandwidth_gc: f64,
@@ -307,7 +307,7 @@ pub struct FitConfig {
     /// Fewer fragments in the tally than this, and the fit refuses.
     pub min_fragments: u64,
     /// A length is smoothed over the fewest multiples of `bandwidth_length_bp` that put this many
-    /// fragments behind it. 0 keeps every length at `bandwidth_length_bp`.
+    /// fragments behind it, up to the width of the model. 0 keeps every length at `bandwidth_length_bp`.
     pub fragments_behind: f64,
 }
 
@@ -716,11 +716,9 @@ impl FitConfig {
     /// near `f64::MAX` overflows the normalisation, which then makes every weight 0.
     pub fn validate(&self) -> std::result::Result<(), String> {
         let positive = |v: f64| v.is_finite() && v > 0.0;
-        if !positive(self.bandwidth_length_bp) {
-            return Err(format!("bandwidth_length_bp {} is not finite and positive", self.bandwidth_length_bp));
-        }
-        if self.bandwidth_length_bp > f64::from(u16::MAX) {
-            return Err(format!("bandwidth_length_bp {} is longer than any fragment length ({})",
+        // Lengths are whole bases, and the search for enough fragments goes in steps of this SD.
+        if !(1.0..=f64::from(u16::MAX)).contains(&self.bandwidth_length_bp) {
+            return Err(format!("bandwidth_length_bp {} is not between 1 and the longest fragment length ({})",
                                self.bandwidth_length_bp, u16::MAX));
         }
         if !positive(self.bandwidth_gc) {
@@ -1170,7 +1168,7 @@ fn length_fit(len: u16, grid: &GcGrid<u64>, in_support: &[f64], cfg: &FitConfig)
     let mut multiple = 1.0;
     while fit.fragments_behind < cfg.fragments_behind && fit.bandwidth_bp < widest {
         multiple += 1.0;
-        fit = at(multiple * cfg.bandwidth_length_bp);
+        fit = at((multiple * cfg.bandwidth_length_bp).min(widest));
     }
     fit
 }
@@ -2009,6 +2007,7 @@ pub(crate) mod fit_tests {
             FitConfig { cap: f64::INFINITY, ..d.clone() },
             FitConfig { cap: 1e308, ..d.clone() },
             FitConfig { bandwidth_length_bp: 0.0, ..d.clone() },
+            FitConfig { bandwidth_length_bp: 0.5, ..d.clone() },
             FitConfig { bandwidth_length_bp: f64::NAN, ..d.clone() },
             FitConfig { bandwidth_length_bp: 1e9, ..d.clone() },
             FitConfig { bandwidth_gc: -0.02, ..d.clone() },
@@ -2250,11 +2249,14 @@ mod sparse_tests {
         assert!(widened > 0 && widened < all, "{widened} of {all}");
         assert_eq!(m.qc().widened_fragment_share, widened as f64 / all as f64);
         assert_eq!(never.qc().widened_fragment_share, 0.0);
-        // More than the tally has: the search ends at the width of the model, and says what it found.
-        let all_there_is = fit(&t, &e, &s, &FitConfig { fragments_behind: 1e9, ..FitConfig::default() }).unwrap();
-        let got = all_there_is.smoothing(167).unwrap();
-        assert_eq!(got.bandwidth_bp, f64::from(HI - LO));
-        assert!(got.fragments_behind < all as f64);
+        // More than the tally has: the search ends at the width of the model, a multiple of the first SD
+        // or not, and says what it found.
+        for bandwidth_length_bp in [5.0, 6.0] {
+            let cfg = FitConfig { bandwidth_length_bp, fragments_behind: 1e9, ..FitConfig::default() };
+            let got = fit(&t, &e, &s, &cfg).unwrap().smoothing(167).unwrap();
+            assert_eq!(got.bandwidth_bp, f64::from(HI - LO), "from {bandwidth_length_bp} bp");
+            assert!(got.fragments_behind < all as f64);
+        }
     }
 
     /// Every cell the support leaves out, at its edges or in a hole, has the weight and the cap flag
