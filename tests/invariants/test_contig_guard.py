@@ -24,7 +24,7 @@ from .synth import (
     Contig,
     make_reference,
     make_sample,
-    write_factor_table,
+    write_gc_model,
 )
 
 pytestmark = [pytest.mark.invariant, pytest.mark.rust]
@@ -54,7 +54,7 @@ def _extract(sample, reference, out=None, targets=None, exclude=None):
 
 def _without_gc(result):
     """(fragments on contigs the reference lacks, failed sequence fetches)."""
-    return result[7]["fragments_on_missing_contig"], result[7]["gc_fetch_failed"]
+    return result[5]["fragments_on_missing_contig"], result[5]["gc_fetch_failed"]
 
 
 def _bed_lines(path):
@@ -89,7 +89,7 @@ def test_a_reference_spelling_contigs_the_other_way_gives_the_same_result(
         len(set(gc)) > 1 and same[2]
     ), "GC and breakpoint motifs must be real to compare"
     assert _without_gc(renamed) == (0, 0)
-    assert renamed == same  # every count, motif and GC observation
+    assert renamed == same  # every count and motif
     assert _bed_lines(tmp_path / "renamed.bed.gz") == _bed_lines(
         tmp_path / "same.bed.gz"
     )
@@ -119,17 +119,13 @@ def test_fragments_on_a_contig_the_reference_lacks_are_counted_and_kept_out_of_g
     primary = make_reference(tmp_path / "primary.fa", DEFAULT_CONTIGS)
     result = _extract(sample, primary, tmp_path / "d.bed.gz")
 
-    on_decoy = sum(
-        1
-        for line in _bed_lines(tmp_path / "d.bed.gz")
-        if line.startswith(f"{DECOY.name}\t")
-    )
+    rows = [line.split("\t") for line in _bed_lines(tmp_path / "d.bed.gz")]
+    on_decoy = sum(row[0] == DECOY.name for row in rows)
     assert 0 < on_decoy < result[0]
     assert _without_gc(result) == (on_decoy, 0)
-    observed = sum(result[3].values()) + sum(result[6].values())
-    assert (
-        observed == result[0] - on_decoy
-    ), "an unresolved GC must not enter the model as 0%"
+    # Unknown, and not 0%, which would enter the model.
+    assert {row[0] for row in rows if row[3:5] == ["NA", "."]} == {DECOY.name}
+    assert sum(row[3:5] == ["NA", "."] for row in rows) == on_decoy
 
 
 def test_contig_counts_fill_without_a_bed(tmp_path):
@@ -138,8 +134,8 @@ def test_contig_counts_fill_without_a_bed(tmp_path):
     primary = make_reference(tmp_path / "primary.fa", DEFAULT_CONTIGS)
     with_bed = _extract(sample, primary, tmp_path / "d.bed.gz")
     without = _extract(sample, primary)
-    assert with_bed[7]["fragments_on_missing_contig"] > 0
-    assert (without[0], without[7]) == (with_bed[0], with_bed[7])
+    assert with_bed[5]["fragments_on_missing_contig"] > 0
+    assert (without[0], without[5]) == (with_bed[0], with_bed[5])
 
 
 def test_a_share_on_contigs_the_reference_lacks_is_warned_about_not_refused(caplog):
@@ -160,7 +156,7 @@ def test_any_failed_reference_fetch_is_warned_about(caplog):
     assert "3 fragments" in caplog.text and "could not be fetched" in caplog.text
 
 
-def _mfsd(sample, reference, factors, out):
+def _mfsd(sample, reference, model, out):
     """mFSD at a reference-matching SNV inside the first synthetic fragment."""
     frag = sample.fragments[0]
     pos = frag.start + 6  # 1-based, within the fragment's first read
@@ -177,7 +173,7 @@ def _mfsd(sample, reference, factors, out):
         1000,
         False,
         str(reference),
-        correction_factors_path=str(factors) if factors else None,
+        gc_model=model,
         require_proper_pair=False,
         duplex_mode=False,
         silent=True,
@@ -192,12 +188,12 @@ def test_mfsd_gc_lookups_resolve_the_other_spelling(tmp_path):
         tmp_path / "other.fa",
         [Contig(_other_spelling(c.name), c.length) for c in sample.contigs],
     )
-    factors = write_factor_table(tmp_path / "f.tsv")
-    same = _mfsd(sample, sample.reference, factors, tmp_path / "same.tsv")
+    model = write_gc_model(tmp_path / "m.parquet", per_gc=0.01)
+    same = _mfsd(sample, sample.reference, model, tmp_path / "same.tsv")
     assert same != _mfsd(
         sample, sample.reference, None, tmp_path / "plain.tsv"
     ), "GC must weigh"
-    assert _mfsd(sample, other, factors, tmp_path / "renamed.tsv") == same
+    assert _mfsd(sample, other, model, tmp_path / "renamed.tsv") == same
 
 
 def test_mfsd_refuses_a_reference_of_another_assembly(tmp_path):
@@ -206,32 +202,7 @@ def test_mfsd_refuses_a_reference_of_another_assembly(tmp_path):
         tmp_path / "other.fa", [Contig(c.name, c.length - 1000) for c in sample.contigs]
     )
     with pytest.raises(ValueError, match="different assembly"):
-        _mfsd(sample, other, write_factor_table(tmp_path / "f.tsv"), tmp_path / "m.tsv")
-
-
-def test_the_expected_gc_reference_resolves_the_reference_spelling(tmp_path):
-    """Valid regions name contigs without `chr`; an hg19-style FASTA names them `chr1`. The old
-    fallback fetched `1` first, which rust-htslib answers with a null-pointer `Vec`, not `Err`.
-    """
-    reference = make_reference(tmp_path / "ref.fa", DEFAULT_CONTIGS)
-    regions = tmp_path / "valid.bed"
-    regions.write_text(
-        "".join(f"{_other_spelling(c.name)}\t1000\t60000\n" for c in DEFAULT_CONTIGS)
-    )
-    total = _core.gc.generate_ref_genome_gc(
-        str(reference), str(regions), str(tmp_path / "gc.parquet")
-    )
-    assert total > 0
-
-
-def test_the_expected_gc_reference_refuses_a_region_the_reference_lacks(tmp_path):
-    reference = make_reference(tmp_path / "ref.fa", DEFAULT_CONTIGS[:1])
-    regions = tmp_path / "valid.bed"
-    regions.write_text("1\t1000\t60000\n2\t1000\t60000\n")
-    with pytest.raises(ValueError, match="contig 2 is not in the reference"):
-        _core.gc.generate_ref_genome_gc(
-            str(reference), str(regions), str(tmp_path / "gc.parquet")
-        )
+        _mfsd(sample, other, write_gc_model(tmp_path / "m.parquet"), tmp_path / "m.tsv")
 
 
 def test_target_names_match_with_or_without_chr(tmp_path):
@@ -240,8 +211,8 @@ def test_target_names_match_with_or_without_chr(tmp_path):
     first = sample.contigs[0]
     targets.write_text(f"{first.name.removeprefix('chr')}\t0\t{first.length}\tT1\n")
     result = _extract(sample, sample.reference, tmp_path / "t.bed", targets=targets)
-    on_target_observations = sum(result[6].values())
-    assert on_target_observations > 0, "a `1`-named target BED must match a `chr1` BAM"
+    on_target_ends = sum(result[3].values())
+    assert on_target_ends > 0, "a `1`-named target BED must match a `chr1` BAM"
 
 
 def test_blacklist_names_match_with_or_without_chr(tmp_path):

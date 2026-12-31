@@ -128,7 +128,6 @@ class Extraction:
     exported: List[Tuple] = field(default_factory=list)
     end_motifs: Tuple[Dict, Dict] = field(default_factory=_counters)
     bp_motifs: Tuple[Dict, Dict] = field(default_factory=_counters)
-    gc: Tuple[Dict, Dict] = field(default_factory=_counters)
     count: int = 0
     counts: Dict[str, int] = field(default_factory=dict)
 
@@ -417,7 +416,7 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
             on = int(settings.targets and _hits(TARGETS, contig, start, end))
             seq: Optional[str] = seqs.get(contig)
 
-            # One row, one count and one GC observation per fragment, from read 1.
+            # One row and one count per fragment, from read 1.
             if read.is_read1:
                 out.count += 1
                 n_restored += trimmed
@@ -429,8 +428,6 @@ def by_the_rules(bam: Path, seqs: Dict[str, str], settings: Settings) -> Extract
                     acgt = sum(insert.count(b) for b in "ACGT")
                     if acgt:
                         gc = (insert.count("G") + insert.count("C")) / acgt
-                    length_bin = min(max(length - 60, 0) // 5, 67)
-                    out.gc[on][length_bin, math.floor((gc or 0.0) * 100 + 0.5)] += 1
                 shown = None if gc is None else f"{gc:.4f}"
                 counted = gc_count(seqs, contig, start, end)
                 rows[contig].append((start, end, shown, counted, this))
@@ -515,7 +512,7 @@ def extracted(
         blacklist = _write_regions(
             directory / "blacklist.bed", BLACKLIST, settings.prefix
         )
-    count, end, bp, gc, end_on, bp_on, gc_on, counts, *_ = (
+    count, end, bp, end_on, bp_on, counts, *_ = (
         _core.extract_motif.process_bam_parallel(
             str(bam),
             str(reference),
@@ -547,9 +544,7 @@ def extracted(
         ).to_pylist():
             shown = None if row["gc"] is None else f"{row['gc']:.4f}"
             exported.append(tuple({**row, "gc": shown}[name] for name in EXPORTED))
-    return Extraction(
-        rows, exported, (end, end_on), (bp, bp_on), (gc, gc_on), count, counts
-    )
+    return Extraction(rows, exported, (end, end_on), (bp, bp_on), count, counts)
 
 
 # --------------------------------------------------------------------------

@@ -382,7 +382,7 @@ def _sample_dir(
                     f"{stem}{suffix.removesuffix('.parquet')}.*"
                 ):
                     written.unlink()
-    # What a run after the GC-lookup fix records: both populations corrected, by kind; the
+    # What a run records: the GC model of both populations, both used; the
     # blacklist and read filters extraction applied, the blacklist by its content; the genome,
     # assay and target BED `_build` gives the build, and run-all's E1 setting; and every stage
     # as run-all records each on every run: run, or not requested without targets.
@@ -403,8 +403,8 @@ def _sample_dir(
                     for stage in STAGES
                 },
                 **{f"{stage}_error": "" for stage in STAGES},
-                "gc_factors_offtarget": "parquet",
-                "gc_factors_ontarget": "parquet",
+                "gc_model_offtarget": "a" * 64,
+                "gc_model_ontarget": "b" * 64,
                 "gc_correction_applied_offtarget": True,
                 "gc_correction_applied_ontarget": True,
                 **READ_FILTERS,
@@ -473,23 +473,21 @@ def test_a_half_written_directory_is_refused_by_name(corpus):
     assert len(collected.sample_ids) == N_SAMPLES - 1
 
 
-def test_a_directory_from_before_the_gc_lookup_fix_is_refused(corpus):
-    """0.9.x run-all left panel WPS, TFBS, ATAC and gene FSC uncorrected in Parquet/compressed
-    output, and its metadata does not say which tables were used. Aggregating such a donor into a
-    baseline that corrected samples are scored against reintroduces the mismatch."""
+def test_a_directory_from_before_the_gc_models_is_refused(corpus):
+    """An earlier run-all corrected each fragment by another model, or left panel WPS, TFBS, ATAC
+    and gene FSC uncorrected, and its record names no GC model. Such a donor in the baseline would
+    be read as signal in every sample scored against it."""
     victim = sorted(corpus.iterdir())[2]
-    _set_record(victim, drop=["gc_factors_offtarget", "gc_factors_ontarget"])
+    _set_record(victim, drop=["gc_model_offtarget", "gc_model_ontarget"])
     reason = from_outputs.incomplete_reason(victim) or ""
-    assert "GC-lookup fix" in reason
+    assert "written before extraction fitted GC models" in reason
 
 
 def test_an_uncorrected_donor_is_refused(corpus):
     victim = sorted(corpus.iterdir())[3]
     meta = next(victim.glob("*.metadata.parquet"))
     frame = pd.read_parquet(meta)
-    frame["gc_factors_offtarget"] = (
-        "none:not found beside the BED or in the output directory"
-    )
+    frame["gc_model_offtarget"] = "none:50 fragments to fit it on"
     frame["gc_correction_applied_offtarget"] = False
     frame.to_parquet(meta)
     assert "not GC-corrected" in (from_outputs.incomplete_reason(victim) or "")
@@ -1467,63 +1465,40 @@ def _metadata(directory, **columns):
     return directory
 
 
-def test_a_panel_donor_without_on_target_factors_is_refused_as_in_process(tmp_path):
-    """The in-process PON build refused a panel donor with no on-target table;
-    `--from-outputs` checked only off-target, so that donor's
-    uncorrected gene FSC entered the baseline. One rule for both paths (review of PR #89).
-    """
-    d = _metadata(
-        tmp_path / "panel",
-        panel_mode=True,
-        gc_factors_offtarget="parquet",
-        gc_factors_ontarget="none:no on-target table",
-    )
-    reason = from_outputs.gc_reason(d, "s")
-    assert reason is not None and "on-target" in reason
-    _metadata(
-        d,
-        panel_mode=True,
-        gc_factors_offtarget="parquet",
-        gc_factors_ontarget="parquet",
-    )
-    assert from_outputs.gc_reason(d, "s") is None
-
-
-def test_a_whole_genome_donor_needs_only_off_target_factors(tmp_path):
-    d = _metadata(tmp_path / "wgs", panel_mode=False, gc_factors_offtarget="parquet")
-    assert from_outputs.gc_reason(d, "s") is None
+FITTED, UNFITTED = "a" * 64, "none:50 fragments to fit it on"
 
 
 @pytest.mark.parametrize(
-    "columns",
+    "panel, off, on, refused",
     [
-        # Builds before the refit's removal recorded a feature step's refit as `recomputed`.
-        {"gc_factors_offtarget": "recomputed"},
-        # Or, over a folder a single tool had refitted into, as extraction's table, beside a
-        # record of extraction computing none.
-        {"gc_factors_offtarget": "parquet", "gc_correction_computed": False},
+        (True, (FITTED, True), (FITTED, True), None),
+        # Its gene FSC, on-target alone, is not corrected.
+        (True, (FITTED, True), (UNFITTED, False), f"on-target ({UNFITTED})"),
+        (True, (UNFITTED, False), (FITTED, True), f"off-target ({UNFITTED})"),
+        (False, (FITTED, True), ("none:not panel mode", False), None),
+        # run-all --no-gc-correct over an extraction that fitted its models
+        (False, (FITTED, False), ("none:not panel mode", False), "--no-gc-correct"),
     ],
-    ids=["recomputed", "a-table-extraction-wrote-none-of"],
+    ids=["panel", "no-on-target", "no-off-target", "whole-genome", "not-applied"],
 )
-def test_a_donor_corrected_with_a_table_no_extraction_wrote_is_refused(
-    tmp_path, columns
+def test_a_donor_needs_the_gc_model_of_each_of_its_populations(
+    tmp_path, panel, off, on, refused
 ):
-    """The in-process build reads only extraction's table; `--from-outputs` accepted a donor
-    whose features were corrected with a refitted one. One rule for both paths."""
-    d = _metadata(tmp_path / "wgs", panel_mode=False, **columns)
-    reason = from_outputs.gc_reason(d, "s")
-    assert reason is not None and "not extraction's" in reason
-
-
-def test_a_donor_whose_extraction_wrote_its_table_is_accepted(tmp_path):
-    """The contrast: extraction's record says it wrote the table the features used."""
-    d = _metadata(
-        tmp_path / "wgs",
-        panel_mode=False,
-        gc_factors_offtarget="parquet",
-        gc_correction_computed=True,
+    """And features corrected with them. The in-process build and `--from-outputs` hold a donor to
+    the one rule; `--from-outputs` once checked the off-target fragments only."""
+    donor = _metadata(
+        tmp_path / "donor",
+        panel_mode=panel,
+        gc_model_offtarget=off[0],
+        gc_correction_applied_offtarget=off[1],
+        gc_model_ontarget=on[0],
+        gc_correction_applied_ontarget=on[1],
     )
-    assert from_outputs.gc_reason(d, "s") is None
+    reason = from_outputs.gc_reason(donor, "s")
+    if refused is None:
+        assert reason is None
+    else:
+        assert reason.startswith("not GC-corrected, ") and refused in reason, reason
 
 
 # The blacklist: `run-all` scores every sample with one applied, and the in-process build extracts

@@ -33,6 +33,8 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use log::{info, warn, debug};
 use crate::contigs::ContigNames;
+use crate::extract_motif::fragment_gc_count;
+use crate::gc_models::GcModels;
 use crate::fragment::{tlen_span, Placement, MARIANAS_TRIM};
 use crate::molecule::{count_tag, MarianasCounts};
 use crate::inputs::{open_bam, open_reference, Reference};
@@ -141,6 +143,7 @@ struct VariantResult {
     skipped_extreme: usize,  // Discordant reads with TLEN > 10000
     skipped_low_bq: usize,   // Fragments with base quality below min_baseq
     n_restored: usize,       // Of the fragments counted, those whose size includes the bases Marianas trimmed
+    n_without_weight: usize, // Of the fragments counted, those their GC model has no weight for
     // Duplex tag tracking (for --duplex warning)
     duplex_tags_found: usize,
     // Diagnostics: BAM I/O monitoring (added for mFSD hang investigation)
@@ -1152,8 +1155,8 @@ fn read_rejection(
 /// * `max_frag_len` - Maximum fragment length
 /// * `output_distributions` - If true, write per-variant size distributions
 /// * `reference_path` - Optional path to reference FASTA (for GC computation)
-/// * `correction_factors_path` - The off-target (genome-wide) GC model extraction fitted, if any
-/// * `correction_ontarget_path` - The on-target GC model extraction fitted on a panel, if any
+/// * `gc_model` - The off-target (genome-wide) GC model extraction fitted, if any
+/// * `gc_model_ontarget` - The on-target GC model extraction fitted on a panel, if any
 /// * `targets` - The panel's targets: a fragment sharing a base with one is on target
 ///   and weighted by the on-target model; any other by the off-target one. A population without
 ///   its model runs uncorrected, never with the other's.
@@ -1165,7 +1168,7 @@ fn read_rejection(
 /// * `skip_duplicates` - Drop reads flagged duplicate (0x400). Consensus BAMs carry no such flag,
 ///   so there it changes nothing.
 #[pyfunction]
-#[pyo3(signature = (bam_path, input_file, output_file, input_format, map_quality, min_frag_len=65, max_frag_len=400, output_distributions=false, reference_path=None, correction_factors_path=None, correction_ontarget_path=None, targets=None, require_proper_pair=false, duplex_mode=false, silent=false, min_baseq=20, skip_duplicates=true))]
+#[pyo3(signature = (bam_path, input_file, output_file, input_format, map_quality, min_frag_len=65, max_frag_len=400, output_distributions=false, reference_path=None, gc_model=None, gc_model_ontarget=None, targets=None, require_proper_pair=false, duplex_mode=false, silent=false, min_baseq=20, skip_duplicates=true))]
 pub fn calculate_mfsd(
     py: Python<'_>,
     bam_path: PathBuf,
@@ -1177,8 +1180,8 @@ pub fn calculate_mfsd(
     max_frag_len: i64,
     output_distributions: bool,
     reference_path: Option<PathBuf>,
-    correction_factors_path: Option<PathBuf>,
-    correction_ontarget_path: Option<PathBuf>,
+    gc_model: Option<PathBuf>,
+    gc_model_ontarget: Option<PathBuf>,
     targets: Option<Py<crate::targets::Targets>>,
     require_proper_pair: bool,
     duplex_mode: bool,
@@ -1186,11 +1189,7 @@ pub fn calculate_mfsd(
     min_baseq: u8,
     skip_duplicates: bool,
 ) -> PyResult<()> {
-    use crate::gc_correction::PopulationModels;
-
-    // Each population's model, exactly the tables the caller resolved; one that cannot be read
-    // is an error naming its population.
-    let models = PopulationModels::load(correction_factors_path.as_deref(), correction_ontarget_path.as_deref())
+    let models = GcModels::load(gc_model.as_deref(), gc_model_ontarget.as_deref())
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("mfsd: {:#}", e)))?;
     if models.is_empty() {
         debug!("mfsd: no GC model given; GC correction disabled");
@@ -1203,8 +1202,8 @@ pub fn calculate_mfsd(
     
     // Contigs, through the one rule in contigs.rs: a variant's contig to the BAM's spelling, and the
     // BAM's to the reference's for GC. Only GC correction reads the reference, so it is resolved
-    // only with a model; a reference that cannot serve it is an error, as a factor table that
-    // cannot load is.
+    // only with a model; a reference that cannot serve it is an error, as a model that cannot be
+    // read is.
     let bam_contigs: Vec<(String, u64)> = {
         let bam = open_bam(&bam_path).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
             format!("mfsd: {}", e)))?;
@@ -1218,7 +1217,7 @@ pub fn calculate_mfsd(
     let fasta_names: Option<Vec<Option<String>>> = match (models.is_empty(), &reference_path) {
         (true, _) => None,
         (false, None) => return Err(pyo3::exceptions::PyValueError::new_err(
-            "mfsd: GC correction factors were given without a reference FASTA, so no fragment's GC can be computed")),
+            "mfsd: a GC model was given without a reference FASTA, so no fragment's GC can be computed")),
         (false, Some(ref_path)) => {
             let fa = open_reference(ref_path).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(
                 format!("mfsd: {}", e)))?;
@@ -1303,24 +1302,15 @@ pub fn calculate_mfsd(
                 Err(e) => {
                     warn!("Failed to open BAM for variant {}:{}: {}",
                         var.chrom, var.pos + 1, e);
-                    return (var.clone(), result);
+                    return Ok((var.clone(), result));
                 },
             };
             
-            // Thread-local FASTA reader (for GC correction)
-            let thread_fasta: Option<Reference> = if !models.is_empty() {
-                reference_path.as_ref().and_then(|p| {
-                    match open_reference(p) {
-                        Ok(r) => Some(r),
-                        Err(e) => {
-                            warn!("Failed to open reference FASTA {:?} for variant {}:{}: {} — GC correction disabled for this variant",
-                                p, var.chrom, var.pos + 1, e);
-                            None
-                        }
-                    }
-                })
-            } else {
-                None
+            // Thread-local FASTA reader (for GC correction). It opened above, so a failure here is the
+            // system's (too many open files): without it every weighted count of the variant would be 0.
+            let thread_fasta: Option<Reference> = match &reference_path {
+                Some(path) if !models.is_empty() => Some(open_reference(path)?),
+                _ => None,
             };
 
             // The variant's contig in the BAM's spelling (contigs.rs: exact, then either `chr`).
@@ -1328,7 +1318,7 @@ pub fn calculate_mfsd(
                 Some(t) => t,
                 None => {
                     warn!("Chromosome {} not found in BAM for variant at pos {}", var.chrom, var.pos + 1);
-                    return (var.clone(), result);
+                    return Ok((var.clone(), result));
                 }
             };
             let fasta_name = fasta_names.as_ref().and_then(|names| names[tid as usize].as_deref());
@@ -1344,7 +1334,7 @@ pub fn calculate_mfsd(
                 var.chrom, var.pos + 1, bam_open_start.elapsed().as_millis());
             if let Err(e) = bam.fetch((tid, var.pos as u64, var.pos as u64 + 1)) {
                 warn!("BAM fetch failed for variant {}:{}: {}", var.chrom, var.pos + 1, e);
-                return (var.clone(), result);
+                return Ok((var.clone(), result));
             }
             let fetch_ms = fetch_start.elapsed().as_millis();
             if fetch_ms > 500 {
@@ -1440,18 +1430,15 @@ pub fn calculate_mfsd(
                     continue;
                 }
                 
-                // GC correction weight: the fragment's population's factor at the fragment's GC,
-                // both from the fragment's span (either read gives the same one) as extraction
-                // computes them. Weight 1.0 without a model, without a FASTA reader (the
-                // reference could not be opened), or for a contig the reference lacks.
-                let gc_weight = match (&thread_fasta, fasta_name) {
-                    (Some(fasta), Some(fasta_name)) => {
-                        let (frag_start, frag_end) = tlen_span(at.pos, at.end, at.tlen, frag_len as u64);
-                        let on_target = targets.is_some_and(|t| t.overlaps(&var.chrom, frag_start, frag_end));
-                        crate::extract_motif::fragment_gc(fasta, fasta_name, frag_start, frag_end)
-                            .map_or(1.0, |gc| models.factor(on_target, frag_len as u64, gc))
-                    }
-                    _ => 1.0,
+                // The GC weight of the fragment's population's model, from the fragment's span (either
+                // read gives the same one) as extraction computes it. A fragment the model has no
+                // weight for adds 0 to the weighted counts and stays in the raw ones.
+                let gc_weight = {
+                    let (frag_start, frag_end) = tlen_span(at.pos, at.end, at.tlen, frag_len as u64);
+                    let on_target = targets.is_some_and(|t| t.overlaps(&var.chrom, frag_start, frag_end));
+                    let gc_count = thread_fasta.as_ref().zip(fasta_name)
+                        .and_then(|reference| fragment_gc_count(reference, frag_start, frag_end));
+                    models.weight(frag_len as u64, gc_count, on_target)
                 };
                 
                 // Compute duplex consensus weight (for fgbio/Marianas duplex BAMs)
@@ -1468,7 +1455,7 @@ pub fn calculate_mfsd(
                 }
                 
                 // Combined weight: GC correction * duplex confidence
-                let weight = gc_weight * duplex_weight;
+                let weight = gc_weight.unwrap_or(0.0) * duplex_weight;
                 
                 // Classify this read's evidence
                 let class = if has_n {
@@ -1483,6 +1470,7 @@ pub fn calculate_mfsd(
                 match fragment_evidence.entry(qname_hash) {
                     std::collections::hash_map::Entry::Vacant(e) => {
                         result.n_restored += usize::from(at.is_restored());
+                        result.n_without_weight += usize::from(gc_weight.is_none());
                         e.insert(FragmentMfsdEvidence {
                             best_class: class,
                             best_qual: base_qual,
@@ -1527,10 +1515,10 @@ pub fn calculate_mfsd(
             }
 
             pb.inc(1);
-            (var.clone(), result)
+            Ok((var.clone(), result))
         })
-        .collect()
-    }); // end py.allow_threads
+        .collect::<Result<_, String>>()
+    }).map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("mfsd: {e}")))?; // end py.allow_threads
         
     pb.finish_with_message("Done!");
 
@@ -1591,6 +1579,12 @@ pub fn calculate_mfsd(
     if total_restored > 0 {
         info!("Marianas consensus reads: {total_restored} of these sizes, one per fragment and variant, include \
                the {MARIANAS_TRIM} bases trimmed at each end; no allele is read from those bases");
+    }
+
+    let total_without_weight: usize = results.iter().map(|(_, r)| r.n_without_weight).sum();
+    if total_without_weight > 0 {
+        info!("GC correction: {total_without_weight} of these fragments have no weight, for their GC is not \
+               known or the model does not cover their length: they are in the raw counts only");
     }
 
     // Log filter statistics

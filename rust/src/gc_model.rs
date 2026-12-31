@@ -1,16 +1,13 @@
 //! The GC model (#92): one definition of fragment GC, one table of weights with its provenance, and
-//! a strict loader.
-//!
-//! **Not used by any feature yet.** Every GC-weighted feature still reads
-//! [`crate::gc_correction::CorrectionFactors`], and nothing here changes an output. What was decided
-//! and what is still open is in `.agents/memory/decisions/gc-model.md`.
+//! a strict loader. A run fits one for each population of its fragments ([`crate::gc_models`]). What
+//! was decided and what is still open is in `.agents/memory/decisions/gc-model.md`.
 //!
 //! ## The unit
 //!
 //! A cell is an **exact fragment length** and an **integer GC count** over the fragment's insert
 //! with `trim_k` bp dropped from each end ([`gc_key`]). The GC count is never rounded to a
-//! percent: at 40 bp a percent is not a whole base, and rounding is what left GC holes at short
-//! lengths in the old table. A length `L` has the cells `gc = 0..=L - 2k`.
+//! percent: at 40 bp a percent is not a whole base, and rounding leaves GC holes at short lengths.
+//! A length `L` has the cells `gc = 0..=L - 2k`.
 //!
 //! ## Determinism
 //!

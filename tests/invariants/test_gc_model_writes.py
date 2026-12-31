@@ -21,9 +21,16 @@ from conftest import requires_data
 from krewlyzer.assets import AssetManager
 from krewlyzer.core.asset_resolution import read_blacklist
 
-from .pon_donor import extract
-from .runall import SAMPLE, record
-from .synth import BASELINE, Contig, SynthProfile, SynthSample, make_sample
+from .pon_donor import build_donor, extract
+from .runall import SAMPLE, record, synth_run_all
+from .synth import (
+    BASELINE,
+    Contig,
+    SynthProfile,
+    SynthSample,
+    make_sample,
+    write_gc_model,
+)
 
 pytestmark = [pytest.mark.invariant, pytest.mark.rust]
 
@@ -71,7 +78,8 @@ def _warnings(caplog, population: str) -> list:
 def test_a_panel_gets_one_model_for_each_population_on_any_number_of_threads(
     dense, tmp_path
 ):
-    """The two files and their record, from two runs that differ in their threads alone."""
+    """The two files and their record, from two runs that differ in their threads and in the format
+    of their tables, which a model's file does not follow."""
     env = {
         **os.environ,
         "PYTHONPATH": str(Path(__file__).parents[2] / "src"),
@@ -82,14 +90,14 @@ def test_a_panel_gets_one_model_for_each_population_on_any_number_of_threads(
                 *(sys.executable, "-c", "from krewlyzer.cli import app; app()"),
                 *("extract", "-i", dense.bam, "-r", dense.reference, "-s", SAMPLE),
                 *("-T", dense.directory / "chr1.bed", "-x", dense.assets.blacklist),
-                *("-o", tmp_path / threads, "-F", "parquet", "--threads", threads),
+                *("-o", tmp_path / threads, "-F", fmt, "--threads", threads),
             ],
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
         )
-        for threads in ("1", "8")
+        for threads, fmt in (("1", "parquet"), ("8", "tsv"))
     }
     for run in runs.values():
         output, _ = run.communicate(timeout=300)
@@ -135,21 +143,36 @@ def _panel_no_fragment_reaches(sample: SynthSample) -> Path:
     return targets
 
 
+def _extracts(route: str, sample: SynthSample, out: Path, targets) -> None:
+    """The sample's BAM extracted into ``out`` by one of the routes that write a BED."""
+    if route == "extract":
+        result = extract(sample, out, targets)
+        assert result.exit_code == 0, result.output
+    elif route == "build-pon":
+        build_donor(sample, out, targets)
+    else:
+        options = {"skip_target_regions": False, "target_regions": targets}
+        assert synth_run_all(sample, out, **options) is None
+
+
 @requires_data
 @pytest.mark.parametrize(
-    "case, off, on",
+    "route, case, off, on",
     [
-        ("too few", "fragments to fit it on", "fragments to fit it on"),
-        ("none on target", "fragments to fit it on", "0 fragments to fit it on"),
-        ("no autosome", "none of the chromosomes 1 to 22", "none of the chromosomes"),
-        ("whole genome", "fragments to fit it on", None),
+        ("extract", "too few", "fragments to fit it on", "fragments to fit it on"),
+        ("run-all", "too few", "fragments to fit it on", "fragments to fit it on"),
+        ("build-pon", "too few", "fragments to fit it on", "fragments to fit it on"),
+        ("extract", "none on target", "to fit it on", "0 fragments to fit it on"),
+        ("extract", "no autosome", "none of the chromosomes 1 to 22", "none of the"),
+        ("extract", "whole genome", "fragments to fit it on", None),
     ],
 )
 def test_a_population_without_a_model_is_warned_about_with_the_reason(
-    sparse, tmp_path, caplog, case, off, on
+    sparse, tmp_path, caplog, route, case, off, on
 ):
-    """One warning each, the same reason in the record, and no file. A whole genome has no on-target
-    fragments, which is no fault."""
+    """One warning each from every route, the same reason in the record, and no file, not even one
+    an earlier run left there: its weights would be taken for the new BED's. A whole genome has no
+    on-target fragments, which is no fault."""
     sample = sparse
     if case == "no autosome":
         contigs = (Contig("chrX", 300_000),)
@@ -161,9 +184,11 @@ def test_a_population_without_a_model_is_warned_about_with_the_reason(
     else:
         targets = None if case == "whole genome" else sample.assets.targets
     out = tmp_path / "out"
+    out.mkdir()
+    for earlier in (OFF, ON):
+        write_gc_model(out / earlier)
     with caplog.at_level(logging.WARNING):
-        result = extract(sample, out, targets)
-    assert result.exit_code == 0, result.output
+        _extracts(route, sample, out, targets)
     assert _models(out) == {}
     row = record(out)
     for population, label, why in (

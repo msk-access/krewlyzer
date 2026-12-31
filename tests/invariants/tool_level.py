@@ -1,8 +1,8 @@
 """Run each tool on the synthetic sample the way tool-level Nextflow mode runs it.
 
 `tool_level/main.nf` runs `extract`, then each tool in its own task. A BED-reading tool's task
-holds the BED and extract's GC factor tables, staged as links; `mfsd`, which reads the BAM, is
-given those tables by name. The tools get the sample's mode and the format options, and `extract`
+holds the BED and extract's GC models, staged as links; `mfsd`, which reads the BAM, is given
+those models by name. The tools get the sample's mode and the format options, and `extract`
 and `motif`, which read the BAM, the synthetic blacklist that run-all is given. Shared by the tests that hold tool-level mode to its declarations
 (`test_tool_level_outputs.py`) and to run-all (`test_tool_level_matches_runall.py`).
 """
@@ -35,22 +35,21 @@ def mode_options(s: SynthSample, panel: bool) -> List[str]:
 def _stage(extracted: Path, folder: Path) -> None:
     folder.mkdir(parents=True)
     for f in extracted.iterdir():
-        if f.name.startswith(f"{SAMPLE}.bed.gz") or "correction_factors" in f.name:
+        if f.name.startswith(f"{SAMPLE}.bed.gz") or ".gc_model." in f.name:
             (folder / f.name).symlink_to(f)
 
 
 def mfsd_gc_options(extracted: Path) -> List[str]:
-    """extract's tables, as the mfsd module passes them: the on-target one by its name, the other
-    as the off-target one, the Parquet first."""
-    tables = sorted(
-        extracted.glob("*.correction_factors*"),
-        key=lambda f: not f.name.endswith(".parquet"),
-    )
-    on = [f for f in tables if ".correction_factors.ontarget." in f.name]
-    off = [f for f in tables if ".correction_factors.ontarget." not in f.name]
+    """extract's models, as the mfsd module passes them."""
+    options = {
+        "--gc-model": extracted / f"{SAMPLE}.gc_model.parquet",
+        "--gc-model-ontarget": extracted / f"{SAMPLE}.gc_model.ontarget.parquet",
+    }
     return [
-        *(["-F", off[0]] if off else []),
-        *(["--correction-factors-ontarget", on[0]] if on else []),
+        str(part)
+        for option, model in options.items()
+        if model.exists()
+        for part in (option, model)
     ]
 
 
@@ -100,7 +99,7 @@ def run_bed_tools(
     gc_correct: bool = True,
 ) -> Dict[str, Path]:
     """``{module: the folder its task wrote}`` for each tool that reads the BED in ``extracted``,
-    each task holding the BED and its factor tables."""
+    each task holding the BED and its GC models."""
     mode = mode_options(s, panel)
     arms = write_arms(s.directory / "arms.validated.bed", s)
     bed_tools = {

@@ -9,7 +9,7 @@ one reader and one rule: half-open, every contig kept.
 A region BED that cannot be read to the end is an error naming it, not a shorter region set. The Rust
 tests cover each kind of damage; these check that region entropy's error reaches Python with the
 file's name in it (for the targets and the blacklist, `test_asset_resolution.py` does), and that of its
-GC factor tables, named without their folders, which are named for the sample.
+GC models, named without their folders, which are named for the sample.
 """
 
 import dataclasses
@@ -32,6 +32,7 @@ from .synth import (
     make_reference,
     make_sample,
     write_bam,
+    write_gc_model,
 )
 
 pytestmark = [pytest.mark.invariant, pytest.mark.rust]
@@ -45,7 +46,7 @@ def _truncated_copy(bed, path):
     return path
 
 
-def _region_entropy(tmp_path, sample, regions, off_target=None, on_target=None):
+def _region_entropy(tmp_path, sample, regions, *models):
     fragments = tmp_path / "fragments.bed.gz"
     _core.extract_motif.process_bam_parallel(
         str(sample.bam),
@@ -67,8 +68,7 @@ def _region_entropy(tmp_path, sample, regions, off_target=None, on_target=None):
         str(fragments),
         str(regions),
         str(tmp_path / "out.TFBS.tsv"),
-        str(off_target) if off_target else None,
-        str(on_target) if on_target else None,
+        *(models or (None, None)),
         None,
         True,
     )
@@ -83,19 +83,23 @@ def test_region_entropy_names_a_truncated_region_bed(tmp_path):
 
 
 @pytest.mark.parametrize("role", ["off_target", "on_target"])
-def test_region_entropy_names_a_factor_table_it_cannot_load_by_its_name_alone(
+def test_region_entropy_names_a_gc_model_it_cannot_load_by_its_name_alone(
     tmp_path, role
 ):
     """Its error gave the table's full path."""
     sample = make_sample(tmp_path / "s")
-    table = tmp_path / "tables" / "s.correction_factors.tsv.gz"
-    table.parent.mkdir()
-    table.write_bytes(b"")
+    folder = tmp_path / "models"
+    folder.mkdir()
+    models = [
+        write_gc_model(folder / f"{r}.parquet") for r in ("off_target", "on_target")
+    ]
+    broken = folder / f"{role}.parquet"
+    broken.write_bytes(b"")
     with pytest.raises(ValueError) as raised:
-        _region_entropy(tmp_path, sample, sample.assets.regions, **{role: table})
+        _region_entropy(tmp_path, sample, sample.assets.regions, *models)
     message = str(raised.value)
-    assert re.search(rf"(?<!/){re.escape(table.name)} is empty", message), message
-    assert str(table.parent) not in message, message
+    assert re.search(rf"(?<!/){re.escape(broken.name)}", message), message
+    assert str(folder) not in message, message
 
 
 # ---------------------------------------------------------------------------------------------
@@ -226,16 +230,14 @@ def _extraction(reference, bam, bed, targets, out, named):
         4,
         1,
         str(out / "s.bed.gz"),
-        None,
+        "enable",
         None,
         targets,
         True,
         True,
         True,
     )
-    return sum(
-        result[6].values()
-    )  # on-target GC observations: one per R1, so per fragment
+    return sum(result[3].values()) / 2  # the end motifs on target: two of each fragment
 
 
 def _fsd(reference, bam, bed, targets, out, named):

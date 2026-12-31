@@ -70,7 +70,7 @@ def panel_layout(s, layout: str) -> Iterator[Tuple[object, dict]]:
     TFBS and ATAC sites, at the OCF regions:
     a panel's on-target tables hold the sites its targets overlap, and the targets overlap some
     of these and not others, so both tables of each hold rows. The panel's targets are the whole
-    of chr1: the 8 x 2 kb ones hold too few fragments for an on-target factor table, the one gene
+    of chr1: the 8 x 2 kb ones hold too few fragments for an on-target GC model, the one gene
     FSC corrects with, so it ran uncorrected. `SPARSE` is a panel with too few for that, on
     purpose. One more anchor a contig, inside its first OCF region, which is `SPARSE`'s target:
     the sample's own are out of every such target's reach, so WPS.panel would hold no row there.

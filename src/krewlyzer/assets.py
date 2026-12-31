@@ -43,7 +43,7 @@ _CLONE_HINT = (
 #: Which data this code reads: the sha256 of the bundled files' sha256 list. `data/DIGEST` holds
 #: the same, so a data folder says whose data it is. A test recomputes it and names the new value
 #: after a data file changes.
-DATA_DIGEST = "bdf7783a535b42ff2f352b0af8ead9d7e159001f971ad8924f3baa001ba38442"
+DATA_DIGEST = "36c1acd27f4fc7387ba86abaf6c8d3ad728516659bb37bfff3bbaf2542c6111a"
 
 
 class DataDirError(Exception):
@@ -187,16 +187,6 @@ class AssetManager:
     def arms(self) -> Path:
         """Chromosome arms BED"""
         return self._get_path("ChromosomeArms", f"{self.file_prefix}.arms.bed.gz")
-
-    @property
-    def valid_regions(self) -> Path:
-        """Valid regions BED for GC correction (generated)"""
-        return self._get_path("gc", f"valid_regions_{self.file_prefix}.bed.gz")
-
-    @property
-    def gc_reference(self) -> Path:
-        """GC reference Parquet for GC correction"""
-        return self._get_path("gc", f"ref_genome_GC_{self.file_prefix}.parquet")
 
     @property
     def not_unique(self) -> Path:
@@ -420,7 +410,7 @@ class AssetManager:
         Resolve an asset by name and validate it exists.
 
         Args:
-            asset_name: Name of the asset (e.g., 'bins_100kb', 'gc_reference', 'valid_regions')
+            asset_name: Name of the asset (e.g., 'bins_100kb', 'exclude_regions')
 
         Returns:
             Path to the asset
@@ -431,8 +421,6 @@ class AssetManager:
         """
         asset_map = {
             "arms": self.arms,
-            "valid_regions": self.valid_regions,
-            "gc_reference": self.gc_reference,
             "bins_100kb": self.bins_100kb,
             "exclude_regions": self.exclude_regions,
             "ocf_regions": self.ocf_regions,

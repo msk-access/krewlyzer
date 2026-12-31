@@ -858,23 +858,6 @@ CONTRACT: Tuple[TableRule, ...] = (
                 required=False,
                 constant_reason="one PON per cohort, by the release it ships with",
             ),
-            # Which GC factor table each population was corrected with, by kind
-            # (parquet / tsv.gz / tsv / none:<reason>), never a filename.
-            # Not required: directories from builds before the GC-lookup fix lack them,
-            # and `build-pon --from-outputs` refuses those separately.
-            *(
-                ColumnRule(
-                    f"gc_factors_{tag}",
-                    Kind.STRING,
-                    Vary.NEVER,
-                    required=False,
-                    constant_reason=(
-                        "one pipeline configuration writes one kind of table for a "
-                        "whole cohort; a cohort-wide `none:` is the finding to read"
-                    ),
-                )
-                for tag in ("offtarget", "ontarget")
-            ),
             *(
                 ColumnRule(
                     f"gc_correction_applied_{tag}",
@@ -993,7 +976,6 @@ NOT_CONSUMED: Tuple[str, ...] = (
     ".FSC.regions.e1only.parquet",
     ".fsc_counts.parquet",
     ".fsc_counts.ontarget.parquet",
-    ".correction_factors.parquet",
     *GC_MODEL_TABLES.values(),
     ".TFBS.sync.parquet",
     ".TFBS.ontarget.sync.parquet",
@@ -1001,11 +983,10 @@ NOT_CONSUMED: Tuple[str, ...] = (
     ".ATAC.ontarget.sync.parquet",
 )
 
-#: What extraction itself writes beside the BED: the sample's record, its GC factor table and models,
-#: and the fragments file.
+#: What extraction itself writes beside the BED: the sample's record, its GC models and the fragments
+#: file.
 EXTRACTION_TABLES: Tuple[str, ...] = (
     COMPLETION_MARKER,
-    ".correction_factors.parquet",
     *GC_MODEL_TABLES.values(),
     FRAGMENTS_TABLE,
 )

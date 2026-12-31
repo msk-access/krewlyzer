@@ -9,7 +9,6 @@ Run before committing or as part of CI:
 Checks:
   - write_table() calls missing output_format=
   - process_region_entropy() calls missing output_format=
-  - compute_and_write_gc_factors() calls missing output_format=
   - write_extraction_outputs() calls missing output_format=
   - _core.run_unified_pipeline() calls missing output_format
 
@@ -64,18 +63,6 @@ RULES: list[tuple[str, str, int, list[str]]] = [
             "def process_region_entropy",
         ],
     ),
-    (
-        "compute_and_write_gc_factors(",
-        "output_format=",
-        8,
-        [
-            "gc_correction.rs",  # Rust definition (not Python)
-            "pon/build.py",  # PON builder: intentionally TSV-only (no user-facing format choice)
-            "def compute_and_write",  # definition
-            "process_sample(",  # process_sample docstring / pon context
-            "write_extraction_outputs() -",
-        ],
-    ),  # module docstring line
     (
         "write_extraction_outputs(",
         "output_format=",

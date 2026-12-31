@@ -110,8 +110,8 @@ Quick reference for terminology used throughout Krewlyzer documentation.
 | Term | Plain English | Technical Definition |
 |------|---------------|---------------------|
 | **GC bias** | Uneven amplification | PCR/capture preferentially amplifies certain GC contents |
-| **LOESS** | Smoothing algorithm | Locally Estimated Scatterplot Smoothing - fits local regression curves |
-| **Correction factor** | Adjustment weight | Multiplier to remove GC-related count biases |
+| **GC model** | A sample's GC bias, measured | A weight for each fragment length and number of G and C bases, fitted on the sample's own fragments |
+| **GC weight** | Adjustment weight | What a fragment counts for in a GC-corrected value, in place of 1 |
 
 ### Panel of Normals (PON)
 

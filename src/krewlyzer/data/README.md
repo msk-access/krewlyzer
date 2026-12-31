@@ -77,10 +77,7 @@ Methylation marker BED files from the Loyfer et al. atlas.
   no code reads them
 
 ### gc
-What GC correction is fitted against.
-- `ref_genome_GC_hg19.parquet` / `ref_genome_GC_hg38.parquet` - for the LOESS factors in use today
-
-For the GC model that replaces them (no feature uses it yet):
+What the GC models are fitted against.
 - `hg19.not_unique.bed.gz` / `hg38.not_unique.bed.gz` - the places a 100-base read cannot be placed
   in, left out for a whole genome. `scripts/build_not_unique.py` makes them from UCSC's tracks
   `wgEncodeCrgMapabilityAlign100mer` (hg19, up to 2 mismatches) and Umap `k100.Unique.Mappability`

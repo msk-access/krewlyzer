@@ -1,13 +1,12 @@
 """A kept `build-pon` cache carries each donor's record, as run-all's and `extract`'s folders do.
 
 `build-pon --keep-sample-outputs` ends by printing the `--from-outputs` command that rebuilds the
-PON from the cache without re-reading a BAM, and that rebuild refused every donor as written before
-the GC-lookup fix: it reads each donor's GC provenance from its record (`{sample}.metadata`), and
-the PON build wrote none. run-all and `extract` write it
-through `write_extraction_outputs`; the build's per-donor path (`process_sample`) wrote the factor
-tables itself and skipped the record, so `run_features` had nothing to stamp. In a cache that
-already held an `extract` record it stamped that one instead: another extraction's word on whether
-a factor table was written, beside the table this build had just fitted.
+PON from the cache without re-reading a BAM, and that rebuild refused every donor: it reads each
+donor's GC provenance from its record (`{sample}.metadata`), and the PON build wrote none. run-all
+and `extract` write it through `write_extraction_outputs`; the build's per-donor path
+(`process_sample`) wrote the GC files itself and skipped the record, so `run_features` had nothing
+to stamp. In a cache that already held an `extract` record it stamped that one instead: another
+extraction's word on what was fitted, beside what this build had just fitted.
 """
 
 from __future__ import annotations
@@ -20,8 +19,10 @@ import pytest
 
 from conftest import clean_commit, requires_data
 
+from krewlyzer.core.gc_assets import gc_model_path
+
 from .buildpon import cohort_build_pon
-from .pon_donor import build_donor, dense_panel, extract, factor_tables
+from .pon_donor import build_donor, chr1_targets, dense_panel, extract, gc_models
 from .runall import SAMPLE
 
 pytestmark = [pytest.mark.invariant, requires_data, clean_commit]
@@ -32,12 +33,10 @@ RUN_SPECIFIC = {"timestamp", "extraction_time_seconds"}
 
 @pytest.fixture(scope="module")
 def panel(tmp_path_factory):
-    """The dense panel donor, with targets on chr1 only, so extraction fits both factor tables."""
-    root = tmp_path_factory.mktemp("pon_cache_record")
-    donor, _ = dense_panel(root)
-    fitted = root / "chr1.bed"
-    fitted.write_text("chr1\t0\t300000\n")
-    return SimpleNamespace(donor=donor, fitted=fitted)
+    """The dense panel donor, with targets on chr1 only, for which extraction fits both GC models,
+    and with those that leave too few fragments off target for one."""
+    donor, unfitted = dense_panel(tmp_path_factory.mktemp("pon_cache_record"))
+    return SimpleNamespace(donor=donor, fitted=chr1_targets(donor), unfitted=unfitted)
 
 
 def _record(folder):
@@ -50,25 +49,28 @@ def _record(folder):
 
 def test_the_pon_build_writes_the_record_extract_writes(panel, tmp_path):
     """One donor through `extract` and through the build's per-donor path, with the same settings:
-    every column `extract` records, the same, and the same factor tables beside it."""
+    every column `extract` records, the same, and the same GC models beside it."""
     extracted, built = tmp_path / "extract", tmp_path / "build"
     result = extract(panel.donor, extracted, panel.fitted, output_format="parquet")
     assert result.exit_code == 0, result.output
     build_donor(panel.donor, built, panel.fitted)
 
     want, got = _record(extracted), _record(built)
-    assert want[
-        "gc_correction_computed"
-    ], "extract fitted no table: the comparison is moot"
     differ = {
         column: (want[column], got.get(column))
         for column in want.index
         if column not in RUN_SPECIFIC and str(want[column]) != str(got.get(column))
     }
     assert not differ, f"the build's record differs from extract's: {differ}"
-    populations = ("off_target", "on_target")
-    assert factor_tables(extracted, *populations) == factor_tables(built, *populations)
-    assert len(factor_tables(built, *populations)) == 2, "a population fitted no table"
+    assert gc_models(built) == [
+        "off_target",
+        "on_target",
+    ], "a population fitted no model"
+    for population in gc_models(built):
+        theirs, ours = (
+            gc_model_path(d, SAMPLE, population) for d in (extracted, built)
+        )
+        assert ours.read_bytes() == theirs.read_bytes(), population
 
 
 def test_a_bed_donor_carries_its_extraction_s_record_with_this_run_s_stages(
@@ -174,23 +176,34 @@ def test_a_failed_step_is_recorded_and_logged_by_its_class_alone(
     assert "P-0000000" not in caplog.text, caplog.text
 
 
-def test_from_outputs_gc_check_accepts_the_donor_the_build_accepted(panel, tmp_path):
-    """The build accepted the donor on GC grounds; `--from-outputs`' GC check of its cache
-    (`gc_reason`) must too. It found no record and refused the donor as written before the
-    GC-lookup fix."""
+@pytest.mark.parametrize("given", ["bam", "bed"])
+def test_both_routes_hold_a_donor_s_folder_to_its_gc_models(panel, tmp_path, given):
+    """The GC check of a donor's folder (`gc_reason`), which the build and `--from-outputs` both
+    make: it accepts the donor whose extraction fitted a model for each population, from its BAM or
+    its BED, and refuses one with too few fragments off target for a model, for that reason.
+    `--from-outputs` once refused what the build had accepted."""
     from krewlyzer.pon import from_outputs
 
-    cache = tmp_path / SAMPLE
-    build_donor(panel.donor, cache, panel.fitted)
-
-    assert from_outputs.gc_reason(cache, SAMPLE) is None
+    said = {}
+    for name in ("fitted", "unfitted"):
+        targets, bed = getattr(panel, name), None
+        if given == "bed":
+            result = extract(panel.donor, tmp_path / f"{name}_bed", targets)
+            assert result.exit_code == 0, result.output
+            bed = tmp_path / f"{name}_bed" / f"{SAMPLE}.bed.gz"
+        cache = tmp_path / name
+        build_donor(panel.donor, cache, targets, input_path=bed)
+        said[name] = from_outputs.gc_reason(cache, SAMPLE)
+    assert said["fitted"] is None
+    assert said["unfitted"].startswith("not GC-corrected, off-target (none:"), said
+    assert "fragments to fit it on" in said["unfitted"], said
 
 
 @pytest.mark.parametrize("given", ["bam", "bed"])
 def test_an_earlier_record_in_the_folder_is_replaced(panel, tmp_path, given):
     """The per-donor path into a folder holding an `extract --no-gc-correct` record of the donor.
-    It fits both tables, and that record, saying none was written, disowned them: the PON build
-    refused the donor for having no off-target table. The record must be this run's, from its
+    It fits both models, and that record, saying there is none, disowned them: the PON build
+    refused the donor for having no off-target one. The record must be this run's, from its
     extraction or the BED's, and no copy of the earlier one, in any format, is left beside it.
     (`build-pon` itself refuses a used `--keep-sample-outputs` directory; the per-donor path must
     not depend on that.)"""
@@ -200,7 +213,8 @@ def test_an_earlier_record_in_the_folder_is_replaced(panel, tmp_path, given):
     )
     assert result.exit_code == 0, result.output
     earlier = cache / f"{SAMPLE}.metadata.tsv"
-    assert not pd.read_csv(earlier, sep="\t").iloc[0]["gc_correction_computed"]
+    disabled = "none:gc correction disabled"
+    assert pd.read_csv(earlier, sep="\t").iloc[0]["gc_model_offtarget"] == disabled
     bed = None
     if given == "bed":
         extracted = tmp_path / "extract"
@@ -210,5 +224,5 @@ def test_an_earlier_record_in_the_folder_is_replaced(panel, tmp_path, given):
 
     build_donor(panel.donor, cache, panel.fitted, input_path=bed)
 
-    assert _record(cache)["gc_correction_computed"]
+    assert not _record(cache)["gc_model_offtarget"].startswith("none")
     assert not earlier.exists()

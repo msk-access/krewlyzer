@@ -7,7 +7,7 @@
 //! - **Savitzky-Golay smoothing**: Applied via sci-rs (foreground: window=11, order=3; background: window=7, order=3)
 //! - **FFT periodicity extraction**: Nucleosome Repeat Length (NRL) and quality score via realfft
 //! - **NRL deviation scoring**: Deviation from expected 190bp with penalty (nrl_deviation_bp, adjusted_score)
-//! - **GC bias correction**: LOESS-based correction using correction_factors.csv
+//! - **GC bias correction**: each fragment is weighed by its population's GC model
 //!
 //! ## Background WPS Parquet Schema
 //! - group_id: Hierarchical group (e.g., Global_All, Chr1_H, AluJb)
@@ -28,7 +28,7 @@ use log::{info, debug, warn, error};
 use rayon::prelude::*;
 
 // GC correction support 
-use crate::gc_correction::PopulationModels;
+use crate::gc_models::GcModels;
 use crate::contigs::norm_chrom;
 use crate::targets::{Targets, TargetsById};
 
@@ -372,9 +372,9 @@ impl RegionAccumulator {
 /// fragment's first base, and both endpoint windows were one base narrow.
 ///
 /// A stream weight of `0.0` means that stream ignores the fragment; the weights
-/// already include the GC factor. `!= 0.0` rather than `> 0.0` because the
+/// already include the GC weight. `!= 0.0` rather than `> 0.0` because the
 /// caller used to test the length weight alone and then multiply in the GC
-/// factor, so a zero, negative or NaN GC factor still reached these calls.
+/// weight, so a zero, negative or NaN GC weight still reached these calls.
 fn accumulate_fragment(
     acc: &mut RegionAccumulator,
     region_start: u64,
@@ -436,7 +436,7 @@ fn background_spanning_range(
 /// Below this magnitude a running sum is cancellation residue, not signal.
 ///
 /// Every stream adds a fragment's weight at one index and subtracts it at
-/// another. Weights carry the GC factor, so they rarely have an exact binary
+/// another. Weights carry the GC weight, so they rarely have an exact binary
 /// form, and past the last fragment the sum lands on +-1e-16 instead of 0.0.
 /// The smallest real value is one fragment's weight, many orders above this.
 const RESIDUE: f64 = 1e-9;
@@ -606,7 +606,7 @@ pub struct WpsConsumer {
     // Store regions metadata (start/end/strand/id) to generate output
     regions: Arc<Vec<Region>>,
     // Each population's GC model: a fragment is weighted by its own population's
-    models: PopulationModels,
+    models: GcModels,
     // The targets, which decide a fragment's population (none in WGS: every fragment is off-target)
     targets: Option<Arc<TargetsById>>,
     // The one population this table counts: on-target (the panel table) or off-target (the main)
@@ -624,7 +624,7 @@ impl WpsConsumer {
     pub fn new(
         regions: Vec<Region>,
         chrom_map: &mut ChromosomeMap,
-        models: PopulationModels,
+        models: GcModels,
         targets: Option<Arc<TargetsById>>,
         on_target: bool,
         config: WpsConfig,
@@ -1027,7 +1027,7 @@ impl FragmentConsumer for WpsConsumer {
                 return;
             }
             // The GC weight of the fragment's population's model
-            let gc_weight = self.models.weight(fragment, on_target);
+            let Some(gc_weight) = self.models.weight(fragment.length, fragment.gc_count, on_target) else { return };
             
             // Now update accumulators
             for region_idx in matches {
@@ -2765,7 +2765,7 @@ mod reach_mask_tests {
             }
             let cfg = WpsConfig::default();
             let mut c = WpsConsumer::new(
-                regions.clone(), &mut chrom_map, PopulationModels::default(), Some(by_id), true, cfg.clone(),
+                regions.clone(), &mut chrom_map, GcModels::default(), Some(by_id), true, cfg.clone(),
             );
             let chrom_id = chrom_map.get_id("1");
             for length in (cfg.tf_min..=cfg.tf_max).chain(cfg.nuc_secondary_min..=cfg.nuc_secondary_max) {
@@ -3344,7 +3344,7 @@ mod population_tests {
         let mut chrom_map = ChromosomeMap::new();
         let by_id = Arc::new(targets().by_id(&mut chrom_map));
         let mut c = WpsConsumer::new(
-            vec![anchor("1", 50_500)], &mut chrom_map, PopulationModels::default(), Some(by_id), on_target, WpsConfig::default(),
+            vec![anchor("1", 50_500)], &mut chrom_map, GcModels::default(), Some(by_id), on_target, WpsConfig::default(),
         );
         for &start in fragments {
             let chrom_id = chrom_map.get_id("1");

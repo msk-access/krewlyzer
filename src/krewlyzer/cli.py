@@ -101,8 +101,8 @@ def validate(
     ocr_file: Path = typer.Option(
         None, "--ocr-file", help="OCF regions BED file to validate"
     ),
-    gc_factors: Path = typer.Option(
-        None, "--gc-factors", help="GC correction factors TSV to validate"
+    gc_model: Path = typer.Option(
+        None, "--gc-model", help="GC model file (extract's Parquet) to validate"
     ),
     bin_file: Path = typer.Option(
         None, "--bin-file", help="Bin BED3 file to validate (chrom, start, end)"
@@ -160,8 +160,8 @@ def validate(
     if ocr_file:
         validate_file(ocr_file, FileSchema.REGION_BED)
         validated_count += 1
-    if gc_factors:
-        validate_file(gc_factors, FileSchema.GC_FACTORS_TSV)
+    if gc_model:
+        _core.gc.gc_model_sha256(gc_model)
         validated_count += 1
     if bin_file:
         validate_file(bin_file, FileSchema.BED3)

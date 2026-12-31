@@ -1,15 +1,13 @@
 """A BED donor is held to the GC record its extraction wrote, as a `--from-outputs` folder is.
 
 `build-pon --from-outputs` refuses a donor folder by the GC fields of its record (`gc_reason`): one
-written before the GC-lookup fix, one that says no table was fitted, or one corrected with a table
-extraction did not write (a feature step's refit, recorded as `recomputed`). A BED donor was judged
-only by whether a factor table was found beside it once its features were being computed, so a
-refit there, beside a record that does not say extraction wrote none, was taken for extraction's.
-The same function now judges the record beside a BED, before any donor is read: the build stops,
-or with `--allow-failures` builds without it.
+written before extraction fitted GC models, one that says none was fitted, or one whose features
+were not corrected with it. A BED donor was judged only once its features were being computed. The
+same function now judges the record beside a BED, before any donor is read: the build stops, or with
+`--allow-failures` builds without it.
 
-The synthetic genome fits no GC factor table, so a build here never gets past its BAM donor; what
-is asserted is what the build refused before it read any donor.
+The sample has too few fragments to fit a GC model, so a build here never gets past its BAM donor;
+what is asserted is what the build refused before it read any donor.
 """
 
 from __future__ import annotations
@@ -31,27 +29,26 @@ def sample(tmp_path_factory):
 @pytest.mark.parametrize(
     "drop, columns, says",
     [
-        # A refit was recorded by builds older than `gc_correction_computed`.
-        (
-            ("gc_correction_computed",),
-            {"gc_factors_offtarget": "recomputed"},
-            "not extraction's",
-        ),
         (
             (),
             {
-                "gc_factors_offtarget": "none:gc correction disabled",
+                "gc_model_offtarget": "none:50 fragments to fit it on",
                 "gc_correction_applied_offtarget": "False",
             },
-            "not GC-corrected",
+            "not GC-corrected, off-target (none:50 fragments to fit it on)",
         ),
         (
-            ("gc_factors_offtarget", "gc_correction_applied_offtarget"),
+            (),
+            {"gc_correction_applied_offtarget": "False"},
+            "it was run with --no-gc-correct",
+        ),
+        (
+            ("gc_model_offtarget", "gc_correction_applied_offtarget"),
             {},
-            "GC-lookup fix",
+            "written before extraction fitted GC models",
         ),
     ],
-    ids=["a-refit", "none-fitted", "before-the-gc-record"],
+    ids=["none-fitted", "features-uncorrected", "before-the-gc-record"],
 )
 def test_a_bed_donor_is_refused_by_its_gc_record_before_any_donor_is_read(
     sample, tmp_path, caplog, drop, columns, says
@@ -88,7 +85,7 @@ def test_a_bed_donor_whose_record_cannot_be_read_is_refused_by_the_file_not_as_u
     assert "no record" not in logged, logged
 
 
-def test_a_bed_donor_whose_record_says_extraction_fitted_its_table_goes_on(
+def test_a_bed_donor_whose_record_says_extraction_fitted_its_model_goes_on(
     sample, tmp_path, caplog
 ):
     """The contrast: the same donor, its record as a fitted extraction leaves it."""

@@ -196,7 +196,7 @@ def build_provenance(
 
 
 #: The oldest PON release this code can score against, and the oldest release whose
-#: extraction's GC factor tables it scores against one (`check_extraction_version`).
+#: extraction's GC models it scores against one (`check_extraction_version`).
 #:
 #: 0.9.0 changed what the features *mean*, so an older model is not merely
 #: stale -- it is measuring something else, and every z-score computed against
@@ -307,13 +307,11 @@ def check_pon_version(recorded: str, path_name: str = "PON") -> Optional[str]:
 
 
 def check_extraction_version(recorded: str) -> Optional[str]:
-    """Why the GC factor tables of an extraction that recorded the release ``recorded`` must not
+    """Why the GC models of an extraction that recorded the release ``recorded`` must not
     be scored against a PON, or None when they may be.
 
-    A table says nothing of how it was fitted, and a PON's donors were corrected as the extraction
-    of its release fits: an older extraction's on-target model counted the expected fragments of
-    the whole genome, not those its targets could yield. So the floor that refuses an older PON
-    refuses an older extraction's tables, and its escape hatch lifts both. ``""`` is a record that
+    A PON's donors were corrected as the extraction of its release fits, so the floor that refuses
+    an older PON refuses an older extraction's models, and its escape hatch lifts both. ``""`` is a record that
     names no release: every extraction before one was recorded. A message, as `check_pon_version`
     gives, for the caller to raise.
     """
@@ -328,9 +326,8 @@ def check_extraction_version(recorded: str) -> Optional[str]:
         else f"were fitted by krewlyzer {recorded}, older than the {floor} floor"
     )
     return (
-        f"This sample's GC factor tables {fitted_by}. The PON's donors were corrected as "
-        f"extraction at {floor} or later fits, and a table says nothing of how it was fitted, "
-        "so these cannot be z-scored against its baselines. Re-extract the sample with this "
+        f"This sample's GC models {fitted_by}. The PON's donors were corrected as extraction at "
+        f"{floor} or later fits, so its features cannot be z-scored against the baselines. Re-extract the sample with this "
         "release, or pass --skip-pon to write the features unscored. To score them anyway, set "
         f"{ALLOW_OLD_PON_ENV}=1."
     )

@@ -35,7 +35,6 @@ Complete reference for every file Krewlyzer produces — what it contains, what 
 | [`{s}.UXM.tsv`](#uxm-methylation) | UXM | Per region | U/X/M methylation fractions |
 | [`{s}.fragments.parquet`](#fragments) | Extraction | Per fragment | None by itself: the raw material of single-fragment models |
 | [`{s}.gc_model.parquet`](#gc-models) | GC | Per length and GC count | GC bias weights by exact length |
-| [`{s}.correction_factors.tsv`](#gc-correction-factors) | GC | Per (len, GC) bin | GC bias weights |
 | [`{s}.metadata.tsv`](#metadata-tsv) | Meta | Global | Run parameters + QC |
 | [`{s}.features.json`](#features-json) | All | All | Unified ML feature export |
 
@@ -166,7 +165,6 @@ In panel sequencing (e.g. MSK-ACCESS), reads fall into two categories:
 | `{s}.ATAC.tsv` | `{s}.ATAC.ontarget.tsv` | — |
 | `{s}.ATAC.sync.tsv` | `{s}.ATAC.ontarget.sync.tsv` | — |
 | `{s}.gc_model.parquet` | `{s}.gc_model.ontarget.parquet` | — |
-| `{s}.correction_factors.tsv` | `{s}.correction_factors.ontarget.tsv` | — |
 
 The tables of the panel's own regions have no variant: `FSC.gene`, `FSC.regions`,
 `FSC.regions.e1only`, `MDS.gene`, `MDS.exon` and `WPS.panel` read the on-target fragments only.
@@ -197,8 +195,8 @@ can leave an earlier run's copy beside the new record, where `validate-output` r
 Extraction fits one GC model per pool:
 
 ```
-Off-target reads → correction_factors.tsv
-On-target reads  → correction_factors.ontarget.tsv
+Off-target fragments → gc_model.parquet
+On-target fragments  → gc_model.ontarget.parquet
 ```
 
 The on-target model accounts for probe-specific capture bias. Each fragment is corrected with its
@@ -525,7 +523,7 @@ X = df["promoter_short"].values
 
 **File:** `{sample}.fsc_counts.tsv` / `{sample}.fsc_counts.ontarget.tsv` (panel mode)
 
-The fragment counts FSC and FSR are computed from: the six size channels, `total` and `mean_gc` for each 100 kb bin. With GC correction on, each fragment adds its GC correction factor rather than 1, so the counts are GC-weighted and not whole numbers. Each count is written as the shortest decimal that reads back to the same float, so a bin's channels add up to its `total` to float precision.
+The fragment counts FSC and FSR are computed from: the six size channels, `total` and `mean_gc` for each 100 kb bin. With GC correction on, each fragment adds its GC weight rather than 1, so the counts are not whole numbers, and one without a weight is left out. Each count is written as the shortest decimal that reads back to the same float, so a bin's channels add up to its `total` to float precision.
 
 #### Purpose & Use Cases
 
@@ -1244,35 +1242,14 @@ with fewer than 100,000 fragments to fit it on has no file; the log and the reco
 | `bandwidth_bp` | How far the length borrowed from its neighbours (bp, the kernel's SD) |
 | `fragments_behind` | How many fragments the length's weights stand on |
 
----
-
-### GC Correction Factors
-
-**File:** `{sample}.correction_factors.tsv` / `{sample}.correction_factors.ontarget.tsv`
-
-GC-bias correction weights per (fragment length bin, GC content) pair, one table per fragment
-population: the off-target model fitted against the genome's GC reference, the `.ontarget` one
-against the fragments its targets could yield ([GC correction](../guides/gc-correction.md#how-it-works)).
-
-#### Columns
-
-| Column | Description |
-|--------|-------------|
-| `length_bin_min` | Fragment length bin lower bound (bp) |
-| `length_bin_max` | Fragment length bin upper bound (bp) |
-| `gc_percent` | GC content percentage (0–100) |
-| `observed` | Fragments extraction counted in the cell |
-| `expected` | The cell's expected count: the genome's GC reference (off-target table) or the fragments the targets could yield (`.ontarget` table) |
-| `correction_factor` | The fragment's weight: the bin's mean observed/expected ratio over the smoothed ratio at this GC |
-
 #### Purpose & Use Cases
 
-- **Library QC**: Values far from 1.0 indicate GC bias in sequencing/capture
-- **Batch effect debugging**: Compare correction factors across runs to detect systematic issues
-- **PON donors**: `build-pon` refuses a donor without them, since every baseline is fitted to corrected donors; it does not read the factors
+- **Library QC**: a weight far from 1 is GC bias of the sequencing or the capture. Compare models across runs to find a batch that differs
+- **mFSD on its own**: `krewlyzer mfsd` takes the two files by name (`--gc-model`, `--gc-model-ontarget`)
+- **PON donors**: `build-pon` refuses a donor without them, since every baseline is fitted to corrected donors
 
 !!! note "Not for ML features"
-    GC correction is already applied to FSC, FSR, FSD, and WPS outputs. Use those corrected values. `correction_factors.tsv` is diagnostic data.
+    Every GC-corrected table already holds the weights. The model is diagnostic data.
 
 ---
 
@@ -1310,12 +1287,10 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `filters_min_length` / `filters_max_length` | int | The fragment length range the extraction applied (`--minlen` / `--maxlen`). Before this release every record said 65 and 1000, whatever the run used |
 | `filters_skip_duplicates` / `filters_require_proper_pair` | bool | Whether the run skipped duplicate reads and required proper pairs (`--[no-]skip-duplicates` / `--[no-]require-proper-pair`), in extraction and in mFSD alike. New in this release, so a record holding them is one whose filters can be trusted |
 | `filters_blacklist_sha256` | str | The SHA-256 of the blacklist file the extraction applied (`--exclude-regions`, else the genome's bundled one), by its bytes: the same file at another path gives the same value, an edited one another. Empty when none was applied. New in this release |
-| `gc_correction_computed` | bool | Whether extraction wrote an off-target GC factor table for this sample. `False` also when GC correction ran but no length bin had enough fragments to fit, which writes no table (before this release that case recorded `True`). No feature step fits one, so the features then correct nothing with an off-target table (`gc_correction_applied_offtarget=False`) |
-| `gc_factors_offtarget` / `gc_factors_ontarget` | str | Which factor table each population's features correct with, by kind: `parquet`, `tsv.gz`, `tsv` (the table extraction wrote beside the BED), or `none:<reason>`. Written by extraction; a later tool whose tables differ stops before writing ([GC correction](../guides/gc-correction.md)) |
-| `gc_correction_applied_offtarget` / `gc_correction_applied_ontarget` | bool | Whether that population's GC-weighted features are corrected, with the three exceptions the [GC correction](../guides/gc-correction.md) guide names |
-| `gc_model_offtarget` / `gc_model_ontarget` | str | The [GC model](#gc-models) of each population, by the SHA-256 of what it was fitted against and how: the reference, the regions, the trim and the fit. Two samples whose values differ were not corrected alike. `none:<reason>` for a population without one. New in this release, as are the rows on the GC model that follow |
+| `gc_model_offtarget` / `gc_model_ontarget` | str | The [GC model](#gc-models) of each population, by the SHA-256 of what it was fitted against and how: the reference, the regions, the trim and the fit. Two samples whose values differ were not corrected alike. `none:<reason>` for a population without one. Written by extraction; a later tool whose models differ stops before writing ([GC correction](../guides/gc-correction.md#which-model-a-feature-uses)). New in this release, as are the rows on the GC model that follow |
+| `gc_correction_applied_offtarget` / `gc_correction_applied_ontarget` | bool | Whether that population's features are corrected with that model. `False` without one, and where run-all's `--no-gc-correct` left one unused. It does not describe a single `mfsd`, which takes its models by name |
 | `gc_fit_fragments_offtarget` / `gc_fit_fragments_ontarget` | int | The fragments the model was fitted on, or that there were for one: those in the regions it is fitted against, with a GC count and a length from 40 to 1,000 bp |
-| `gc_unweighted_fragments_offtarget` / `gc_unweighted_fragments_ontarget` | int | The population's fragments that the model has no weight for: the reference does not know all the bases that count, or the length is outside 40-1,000 bp. 0 without a model |
+| `gc_unweighted_fragments_offtarget` / `gc_unweighted_fragments_ontarget` | int | The population's fragments that the model has no weight for: the reference does not know all the bases that count, or the length is outside 40-1,000 bp. They are left out of every GC-weighted value; mFSD's raw counts hold them. 0 without a model |
 | `gc_capped_share_offtarget` / `gc_capped_share_ontarget` | float | The share of the fitted fragments' weight in cells held at 0.1 or 10. Empty without a model, as are the next two |
 | `gc_clamped_share_offtarget` / `gc_clamped_share_ontarget` | float | The share of it in cells the fit did not use, which take the nearest GC count's weight |
 | `gc_widened_share_offtarget` / `gc_widened_share_ontarget` | float | The share of the fitted fragments at lengths that borrowed from more neighbours than usual, for want of fragments |
@@ -1325,7 +1300,7 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `ends_restored` | int | Fragments written whose reads Marianas (XS1) had trimmed by 3 bases at both ends, and which are placed as before the trim ([extract](../features/core/extract.md#reads-that-marianas-trimmed-xs1)): `total_fragments` for a Marianas BAM, 0 for any other. New in this release: an XS1 record without it has fragments 6 bases too short |
 | `end_motif_source` | str | Where the letters of the motifs in the EndMotif tables come from: `reads`, or `reference` where the ends were restored, for the reads no longer hold those bases. `mixed` when the motif tables hold both, which takes a BAM with the reads of Marianas and of another caller, and `none` when they hold no motif. `validate-output` reports a record where some fragments were restored and others not, or where the two fields disagree. New in this release |
 | `timestamp` | str | ISO timestamp of the run |
-| `extraction_krewlyzer_version` | str | The release that extracted the sample: its BED, and the GC factor tables fitted with it. A run scored against a PON refuses tables whose extraction recorded no release, or one below the PON's floor ([Version compatibility](pon-models.md#version-compatibility)). Absent from a record written before it was recorded |
+| `extraction_krewlyzer_version` | str | The release that extracted the sample: its BED, and the GC models fitted with it. A run scored against a PON refuses models whose extraction recorded no release, or one below the PON's floor ([Version compatibility](pon-models.md#version-compatibility)). Absent from a record written before it was recorded |
 
 **Provenance, since 0.9.0.** Which build wrote this sample, and what it was
 scored against. Absent from any directory produced by an earlier release — and
@@ -1368,18 +1343,18 @@ refuses tables with no record beside them, since the record it writes would vouc
 single tool writes no record into such a folder, and runs. A tool reading the BED from another
 folder (`fsd -i a/S.bed.gz -o b`) compares the genome, assay, targets, read filters, blacklist and
 the code that made it (`krewlyzer_commit`, `krewlyzer_dirty`) recorded beside that BED with the
-output folder's record (the GC factor table beside the BED comes with it), and refuses other ones, a record on either side that cannot name the filters, or one
+output folder's record (the GC models beside the BED come with it), and refuses other ones, a record on either side that cannot name the filters, or one
 beside the BED that cannot be read. It refuses a BED not named for the sample
 (`fsd -i b/T.bed.gz -s S`) whatever made it. A link to a BED is followed to its end, as the reader
-follows it, and judged, with the GC factor table beside it, at the last file along it that an
+follows it, and judged, with the GC models beside it, at the last file along it that an
 extraction claims: one of the same name, or a renamed one with a record of its name beside the link
 or any record (a file named `*.metadata.*`) in its own folder if that is another. A file of another
 name no extraction claims (a versioned `S.v1.bed.gz` beside the link with no record of that name,
 or a git-annex, DataLad or DVC object in a store that holds no record) holds the BED of the link's
-own folder, read with the table beside the link; a renamed file in another folder holding any
+own folder, read with the models beside the link; a renamed file in another folder holding any
 record is refused as not named for the sample. Into a folder without a record the BED tool runs.
 `extract` and run-all refuse a folder where a file extraction writes -- the BED, its index, the
-record, a GC factor table -- is a link (as Nextflow stages inputs, or `ln -s`): every check would
+record, a GC model -- is a link (as Nextflow stages inputs, or `ln -s`): every check would
 read it as this folder's own, and the record is stamped in place, through a link into the file it
 points to in another folder. Extraction itself moves its files in, replacing a link rather than
 writing through it. A link to a feature table is not refused: a
@@ -1387,7 +1362,7 @@ tool that writes the table writes through it.
 
 **`extract` rewrites this table only in a folder it wrote alone.** It refuses, before writing
 anything, a folder holding any table the output contract declares (in any format) other than those
-extraction writes itself (its record, its factor table and the fragments file) and UXM's, which never
+extraction writes itself (its record, its GC models and the fragments file) and UXM's, which never
 reads the BED. It also refuses a record holding a provenance column or a stage status other than
 `fragment_export`'s, which is extraction's own (see *Optional stages* below). Either means something
 read this BED, and a new BED would leave that table under its recorded `ran`. The record alone is not

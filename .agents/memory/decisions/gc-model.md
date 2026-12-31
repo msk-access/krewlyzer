@@ -1,21 +1,21 @@
 # One GC model, by exact length and GC count, fitted against its own territory
 
-**Decided 2026-11-20.** Applies to `rust/src/gc_model.rs` and to the territory counts in
-`rust/src/gc_reference.rs` (#92). No feature uses them yet: every feature that corrects for GC
-still uses the LOESS factors of `gc_correction.rs`.
+**Decided 2026-11-20, in use since 2026-12-31.** Applies to `rust/src/gc_model.rs`, to the territory
+counts in `rust/src/gc_reference.rs` and to the lookup in `rust/src/gc_models.rs` (#92). Every feature
+that corrects for GC uses it. "The old fit" below is the LOESS factors it replaced.
 
 ## The question
 
-Today's correction bins length by 5 bp and GC by whole percent, fits each length bin alone, and
-gives a cell without a factor the weight 1. Repair that fit, or replace it?
+The old fit binned length by 5 bp and GC by whole percent, fitted each length bin alone, and
+gave a cell without a factor the weight 1. Repair that fit, or replace it?
 
 ## The numbers that drove it
 
-**It does not keep a length bin's total.** A factor is the bin's unweighted mean ratio over the
-smoothed ratio, so the GC bias moves the bin's total. Measured on one bin with genome-shaped
+**It did not keep a length bin's total.** A factor was the bin's unweighted mean ratio over the
+smoothed ratio, so the GC bias moved the bin's total. Measured on one bin with genome-shaped
 expected counts (GC 43% ± 8%) and a bias of `exp(slope * GC)`:
 
-| slope | weighted total / fragments, today | the model |
+| slope | weighted total / fragments, old fit | the model |
 |---:|---:|---:|
 | 0 | 0.999 | 1 |
 | 4 | 1.33 | 1 |
@@ -28,8 +28,8 @@ A size distribution weighted this way carries the GC bias it was meant to lose. 
 each length's weights by their fragment-weighted mean, so a length with enough fragments keeps its
 total (to 1e-9 in its test). One with few keeps it roughly (see "The scale of a thin length").
 
-**It leaves holes.** One midpoint length stands for each 5 bp bin, so some GC percents cannot occur
-at short lengths, and a cell with 50 fragments or fewer weighs 1, as does every fragment of 400 bp or
+**It left holes.** One midpoint length stood for each 5 bp bin, so some GC percents could not occur
+at short lengths, and a cell with 50 fragments or fewer weighed 1, as did every fragment of 400 bp or
 more. A weight of 1 reads as "no bias here".
 
 ## What was decided
@@ -53,7 +53,11 @@ more. A weight of 1 reads as "no bias here".
   weighted by the expected counts.
 - **Raw weights are capped at 10-fold** either way, before each length is normalised.
 - **What the model cannot place has no weight.** An unresolved GC, or a cell outside the model, gives
-  no value, never 1. Below 100,000 fragments there is no model.
+  no value, never 1: the fragment is left out of weighted values, kept in mFSD's raw counts and counted
+  in the record. Below 100,000 fragments there is no model.
+- **The territory decides what is fitted, not what is weighted.** A fragment on X, or within 20,000 bp of
+  a target, takes its weight from its population's model. A population without one is not corrected, and
+  never takes the other's.
 - **The trim and the bandwidths** (10 bp; 5 bp and 0.02) were compared with others on the held-out
   chromosomes of XS1 and XS2 samples (December 2026). None gained the 1% asked for in both panels.
 - **A length with few fragments borrows**, and the model covers 40-1,000 bp (see "Lengths with few
@@ -141,9 +145,9 @@ injected bias.
 **Weight 0 outside the support**, as GCfix gives. It removes GC-rich promoters and exons from every
 feature.
 
-## The bar before a feature uses it
+## The bar
 
-Accepted on 2026-11-20, to be measured on donors:
+Accepted on 2026-11-20:
 
 1. Held-out chromosomes: observed over expected within 0.9-1.1 in the cells holding 98% of fragments.
 2. Totals: within 0.5% overall and 1% at each length.
@@ -164,8 +168,6 @@ not about donors.
   holding 99.2% of 2,000,000 fragments, but 97.9% of about 200,000, short of the 98% asked for. A test
   pins the shortfall. A fixed-size subsample would make the table independent of depth, at the cost of
   noise in every table; it was not decided.
-- **On target**, `extract_motif.rs` still counts the expected windows of today's factors with a rule
-  and a builder of its own. They go with those factors, when a feature uses the model.
 
 ## What would reopen this
 

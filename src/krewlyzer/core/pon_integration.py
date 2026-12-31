@@ -22,7 +22,7 @@ from krewlyzer.pon.model import GENOME_WIDE_GROUP
 if TYPE_CHECKING:
     from krewlyzer._core import Targets
 
-    from .gc_assets import GcFactorsChoice
+    from .gc_assets import GcModelChoice
 
 logger = logging.getLogger("core.pon_integration")
 
@@ -198,7 +198,7 @@ def refuse_uncorrected_scoring(
     *,
     gc_correct: bool,
     skip_pon: bool,
-    choices: Optional[Mapping[str, "GcFactorsChoice"]] = None,
+    choices: Optional[Mapping[str, "GcModelChoice"]] = None,
     populations: Sequence[str] = (),
     bed_path: Optional[Path] = None,
 ) -> None:
@@ -206,17 +206,16 @@ def refuse_uncorrected_scoring(
     had.
 
     Every PON baseline is fitted to GC-corrected donors (`from_outputs.gc_reason` refuses a donor
-    without its factor tables), so an uncorrected FSC, FSR, FSD, WPS, OCF, TFBS or ATAC
+    without its GC models), so an uncorrected FSC, FSR, FSD, WPS, OCF, TFBS or ATAC
     scored against one carries the sample's GC bias as signal, under `pon_applied=True`. That is
     every fragment under `--no-gc-correct`, and a population's fragments when it has no model:
-    no model stands in for another, so they run uncorrected. ``choices`` are the run's factor
-    tables by population (`gc_assets.resolve_feature_gc_tables`), ``populations`` the ones it
-    corrects with; without them only the switch is checked, as run-all does before extraction.
-    Corrected otherwise than the donors is no better: tables an extraction below the PON's floor
-    fitted, by the release recorded beside ``bed_path`` (`output_provenance.extraction_release`),
-    are refused as an older PON is (`provenance.check_extraction_version`), and so are tables
-    whose record cannot be read. ``bed_path`` is the BED the tables were found beside, and goes
-    with ``choices``.
+    no model stands in for another, so they run uncorrected. ``choices`` are the run's models by
+    population (`gc_assets.resolve_gc_models`), ``populations`` the ones it corrects with; without
+    them only the switch is checked, as run-all does before extraction. Corrected otherwise than
+    the donors is no better: models an extraction below the PON's floor fitted, by the release
+    recorded beside ``bed_path`` (`output_provenance.extraction_release`), are refused as an older
+    PON is (`provenance.check_extraction_version`), and so are models whose record cannot be read.
+    ``bed_path`` is the BED the models were found beside, and goes with ``choices``.
 
     Called before any table is scored by run-all (before extraction for the switch, after it for
     the models), `run_features` and `region-entropy`; motif and region-MDS z-score tables nothing
@@ -245,7 +244,7 @@ def refuse_uncorrected_scoring(
             "are fitted to GC-corrected donors, so they cannot be z-scored against them. "
             "Extraction fits a model only from enough of a population's fragments, and its log "
             "says why it fitted none. Pass --skip-pon to write the features unscored, or "
-            "re-extract with GC correction and keep its tables beside the BED."
+            "re-extract with GC correction and keep its models beside the BED."
         )
     from krewlyzer.pon.provenance import check_extraction_version
 
@@ -261,7 +260,7 @@ def refuse_uncorrected_scoring(
     except Exception as exc:  # what the record says decides: one unread says nothing
         raise ConfigurationMismatch(
             f"The record beside the BED cannot be read ({type(exc).__name__}), so nothing shows "
-            "which release fitted its GC factor tables, and they cannot be z-scored against the "
+            "which release fitted its GC models, and its features cannot be z-scored against the "
             "PON's baselines. Re-extract the sample, or pass --skip-pon to write the features "
             "unscored."
         ) from exc

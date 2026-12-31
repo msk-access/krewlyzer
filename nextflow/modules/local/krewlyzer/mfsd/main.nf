@@ -6,7 +6,7 @@
     Compares fragment sizes near somatic variants vs. background.
     
     GC correction: each fragment is weighted by its own population's model from extract, an
-    on-target fragment by the on-target table and any other by the off-target one, as run-all's
+    on-target fragment by the on-target one and any other by the off-target one, as run-all's
     mFSD is. Supports duplex weighting for consensus BAMs.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
@@ -21,9 +21,9 @@ process KREWLYZER_MFSD {
     publishDir path: { "${params.outdir}/${meta.id}" }, mode: 'copy', saveAs: { filename -> filename == 'versions.yml' ? null : filename }
 
     input:
-    // extract's factor tables ([] if none) and the sample's targets, resolved once by INPUT_CHECK
+    // extract's GC models ([] if none) and the sample's targets, resolved once by INPUT_CHECK
     // as run-all's are ([] if none).
-    tuple val(meta), path(bam), path(bai), path(variants), path(correction_factors), path(targets)
+    tuple val(meta), path(bam), path(bai), path(variants), path(gc_models), path(targets)
     path fasta                    // Reference FASTA: each fragment's GC, for GC correction
 
     output:
@@ -41,18 +41,15 @@ process KREWLYZER_MFSD {
     def args = task.ext.args ?: ''
     def prefix = task.ext.prefix ?: "${meta.id}"
     
-    // GC correction: factors are looked up by each fragment's GC, which mFSD computes from the
-    // reference, so the reference goes with them (without it, factors were silently ignored).
-    // extract names each population's table (gc_assets.factor_table_base); in more than one
-    // format, the Parquet is read first, as the resolver reads it (FACTOR_KINDS). Each is told by
-    // how its name ends: a sample ID may hold `.correction_factors.ontarget.` itself.
-    def tables = (correction_factors instanceof Collection ? correction_factors : [correction_factors])
-        .findAll { it }
-        .sort { it.name.endsWith('.parquet') ? 0 : 1 }
-    def ontarget = tables.find { it.name ==~ /.*\.correction_factors\.ontarget\.(parquet|tsv\.gz|tsv)/ }
-    def offtarget = tables.find { it.name ==~ /.*\.correction_factors\.(parquet|tsv\.gz|tsv)/ }
-    def gc_factors_arg = offtarget ? "--correction-factors ${offtarget}" : ""
-    def gc_ontarget_arg = ontarget ? "--correction-factors-ontarget ${ontarget}" : ""
+    // GC correction: weights are looked up by each fragment's GC count, which mFSD takes from the
+    // reference, so the reference goes with them. extract names each population's model
+    // (gc_assets.gc_model_path); each is told by how its name ends, for a sample ID may hold
+    // `.gc_model.ontarget.` itself.
+    def models = (gc_models instanceof Collection ? gc_models : [gc_models]).findAll { it }
+    def ontarget = models.find { it.name.endsWith('.gc_model.ontarget.parquet') }
+    def offtarget = models.find { it.name.endsWith('.gc_model.parquet') }
+    def gc_model_arg = offtarget ? "--gc-model ${offtarget}" : ""
+    def gc_ontarget_arg = ontarget ? "--gc-model-ontarget ${ontarget}" : ""
     def ref_arg = fasta ? "--reference ${fasta}" : ""
     // The targets decide which fragments are on target, as for MOTIF.
     def assay_arg = meta.assay && meta.assay != 'UNKNOWN' && meta.assay != 'WGS' ? "--assay ${meta.assay.toLowerCase()}" : ""
@@ -80,7 +77,7 @@ process KREWLYZER_MFSD {
         --output ./ \\
         --sample-name $prefix \\
         --threads $task.cpus \\
-        $gc_factors_arg \\
+        $gc_model_arg \\
         $gc_ontarget_arg \\
         $ref_arg \\
         $assay_arg \\

@@ -349,8 +349,8 @@ MEANINGS: Dict[str, Meaning] = {
         "their share of the factor's total.",
         "the shape behind each factor's entropy",
         caveat=(
-            "With GC correction on, `count` adds each fragment's correction "
-            "factor, so it is weighted, not a whole number."
+            "With GC correction on, `count` adds each fragment's GC weight, so "
+            "it is not a whole number."
         ),
     ),
     ".TFBS.ontarget.sync.parquet": Meaning(
@@ -514,8 +514,8 @@ MEANINGS: Dict[str, Meaning] = {
     ),
     ".fsc_counts.parquet": Meaning(
         "The per-bin fragment counts behind FSC and FSR, before conversion to "
-        "ratios. With GC correction on, each fragment adds its correction "
-        "factor rather than 1, so the counts are weighted, not whole numbers.",
+        "ratios. With GC correction on, each fragment adds its GC weight "
+        "rather than 1, so the counts are not whole numbers.",
         None,
         why=(
             "FSC ships ratios, which are scale-free and therefore hide how much evidence is behind them. This is the count each ratio was computed from."
@@ -553,7 +553,7 @@ MEANINGS: Dict[str, Meaning] = {
             "The sample's fragments are counted by length and by the G and C bases between their outer 10 bases on each side, and compared with every window of the reference such a fragment could come from: chromosomes 1 to 22, without the blacklist and, for a panel, without 20,000 bases round each target and the repeats its probes also capture. A length with few fragments borrows from its neighbours."
         ),
         what=(
-            "`fragments_behind`: how many fragments the weights of a length stand on, and `capped`: where the model asked for more than 10 times up or down and was held there. The record has the shares of the sample that either touches (`gc_widened_share_offtarget`, `gc_capped_share_offtarget`)."
+            "`fragments_behind`: how many fragments the weights of a length stand on, and `capped`: where the model asked for more than 10 times up or down and was held there. The record has the shares of the sample that either touches (`gc_widened_share_offtarget`, `gc_capped_share_offtarget`), and says whether the features were corrected with the model (`gc_correction_applied_offtarget`)."
         ),
     ),
     ".gc_model.ontarget.parquet": Meaning(
@@ -568,24 +568,6 @@ MEANINGS: Dict[str, Meaning] = {
         ),
         what=(
             "How it differs from the off-target model: that difference is the capture's."
-        ),
-    ),
-    ".correction_factors.parquet": Meaning(
-        "The GC bias model extraction fitted: the correction factor for each "
-        "fragment-length and GC-content bin. The sample's record "
-        "(`gc_correction_applied_offtarget`) says whether its features were "
-        "corrected with it.",
-        None,
-        "Diagnostic output. Factors far from 1 mean the correction is doing a "
-        "lot of work, which is a fact about the library, not about the tumour.",
-        why=(
-            "GC content biases coverage during library preparation and sequencing, and short fragments are affected differently from long ones. Every FSC and FSR ratio is corrected using this model, so the model is part of the result."
-        ),
-        how=(
-            "Observed and expected fragment counts are tabulated per length/GC bin and the correction factor is their ratio; in panel mode the model is fitted on off-target fragments, which are unbiased by capture."
-        ),
-        what=(
-            "How far the factors sit from 1, and whether any bin is fitted from few fragments -- `observed` says. A large correction derived from a thin bin is the case to distrust."
         ),
     ),
 }

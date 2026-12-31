@@ -163,7 +163,7 @@ Normalization Order:
 | Disabled (`--no-gc-correct`) | Raw counts (faster, biased) |
 
 !!! tip
-    See [GC Correction Details](../../guides/gc-correction.md) for the LOESS algorithm.
+    See [GC Correction](../../guides/gc-correction.md) for the model.
 
 ---
 
@@ -259,7 +259,7 @@ krewlyzer fsd -i sample.bed.gz -o output/ \
 ## See Also
 
 - [Input File Formats](../../reference/input-formats.md#arms-bed) - Arms BED format for `--arms-file`
-- [GC Correction](../../guides/gc-correction.md) - LOESS algorithm details
+- [GC Correction](../../guides/gc-correction.md) - How the models are fitted and used
 - [PON Models](../../reference/pon-models.md) - Building and using PON
 - [Citation](../../resources/citation.md) - DELFI paper references
 - [Troubleshooting](../../resources/troubleshooting.md) - Common issues

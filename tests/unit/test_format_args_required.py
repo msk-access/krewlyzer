@@ -16,7 +16,6 @@ REQUIRED = {
     "krewlyzer.core.sample_processor": (
         "write_motif_tables",
         "process_sample",
-        "write_gc_factor_table",
     ),
     "krewlyzer.core.output_provenance": (
         "record_stage_outcomes",

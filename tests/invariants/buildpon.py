@@ -1,8 +1,8 @@
 """Drive the real `build-pon` CLI over a synthetic sample, or over the whole synthetic cohort.
 
-`synth_build_pon` builds from one synthetic sample. No GC factor can be fitted for its genome, so a
-build stops at the first donor's missing GC factor table -- after extraction has written the
-donor's BED into `--keep-sample-outputs`. Extraction starts only once the bundled GC reference is
+`synth_build_pon` builds from one synthetic sample. It has too few fragments to fit a GC model, so a
+build stops at the first donor's missing model -- after extraction has written the donor's BED into
+`--keep-sample-outputs`. Extraction starts only once the bundled lists its GC models leave out are
 found, so a test that reads that BED is `requires_data`. Tests of it are about what extraction
 applied, so they read that BED and not the exit code, unless the build is refused before
 extraction.
@@ -133,12 +133,10 @@ def bed_donor(
     """A donor BED as `extract` leaves it: `{name}.bed.gz` beside its record, extracted with
     the file ``blacklist`` (None for none) and the read filters build-pon extracts with, or ``filters``.
 
-    Its record says extraction fitted an off-target GC factor table, as a fitted extraction's
-    does. The synthetic genome fits none, so none is beside it: the build judges a BED donor's
-    record before it reads any donor, and only the record is read then.
+    Its record names an off-target GC model, as a fitted extraction's does. The sample has too few
+    fragments to fit one, so none is beside it: the build judges a BED donor's record before it
+    reads any donor, and only the record is read then.
     """
-    from krewlyzer.core.gc_assets import GcFactorsChoice, factor_table_path
-    from krewlyzer.core.output_provenance import gc_fields
     from krewlyzer.core.sample_processor import extract_sample, write_extraction_outputs
 
     result = extract_sample(
@@ -149,19 +147,14 @@ def bed_donor(
         write_bed=True,
         output_dir=folder,
         sample_name="BEDDONOR",
+        gc_correct=False,
         **{**BUILD_PON_FILTERS, **filters},
     )
-    write_extraction_outputs(result, folder, compute_gc_factors=False)
-    fitted = GcFactorsChoice(factor_table_path(folder, "BEDDONOR", "off_target"), "tsv")
+    write_extraction_outputs(result, folder)
     edit_record(
         folder / "BEDDONOR.bed.gz",
-        gc_correction_computed=True,
-        **gc_fields(
-            {
-                "off_target": fitted,
-                "on_target": GcFactorsChoice(None, "none", "not panel mode"),
-            }
-        ),
+        gc_model_offtarget="0" * 64,
+        gc_correction_applied_offtarget=True,
     )
     if not record:
         for written in folder.glob("BEDDONOR.metadata.*"):

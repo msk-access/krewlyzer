@@ -4,7 +4,7 @@
 //! Key features:
 //! - **Size bins**: 65bp to 400bp (1bp resolution)
 //! - **Arm-level aggregation**: Separate histograms for p/q arms
-//! - **GC correction**: Per-fragment weight adjustment via correction factors
+//! - **GC correction**: each fragment is weighed by its population's GC model
 //! - **Panel mode**: On-target and off-target split outputs
 //!
 //! Output: TSV with rows=arms (e.g., chr1p, chr1q), columns=fragment counts per size.
@@ -26,7 +26,7 @@ use std::path::Path;
 use anyhow::{Result, Context};
 use coitrees::{COITree, IntervalNode, IntervalTree};
 
-use crate::gc_correction::PopulationModels;
+use crate::gc_models::GcModels;
 use crate::targets::TargetsById;
 use crate::contigs::norm_chrom;
 
@@ -42,7 +42,7 @@ pub struct FsdConsumer {
     trees: Arc<HashMap<u32, COITree<usize, u32>>>,
     regions: Arc<Vec<Region>>,
     // Each population's GC model: a fragment is weighted by its own population's
-    models: PopulationModels,
+    models: GcModels,
     
     // Target regions for on/off-target split (panel data)
     targets: Option<Arc<TargetsById>>,
@@ -61,7 +61,7 @@ impl FsdConsumer {
     pub fn new(
         regions: Vec<Region>, 
         chrom_map: &mut ChromosomeMap, 
-        models: PopulationModels,
+        models: GcModels,
         target_regions: Option<Arc<TargetsById>>
     ) -> Self {
         let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
@@ -284,7 +284,7 @@ impl FragmentConsumer for FsdConsumer {
                 
                 // On- or off-target, and the GC weight of that population's model
                 let on_target = self.targets.as_ref().is_some_and(|t| t.covers(fragment));
-                let weight = self.models.weight(fragment, on_target);
+                let Some(weight) = self.models.weight(len, fragment.gc_count, on_target) else { return };
                 
                 tree.query(start, end_closed, |node| {
                     let idx = node.metadata.to_owned();
@@ -1083,7 +1083,7 @@ mod split_table_tests {
             std::fs::write(&bed, "chr1\t1\t2\n").unwrap();
             let mut chrom_map = ChromosomeMap::new();
             let targets = Some(Arc::new(crate::targets::Targets::read(&bed).unwrap().by_id(&mut chrom_map)));
-            FsdConsumer::new(vec![], &mut chrom_map, PopulationModels::default(), targets)
+            FsdConsumer::new(vec![], &mut chrom_map, GcModels::default(), targets)
                 .write_output_format(&dir.path().join("S.FSD.tsv"), fmt, compress)
                 .unwrap();
             assert_eq!(present(dir.path()), left, "{fmt}, compress={compress}");
@@ -1095,7 +1095,7 @@ mod split_table_tests {
     fn wgs_writer_leaves_split_names_alone() {
         let dir = tempfile::tempdir().unwrap();
         plant(dir.path());
-        FsdConsumer::new(vec![], &mut ChromosomeMap::new(), PopulationModels::default(), None)
+        FsdConsumer::new(vec![], &mut ChromosomeMap::new(), GcModels::default(), None)
             .write_output_format(&dir.path().join("S.FSD.tsv"), "both", false)
             .unwrap();
         assert_eq!(present(dir.path()), SPLIT_EXTENSIONS.to_vec());

@@ -185,7 +185,7 @@ def _sample_failed(sample_name: str, exc: BaseException) -> None:
 def _check_made_donor(folder: Path) -> None:
     """Raise `PonBuildError` naming why the ``folder`` a donor's run just wrote cannot be built
     from, as `--from-outputs` refuses such a folder (`incomplete_reason`): a donor without a GC
-    factor table to correct its features with, say, or without a table its record says a stage
+    model to correct its features with, say, or without a table its record says a stage
     wrote. Asked as each donor finishes, so a sequential build stops at that donor."""
     reason = _from_outputs.incomplete_reason(folder)
     if reason is not None:
@@ -610,7 +610,7 @@ def build_pon(
 
     Every donor is read with the same filters. BAM/CRAM donors are extracted with the build's
     read filters and blacklist; a BED.gz or --from-outputs donor is refused, by name, unless the
-    record its extraction wrote names the same ones and the GC factor tables extraction fitted
+    record its extraction wrote names the same ones and the GC models extraction fitted
     (--allow-failures builds without it).
 
     Example:
@@ -736,7 +736,7 @@ def build_pon(
     # (`SampleParams`, the genome and the target BED); a donor made elsewhere, a BED or a
     # --from-outputs folder, is held to it by its record (`from_outputs.configuration_reason`), as
     # to the blacklist. A donor read at another mapq or length range, on another genome, or split
-    # by another target BED holds fragments, or GC factors, the others do not. The assay too for a
+    # by another target BED holds fragments, or GC models, the others do not. The assay too for a
     # --from-outputs donor, whose tables the build reads: it decides which ones there are. A BED
     # donor's features are made here, with the build's, which the record in its folder names
     # (`adopt_extraction_record`), so a rebuild from that folder holds it to the PON's.

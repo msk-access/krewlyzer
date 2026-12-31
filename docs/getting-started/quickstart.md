@@ -44,7 +44,7 @@ krewlyzer run-all sample.bam \
 ls results/
 # sample.bed.gz                    # Extracted fragments
 # sample.metadata.tsv              # Run metadata and QC metrics (tabular)
-# sample.correction_factors.tsv    # GC correction factors
+# sample.gc_model.parquet          # GC model
 # sample.EndMotif.tsv              # End motif frequencies
 # sample.EndMotif1mer.tsv          # 1-mer motifs + Jagged Index
 # sample.BreakPointMotif.tsv       # Breakpoint motif frequencies

@@ -13,16 +13,15 @@ so (AGENTS.md invariant #1).
 but none of the files, so the AssetManager accepts it, the genome is known, and only the
 files are missing. An explicit `--target-regions` that does not exist is the same defect by
 another route, and is refused the same way. A test that expects a run to succeed gives that
-folder what GC correction reads for a whole genome (`gc_only_data_dir`): GC correction is on by default and fails
-without it (`test_atomic_extract_outputs.py`), and these tests are about the targets and the
-blacklist.
+folder what GC correction reads for a whole genome (`gc_only_data_dir`): GC correction is on by
+default and fails without it (`test_atomic_extract_outputs.py`), and these tests are about the
+targets and the blacklist.
 """
 
 from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import List
 
 import pytest
 from typer.testing import CliRunner
@@ -73,22 +72,19 @@ def empty_data_dir(tmp_path, monkeypatch) -> Path:
 
 
 @pytest.fixture(scope="module")
-def gc_files() -> List[Path]:
-    """The genome's GC reference and the places its model leaves out, from the real data folder.
-    Module scope sets it up before `empty_data_dir` points `KREWLYZER_DATA_DIR` elsewhere.
-    """
+def not_unique() -> Path:
+    """The places a whole genome's GC model leaves out, from the bundled data. Module scope finds
+    it before `empty_data_dir` points `KREWLYZER_DATA_DIR` elsewhere."""
     from krewlyzer.assets import AssetManager
 
-    return [AssetManager("hg19").gc_reference, AssetManager("hg19").not_unique]
+    return AssetManager("hg19").not_unique
 
 
 @pytest.fixture
-def gc_only_data_dir(empty_data_dir, gc_files) -> Path:
+def gc_only_data_dir(empty_data_dir, not_unique) -> Path:
     """`empty_data_dir` with what GC correction needs for a whole genome and nothing else: not the
-    valid regions, which no fit reads, nor the saved counts, which a run makes when they are
-    absent."""
-    for path in gc_files:
-        shutil.copy(path, empty_data_dir / "gc" / "GRCh37" / path.name)
+    saved counts, which a run makes when they are absent."""
+    shutil.copy(not_unique, empty_data_dir / "gc" / "GRCh37" / not_unique.name)
     return empty_data_dir
 
 

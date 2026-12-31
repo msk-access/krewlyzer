@@ -1,9 +1,8 @@
 """Synthetic PON donors: one dense panel donor, and a whole cohort.
 
 The dense donor, extracted the way `extract` and the PON build extract it, is shared by the tests
-of what each extraction path writes beside the BED: the GC factor tables
-(`test_factor_table_writes.py`) and the record a kept `build-pon` cache carries
-(`test_pon_cache_record.py`).
+of what each extraction path leaves beside the BED (its GC models and its record) and of the
+tools that read them there.
 
 The whole cohort (`make_cohort`, the `whole_cohort` fixture) is four donors a PON with every block
 is built from, with nothing stubbed, and the data directory such a build reads in place of the
@@ -20,8 +19,6 @@ from typing import Iterable, List, Optional, Tuple
 import pytest
 
 from conftest import own_data_dir, pin_own_commit
-from krewlyzer import _core
-
 from .runall import SAMPLE
 from .synth import (
     DEFAULT_CONTIGS,
@@ -35,13 +32,12 @@ from .synth import (
 
 
 def dense_panel(directory: Path) -> Tuple[SynthSample, Path]:
-    """A panel whose targets hold all but a sliver of the fragments: extraction's off-target tally
-    is too small to fit, while the whole BED (on-target fragments included) fits a table. One WPS
-    anchor is on a contig no target names: with all of them near a target a run is refused, the main
-    WPS table having none.
+    """A panel whose targets hold all but a sliver of the fragments, so extraction fits an on-target
+    GC model and no off-target one. With `chr1_targets` it fits both. One WPS anchor is on a contig
+    no target names: with all of them near a target a run is refused, the main WPS table having none.
     """
     profile = SynthProfile(
-        "dense", n_fragments=60_000, length_mixture=((167, 2, 1.0),), seed=7
+        "dense", n_fragments=240_000, length_mixture=((167, 2, 1.0),), seed=7
     )
     contigs = (Contig("chr1", 300_000), Contig("chr2", 300_000))
     dense = make_sample(directory / "in", profile, contigs=contigs)
@@ -52,16 +48,18 @@ def dense_panel(directory: Path) -> Tuple[SynthSample, Path]:
     return dense, targets
 
 
-def factor_tables(out: Path, *populations: str) -> List[str]:
-    """The names of the factor tables in ``out`` for ``populations``, every format."""
-    from krewlyzer.core.gc_assets import FACTOR_KINDS, factor_table_base
+def chr1_targets(sample: SynthSample) -> Path:
+    """Targets on chr1 only, which leave chr2's half of the fragments off target."""
+    targets = sample.directory.parent / "chr1.bed"
+    targets.write_text("chr1\t0\t300000\n")
+    return targets
 
-    names = {
-        f"{factor_table_base(out, SAMPLE, population).name}{ext}"
-        for population in populations
-        for _, ext in FACTOR_KINDS
-    }
-    return sorted(p.name for p in out.iterdir() if p.name in names)
+
+def gc_models(out: Path) -> List[str]:
+    """The populations ``out`` holds a GC model of."""
+    from krewlyzer.core.gc_assets import POPULATIONS, gc_model_path
+
+    return [p for p in POPULATIONS if gc_model_path(out, SAMPLE, p).exists()]
 
 
 def extract(
@@ -107,7 +105,7 @@ def build_donor(
     input_path: Optional[Path] = None,
 ) -> None:
     """`build-pon`'s per-donor path (`process_sample`): extraction (from the BAM unless
-    `input_path` is a BED) and its factor tables, every feature off. With the sample's synthetic
+    `input_path` is a BED) and its GC models, every feature off. With the sample's synthetic
     blacklist, as run-all and `extract` are given it. ``out`` may already exist and hold an earlier run's files.
     """
     from krewlyzer._core import Blacklist, Targets
@@ -143,22 +141,26 @@ def build_donor(
 # =============================================================================
 
 #: The cohort's donors: each one's fragment lengths have a dominant 167 +/- 2 bp component, and
-#: each has enough fragments to fit a GC factor table, so any three of them back every block.
+#: each has enough fragments on and off target to fit both GC models, so any three of them back
+#: every block.
 COHORT = (
-    SynthProfile("donor1", 60_000, ((167, 2, 0.85), (140, 15, 0.15)), seed=21),
-    SynthProfile("donor2", 55_000, ((167, 2, 0.80), (150, 20, 0.20)), seed=22),
-    SynthProfile("donor3", 50_000, ((167, 2, 0.75), (190, 25, 0.25)), seed=23),
-    SynthProfile("donor4", 45_000, ((167, 2, 0.70), (130, 20, 0.30)), seed=24),
+    SynthProfile("donor1", 285_000, ((167, 2, 0.85), (140, 15, 0.15)), seed=21),
+    SynthProfile("donor2", 275_000, ((167, 2, 0.80), (150, 20, 0.20)), seed=22),
+    SynthProfile("donor3", 265_000, ((167, 2, 0.75), (190, 25, 0.25)), seed=23),
+    SynthProfile("donor4", 255_000, ((167, 2, 0.70), (130, 20, 0.30)), seed=24),
 )
 
-#: A donor too sparse to fit any GC factor table.
+#: A donor too sparse to fit any GC model.
 SPARSE = SynthProfile("sparse", 2_000, ((167, 2, 1.0),), seed=25)
 
-#: Ten 10 kb target blocks per contig, clear of the synthetic blacklist (chr1:145-155 kb).
+#: Ten 12 kb target blocks on each contig, five at each end: both arms have targets, and the middle,
+#: with the synthetic blacklist (chr1:145-155 kb), lies 20 kb and more from them, where the off-target
+#: GC model is fitted.
 TARGET_BLOCKS = tuple(
-    (c.name, start, start + 10_000)
+    (c.name, start, start + 12_000)
     for c in DEFAULT_CONTIGS
-    for start in range(10_000, 290_000, 30_000)
+    for first in (1_000, c.length - 65_000)
+    for start in range(first, first + 5 * 13_000, 13_000)
 )
 
 #: The genome the cohort's data directory stands in for, and its folder there.
@@ -205,8 +207,8 @@ def _anchor_lines(contig: Contig, starts: Iterable[int]) -> List[str]:
 
 
 def _write_data_dir(data: Path, assets: AssetBundle) -> None:
-    """The files a build of the cohort reads from the bundled data, but its GC reference. The lists
-    its GC models leave out are empty: the synthetic genome holds no repeat."""
+    """The files a build of the cohort reads from the bundled data. The lists its GC models leave
+    out are empty: the synthetic genome holds no repeat."""
 
     def folder(category: str) -> Path:
         return data / category / GENOME_DIR
@@ -301,10 +303,6 @@ def make_cohort(directory: Path, mode: str) -> Cohort:
 
     data = own_data_dir(directory / "data")
     _write_data_dir(data, assets)
-    regions = directory / "valid_regions.bed.gz"
-    _core.gc.generate_valid_regions(str(reference), str(assets.blacklist), str(regions))
-    gc = data / "gc" / GENOME_DIR / f"ref_genome_GC_{GENOME}.parquet"
-    _core.gc.generate_ref_genome_gc(str(reference), str(regions), str(gc))
 
     beds = directory / "beds"
     with pytest.MonkeyPatch.context() as mp:

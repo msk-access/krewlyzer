@@ -19,11 +19,16 @@ a test can diff against what extraction actually emits.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import random
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pysam
 
 # Flag combinations for a proper FR pair. Named because the numbers are
@@ -113,12 +118,11 @@ ALL_REVERSE = SynthProfile(
     "all_reverse", reverse_r1_fraction=1.0, seed=_ORIENTATION_SEED
 )
 STEREOTYPED_ENDS = SynthProfile("stereotyped_ends", stereotyped_ends=True, seed=6)
-#: Enough fragments, in one 5 bp length bin, for extract to fit GC factors. The fitter wants more
-#: than 50 fragments at each of at least 10 GC percentages within a bin; at BASELINE's 400 it
-#: fits nothing, writes no factor table, and every "GC-corrected" table is uncorrected, so a test
-#: of GC correction on BASELINE passes whether or not anything corrects.
+#: Enough fragments for extract to fit a GC model on each half of the genome (`MIN_FRAGMENTS`, 100,000
+#: a population). At BASELINE's 400 it fits none, and every "GC-corrected" table is uncorrected, so a
+#: test of GC correction on BASELINE passes whether or not anything corrects.
 GC_FIT = SynthProfile(
-    "gc_fit", n_fragments=30_000, length_mixture=((171, 1, 1.0),), seed=11
+    "gc_fit", n_fragments=240_000, length_mixture=((171, 1, 1.0),), seed=11
 )
 
 
@@ -200,67 +204,97 @@ def write_bam(
     Each read is named ``name`` and its fragment's number. ``trim`` bases are missing from both
     ends of each, which is what Marianas does to its consensus reads.
     """
-    contig_ids = {c.name: i for i, c in enumerate(contigs)}
-    unsorted = path.with_suffix(".unsorted.bam")
-    fasta = pysam.FastaFile(str(reference))
+    unsorted = path.with_suffix(".unsorted.sam")
+    with pysam.FastaFile(str(reference)) as fasta:
+        sequence = {c.name: fasta.fetch(c.name).upper() for c in contigs}
+    span = read_len - 2 * trim
+    quality = "I" * span
 
-    with pysam.AlignmentFile(str(unsorted), "wb", header=_header(contigs)) as bam:
+    # As text, which samtools reads: a third of the time of a record object for each read.
+    with open(unsorted, "w") as sam:
+        sam.write(str(pysam.AlignmentHeader.from_dict(_header(contigs))))
         for i, frag in enumerate(fragments):
-            span = read_len - 2 * trim
             length = 0 if frag.no_tlen else frag.length - 2 * trim
-            left_start = frag.start + trim
-            right_start = frag.end - trim - span
-            left_seq = fasta.fetch(frag.chrom, left_start, left_start + span).upper()
-            right_seq = fasta.fetch(frag.chrom, right_start, right_start + span).upper()
-
+            left, right = frag.start + trim, frag.end - trim - span
             # The leftmost mate is R1 unless the spec says otherwise.
             if frag.r1_reverse:
-                mates = [
-                    (right_start, right_seq, R1_REV, True, -length),
-                    (left_start, left_seq, R2_FWD, False, length),
-                ]
+                mates = [(right, left, R1_REV, -length), (left, right, R2_FWD, length)]
             else:
-                mates = [
-                    (left_start, left_seq, R1_FWD, False, length),
-                    (right_start, right_seq, R2_REV, True, -length),
-                ]
+                mates = [(left, right, R1_FWD, length), (right, left, R2_REV, -length)]
+            bases = sequence[frag.chrom]
+            tag = "" if frag.xm is None else f"\tXM:Z:{frag.xm}"
+            for start, mate, flag, tlen in mates:
+                sam.write(
+                    f"{name}{i}\t{flag}\t{frag.chrom}\t{start + 1}\t60\t{span}M\t=\t{mate + 1}\t"
+                    f"{tlen}\t{bases[start : start + span]}\t{quality}{tag}\n"
+                )
 
-            for pos, seq, flag, _is_rev, tlen in mates:
-                mate_pos = right_start if pos == left_start else left_start
-                rec = pysam.AlignedSegment()
-                rec.query_name = f"{name}{i}"
-                rec.query_sequence = seq
-                rec.flag = flag
-                rec.reference_id = contig_ids[frag.chrom]
-                rec.reference_start = pos
-                rec.mapping_quality = 60
-                rec.cigartuples = [(0, span)]
-                rec.next_reference_id = contig_ids[frag.chrom]
-                rec.next_reference_start = mate_pos
-                rec.template_length = tlen
-                rec.query_qualities = pysam.qualitystring_to_array("I" * span)
-                if frag.xm is not None:
-                    rec.set_tag("XM", frag.xm)
-                bam.write(rec)
-
-    fasta.close()
     pysam.sort("-o", str(path), str(unsorted))
     pysam.index(str(path))
-    unsorted.unlink(missing_ok=True)
+    unsorted.unlink()
     return path
 
 
-def write_factor_table(path: Path, base: float = 1.0) -> Path:
-    """A factor table in extraction's TSV layout whose factor at GC g% is ``base + g/100``, in
-    every length bin: a weight then names both the table and the GC it was looked up at.
-    """
-    header = "length_bin_min\tlength_bin_max\tgc_percent\tobserved\texpected\tcorrection_factor"
-    rows = [
-        f"{low}\t{low + 5}\t{gc}\t100\t100\t{base + gc / 100}"
-        for low in range(60, 1000, 5)
-        for gc in range(101)
-    ]
-    path.write_text("\n".join([header, *rows]) + "\n")
+def write_gc_model(path: Path, base: float = 1.0, per_gc: float = 0.0) -> Path:
+    """A GC model in extraction's layout that weighs a fragment ``base + per_gc * gc``, where ``gc``
+    is its count of G and C bases without the outer 10 at each end: a weight then names both the
+    model and the count it was looked up at. Its provenance is of no genome."""
+    shape = {"min_len": 40, "max_len": 1000, "trim_k": 10}
+    share, source = 0.995, "0" * 64
+    windows = np.arange(shape["min_len"], shape["max_len"] + 1) - 2 * shape["trim_k"]
+    length = np.repeat(windows + 2 * shape["trim_k"], windows + 1)
+    gc = np.concatenate([np.arange(window + 1) for window in windows])
+    support = (
+        f"lengths={shape['min_len']}..={shape['max_len']} trim_k={shape['trim_k']} "
+        f"share={share} expected_sha256={source}\n" + "1" * len(gc)
+    )
+    metadata = {
+        "provenance": {
+            "genome": "synthetic",
+            "reference_sha256": source,
+            "territory_sha256": source,
+            "support_sha256": hashlib.sha256(support.encode()).hexdigest(),
+            "trim_k": shape["trim_k"],
+            "gc_definition_version": 1,
+            "fit_version": 2,
+            "fit_config": {
+                "bandwidth_length_bp": 5.0,
+                "bandwidth_gc": 0.02,
+                "cap": 10.0,
+                "min_fragments": 100_000,
+                "fragments_behind": 2512.0,
+            },
+            "krewlyzer_version": "synthetic",
+        },
+        "qc": {
+            "fragments": 100_000,
+            "fragments_outside_lengths": 0,
+            "fragments_without_key": 0,
+            "clamped_weight_share": 0.0,
+            "capped_weight_share": 0.0,
+            "smoothing_bias_mean": None,
+            "smoothing_bias_p95": None,
+            "lengths_unobserved": 0,
+            "widened_fragment_share": 0.0,
+        },
+        "shape": shape,
+        "support_share": share,
+        "support_expected_sha256": source,
+    }
+    columns = {
+        "length": pa.array(length, pa.uint16()),
+        "gc": pa.array(gc, pa.uint16()),
+        "weight": pa.array(base + per_gc * gc, pa.float64()),
+        "in_support": pa.array(np.ones(len(gc), bool)),
+        "capped": pa.array(np.zeros(len(gc), bool)),
+        "bandwidth_bp": pa.array(np.full(len(gc), 5.0)),
+        "fragments_behind": pa.array(np.full(len(gc), 2512.0)),
+    }
+    schema = pa.schema(
+        [pa.field(name, column.type, False) for name, column in columns.items()],
+        {f"krewlyzer.gc_model.{k}": json.dumps(v) for k, v in metadata.items()},
+    )
+    pq.write_table(pa.table(columns, schema=schema), path)
     return path
 
 

@@ -53,7 +53,6 @@ class FileSchema(Enum):
     ARMS_BED = "arms_bed"
     WPS_ANCHORS = "wps_anchors"
     REGION_BED = "region_bed"  # OCF, TFBS, ATAC regions
-    GC_FACTORS_TSV = "gc_factors_tsv"
 
 
 # Schema specifications with validation rules and examples
@@ -93,21 +92,6 @@ SCHEMA_SPECS: Dict[FileSchema, Dict[str, Any]] = {
         "example": "chr1\t1000\t2000\tRegion_001",
         "doc_url": "https://msk-access.github.io/krewlyzer/advanced/input-formats/#region-bed",
     },
-    FileSchema.GC_FACTORS_TSV: {
-        "min_cols": 6,
-        "description": "GC correction factor table (.parquet, .tsv.gz or .tsv)",
-        "columns": [
-            "length_bin_min",
-            "length_bin_max",
-            "gc_percent",
-            "observed",
-            "expected",
-            "correction_factor",
-        ],
-        "example": "length_bin_min\tlength_bin_max\tgc_percent\tobserved\texpected\tcorrection_factor\n170\t175\t50\t100\t90\t1.25",
-        "doc_url": "https://msk-access.github.io/krewlyzer/advanced/input-formats/#gc-factors-tsv",
-        "has_header": True,
-    },
 }
 
 
@@ -145,15 +129,6 @@ def validate_file(path: Path, schema: FileSchema, max_lines: int = 10) -> int:
 
     logger.info(f"Validating {spec['description']}: {path}")
 
-    if schema == FileSchema.GC_FACTORS_TSV:
-        # Ask the loader that will read it: any format, columns by name, strict.
-        from krewlyzer import _core
-
-        try:
-            return int(_core.gc.validate_factor_table(str(path)))
-        except ValueError as e:
-            _raise_validation_error(path, schema, 0, str(e))
-
     # Gzip by its content as well as its name, as the Rust reader reads it: Nextflow stages an
     # input under the name a samplesheet gives it. A `.gz` that is not gzip still fails below.
     with open(path, "rb") as raw:
@@ -168,11 +143,6 @@ def validate_file(path: Path, schema: FileSchema, max_lines: int = 10) -> int:
             for line_num, line in enumerate(f, 1):
                 # Skip comments and empty lines
                 if line.startswith("#") or not line.strip():
-                    continue
-
-                # Check if this is a header line (for TSV files)
-                if spec.get("has_header") and valid_lines == 0:
-                    valid_lines = 0  # Don't count header
                     continue
 
                 fields = line.strip().split("\t")
@@ -285,24 +255,6 @@ def _validate_columns(fields: list, schema: FileSchema, line_num: int, path: Pat
                 schema,
                 line_num,
                 f"Strand (column 6) must be '+', '-', or '.', got '{fields[5]}'",
-            )
-
-        # Column 3: factor must be positive number
-        try:
-            factor = float(fields[2])
-            if factor <= 0:
-                _raise_validation_error(
-                    path,
-                    schema,
-                    line_num,
-                    f"Factor (column 3) must be positive, got {factor}",
-                )
-        except ValueError:
-            _raise_validation_error(
-                path,
-                schema,
-                line_num,
-                f"Factor (column 3) must be numeric, got '{fields[2]}'",
             )
 
 

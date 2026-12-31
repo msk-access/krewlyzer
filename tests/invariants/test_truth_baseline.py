@@ -88,7 +88,7 @@ def test_how_each_cases_reads_joined_is_counted(sample):
         max_len=1000,
         require_proper_pair=False,
         silent=True,
-    )[7]
+    )[5]
     expected = Counter(row["joined"] for row in sample.truth)
     assert set(expected) == {
         "pairs_agree",

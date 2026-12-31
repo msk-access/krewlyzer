@@ -28,7 +28,7 @@ use rayon::prelude::*;
 
 use crate::bed::{Fragment, ChromosomeMap};
 use crate::engine::{FragmentConsumer, FragmentAnalyzer};
-use crate::gc_correction::CorrectionFactors;
+use crate::gc_models::GcModels;
 use crate::targets::{Targets, TargetsById};
 use crate::contigs::norm_chrom;
 use crate::output_utils::remove_if_present;
@@ -113,8 +113,9 @@ pub struct RegionEntropyConsumer {
     trees: Arc<HashMap<u32, COITree<usize, u32>>>,
     /// Label names indexed by label_id
     labels: Arc<Vec<String>>,
-    /// GC correction factors (optional)
-    factors: Option<Arc<CorrectionFactors>>,
+    models: GcModels,
+    /// Whether the fragments counted are the on-target ones.
+    on_target: bool,
     /// Per-label statistics
     stats: Vec<EntropyStats>,
 }
@@ -191,9 +192,9 @@ fn read_sites(
 }
 
 impl RegionEntropyConsumer {
-    /// A table over `trees`' sites, each fragment weighted by `factors` (none: uncorrected).
-    fn new(trees: Trees, labels: Arc<Vec<String>>, factors: Option<Arc<CorrectionFactors>>) -> Self {
-        Self { trees, stats: vec![EntropyStats::new(); labels.len()], labels, factors }
+    /// A table over `trees`' sites of one population: the on-target fragments, or the others.
+    fn new(trees: Trees, labels: Arc<Vec<String>>, models: GcModels, on_target: bool) -> Self {
+        Self { trees, stats: vec![EntropyStats::new(); labels.len()], labels, models, on_target }
     }
 
     /// Write entropy output to TSV file
@@ -358,6 +359,7 @@ impl FragmentConsumer for RegionEntropyConsumer {
     }
 
     fn consume(&mut self, frag: &Fragment) {
+        let Some(weight) = self.models.weight(frag.length, frag.gc_count, self.on_target) else { return };
         if let Some(tree) = self.trees.get(&frag.chrom_id) {
             let start = frag.start as i32;
             let end = (frag.end - 1) as i32; // closed interval
@@ -365,14 +367,6 @@ impl FragmentConsumer for RegionEntropyConsumer {
             // Query for overlapping regions
             tree.query(start, end, |node| {
                 let label_id = node.metadata.to_owned();
-
-                // Calculate GC weight
-                let gc_pct = (frag.gc.unwrap_or(0.0) * 100.0).round() as u8;
-                let weight = self
-                    .factors
-                    .as_ref()
-                    .map(|f| f.get_factor(frag.length, gc_pct))
-                    .unwrap_or(1.0);
 
                 // Update histogram
                 let len_idx = (frag.length as usize).min(MAX_LEN);
@@ -399,50 +393,31 @@ impl FragmentConsumer for RegionEntropyConsumer {
 /// * `bed_path` - Path to input fragment BED.gz file
 /// * `region_path` - Path to region BED file (chrom, start, end, label)
 /// * `output_path` - Path of the main table; the others are named after it
-/// * `gc_offtarget_path` - GC correction factors for the main table's fragments: off-target ones
-///   in a panel, every one in WGS
-/// * `gc_ontarget_path` - GC correction factors for on-target fragments (panel mode)
+/// * `gc_model` - The GC model of the main table's fragments: off-target ones in a panel, every one
+///   in WGS
+/// * `gc_model_ontarget` - The GC model of the on-target fragments (panel mode)
 /// * `targets` - A panel run's targets; None in WGS
 /// * `silent` - Suppress progress bar
 ///
 /// Returns the labels written to the main table and to the `.ontarget` table, 0 for a table not
-/// written. A population whose factors are not given runs uncorrected, never with the other
-/// population's: its GC bias is not theirs, and the caller, which chose it, says why.
+/// written. A population whose model is not given runs uncorrected; the caller says why.
 #[pyfunction]
-#[pyo3(signature = (bed_path, region_path, output_path, gc_offtarget_path=None, gc_ontarget_path=None, targets=None, silent=false))]
+#[pyo3(signature = (bed_path, region_path, output_path, gc_model=None, gc_model_ontarget=None, targets=None, silent=false))]
 pub fn run_region_entropy(
     _py: Python,
     bed_path: String,
     region_path: String,
     output_path: String,
-    gc_offtarget_path: Option<String>,
-    gc_ontarget_path: Option<String>,
+    gc_model: Option<PathBuf>,
+    gc_model_ontarget: Option<PathBuf>,
     targets: Option<Py<Targets>>,
     silent: bool,
 ) -> PyResult<(usize, usize)> {
-    // CorrectionFactors::load() reads exactly the table the caller resolved. A table that exists
-    // but cannot be read is an error, never "uncorrected".
-    let load = |path: &Option<String>, population: &str| -> PyResult<Option<Arc<CorrectionFactors>>> {
-        let Some(p) = path else {
-            log::debug!("RegionEntropy: No {} GC correction factors provided", population);
-            return Ok(None);
-        };
-        let factors = CorrectionFactors::load(p.as_str()).map_err(|e| {
-            pyo3::exceptions::PyValueError::new_err(format!(
-                "RegionEntropy: cannot load {} GC correction factors: {:#}", population, e))
-        })?;
-        log::info!("RegionEntropy: Loaded {} GC factors: {} ({} bins)", population, p, factors.data.len());
-        Ok(Some(Arc::new(factors)))
-    };
-    let factors_offtarget = load(&gc_offtarget_path, "off-target")?;
-    let factors_ontarget = load(&gc_ontarget_path, "on-target")?;
+    let models = GcModels::load(gc_model.as_deref(), gc_model_ontarget.as_deref())
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("RegionEntropy: {e:#}")))?;
 
     let mut chrom_map = ChromosomeMap::new();
     let targets = targets.as_ref().map(Py::get);
-    if targets.is_some() && factors_ontarget.is_none() {
-        // A panel run without an on-target model: the caller has warned why there is none.
-        log::info!("RegionEntropy: no on-target GC model; on-target fragments run uncorrected");
-    }
     let sites = read_sites(Path::new(&region_path), &mut chrom_map, targets)
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("{:#}", e)))?;
     if let (Some((panel, _)), Some(t)) = (&sites.panel, targets) {
@@ -453,7 +428,7 @@ pub fn run_region_entropy(
     }
 
     let tables = FragmentAnalyzer::new(
-        PopulationEntropy::new(sites, factors_offtarget, factors_ontarget),
+        PopulationEntropy::new(sites, models),
         100_000,
     )
     .process_file(Path::new(&bed_path), &mut chrom_map, silent)
@@ -480,18 +455,12 @@ struct PopulationEntropy {
 }
 
 impl PopulationEntropy {
-    /// `main_factors` weights the main table's fragments, `ontarget_factors` the on-target ones;
-    /// a population without factors runs uncorrected.
-    fn new(
-        sites: Sites,
-        main_factors: Option<Arc<CorrectionFactors>>,
-        ontarget_factors: Option<Arc<CorrectionFactors>>,
-    ) -> Self {
+    fn new(sites: Sites, models: GcModels) -> Self {
         let Sites { labels, every, panel } = sites;
         Self {
-            main: RegionEntropyConsumer::new(every, labels.clone(), main_factors),
+            main: RegionEntropyConsumer::new(every, labels.clone(), models.clone(), false),
             ontarget: panel.map(|(trees, targets)| {
-                (RegionEntropyConsumer::new(trees, labels, ontarget_factors), targets)
+                (RegionEntropyConsumer::new(trees, labels, models, true), targets)
             }),
         }
     }
@@ -820,7 +789,8 @@ mod writer_tests {
         RegionEntropyConsumer {
             trees: Arc::new(HashMap::new()),
             labels: Arc::new(vec!["TFBS_B".to_string(), "TFBS_A".to_string(), "TFBS_EMPTY".to_string()]),
-            factors: None,
+            models: GcModels::default(),
+            on_target: false,
             stats: vec![b, a, EntropyStats::new()],
         }
     }
@@ -890,7 +860,7 @@ mod population_tests {
     fn tables(panel: bool) -> PopulationEntropy {
         let dir = tempfile::tempdir().unwrap();
         let mut chrom_map = ChromosomeMap::new();
-        let mut p = PopulationEntropy::new(sites(dir.path(), panel, &mut chrom_map), None, None);
+        let mut p = PopulationEntropy::new(sites(dir.path(), panel, &mut chrom_map), GcModels::default());
         let chrom_id = chrom_map.get_id("1");
         for (start, end) in [(110, 140), (140, 175)] {
             p.consume(&Fragment { chrom_id, start, end, length: end - start, gc: Some(0.5), gc_count: None });
@@ -950,7 +920,7 @@ mod population_tests {
     fn a_table_with_no_row_is_not_written_and_an_earlier_one_is_removed() {
         let dir = tempfile::tempdir().unwrap();
         let mut chrom_map = ChromosomeMap::new();
-        let mut p = PopulationEntropy::new(sites(dir.path(), true, &mut chrom_map), None, None);
+        let mut p = PopulationEntropy::new(sites(dir.path(), true, &mut chrom_map), GcModels::default());
         let chrom_id = chrom_map.get_id("1");
         p.consume(&Fragment { chrom_id, start: 110, end: 140, length: 30, gc: Some(0.5), gc_count: None });
         let names = ["s.TFBS.tsv", "s.TFBS.sync.tsv", "s.TFBS.ontarget.tsv", "s.TFBS.ontarget.sync.tsv"];

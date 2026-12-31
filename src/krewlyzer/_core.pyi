@@ -134,8 +134,8 @@ def check_bam(path: str) -> None:
 
 def run_unified_pipeline(
     bed_path: str,
-    correction_input_path: str | None,
-    correction_ontarget_path: str | None,
+    gc_model: str | PathLike[str] | None,
+    gc_model_ontarget: str | PathLike[str] | None,
     fsc_bins: str | None,
     fsc_output: str | None,
     wps_regions: str | None,
@@ -154,8 +154,9 @@ def run_unified_pipeline(
     silent: bool,
 ) -> list[str]:
     """Single-pass Rust engine: FSC, WPS, FSD and OCF over the fragment BED, each fragment
-    weighted by its own population's GC table (the on-target one when the targets cover it, else
-    the off-target one); a population without a table runs uncorrected. With targets, WPS is
+    weighted by its own population's GC model (the on-target one when the targets cover it, else
+    the off-target one). A fragment its model has no weight for enters no table; a population
+    without a model runs uncorrected. With targets, WPS is
     one population per file: ``wps_output`` the off-target fragments over the anchors with no
     target within reach, ``wps_panel_output`` the on-target ones over the rest, removed when no
     fragment reached them. Returns the name of
@@ -167,13 +168,13 @@ def aggregate_by_gene(
     bed_path: str,
     gene_bed_path: str,
     output_path: str,
-    gc_factors_path: str | None = None,
+    gc_model: str | PathLike[str] | None = None,
     aggregate_by: str = "gene",
     targets: Targets | None = None,
 ) -> int:
     """Aggregate fragment counts by gene region from FSC BED output. With
     ``targets`` (a panel run), only fragments that share a base with a target are
-    counted, normalization included.
+    counted, normalization included. ``gc_model`` is the GC model of the fragments counted.
 
     Returns:
         Number of gene regions written.
@@ -203,7 +204,6 @@ class extract_motif:
         skip_duplicates: bool,
         require_proper_pair: bool,
         silent: bool,
-        gc_correct: bool = True,
         output_fragments_path: str | None = None,
         fragments_settings: dict[str, str] | None = None,
         gc_genome: str | None = None,
@@ -213,24 +213,15 @@ class extract_motif:
         int,  # fragment count
         dict[str, int],  # end_motifs (off-target)
         dict[str, int],  # bp_motifs (off-target)
-        dict[tuple[int, int], int],  # gc_observations (off-target)
         dict[str, int],  # end_motifs_on (on-target)
         dict[str, int],  # bp_motifs_on (on-target)
-        dict[tuple[int, int], int],  # gc_observations_ontarget (on-target)
         dict[str, int],  # fragment counts, by name: see below
-        dict[
-            tuple[int, int], int
-        ],  # gc_expected_ontarget: what the on-target model is fitted against
         dict[str, GcFit],  # the GC models, by population
     ]:
         """Extract fragments and motifs from a BAM in parallel.
 
-        Returns a 10-tuple of (fragment_count, end_motifs, bp_motifs, gc_obs, end_motifs_on,
-        bp_motifs_on, gc_obs_on, fragment_counts, gc_expected_on, gc_fits). ``gc_expected_on`` counts the
-        fragments the targets could yield (each bin's midpoint length, inside the contig, clear of
-        the blacklist), keyed as ``gc_obs_on``; empty without targets, without the BED, or when
-        ``gc_correct`` is false and no model is to be fitted against them. Target
-        regions match with or without a leading `chr`.
+        Returns (fragment_count, end_motifs, bp_motifs, end_motifs_on, bp_motifs_on,
+        fragment_counts, gc_fits). Target regions match with or without a leading `chr`.
 
         ``gc_genome`` is the assembly's name, which the GC models carry. With it, a model is fitted for
         each population on the BED's lines (without a BED it is a ``ValueError``): ``gc_fits`` has
@@ -260,72 +251,10 @@ class extract_motif:
 
 class gc:
     @staticmethod
-    def compute_and_write_gc_factors(
-        observations: dict[tuple[int, int], int],
-        expected: str | dict[tuple[int, int], int],
-        output_path: str,
-        output_format: str = "tsv",
-        compress: bool = False,
-    ) -> int:
-        """Compute LOESS GC correction factors and write TSV/Parquet output.
-
-        ``expected`` is what the model is fitted against: a GC reference file (the genome's, for
-        the off-target model) or counts keyed as ``observations`` are (the targets', for the
-        on-target one).
-
-        Every format the call asks for is written, or none: when one fails (``"both"``), the
-        tables it had already written are removed before the error is raised.
-
-        Returns:
-            Number of correction factor bins written (0, and no file, when nothing could be fitted).
-        """
-        ...
-
-    @staticmethod
-    def validate_gc_reference(gc_ref_path: str) -> int:
-        """Load a GC reference exactly as the fit does and return its number of entries.
-
-        Raises RuntimeError ("Failed to load GC reference: ...") when the fit could not read it.
-        """
-        ...
-
-    @staticmethod
-    def validate_factor_table(path: str) -> int:
-        """Load a GC factor table exactly as consumers do (.parquet, .tsv.gz or .tsv; columns by
-        name; strict) and return its row count. Raises ValueError when it cannot be loaded.
-        """
-        ...
-
-    @staticmethod
-    def generate_valid_regions(
-        reference_path: str,
-        exclude_regions_path: str,
-        output_path: str,
-        bin_size: int = 100000,
-    ) -> int:
-        """Generate valid region BED from reference FASTA.
-
-        Args:
-            reference_path: Path to indexed reference FASTA.
-            exclude_regions_path: Path to exclude-regions BED (blacklist).
-            output_path: Output path for the valid-regions BED.gz.
-            bin_size: Bin size in bp (default: 100 000).
-
-        Returns:
-            Number of valid regions written.
-        """
-        ...
-
-    @staticmethod
-    def generate_ref_genome_gc(
-        reference_path: str,
-        valid_regions_path: str,
-        output_path: str,
-    ) -> int:
-        """Generate reference genome GC content table (Parquet).
-
-        Returns:
-            Total fragment count processed.
+    def gc_model_sha256(path: str | PathLike[str]) -> str:
+        """The compatibility hash of the GC model in a file, which the sample's record holds: of the
+        reference, the territory and the fit's settings, not of the sample. ``ValueError`` when no
+        feature could weigh its fragments by the file.
         """
         ...
 
@@ -362,8 +291,8 @@ class mfsd:
         max_frag_len: int,
         output_distributions: bool,
         reference_path: str | None = None,
-        correction_factors_path: str | None = None,
-        correction_ontarget_path: str | None = None,
+        gc_model: str | PathLike[str] | None = None,
+        gc_model_ontarget: str | PathLike[str] | None = None,
         targets: Targets | None = None,
         require_proper_pair: bool = False,
         duplex_mode: bool = False,
@@ -373,10 +302,11 @@ class mfsd:
     ) -> None:
         """Compute mutant Fragment Size Distribution statistics from BAM + MAF/VCF.
 
-        Each fragment's GC weight is its own population's factor at the fragment's GC, both from
-        the fragment's span as extraction computes them: on-target (sharing a base with a target
-        in ``targets``) from ``correction_ontarget_path``, any other from
-        ``correction_factors_path``. A population without its table weighs 1.0, never the other's.
+        Each fragment's GC weight is its own population's model's, at the fragment's length and GC
+        count, both from its span as extraction computes them: on-target (sharing a base with a
+        target in ``targets``) from ``gc_model_ontarget``, any other from ``gc_model``. A population
+        without its model weighs 1.0, never the other's. A fragment its model has no weight for is
+        in the raw counts only.
         """
         ...
 
@@ -462,8 +392,8 @@ class region_entropy:
         bed_path: str,
         region_path: str,
         output_path: str,
-        gc_offtarget_path: str | None = None,
-        gc_ontarget_path: str | None = None,
+        gc_model: str | PathLike[str] | None = None,
+        gc_model_ontarget: str | PathLike[str] | None = None,
         targets: Targets | None = None,
         silent: bool = False,
     ) -> tuple[int, int]:

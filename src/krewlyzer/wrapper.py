@@ -10,7 +10,7 @@ Pipeline Overview:
 Key Features:
     - **BAM filter auto-detection**: Warns if duplex BAMs need --no-require-proper-pair
     - **Panel mode**: Off-target GC model, on/off-target split for all tools
-    - **GC correction**: Per-fragment LOESS-based correction via Rust
+    - **GC correction**: each fragment is weighed by its population's GC model (Rust)
     - **WPS periodicity**: FFT-based NRL extraction with deviation scoring (Rust)
 
 Uses shared utilities from core/bam_utils.py for filter compatibility checking.
@@ -215,7 +215,7 @@ def run_all(
     gc_correct: bool = typer.Option(
         True,
         "--gc-correct/--no-gc-correct",
-        help="Apply GC bias correction. --no-gc-correct fits no factor tables and corrects no "
+        help="Apply GC bias correction. --no-gc-correct fits no GC models and corrects no "
         "stage, mFSD included",
     ),
     # JSON output option
@@ -594,7 +594,7 @@ def run_all(
 
     if not resolved_gc_correct:
         logger.info(
-            "GC correction off (--no-gc-correct): no factor tables, no stage corrected"
+            "GC correction off (--no-gc-correct): no GC models, no stage corrected"
         )
     elif targets is not None:
         logger.info(
@@ -787,7 +787,7 @@ def run_all(
             output_format=resolved_output_format,
             compress=resolved_compress,
         )
-        # A BED extracted without GC correction has no factor table: a run that corrects
+        # A BED extracted without GC correction has no GC model: a run that corrects
         # extracts it again, under the filters the guard has held to the record's.
         without_gc = resolved_gc_correct and extracted_without_gc(
             output,
@@ -801,7 +801,7 @@ def run_all(
             output_format=resolved_output_format,
             compress=resolved_compress,
         )
-        # And made by this run's code: the BED, and the GC factor and motif tables made with it, of
+        # And made by this run's code: the BED, and the GC models and motif tables made with it, of
         # an earlier commit would otherwise stand under a record naming this one (#99).
         other_code = cache_code_reason(
             output,
@@ -842,7 +842,7 @@ def run_all(
             elif other_code is not None:
                 why = f"cannot be shown to be this run's code's ({other_code})"
             elif without_gc:
-                why = "has no GC factor table to correct with"
+                why = "has no GC model to correct with"
             else:
                 why = "has no fragments file that its record names"
             logger.info(f"{bedgz_file.name} {why}; extracting it again")
@@ -910,7 +910,7 @@ def run_all(
 
             try:
                 if should_run_extract:
-                    # The BED, its index, the record and the GC factor tables, all or none: a
+                    # The BED, its index, the record and the GC models, all or none: a
                     # failure leaves an earlier extraction in this folder as it was. The BED
                     # ends up at `bedgz_file`, where the feature pass below reads it.
                     extraction_result, _ = extract_to_folder(
@@ -929,7 +929,7 @@ def run_all(
                         blacklist=blacklist,
                         genome=genome,
                         assay=assay if isinstance(assay, str) else None,
-                        compute_gc_factors=resolved_gc_correct,
+                        gc_correct=resolved_gc_correct,
                         fragment_export=resolved_fragment_export,
                         output_format=resolved_output_format,
                         compress=resolved_compress,
@@ -960,20 +960,19 @@ def run_all(
                     # checks again, but after the motif tables would be scored.
                     from .core.gc_assets import (
                         gc_populations_needed,
-                        resolve_feature_gc_tables,
+                        resolve_gc_models,
                     )
                     from .core.pon_integration import refuse_uncorrected_scoring
 
-                    gc_off, gc_on = resolve_feature_gc_tables(
-                        bedgz_file,
-                        gc_correct=resolved_gc_correct,
-                        panel_mode=is_panel_mode,
-                    )
                     refuse_uncorrected_scoring(
                         pon,
                         gc_correct=resolved_gc_correct,
                         skip_pon=_resolve_bool(skip_pon, False),
-                        choices={"off_target": gc_off, "on_target": gc_on},
+                        choices=resolve_gc_models(
+                            bedgz_file,
+                            gc_correct=resolved_gc_correct,
+                            panel_mode=is_panel_mode,
+                        ),
                         populations=gc_populations_needed(is_panel_mode),
                         bed_path=bedgz_file,
                     )
@@ -1155,15 +1154,11 @@ def run_all(
             try:
                 from .mfsd import mfsd_stage
 
-                # The tables the feature pass found, checked, reported and recorded for this BED,
-                # both of them, with the run's targets: each fragment is weighted by its own
-                # population's model, as in every other table, and a population without one runs
-                # uncorrected (the feature pass warned, with the remedy). Looking again here
-                # skipped the check and repeated those warnings without the remedy. mfsd_stage
-                # logs which model weights which fragments.
-                tables = feature_outputs.gc_factors_choice
+                # The models the feature pass found, checked, reported and recorded for this BED,
+                # with the run's targets, so each fragment is weighed as in every other table.
+                models = feature_outputs.gc_models
                 # Set by run_features before any feature runs; its failure ended run-all above.
-                assert tables is not None, "the feature pass chose no GC factor tables"
+                assert models is not None, "the feature pass chose no GC models"
 
                 # Resolve which BAM to use for mFSD. A --mfsd-bam that does not exist fails
                 # the stage (mfsd_stage raises FileNotFoundError): it used to fall back to the
@@ -1193,8 +1188,8 @@ def run_all(
                     output=output,
                     sample_name=sample,
                     reference=reference,
-                    correction_factors=tables["off_target"].path,
-                    correction_factors_ontarget=tables["on_target"].path,
+                    gc_model=models["off_target"].path,
+                    gc_model_ontarget=models["on_target"].path,
                     targets=targets,
                     mapq=mapq,
                     minlen=minlen,

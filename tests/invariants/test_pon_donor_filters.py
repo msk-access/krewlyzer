@@ -157,7 +157,7 @@ def test_with_allow_failures_the_build_goes_on_without_the_refused_bed(
 def test_a_linked_bed_donor_is_judged_by_the_record_beside_the_bed_it_reaches(
     sample, tmp_path, caplog
 ):
-    """The build reads a linked BED's fragments, and finds its GC factor tables, where extraction
+    """The build reads a linked BED's fragments, and finds its GC models, where extraction
     wrote it (`output_provenance.bed_as_extracted`). A record in the link's folder, naming the
     build's filters, does not describe another extraction's fragments read through the link.
     """
@@ -798,8 +798,8 @@ def test_a_bam_donors_region_mds_is_what_region_mds_writes_for_it(
     """A BAM donor's region-MDS tables are what `region-mds` writes for that BAM on the build's
     targets, so the region_mds baselines hold the population a sample's tables hold. The build
     ran its own region-MDS pass, which took no targets: a panel donor counted every fragment in
-    an exon, and a sample only its on-target ones. Each exon here is its target block and 10 kb
-    either side, so it holds off-target fragments too."""
+    an exon, and a sample only its on-target ones. Each exon here is its target block and up to 10
+    kb either side, so it holds off-target fragments too."""
     from typer.testing import CliRunner
 
     from krewlyzer.assets import AssetManager
@@ -810,7 +810,8 @@ def test_a_bam_donors_region_mds_is_what_region_mds_writes_for_it(
 
     genes = tmp_path / "genes.bed"
     exons = [
-        f"{chrom}\t{start - 10_000}\t{end + 10_000}\tGENE{i:02d}\tGENE{i:02d}_1\t"
+        f"{chrom}\t{max(start - 10_000, 0)}\t{min(end + 10_000, 300_000)}\tGENE{i:02d}\t"
+        f"GENE{i:02d}_1\t"
         f"ENST{i:05d}.1\t1\t+\t1\t0\t1"
         for i, (chrom, start, end) in enumerate(TARGET_BLOCKS)
     ]
@@ -898,9 +899,6 @@ def test_a_cohort_pon_scores_every_panel_row(cohort_env, tmp_path):
     unscored = {}
     for table, scores in SCORES.items():
         frame = pd.read_parquet(out / f"S{table}.parquet")
-        if table == ".OCF.ontarget":
-            # No target reaches a Liver region here: no fragment is counted, in any donor either.
-            frame = frame[frame["tissue"] != "Liver"]
         assert len(frame), f"{table}: void"
         missing = {
             c: int(frame[c].isna().sum()) for c in scores if frame[c].isna().any()

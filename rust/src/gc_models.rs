@@ -1,13 +1,14 @@
 //! The GC models of one run, one for each population of its fragments: those that overlap a target
 //! and those that do not. Extraction fits each on the fragments that lie in its population's
-//! territory ([`Territory`]), and it weighs every fragment of the population.
+//! territory ([`Territory`]), and it weighs every fragment of the population ([`GcModels`]).
 //!
 //! A population is named by whether it is on target. A whole genome has the other one only.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{anyhow, Context, Result};
 use log::info;
 use pyo3::prelude::*;
 
@@ -166,7 +167,7 @@ impl GcFit {
     pub fn write_parquet(&self, path: &Path) -> Result<()> {
         match &self.model {
             Ok(model) => model.write_parquet(path),
-            Err(why) => Err(anyhow::anyhow!("there is no GC model to write: {why}")),
+            Err(why) => Err(anyhow!("there is no GC model to write: {why}")),
         }
     }
 }
@@ -220,4 +221,61 @@ impl GcFit {
     fn write(&self, path: PathBuf) -> PyResult<()> {
         self.write_parquet(&path).map_err(|e| pyo3::exceptions::PyOSError::new_err(format!("{e:#}")))
     }
+}
+
+/// The GC models a run's features weigh its fragments by: the files extraction wrote beside the BED.
+///
+/// A population without a model runs uncorrected. The other population's never stands in for it: its
+/// GC bias is not theirs.
+#[derive(Clone, Default)]
+pub struct GcModels {
+    off_target: Option<Arc<GcModel>>,
+    on_target: Option<Arc<GcModel>>,
+}
+
+impl GcModels {
+    /// Each population's model from its file, or none. A file that holds no model for the BED's GC
+    /// counts is an error that names its population.
+    pub fn load(off_target: Option<&Path>, on_target: Option<&Path>) -> Result<Self> {
+        let load = |path: Option<&Path>, population: &str| {
+            path.map(|path| read_model(path).map(Arc::new).with_context(|| format!("cannot load the {population} GC model")))
+                .transpose()
+        };
+        Ok(Self { off_target: load(off_target, "off-target")?, on_target: load(on_target, "on-target")? })
+    }
+
+    /// The weight of a fragment of `length` bp and of GC count `gc_count`, by its own population's
+    /// model: 1 where that population has none. `None` for a fragment its model has no weight for: its
+    /// GC count is not known, or its length is none of the model's. No weighted value takes it in.
+    pub fn weight(&self, length: u64, gc_count: Option<u16>, on_target: bool) -> Option<f64> {
+        match if on_target { &self.on_target } else { &self.off_target } {
+            Some(model) => model.weight(u16::try_from(length).ok()?, gc_count),
+            None => Some(1.0),
+        }
+    }
+
+    /// Whether neither population has a model: then no fragment's GC is needed.
+    pub fn is_empty(&self) -> bool {
+        self.off_target.is_none() && self.on_target.is_none()
+    }
+}
+
+/// The model in the file `path`, for the GC counts of a fragment BED.
+fn read_model(path: &Path) -> Result<GcModel> {
+    let model = GcModel::load_parquet(path)?;
+    let trim = model.provenance().trim_k;
+    if trim != DEFAULT_TRIM_K {
+        return Err(anyhow!("{} counts GC without the outer {trim} bases of each end, and the BED without \
+                            the outer {DEFAULT_TRIM_K}", crate::bed::shown(path)));
+    }
+    Ok(model)
+}
+
+/// The compatibility hash of the GC model in the file `path` ([`crate::gc_model::Provenance::digest`]),
+/// which the sample's record holds. An error when no feature could weigh by it.
+#[pyfunction]
+pub fn gc_model_sha256(path: PathBuf) -> PyResult<String> {
+    read_model(&path)
+        .map(|model| model.provenance().digest())
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{e:#}")))
 }

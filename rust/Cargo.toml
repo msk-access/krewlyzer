@@ -61,9 +61,6 @@ coitrees = "0.4"
 # The targets digest (targets.rs); build.rs uses the same crate
 sha2 = "0.11"
 
-# LOESS/LOWESS for GC bias correction
-lowess = "0.4.1"
-
 # Savitzky-Golay smoothing for WPS profiles
 sci-rs = "0.4.1"
 

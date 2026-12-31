@@ -13,6 +13,7 @@ plausible wrong number is the exact failure this release exists to remove.
 
 from __future__ import annotations
 
+import dataclasses
 import pandas as pd
 import re
 
@@ -229,16 +230,16 @@ UNREADABLE = object()
 
 
 def _fragments(directory, record=None):
-    """A fragment file in extract's format, on contig 1, with both populations' GC factor tables
-    beside it, as extraction leaves them: a PON scores only GC-corrected tables, and only those
+    """A fragment file in extract's format, on contig 1, with both populations' GC models beside
+    it, as extraction leaves them: a PON scores only GC-corrected tables, and only those
     its record shows a release at the floor fitted. The record's columns are ``record``'s, by
     default the release this one (`EXTRACTION_VERSION`); `NO_RECORD` writes none."""
     import pysam
 
     from krewlyzer import __version__
-    from krewlyzer.core.gc_assets import POPULATIONS, factor_table_path
+    from krewlyzer.core.gc_assets import POPULATIONS, gc_model_path
     from krewlyzer.core.output_provenance import EXTRACTION_VERSION
-    from tests.invariants.synth import write_factor_table
+    from tests.invariants.synth import write_gc_model
 
     text = directory / "s.bed"
     with text.open("w") as fh:
@@ -248,7 +249,7 @@ def _fragments(directory, record=None):
     gz = directory / "s.bed.gz"
     pysam.tabix_compress(str(text), str(gz), force=True)
     for population in POPULATIONS:
-        write_factor_table(factor_table_path(directory, "s", population))
+        write_gc_model(gc_model_path(directory, "s", population))
     if record is not NO_RECORD:
         columns = {EXTRACTION_VERSION: __version__} if record is None else record
         pd.DataFrame([{"sample_id": "s", **columns}]).to_csv(
@@ -257,13 +258,13 @@ def _fragments(directory, record=None):
     return gz
 
 
-def _run_all_input(directory):
+def _run_all_input(directory, **profile):
     """``(bam, reference, blacklist, sample)`` for run-all: a sample whose extraction fits a GC
     model in each population, since a PON scores only GC-corrected tables. The fixture BAM, 3,142
     reads, fits none."""
     from tests.invariants.synth import GC_FIT, make_sample
 
-    s = make_sample(directory / "s", GC_FIT)
+    s = make_sample(directory / "s", dataclasses.replace(GC_FIT, **profile))
     return str(s.bam), str(s.reference), str(s.assets.blacklist), s.bam.stem
 
 
@@ -383,14 +384,13 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
         "at-the-floor",
     ],
 )
-def test_scoring_refuses_gc_tables_an_extraction_below_the_floor_fitted(
+def test_scoring_refuses_gc_models_an_extraction_below_the_floor_fitted(
     route, release, allow, says, tmp_path, monkeypatch
 ):
-    """A GC factor table says nothing of how it was fitted, and a PON's donors were corrected as
-    the extraction of its release fits. Before the on-target model counted only the fragments its
-    targets could yield, it counted those of the whole genome: a table fitted so, scored against
-    a PON rebuilt since, reads the difference as signal under `pon_applied=True`. So the floor
-    that refuses an older PON refuses such tables, by the release extraction recorded beside the
+    """A PON's donors were corrected as the extraction of its release fits, and features corrected
+    as an earlier one fitted, scored against it, read the difference as signal under
+    `pon_applied=True`. So the floor
+    that refuses an older PON refuses such models, by the release extraction recorded beside the
     BED; a BED whose record names none, every extraction before it was recorded, is refused too.
     The PON's escape hatch lifts it, and not a record that cannot be read, which says nothing of
     the release. run-all is not a route here: it extracts, or reuses a BED
@@ -427,7 +427,7 @@ def test_scoring_refuses_gc_tables_an_extraction_below_the_floor_fitted(
         return
     assert result.exit_code == 1, said[-800:]
     assert "Traceback" not in said
-    for named in ("GC factor tables", "--skip-pon", *says):
+    for named in ("GC models", "--skip-pon", *says):
         assert named in said, (named, said[-800:])
     written = (
         sorted(p.name for p in out.rglob("*") if p.is_file()) if out.exists() else []
@@ -1080,9 +1080,12 @@ def test_every_scoring_route_compares_its_targets_with_the_pon(
     bam, ref = str(FIXTURES_DIR / "test_sample.bam"), str(
         FIXTURES_DIR / "test_genome.fa"
     )
-    # Only run-all's entry is used for run-all; building its sample costs seconds.
+    # Only run-all's entry is used for run-all; building its sample costs seconds. Off target it has
+    # half its fragments, less those in the repeats XS1's probes also capture.
     run_bam, run_ref, blacklist, run_sample = (
-        _run_all_input(tmp_path) if route == "run-all" else (None,) * 4
+        _run_all_input(tmp_path, n_fragments=400_000)
+        if route == "run-all"
+        else (None,) * 4
     )
     scored = ["-T", str(other), "-P", str(pon)]
     args = {

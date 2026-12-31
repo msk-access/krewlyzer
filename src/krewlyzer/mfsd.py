@@ -55,8 +55,8 @@ def mfsd_stage(
     output: Path,
     sample_name: Optional[str] = None,
     reference: Optional[Path] = None,
-    correction_factors: Optional[Path] = None,
-    correction_factors_ontarget: Optional[Path] = None,
+    gc_model: Optional[Path] = None,
+    gc_model_ontarget: Optional[Path] = None,
     targets: Optional[_core.Targets] = None,
     mapq: int = 20,
     minlen: int = 65,
@@ -81,9 +81,9 @@ def mfsd_stage(
     ``skip_duplicates`` and ``require_proper_pair`` are the run's, as the record holds them.
 
     Each fragment is weighted by its own population's GC model: one sharing a base with a target
-    in ``targets`` by ``correction_factors_ontarget``, any other by ``correction_factors``
-    (the off-target, genome-wide one). A population without its table runs uncorrected, never
-    with the other's. An on-target table without targets is refused: it would correct nothing.
+    in ``targets`` by ``gc_model_ontarget``, any other by ``gc_model`` (the off-target, genome-wide
+    one). A population without its model runs uncorrected, never with the other's. An on-target
+    model without targets is refused: it would correct nothing.
     """
     # Set log level based on verbose flag
     if verbose:
@@ -117,13 +117,13 @@ def mfsd_stage(
     if reference and not reference.exists():
         raise FileNotFoundError(f"Reference FASTA not found: {reference}")
 
-    for table in (correction_factors, correction_factors_ontarget):
-        if table and not table.exists():
-            raise FileNotFoundError(f"Correction factors file not found: {table}")
-    if correction_factors_ontarget and targets is None:
+    for model in (gc_model, gc_model_ontarget):
+        if model and not model.exists():
+            raise FileNotFoundError(f"GC model not found: {model}")
+    if gc_model_ontarget and targets is None:
         raise ValueError(
-            f"an on-target GC table ({correction_factors_ontarget.name}) was given without "
-            "targets: no fragment would be on target, so it would correct nothing"
+            f"an on-target GC model ({gc_model_ontarget.name}) was given without targets: no "
+            "fragment would be on target, so it would correct nothing"
         )
 
     # Create output directory
@@ -138,20 +138,20 @@ def mfsd_stage(
     input_type = _input_type(input_file)
     logger.info(f"Detected input type: {input_type}")
 
-    # Which model weights which fragments: the tables were checked, and any missing one warned
-    # about, by the caller (run-all's feature pass, or the command).
-    if not (correction_factors or correction_factors_ontarget):
-        logger.info("GC correction disabled (no factor table given)")
+    # Which model weights which fragments: any missing one was warned about by the caller
+    # (run-all's feature pass, or the command).
+    if not (gc_model or gc_model_ontarget):
+        logger.info("GC correction disabled (no GC model given)")
     else:
         populations = (
             ("off-target", "on-target") if targets is not None else ("off-target",)
         )
-        tables = (correction_factors, correction_factors_ontarget)
+        models = (gc_model, gc_model_ontarget)
         logger.info(
             "GC models: "
             + ", ".join(
-                f"{population} {table.name if table else 'none (uncorrected)'}"
-                for population, table in zip(populations, tables)
+                f"{population} {model.name if model else 'none (uncorrected)'}"
+                for population, model in zip(populations, models)
             )
             + (
                 ""
@@ -166,7 +166,7 @@ def mfsd_stage(
             "Duplex mode enabled: using fgbio cD tag or Marianas read names for family size weighting"
         )
 
-    # Call Rust backend with optional reference and correction factors
+    # Call Rust backend with optional reference and GC models
     _core.mfsd.calculate_mfsd(
         str(bam_input),
         str(input_file),
@@ -177,10 +177,8 @@ def mfsd_stage(
         maxlen,
         output_distributions,
         str(reference) if reference else None,
-        correction_factors_path=str(correction_factors) if correction_factors else None,
-        correction_ontarget_path=(
-            str(correction_factors_ontarget) if correction_factors_ontarget else None
-        ),
+        gc_model=gc_model,
+        gc_model_ontarget=gc_model_ontarget,
         targets=targets,
         require_proper_pair=require_proper_pair,
         duplex_mode=duplex,
@@ -221,21 +219,20 @@ def mfsd(
     reference: Optional[Path] = typer.Option(
         None, "--reference", "-g", help="Reference genome FASTA (for GC correction)"
     ),
-    correction_factors: Optional[Path] = typer.Option(
+    gc_model: Optional[Path] = typer.Option(
         None,
-        "--correction-factors",
-        "-F",
+        "--gc-model",
         help=(
-            "extract's off-target (genome-wide) GC table: weights every fragment not on a "
-            "target"
+            "extract's off-target (genome-wide) GC model: weights every fragment not on a "
+            "target (needs --reference)"
         ),
     ),
-    correction_factors_ontarget: Optional[Path] = typer.Option(
+    gc_model_ontarget: Optional[Path] = typer.Option(
         None,
-        "--correction-factors-ontarget",
+        "--gc-model-ontarget",
         help=(
-            "extract's on-target GC table on a panel: weights the fragments on a target "
-            "(needs targets)"
+            "extract's on-target GC model on a panel: weights the fragments on a target "
+            "(needs targets and --reference)"
         ),
     ),
     genome: str = typer.Option(
@@ -334,9 +331,11 @@ def mfsd(
 
     GC Correction:
     - Each fragment's weighted counts use its own population's model from extract: a fragment
-      on a target (--target-regions or --assay) the on-target one
-      (--correction-factors-ontarget), any other the off-target one (--correction-factors)
-    - A population without its table runs uncorrected, never with the other's
+      on a target (--target-regions or --assay) the on-target one (--gc-model-ontarget), any
+      other the off-target one (--gc-model)
+    - A population without its model runs uncorrected, never with the other's
+    - A fragment its model has no weight for (its length is none of the model's, or its GC is not
+      known) is in the raw counts only
 
     Input: BAM file and VCF/MAF file with variants
     Output:
@@ -415,17 +414,17 @@ def mfsd(
         console=console,
     )
 
-    # A panel's population without its table runs uncorrected, never with the other's: say so.
+    # A panel's population without its model runs uncorrected, never with the other's: say so.
     # run-all's feature pass says it for run-all, with the remedy.
-    if targets is not None and (correction_factors or correction_factors_ontarget):
-        for population, table, option in (
-            ("off-target", correction_factors, "--correction-factors"),
-            ("on-target", correction_factors_ontarget, "--correction-factors-ontarget"),
+    if targets is not None and (gc_model or gc_model_ontarget):
+        for population, model, option in (
+            ("off-target", gc_model, "--gc-model"),
+            ("on-target", gc_model_ontarget, "--gc-model-ontarget"),
         ):
-            if not table:
+            if not model:
                 logger.warning(
-                    f"mFSD: no {population} GC table ({option}): {population} fragments run "
-                    "without GC correction, never with the other population's table"
+                    f"mFSD: no {population} GC model ({option}): {population} fragments run "
+                    "without GC correction, never with the other population's model"
                 )
 
     try:
@@ -435,8 +434,8 @@ def mfsd(
             output,
             sample_name,
             reference=reference,
-            correction_factors=correction_factors,
-            correction_factors_ontarget=correction_factors_ontarget,
+            gc_model=gc_model,
+            gc_model_ontarget=gc_model_ontarget,
             targets=targets,
             mapq=mapq,
             minlen=minlen,

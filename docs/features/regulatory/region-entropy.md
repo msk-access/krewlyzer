@@ -226,8 +226,8 @@ krewlyzer run-all -i sample.bam -r hg19.fa -o out/ \
 | `{sample}.ATAC.ontarget.tsv` | On-target fragments, cancer types with a peak a target overlaps | **On-target GC model** |
 
 !!! note
-    On-target outputs use on-target GC correction factors, for capture-biased data.
-    Without an on-target table they run uncorrected, never with the off-target one,
+    On-target outputs use the on-target GC model, for capture-biased data.
+    Without one they run uncorrected, never with the off-target one,
     and the run warns, as run-all does. With a PON, the run is refused instead
     (exit 1, before any table is written), since uncorrected tables cannot be
     z-scored against baselines fitted to corrected donors. To write them unscored,
