@@ -195,11 +195,46 @@ as 1 is 1.00. The rule was written before the second half of the clinical sample
 **They count as 1 in every weighted value**: the model's weight is not better in XS1, and worse in XS2 if
 anything. The depth of these repeats against their families' levels beats both, in both halves. It needs an
 index of each panel's families that is not shipped yet, and will be a column of its own beside the plain
-count, with the levels, for a family's own change in a cancer is divided away with its level. Measured for
-depth and for fragment sizes (no difference there); not for OCF, TFBS, ATAC, WPS and mFSD.
+count, with the levels, for a family's own change in a cancer is divided away with its level. No other feature
+is better off with the model's weight either (see "What it does to the features").
 
 Extraction writes the mark into the BED, once, so that no tool decides it again. mFSD reads the BAM and asks the
 same list. The list covers X and Y by the same families; the fit does not use them there.
+
+## What it does to the features
+
+Measured on 1 January 2027 on XS1 and XS2 samples, by rules written before the run. In one window of 5 Mb in
+ten, each tenth fragment under 150 bp was counted twice: more depth and shorter fragments, as from a tumour. Each
+model was fitted again. The score is the change of a feature's values over their spread between samples, and a
+difference counts when the 95% interval is on one side of 1 in both halves of an assay's clinical samples. Of 35
+comparisons of a feature in an assay:
+
+- Against no correction, none is weaker and 4 are better.
+- With captured repeats weighted by the model instead of counted as 1, none is better.
+- Against the old fit 4 are better, 5 are weaker and 26 are undecided:
+
+| The model over the old fit | First half | Second half |
+|---|---|---|
+| XS1 FSC bins | 1.15 | 1.14 |
+| XS1 FSC windows, on target | 1.24 | 1.10 |
+| XS1 WPS | 1.25 | 1.40 |
+| XS2 FSC exons | 1.08 | 1.19 |
+| **XS2 FSC bins** | 0.88 | 0.91 |
+| **XS2 FSC windows** | 0.82 | 0.79 |
+| **XS2 ATAC entropy** | 0.40 | 0.64 |
+| **XS2 ATAC entropy, on target** | 0.70 | 0.73 |
+| **XS1 FSD, on target** | 0.86 | 0.85 |
+
+**The five were accepted.** The spread between samples is the same with both, within 10%; the old fit's values move
+further, for two reasons. It changed the mix of lengths: off target in XS2 a fragment under 100 bp counted about 3
+times, so a total answered more to the short fragments planted. And its curve followed the planted fragments: held
+still, the old fit has no lead in XS1 FSD. For the entropies and FSD the planted change is under 0.5% of the spread,
+so neither could see it. What is given up: the off-target depth of XS2 answers less to short fragments. That was
+never a GC correction, and the size classes of FSC hold those fragments. For the XS2 bins the mix explains only a
+part. mFSD reads the BAM and was not measured.
+
+The GC bias left, as the share of clinical samples below 0.1 log2 (100 kb bins off target, pieces of targets on
+target): XS1 10% → 92% and 78% → 82%, XS2 35% → 82% and 100% → 100%.
 
 ## Why not the alternatives
 
@@ -230,7 +265,14 @@ Accepted on 2026-11-20:
 9. A rerun gives a bit-identical table.
 
 The Rust tests check 2, 3, 4 (at 10%) and 9 on synthetic data. That is evidence about the arithmetic,
-not about donors.
+not about donors. On samples:
+
+- **6 holds** but for one XS2 donor off target, at 0.12.
+- **5 and 8 could not be used** and gave way to the planted signal above, before its run. Even a donor's own GC
+  curve taken out makes only 54-63% of the regions vary less, not 75%; and the score of 8 did not rise when a
+  clinical sample was mixed in.
+- **7 failed in both panels** (December 2026): on target the off-target model widened the spread between donors, and
+  its curve was not the on-target one (correlation -0.13 in XS1 and 0.63 in XS2). So each population has its own model.
 
 ## What is open
 
