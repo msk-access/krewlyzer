@@ -154,7 +154,7 @@ change, as a share of the spread between samples:
 
 WPS comes nearest to chance: 0.22% against 0.47% in XS2. In XS2 IGO samples, which do not decide, it is past it
 (0.37% against 0.31%). The spread between samples does not change (0.996 to 1.003 of what it was). So the values
-are no better and no worse. What changed is that the distance is measured, and that 0.6-1.4% more fragments
+are no better and no worse. What changed is that the distance is measured, and that 0.9-1.3% more fragments
 are fitted. 200 bp moves the values as little, but the DNA between 200 and 1,000 bp is still captured.
 
 ## Why not the alternatives
