@@ -43,7 +43,7 @@ _CLONE_HINT = (
 #: Which data this code reads: the sha256 of the bundled files' sha256 list. `data/DIGEST` holds
 #: the same, so a data folder says whose data it is. A test recomputes it and names the new value
 #: after a data file changes.
-DATA_DIGEST = "36c1acd27f4fc7387ba86abaf6c8d3ad728516659bb37bfff3bbaf2542c6111a"
+DATA_DIGEST = "e7649ceb0a787854821ef5051db7590c798e6ad1efba0792a60d3c1d2b9f953c"
 
 
 class DataDirError(Exception):

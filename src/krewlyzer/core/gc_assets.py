@@ -63,7 +63,7 @@ GC_REFERENCE_WAYS_OUT = (
 
 @dataclass(frozen=True)
 class OffTargetTerritory:
-    """What the off-target GC model leaves out beside the run's blacklist and 20,000 bases round
+    """What the off-target GC model leaves out beside the run's blacklist and 1,000 bases round
     each target, and where its expected counts are saved, if they are."""
 
     mask: Optional[Blacklist]

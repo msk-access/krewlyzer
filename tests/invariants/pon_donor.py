@@ -154,8 +154,8 @@ COHORT = (
 SPARSE = SynthProfile("sparse", 2_000, ((167, 2, 1.0),), seed=25)
 
 #: Ten 12 kb target blocks on each contig, five at each end: both arms have targets, and the middle,
-#: with the synthetic blacklist (chr1:145-155 kb), lies 20 kb and more from them, where the off-target
-#: GC model is fitted.
+#: with the synthetic blacklist (chr1:145-155 kb), lies far from them, where the off-target GC model
+#: is fitted.
 TARGET_BLOCKS = tuple(
     (c.name, start, start + 12_000)
     for c in DEFAULT_CONTIGS

@@ -42,7 +42,7 @@ more. A weight of 1 reads as "no bias here".
   (`gc_reference.rs`, `Territory`): on an autosome, touching no excluded interval and, on target,
   touching a target. X and Y are left out, for a sample's copies of them would read as GC bias.
 - **What is excluded off target** (`gc_assets.py`, `resolve_off_target_territory`): the blacklist; for
-  a panel, 20,000 bp round each target and the repeats its probes also capture; for a whole genome,
+  a panel, 1,000 bp round each target (see "How far from a target") and the repeats its probes also capture; for a whole genome,
   the places a 100-base read cannot be placed in (see "Places no read can be placed in").
 - **A model names the reference it was fitted against** by a checksum of its autosomes' bases
   (`gc_reference.rs`, `ModelReference`), not by their names and lengths, which a masked or patched
@@ -55,7 +55,7 @@ more. A weight of 1 reads as "no bias here".
 - **What the model cannot place has no weight.** An unresolved GC, or a cell outside the model, gives
   no value, never 1: the fragment is left out of weighted values, kept in mFSD's raw counts and counted
   in the record. Below 100,000 fragments there is no model.
-- **The territory decides what is fitted, not what is weighted.** A fragment on X, or within 20,000 bp of
+- **The territory decides what is fitted, not what is weighted.** A fragment on X, or within 1,000 bp of
   a target, takes its weight from its population's model. A population without one is not corrected, and
   never takes the other's.
 - **The trim and the bandwidths** (10 bp; 5 bp and 0.02) were compared with others on the held-out
@@ -130,6 +130,32 @@ within 10% falls by no more than 0.001 in any group of samples.
 It fell by 0.0048 in one group, so **only a whole genome leaves them out**. No whole-genome sample was
 measured. There the reason decides: whether the places are nearly empty, as in XS1, or not, as in XS2,
 leaving them out takes the same places from the observed and the expected counts.
+
+## How far from a target
+
+The model left out 20,000 bp round each target until 1 January 2027; nobody had measured that number.
+Capture reaches past a target's end, but not that far. Depth by distance from a target, against DNA far
+from any, captured repeats left out (medians of clinical samples):
+
+| Distance (bp) | 0-200 | 200-500 | 500-1,000 | 1,000-5,000 | 5,000-20,000 |
+|---|---|---|---|---|---|
+| XS1 | 10.9 | 2.9 | 1.41 | 1.045 | 1.016 |
+| XS2 | 8.4 | 6.6 | 3.05 | 1.067 | 1.010 |
+
+The rule was written before the run: 1,000 bp is taken if, in the clinical samples of both assays, it moves
+no feature family by more than chance does. Chance is how far the values move when the model is fitted on a
+random half of the fragments. Each value was computed with both models from the same BED; the median
+change, as a share of the spread between samples:
+
+| | XS1 clinical | XS2 clinical |
+|---|---|---|
+| 1,000 bp in place of 20,000: range over the families | 0.08-0.18% | 0.08-0.28% |
+| A random half of the fragments | 0.37-1.45% | 0.47-2.26% |
+
+WPS comes nearest to chance: 0.22% against 0.47% in XS2. In XS2 IGO samples, which do not decide, it is past it
+(0.37% against 0.31%). The spread between samples does not change (0.996 to 1.003 of what it was). So the values
+are no better and no worse. What changed is that the distance is measured, and that 0.6-1.4% more fragments
+are fitted. 200 bp moves the values as little, but the DNA between 200 and 1,000 bp is still captured.
 
 ## Why not the alternatives
 

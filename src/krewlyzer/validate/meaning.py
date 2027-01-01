@@ -550,7 +550,7 @@ MEANINGS: Dict[str, Meaning] = {
             "PCR and capture prefer some GC contents, and short fragments differently from long ones. The weights take that out, so they are part of every value that is GC-corrected."
         ),
         how=(
-            "The sample's fragments are counted by length and by the G and C bases between their outer 10 bases on each side, and compared with every window of the reference such a fragment could come from: chromosomes 1 to 22, without the blacklist and, for a panel, without 20,000 bases round each target and the repeats its probes also capture. A length with few fragments borrows from its neighbours."
+            "The sample's fragments are counted by length and by the G and C bases between their outer 10 bases on each side, and compared with every window of the reference such a fragment could come from: chromosomes 1 to 22, without the blacklist and, for a panel, without 1,000 bases round each target and the repeats its probes also capture. A length with few fragments borrows from its neighbours."
         ),
         what=(
             "`fragments_behind`: how many fragments the weights of a length stand on, and `capped`: where the model asked for more than 10 times up or down and was held there. The record has the shares of the sample that either touches (`gc_widened_share_offtarget`, `gc_capped_share_offtarget`), and says whether the features were corrected with the model (`gc_correction_applied_offtarget`)."

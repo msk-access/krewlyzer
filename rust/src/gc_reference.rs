@@ -119,8 +119,8 @@ impl Territory {
 }
 
 /// Within so many bases of a target a fragment is not off-target to the model: capture reaches past
-/// the target's end.
-pub const TARGET_FLANK: u64 = 20_000;
+/// the target's end, and is over by about 1,000 bases from it (decision record `gc-model.md`).
+pub const TARGET_FLANK: u64 = 1_000;
 
 /// The windows the off-target model is fitted on: those that lie [`TARGET_FLANK`] or more from every
 /// target (a whole genome has none) and touch no region of the `excluded` lists.
@@ -720,14 +720,14 @@ pub(crate) mod expected_tests {
     }
 
     #[test]
-    fn off_target_starts_20_kb_from_a_target_and_leaves_out_every_list() {
+    fn off_target_starts_1_kb_from_a_target_and_leaves_out_every_list() {
         let names = ContigNames::new([("1", 100_000), ("2", 100_000)].map(|(n, l)| (n.to_string(), l)));
         let targets = read(Targets::read, "chr1\t50000\t50100\n1\t100\t200\n");
         let lists = [read(Blacklist::read, "1\t80000\t80010\n"), read(Blacklist::read, "chr2\t500\t600\n")];
         let panel = off_target_territory(&names, Some(&targets), &[&lists[0], &lists[1]]).unwrap();
         for (contig, start, end, inside) in [
-            ("1", 20_199, 20_300, false), ("1", 20_200, 20_300, true), // 20,000 bases after the target at 100-200
-            ("1", 29_900, 30_000, true), ("1", 29_900, 30_001, false), // and before the one at 50,000-50,100
+            ("1", 1_199, 1_300, false), ("1", 1_200, 1_300, true), // 1,000 bases after the target at 100-200
+            ("1", 48_900, 49_000, true), ("1", 48_900, 49_001, false), // and before the one at 50,000-50,100
             ("1", 79_900, 80_001, false), ("2", 550, 700, false), ("2", 600, 700, true),
         ] {
             assert_eq!(panel.contains(contig, start, end), inside, "{contig}:{start}-{end}");

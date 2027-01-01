@@ -31,7 +31,8 @@ All notable changes to this project will be documented in this file.
   reports a sample where only some fragments were restored, or where the two disagree.
 - **A GC model by exact fragment length and GC count (#92).** Every GC-corrected feature uses it (see
   Changed). `gc_model.rs` fits one weight per length and GC count, against every window of the
-  regions the fragments were counted over (`gc_reference.rs`, `ExpectedTable`), smoothed over
+  regions the fragments were counted over (`gc_reference.rs`, `ExpectedTable`; off target, from 1,000
+  bases past a target on, where capture is over), smoothed over
   neighbouring lengths and GC counts: over more of them where fewer than 2,512 fragments are behind
   a length. It covers 40-1,000 bp. A length keeps its total weight, or, where it borrows, the
   fragments behind it keep theirs. The factors it replaces did not: on one length bin with genome-shaped

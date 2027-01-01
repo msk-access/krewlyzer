@@ -268,7 +268,7 @@ class gc:
         output_path: str,
     ) -> int:
         """Count the windows the off-target GC model is fitted on, by exact length and GC count, and
-        save them as Parquet: those that touch no region of ``excluded`` and lie 20,000 bases or more
+        save them as Parquet: those that touch no region of ``excluded`` and lie 1,000 bases or more
         from every target.
 
         Returns:

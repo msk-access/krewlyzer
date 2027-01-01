@@ -65,7 +65,7 @@ def build_gc_reference(
     Writes {genome}.{assay}.gc_expected.parquet ({genome}.wgs.gc_expected.parquet without targets):
     for each fragment length and number of G and C bases, how many windows of the reference have
     them, on chromosomes 1-22, without the blacklist and, for a whole genome, the places a 100-base
-    read cannot be placed in, or, for a panel, 20,000 bases round each target and the repeats its
+    read cannot be placed in, or, for a panel, 1,000 bases round each target and the repeats its
     probes also capture.
 
     A run uses the table only when its reference and regions are the ones it was counted for.

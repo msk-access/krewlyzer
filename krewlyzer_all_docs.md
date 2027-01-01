@@ -7629,7 +7629,7 @@ blacklist depends on the run:
 - **Whole genome:** the places a 100-base read cannot be placed in, because extraction drops reads
   that match several places. They come from UCSC's tracks: for hg19, 100-base stretches unique with up
   to 2 mismatches (CRG); for hg38, with none (Umap).
-- **Panel:** everything within 20,000 bases of a target, because capture reaches past the target's
+- **Panel:** everything within 1,000 bases of a target, because capture reaches past the target's
   end, and the repeats the assay's probes also capture, listed for XS1 and XS2 on hg19. Other targets
   have no such list: their off-target model may take that capture for GC bias, and the log says so.
 
@@ -8240,7 +8240,7 @@ Panel Mode:   Off-target fragments → GC model → Unbiased correction curve
 Each population has its own GC model because:
 - On-target fragments carry the probes' capture GC bias, which off-target fragments do not
 - The targets' GC composition is not the genome's, so the on-target model is fitted against the
-  windows that overlap a target, and the off-target one against the genome 20,000 bases and more from
+  windows that overlap a target, and the off-target one against the genome 1,000 bases and more from
   one, without the repeats the probes also capture
 
 ### Two GC Models

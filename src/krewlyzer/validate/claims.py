@@ -349,9 +349,9 @@ CLAIMS: Tuple[Claim, ...] = (
     ),
     Claim(
         "gc_reference.target_flank",
-        "20_000",
+        "1_000",
         RustConst("gc_reference.rs", "TARGET_FLANK"),
-        "off target, the model leaves out everything within 20,000 bases of a target (GC guide)",
+        "off target, the model leaves out everything within 1,000 bases of a target (GC guide)",
     ),
     Claim(
         "gc_model.weight_cap",

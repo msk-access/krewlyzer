@@ -147,7 +147,7 @@ Panel Mode:   Off-target fragments → GC model → Unbiased correction curve
 Each population has its own GC model because:
 - On-target fragments carry the probes' capture GC bias, which off-target fragments do not
 - The targets' GC composition is not the genome's, so the on-target model is fitted against the
-  windows that overlap a target, and the off-target one against the genome 20,000 bases and more from
+  windows that overlap a target, and the off-target one against the genome 1,000 bases and more from
   one, without the repeats the probes also capture
 
 ### Two GC Models
