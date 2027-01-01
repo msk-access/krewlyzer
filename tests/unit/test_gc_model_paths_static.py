@@ -17,7 +17,7 @@ DESCRIBES = {
 }
 #: The LOESS factor tables, their options and their two reference files.
 REPLACED = re.compile(
-    r"correction[_-]factors|gc[_-]factors|factor_table|ref_genome_GC|valid_regions"
+    r"correction[_-]factor|gc[_-]factors|factor_table|ref_genome_GC|valid_regions"
 )
 SHIPPED = ("src/krewlyzer", "rust/src", "nextflow", "scripts", "docs", ".agents/rules")
 SUFFIXES = {".py", ".pyi", ".rs", ".nf", ".config", ".json", ".md", ".sh"}

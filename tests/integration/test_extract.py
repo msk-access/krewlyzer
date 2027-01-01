@@ -246,7 +246,7 @@ def test_extract_target_regions_panel_mode(tmp_path):
             str(target_file),
             "--exclude-regions",
             str(no_exclude),
-            "--no-gc-correct",  # Skip GC factor computation for this test
+            "--no-gc-correct",  # Fits no GC model
         ],
     )
 

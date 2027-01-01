@@ -7,7 +7,7 @@ First step in the pipeline - generates .bed.gz for downstream feature extraction
 Uses Rust backend for accelerated extraction.
 
 Output Files:
-    - {sample}.bed.gz: Fragments (chrom, start, end, GC fraction, GC count)
+    - {sample}.bed.gz: Fragments (chrom, start, end, GC fraction, GC count, captured repeat)
     - {sample}.fragments.parquet: With --fragment-export, a row for each of them with what its
       two reads say of it
     - {sample}.gc_model.parquet: The GC model, and for a panel {sample}.gc_model.ontarget.parquet

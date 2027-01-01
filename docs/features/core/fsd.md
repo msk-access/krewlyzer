@@ -153,7 +153,7 @@ When `--gc-correct` is enabled (default):
 
 ```
 Normalization Order:
-1. GC-weighting (Rust): raw_count × gc_correction_factor
+1. GC-weighting (Rust): each fragment counts as its weight in its population's GC model
 2. PoN log-ratio (Python): log2((sample + 1) / (pon + 1))
 ```
 

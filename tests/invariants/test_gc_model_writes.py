@@ -141,16 +141,21 @@ def test_a_panel_gets_one_model_for_each_population_on_any_number_of_threads(
 
 
 @requires_data
-@pytest.mark.parametrize("assay", [None, "xs1"], ids=["whole-genome", "panel"])
+@pytest.mark.parametrize(
+    "assay, switch",
+    [(None, "--gc-correct"), ("xs1", "--gc-correct"), ("xs1", "--no-gc-correct")],
+    ids=["whole-genome", "panel", "panel-uncorrected"],
+)
 def test_the_record_names_the_list_the_off_target_model_leaves_out(
-    sparse, tmp_path, assay
+    sparse, tmp_path, assay, switch
 ):
     """And the BED marks the fragments on a panel's list, which count as 1: its probes capture what
-    lies there. A whole genome's list is of places a read cannot be placed in, and marks nothing.
+    lies there, whether or not the run corrects for GC. A whole genome's list is of places a read
+    cannot be placed in, and marks nothing.
     """
     out = tmp_path / "out"
     targets = sparse.assets.targets if assay else None
-    options = ["--fragment-export", *(["--assay", assay] if assay else [])]
+    options = ["--fragment-export", switch, *(["--assay", assay] if assay else [])]
     result = extract(sparse, out, targets, *options)
     assert result.exit_code == 0, result.output
     assets = AssetManager("hg19")

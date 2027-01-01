@@ -134,11 +134,13 @@ launch, since an assay loads its bundled PON unasked.
 ```bash
 # mFSD reads the BAM, so it is given extract's models by name. It counts each fragment's GC
 # from the reference, so the reference is required with them. On a panel, give both models
-# and the targets: each fragment is weighted by its own population's model.
+# and the assay, which finds its targets and its list of captured repeats: each fragment is
+# weighted by its own population's model, and an off-target one on such a repeat counts as 1.
+# For targets of your own, give --target-regions instead.
 krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
     --gc-model output/sample.gc_model.parquet \
     --gc-model-ontarget output/sample.gc_model.ontarget.parquet \
-    --target-regions targets.bed \
+    --assay xs1 \
     -o output/
 ```
 
@@ -150,7 +152,7 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 |------|-----------|--------|-------|
 | **run-all** | `--gc-correct` | Fits them | Every stage below follows it, mFSD included |
 | **extract** | `--gc-correct` | Fits them | Writes `.gc_model.parquet` and, for a panel, `.gc_model.ontarget.parquet` |
-| **FSC**, **FSR**, **FSD**, **WPS**, **OCF** | `--gc-correct` | extract's, beside the BED | Via `run_unified_pipeline` |
+| **FSC**, **FSR**, **FSD**, **WPS**, **OCF** | `--gc-correct` | extract's, beside the BED | Via `run_unified_pipeline`. `WPS_background` is stacked from raw counts |
 | **Region Entropy** | `--gc-correct` | extract's, beside the BED | TFBS and ATAC |
 | **mFSD** | `--gc-model`, `--gc-model-ontarget` | extract's, named | Keeps raw counts beside the weighted ones; run-all passes both models |
 | **Region MDS**, **motif**, **UXM** | N/A | N/A | Raw counts |

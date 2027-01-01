@@ -59,6 +59,7 @@ from .output_provenance import (
 )
 from .motif_processor import compute_mds
 from .gc_assets import (
+    captured_repeats,
     check_reference_contigs,
     gc_model_fields,
     remove_gc_models,
@@ -129,7 +130,8 @@ class ExtractionResult:
     # The GC models, by population (`gc_assets.POPULATIONS`): fitted, or why not. Empty when GC
     # correction is off, and for an extraction without a BED.
     gc_fits: Dict[str, _core.GcFit] = field(default_factory=dict)
-    # What the off-target model leaves out beside the blacklist and the targets
+    # What the off-target model leaves out beside the blacklist and the targets: for a panel, the
+    # repeats the BED marks, with or without a model
     gc_mask: Optional[_core.Blacklist] = None
 
     # Fragments without GC, and how each fragment's two reads joined: named in _core.pyi
@@ -299,8 +301,8 @@ def extract_sample(
             staging folder here
         sample_name: Sample ID (derived from input filename if None)
         genome: Genome build, which the fragments file and the GC models name (default: hg19)
-        assay: Assay code, which the fragments file names, and whose captured repeats the
-            off-target GC model leaves out
+        assay: Assay code, which the fragments file names, and whose captured repeats the BED
+            marks and the off-target GC model leaves out
         gc_correct: Whether to fit the GC models (`gc_fits`), on the BED's lines, so only with
             ``write_bed`` (default: True)
         fragment_export: Whether to write `{sample}.fragments.parquet` beside the BED, which it
@@ -310,8 +312,8 @@ def extract_sample(
         ExtractionResult containing all extraction data
 
     Raises:
-        ValueError: If output_dir required but not provided, or a bundled list the off-target GC
-            model leaves out cannot be read
+        ValueError: If output_dir required but not provided, or a bundled list of captured repeats,
+            or of what the off-target GC model leaves out, cannot be read
         FileNotFoundError: If input file doesn't exist
         OSError: If the BAM is empty, truncated or otherwise unreadable
         RuntimeError: If Rust extraction fails
@@ -386,18 +388,21 @@ def extract_sample(
         assert output_dir is not None, "output_dir required when fragment_export=True"
         fragments_path = Path(output_dir) / f"{sample_name}{FRAGMENTS_TABLE}"
 
-    # What the GC models are fitted against, found before the pass over the BAM
+    # Found before the pass over the BAM: the repeats the BED marks, with or without GC correction,
+    # and what the GC models are fitted against
     gc_mask = None
     gc_inputs: Dict[str, Any] = {}
-    if gc_correct and write_bed:
+    if write_bed:
         assets = AssetManager(genome)
-        territory = resolve_off_target_territory(assets, assay, targets)
-        gc_mask = territory.mask
-        gc_inputs = {
-            "gc_genome": assets.file_prefix,
-            "gc_mask": gc_mask,
-            "gc_expected": saved_expected_counts(territory),
-        }
+        if gc_correct:
+            territory = resolve_off_target_territory(assets, assay, targets)
+            gc_mask = territory.mask
+            gc_inputs = {
+                "gc_genome": assets.file_prefix,
+                "gc_expected": saved_expected_counts(territory),
+            }
+        else:
+            gc_mask = captured_repeats(assets, assay, targets)
 
     # Call Rust extraction engine
     try:
@@ -422,6 +427,7 @@ def extract_sample(
                 "genome": genome,
                 "assay": assay or "",
             },
+            gc_mask=gc_mask,
             **gc_inputs,
         )
     except Exception as e:

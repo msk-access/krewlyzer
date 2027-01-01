@@ -72,7 +72,7 @@ flowchart TB
         UP --> RUST["_core.run_unified_pipeline()"]
         RUST --> GC["GC correction"]
         GC --> WPS_NUC["WPS foreground<br/>(par_iter over regions)"]
-        GC --> WPS_BG["WPS background (Alu)"]
+        RUST --> WPS_BG["WPS background (Alu)"]
     end
     
     subgraph "Python (Post-processing)"
@@ -114,7 +114,8 @@ WPS generates **two complementary outputs** that capture different biological sc
 
 ### Background (`sample.WPS_background.parquet`)
 
-**What it is**: Stacked WPS profiles from ~770,000 Alu elements across the genome.
+**What it is**: Stacked WPS profiles from ~770,000 Alu elements across the genome, of raw fragment
+counts: no GC weight is applied.
 
 Each Alu contributes a **2000bp** window — the ~300bp Alu body plus 850bp of
 flank on each side. The flank matters: the nucleosome repeat length being

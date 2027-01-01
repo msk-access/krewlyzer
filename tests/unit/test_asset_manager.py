@@ -45,6 +45,15 @@ class TestAssetManagerAssayMethods:
         assert path.exists()
         assert "xs2" in str(path)
 
+    @pytest.mark.parametrize(
+        "find", ["get_gene_bed", "get_target_bed", "get_pon", "gc_mask", "gc_expected"]
+    )
+    def test_an_assays_files_are_found_however_it_is_written(self, manager, find):
+        """`--assay XS1` found no list of captured repeats, and ran on without it."""
+        path = getattr(manager, find)("xs1")
+        assert path is not None
+        assert getattr(manager, find)("XS1") == path
+
     def test_get_gene_bed_unknown_raises(self, manager):
         """Unknown assay raises FileNotFoundError."""
         with pytest.raises(FileNotFoundError):

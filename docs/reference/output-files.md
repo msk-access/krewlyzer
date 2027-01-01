@@ -1227,9 +1227,10 @@ rows = rows[rows["end"] > a]
 
 The [GC model](../guides/gc-correction.md) extraction fitted on each population of the BED's
 fragments: those that overlap a target (`.ontarget`) and those that do not. A whole genome has the
-first file only. Always Parquet, whatever `--output-format` says: the file's metadata names what
-the model was fitted against, so that a tool can refuse one that does not fit its input. A population
-with too few fragments to fit it on has no file (25,000 are needed, and 100,000 on target); the log and
+first file only. Always Parquet, whatever `--output-format` says: the file's metadata names the
+reference and the regions the model was fitted against, by which a PON refuses a sample corrected
+otherwise than its donors. `krewlyzer mfsd` takes the files you name, and does not check that they are
+the sample's own or of the right population. A population with too few fragments to fit it on has no file (25,000 are needed, and 100,000 on target); the log and
 the record say why.
 
 #### Columns

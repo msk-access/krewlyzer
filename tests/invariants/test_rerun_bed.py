@@ -14,7 +14,7 @@ it is read as one sample. Two reruns broke that while every stage still said `ra
   replaced the BED and the marker beside them. It now also refuses when any table the output
   contract declares exists for the sample.
 - **run-all reused a BED made by other code** (#99). A rerun after a code change kept the earlier
-  commit's BED, GC factors and motif tables, and the record then named the new commit, so
+  commit's BED, GC models and motif tables, and the record then named the new commit, so
   build-pon admitted the donor as the new code's. A BED is now reused only when the record names
   this run's commit and neither run had uncommitted changes.
 """

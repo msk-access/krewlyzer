@@ -147,6 +147,19 @@ def test_extract_refuses_a_named_assay_without_its_targets(
     assert not (out / f"{SAMPLE}.bed.gz").exists()
 
 
+@GC_FLAGS
+def test_extract_refuses_a_panel_without_its_list_of_captured_repeats(
+    sample, tmp_path, empty_data_dir, caplog, gc_flag
+):
+    """Whether or not it corrects for GC: the BED would say that no fragment is on a repeat."""
+    out = tmp_path / "out"
+    options = ["-A", "xs1", "-T", sample.assets.targets, "-x", sample.assets.blacklist]
+    result = _extract(sample, out, *options, gc_flag)
+    _refused(result)
+    assert _said(caplog.text, "xs1.gc_mask.bed.gz", "KREWLYZER_DATA_DIR")
+    assert not (out / f"{SAMPLE}.bed.gz").exists()
+
+
 def test_run_all_refuses_a_named_assay_without_its_targets(
     sample, tmp_path, empty_data_dir, capsys
 ):

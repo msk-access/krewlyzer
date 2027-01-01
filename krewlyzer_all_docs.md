@@ -2048,7 +2048,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `{sample}.bed.gz` | [One line for each fragment](#the-fragment-bed): its place and its GC, block-gzipped |
 | `{sample}.bed.gz.tbi` | Tabix index for random access |
 | `{sample}.metadata.tsv`  | Run statistics and configuration (tabular) |
-| `{sample}.gc_model.parquet`, `{sample}.gc_model.ontarget.parquet` | The [GC model](../../reference/output-files.md#gc-models) of the off-target fragments and, with targets, of the on-target ones: for each population with at least 100,000 fragments to fit it on. Not with `--no-gc-correct` |
+| `{sample}.gc_model.parquet`, `{sample}.gc_model.ontarget.parquet` | The [GC model](../../reference/output-files.md#gc-models) of the off-target fragments and, with targets, of the on-target ones: for each population with [enough fragments](../../reference/output-files.md#gc-models) to fit it on. Not with `--no-gc-correct` |
 | `{sample}.fragments.parquet` | With `--fragment-export`: a row for each line of the BED |
 
 `{sample}.metadata.*` is the sample's record, and downstream's completion marker. It repeats the
@@ -2239,8 +2239,8 @@ flowchart TB
 
 !!! tip
     Every table weights each fragment by its own population's model. For `krewlyzer mfsd`, give
-    both: `--gc-model` the off-target one, `--gc-model-ontarget` the on-target one, with the panel's targets (`--target-regions` or `--assay`). run-all passes
-    them itself.
+    both: `--gc-model` the off-target one, `--gc-model-ontarget` the on-target one, with the assay (`--assay`) for XS1 and XS2, which
+    finds the targets and the list of captured repeats, or your own targets (`--target-regions`). run-all passes them itself.
 
 !!! important
     The BED file contains all fragments. Target filtering happens **per-tool** using the same `--target-regions` flag in FSC, FSD, WPS, etc.
@@ -2990,7 +2990,7 @@ When `--gc-correct` is enabled (default):
 
 ```
 Normalization Order:
-1. GC-weighting (Rust): raw_count × gc_correction_factor
+1. GC-weighting (Rust): each fragment counts as its weight in its population's GC model
 2. PoN log-ratio (Python): log2((sample + 1) / (pon + 1))
 ```
 
@@ -3450,7 +3450,7 @@ flowchart TB
         UP --> RUST["_core.run_unified_pipeline()"]
         RUST --> GC["GC correction"]
         GC --> WPS_NUC["WPS foreground<br/>(par_iter over regions)"]
-        GC --> WPS_BG["WPS background (Alu)"]
+        RUST --> WPS_BG["WPS background (Alu)"]
     end
     
     subgraph "Python (Post-processing)"
@@ -3492,7 +3492,8 @@ WPS generates **two complementary outputs** that capture different biological sc
 
 ### Background (`sample.WPS_background.parquet`)
 
-**What it is**: Stacked WPS profiles from ~770,000 Alu elements across the genome.
+**What it is**: Stacked WPS profiles from ~770,000 Alu elements across the genome, of raw fragment
+counts: no GC weight is applied.
 
 Each Alu contributes a **2000bp** window — the ~300bp Alu body plus 850bp of
 flank on each side. The flank matters: the nucleosome repeat length being
@@ -7727,11 +7728,13 @@ launch, since an assay loads its bundled PON unasked.
 ```bash
 # mFSD reads the BAM, so it is given extract's models by name. It counts each fragment's GC
 # from the reference, so the reference is required with them. On a panel, give both models
-# and the targets: each fragment is weighted by its own population's model.
+# and the assay, which finds its targets and its list of captured repeats: each fragment is
+# weighted by its own population's model, and an off-target one on such a repeat counts as 1.
+# For targets of your own, give --target-regions instead.
 krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
     --gc-model output/sample.gc_model.parquet \
     --gc-model-ontarget output/sample.gc_model.ontarget.parquet \
-    --target-regions targets.bed \
+    --assay xs1 \
     -o output/
 ```
 
@@ -7743,7 +7746,7 @@ krewlyzer mfsd -i sample.bam -V variants.vcf -g reference.fa \
 |------|-----------|--------|-------|
 | **run-all** | `--gc-correct` | Fits them | Every stage below follows it, mFSD included |
 | **extract** | `--gc-correct` | Fits them | Writes `.gc_model.parquet` and, for a panel, `.gc_model.ontarget.parquet` |
-| **FSC**, **FSR**, **FSD**, **WPS**, **OCF** | `--gc-correct` | extract's, beside the BED | Via `run_unified_pipeline` |
+| **FSC**, **FSR**, **FSD**, **WPS**, **OCF** | `--gc-correct` | extract's, beside the BED | Via `run_unified_pipeline`. `WPS_background` is stacked from raw counts |
 | **Region Entropy** | `--gc-correct` | extract's, beside the BED | TFBS and ATAC |
 | **mFSD** | `--gc-model`, `--gc-model-ontarget` | extract's, named | Keeps raw counts beside the weighted ones; run-all passes both models |
 | **Region MDS**, **motif**, **UXM** | N/A | N/A | Raw counts |
@@ -11662,9 +11665,10 @@ rows = rows[rows["end"] > a]
 
 The [GC model](../guides/gc-correction.md) extraction fitted on each population of the BED's
 fragments: those that overlap a target (`.ontarget`) and those that do not. A whole genome has the
-first file only. Always Parquet, whatever `--output-format` says: the file's metadata names what
-the model was fitted against, so that a tool can refuse one that does not fit its input. A population
-with too few fragments to fit it on has no file (25,000 are needed, and 100,000 on target); the log and
+first file only. Always Parquet, whatever `--output-format` says: the file's metadata names the
+reference and the regions the model was fitted against, by which a PON refuses a sample corrected
+otherwise than its donors. `krewlyzer mfsd` takes the files you name, and does not check that they are
+the sample's own or of the right population. A population with too few fragments to fit it on has no file (25,000 are needed, and 100,000 on target); the log and
 the record say why.
 
 #### Columns

@@ -77,7 +77,7 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `{sample}.bed.gz` | [One line for each fragment](#the-fragment-bed): its place and its GC, block-gzipped |
 | `{sample}.bed.gz.tbi` | Tabix index for random access |
 | `{sample}.metadata.tsv`  | Run statistics and configuration (tabular) |
-| `{sample}.gc_model.parquet`, `{sample}.gc_model.ontarget.parquet` | The [GC model](../../reference/output-files.md#gc-models) of the off-target fragments and, with targets, of the on-target ones: for each population with at least 100,000 fragments to fit it on. Not with `--no-gc-correct` |
+| `{sample}.gc_model.parquet`, `{sample}.gc_model.ontarget.parquet` | The [GC model](../../reference/output-files.md#gc-models) of the off-target fragments and, with targets, of the on-target ones: for each population with [enough fragments](../../reference/output-files.md#gc-models) to fit it on. Not with `--no-gc-correct` |
 | `{sample}.fragments.parquet` | With `--fragment-export`: a row for each line of the BED |
 
 `{sample}.metadata.*` is the sample's record, and downstream's completion marker. It repeats the
@@ -268,8 +268,8 @@ flowchart TB
 
 !!! tip
     Every table weights each fragment by its own population's model. For `krewlyzer mfsd`, give
-    both: `--gc-model` the off-target one, `--gc-model-ontarget` the on-target one, with the panel's targets (`--target-regions` or `--assay`). run-all passes
-    them itself.
+    both: `--gc-model` the off-target one, `--gc-model-ontarget` the on-target one, with the assay (`--assay`) for XS1 and XS2, which
+    finds the targets and the list of captured repeats, or your own targets (`--target-regions`). run-all passes them itself.
 
 !!! important
     The BED file contains all fragments. Target filtering happens **per-tool** using the same `--target-regions` flag in FSC, FSD, WPS, etc.

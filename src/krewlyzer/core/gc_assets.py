@@ -53,40 +53,43 @@ def check_reference_contigs(n_missing: int, n_fetch_failed: int, n_total: int) -
     return share
 
 
-#: The ways past a bundled file of the GC models that is missing or cannot be read. A PON cannot be
-#: built without them: it is made from GC-corrected features.
-GC_REFERENCE_WAYS_OUT = (
-    "Point KREWLYZER_DATA_DIR at a data clone that has it, with its LFS files fetched. Only "
-    "extract and run-all, with --no-gc-correct, and mfsd, without --gc-model, can go without it."
+#: The way past a bundled file that is missing or cannot be read.
+DATA_CLONE_WAY_OUT = (
+    "Point KREWLYZER_DATA_DIR at a data clone that has it, with its LFS files fetched."
+)
+#: The other way past one that only a GC model needs. Not for a PON: it is made from GC-corrected
+#: features.
+UNCORRECTED_WAY_OUT = (
+    "Only extract and run-all, with --no-gc-correct, can go without it."
 )
 
 
-def _bundled_list(path: Path, assets) -> Blacklist:
-    """A bundled list of the GC models; ValueError when it is missing, a Git LFS pointer, or cannot
-    be read."""
+def _bundled_list(path: Path, assets, other_way_out: str) -> Blacklist:
+    """A bundled list; ValueError when it is missing, a Git LFS pointer, or cannot be read."""
     try:
         return read_blacklist(path)
     except ValueError as e:
         reason = assets.missing_data_reason()
         raise ValueError(
-            f"GC correction needs {path.name}. {e}"
+            f"This run needs {path.name}. {e}"
             + (f" ({reason})" if reason else "")
-            + f". {GC_REFERENCE_WAYS_OUT}"
+            + f". {DATA_CLONE_WAY_OUT} {other_way_out}"
         ) from None
 
 
 def captured_repeats(
     assets, assay: Optional[str], targets: "Optional[Targets]"
 ) -> Optional[Blacklist]:
-    """The repeats a panel's probes also capture: the off-target GC model is fitted without them, and
-    off target a fragment on one counts as 1. None for a whole genome, and for targets krewlyzer has
-    no such list for (``assay`` is None, or not one of `assets.GC_MASKED`).
+    """The repeats a panel's probes also capture: the BED marks the fragments on one, the off-target
+    GC model is fitted without them, and off target they count as 1. None for a whole genome, and for
+    targets krewlyzer has no such list for (``assay`` is None, or not one of `assets.GC_MASKED`).
 
     Raises:
         ValueError: the bundled list is missing, is a Git LFS pointer, or cannot be read.
     """
     path = assets.gc_mask(assay) if targets is not None else None
-    return _bundled_list(path, assets) if path else None
+    other_way_out = "Only mfsd, without --gc-model, can go without it."
+    return _bundled_list(path, assets, other_way_out) if path else None
 
 
 @dataclass(frozen=True)
@@ -116,7 +119,7 @@ def resolve_off_target_territory(
     """
 
     if targets is None:
-        unplaceable = _bundled_list(assets.not_unique, assets)
+        unplaceable = _bundled_list(assets.not_unique, assets, UNCORRECTED_WAY_OUT)
         return OffTargetTerritory(unplaceable, assets.gc_expected("wgs"))
     repeats = captured_repeats(assets, assay, targets)
     if repeats is None:
@@ -143,7 +146,7 @@ def saved_expected_counts(territory: OffTargetTerritory) -> Optional[Path]:
     if is_lfs_pointer(saved):
         raise ValueError(
             f"{saved.name} is a Git LFS pointer, not the file: run `git lfs pull` in the data "
-            f"clone. {GC_REFERENCE_WAYS_OUT}"
+            f"clone. {UNCORRECTED_WAY_OUT}"
         )
     return saved
 

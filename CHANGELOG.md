@@ -178,6 +178,7 @@ All notable changes to this project will be documented in this file.
   `--correction-factors-ontarget` and `-F`, `validate --gc-factors`, the `gc_factors` section of
   `features.json`, the record's `gc_correction_computed` and `gc_factors_*`, and the data folder's
   `ref_genome_GC_*.parquet` and `valid_regions_*.bed.gz`. The GC models take their place (see Changed).
+  Tables an earlier version left in a folder stay there, and nothing reads them.
 - **GC code nothing called.** `gc_correction::correct_gc_bias` and `correct_gc_bias_wps`, a LOESS
   correction per region, with their tests, and `gc_reference::GcCorrectionFactors`, a factor table
   nothing built or read, with `get_length_bin_index`, which only it called. No output changes.
@@ -767,6 +768,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **An assay's bundled files are found however its name is written.** `--assay XS1` looked for
+  `XS1.targets.bed.gz` and the like, which a disk that tells upper from lower case does not have.
 - **A Parquet table of FSD, OCF or the GC factors is written whole or not at all (#92).** The table
   was written in place, so a write that failed part way, on a full disk for one, left an empty or
   cut file where an earlier run's table had been. It is now written beside the table, under a name

@@ -9,7 +9,7 @@ as to its blacklist, and refused by name: the build stops, or with `--allow-fail
 without it.
 
 The `--from-outputs` half is in tests/unit/test_build_pon_from_outputs.py, whose synthetic donor
-folders hold every table that route reads. The single synthetic sample here fits no GC factor
+folders hold every table that route reads. The single synthetic sample here fits no GC model
 table, so a build of it never gets past its BAM donor; what is asserted is what the build refused
 before it read any donor, and whether the BAM donor was extracted at all. The tests of what a whole
 build counts, and of its rebuild command, build from the whole synthetic cohort (`whole_cohort`).
