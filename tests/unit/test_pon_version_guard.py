@@ -257,7 +257,7 @@ def _fragments(directory, record=None, **provenance):
     with text.open("w") as fh:
         for i in range(200):
             start = 1_000_000 + i * 100
-            fh.write(f"1\t{start}\t{start + 167}\t0.45\t66\n")
+            fh.write(f"1\t{start}\t{start + 167}\t0.45\t66\t0\n")
     gz = directory / "s.bed.gz"
     pysam.tabix_compress(str(text), str(gz), force=True)
     for population in POPULATIONS:

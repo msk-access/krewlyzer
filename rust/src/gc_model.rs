@@ -702,10 +702,19 @@ pub const WEIGHT_CAP: f64 = 10.0;
 /// The largest cap a config may ask for: with it, a length's summed weights and the weights
 /// normalised by them stay within `f64`, whatever the counts.
 const MAX_WEIGHT_CAP: f64 = 1e100;
-/// Fewer off-target fragments than this in the tally, and the fit refuses.
-pub const MIN_FIT_FRAGMENTS: u64 = 100_000;
+/// Fewer fragments than this in the tally, and the fit refuses. Off target, samples thinned to so few
+/// gave weights nearer to their own on all their fragments than the healthy donors' average weights
+/// were, in every group of samples. On target that did not hold, and the limit is higher.
+pub const MIN_FIT_FRAGMENTS_OFF_TARGET: u64 = 25_000;
+pub const MIN_FIT_FRAGMENTS_ON_TARGET: u64 = 100_000;
 
 impl FitConfig {
+    /// How the model of one population of a run is fitted.
+    pub fn of_population(on_target: bool) -> Self {
+        let min_fragments = if on_target { MIN_FIT_FRAGMENTS_ON_TARGET } else { MIN_FIT_FRAGMENTS_OFF_TARGET };
+        Self { min_fragments, ..Self::default() }
+    }
+
     /// Bandwidths finite and positive, that of length no longer than the longest length a grid can
     /// hold, the cap from 1 to [`MAX_WEIGHT_CAP`], a positive minimum. Anything else cannot define
     /// a model: a zero bandwidth makes every smoothed ratio NaN, a longer one overflows the
@@ -743,12 +752,13 @@ impl FitConfig {
 }
 
 impl Default for FitConfig {
+    /// That of a whole genome, and of a panel's off-target fragments.
     fn default() -> Self {
         Self {
             bandwidth_length_bp: DEFAULT_BANDWIDTH_LENGTH_BP,
             bandwidth_gc: DEFAULT_BANDWIDTH_GC,
             cap: WEIGHT_CAP,
-            min_fragments: MIN_FIT_FRAGMENTS,
+            min_fragments: MIN_FIT_FRAGMENTS_OFF_TARGET,
             fragments_behind: MIN_FRAGMENTS_BEHIND,
         }
     }
@@ -1972,15 +1982,19 @@ pub(crate) mod fit_tests {
     }
 
     #[test]
-    fn a_tally_below_the_minimum_cannot_be_fitted() {
+    fn a_tally_below_its_populations_minimum_cannot_be_fitted() {
         let e = expected_table(genome_shaped);
         let s = nonzero_support(&e);
-        let zero = Tally::for_expected(&e);
-        assert_eq!(fit(&zero, &e, &s, &FitConfig::default()).unwrap_err(),
-                   FitError::TooFewFragments { fragments: 0, required: MIN_FIT_FRAGMENTS });
-        let small = tally_from(&e, &mean_tally(&e, 90_000.0, &steep(4.0)), None);
-        assert!(matches!(fit(&small, &e, &s, &FitConfig::default()),
-                         Err(FitError::TooFewFragments { .. })));
+        for (on_target, required, too_few, enough) in
+            [(false, 25_000, 24_000.0, 26_000.0), (true, 100_000, 90_000.0, 110_000.0)]
+        {
+            let config = FitConfig::of_population(on_target);
+            let zero = Tally::for_expected(&e);
+            assert_eq!(fit(&zero, &e, &s, &config).unwrap_err(), FitError::TooFewFragments { fragments: 0, required });
+            let of = |fragments| fit(&tally_from(&e, &mean_tally(&e, fragments, &steep(4.0)), None), &e, &s, &config);
+            assert!(matches!(of(too_few), Err(FitError::TooFewFragments { .. })));
+            assert!(of(enough).is_ok());
+        }
     }
 
     #[test]

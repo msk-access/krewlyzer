@@ -162,6 +162,9 @@ pub struct Fragment {
     /// G and C of the bases the GC model counts ([`crate::gc_model::gc_key`]); `None` where one of
     /// those is unknown, or the fragment is too short to have a count.
     pub gc_count: Option<u16>,
+    /// Whether it shares a base with a repeat that the panel's probes also capture. Extraction decides
+    /// it, by the assay's list; without one no fragment does.
+    pub captured: bool,
 }
 
 /// Helper to map string chromosomes to integer IDs
@@ -261,7 +264,7 @@ pub(crate) mod test_beds {
         (0..n)
             .map(|i| {
                 let (start, length) = (i * 1000, 150 + i % 50);
-                format!("chr{}\t{start}\t{}\t0.5000\t{}\n", 1 + i % 2, start + length, (length - 20) / 2)
+                format!("chr{}\t{start}\t{}\t0.5000\t{}\t0\n", 1 + i % 2, start + length, (length - 20) / 2)
             })
             .collect()
     }

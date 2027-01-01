@@ -1152,6 +1152,7 @@ def run_all(
             progress.start_task(task_mfsd)
             progress.update(task_mfsd, description="[5/5] mFSD ...")
             try:
+                from .core.gc_assets import captured_repeats
                 from .mfsd import mfsd_stage
 
                 # The models the feature pass found, checked, reported and recorded for this BED,
@@ -1191,6 +1192,11 @@ def run_all(
                     gc_model=models["off_target"].path,
                     gc_model_ontarget=models["on_target"].path,
                     targets=targets,
+                    captured=(
+                        captured_repeats(assets, resolved_assay, targets)
+                        if models["off_target"].found
+                        else None
+                    ),
                     mapq=mapq,
                     minlen=minlen,
                     maxlen=maxlen,

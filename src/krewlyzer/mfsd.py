@@ -58,6 +58,7 @@ def mfsd_stage(
     gc_model: Optional[Path] = None,
     gc_model_ontarget: Optional[Path] = None,
     targets: Optional[_core.Targets] = None,
+    captured: Optional[_core.Blacklist] = None,
     mapq: int = 20,
     minlen: int = 65,
     maxlen: int = 1000,
@@ -82,8 +83,9 @@ def mfsd_stage(
 
     Each fragment is weighted by its own population's GC model: one sharing a base with a target
     in ``targets`` by ``gc_model_ontarget``, any other by ``gc_model`` (the off-target, genome-wide
-    one). A population without its model runs uncorrected, never with the other's. An on-target
-    model without targets is refused: it would correct nothing.
+    one). A population without its model runs uncorrected, never with the other's. Off target, one
+    sharing a base with a repeat in ``captured`` counts as 1 (`gc_assets.captured_repeats`). An
+    on-target model without targets is refused: it would correct nothing.
     """
     # Set log level based on verbose flag
     if verbose:
@@ -180,6 +182,7 @@ def mfsd_stage(
         gc_model=gc_model,
         gc_model_ontarget=gc_model_ontarget,
         targets=targets,
+        captured=captured,
         require_proper_pair=require_proper_pair,
         duplex_mode=duplex,
         min_baseq=min_baseq,
@@ -333,6 +336,7 @@ def mfsd(
     - Each fragment's weighted counts use its own population's model from extract: a fragment
       on a target (--target-regions or --assay) the on-target one (--gc-model-ontarget), any
       other the off-target one (--gc-model)
+    - Off target, a fragment on a repeat the assay's probes also capture counts as 1 (--assay)
     - A population without its model runs uncorrected, never with the other's
     - A fragment its model has no weight for (its length is none of the model's, or its GC is not
       known) is in the raw counts only
@@ -350,6 +354,7 @@ def mfsd(
     # `mfsd_stage`, not this command.
     from .assets import AssetManager
     from .core.asset_resolution import resolve_target_regions
+    from .core.gc_assets import captured_repeats
     from .core.output_provenance import (
         ConfigurationMismatch,
         filter_settings,
@@ -359,14 +364,16 @@ def mfsd(
     )
     from .validate.contract import STAGE_TABLES
 
-    try:  # ValueError: an unknown genome, or targets the reader refuses
+    try:  # ValueError: an unknown genome, or targets or repeats the reader refuses
+        assets = AssetManager(genome)
         targets, _ = resolve_target_regions(
             explicit_path=target_regions,
             assay=assay,
             skip_target_regions=skip_target_regions,
-            assets=AssetManager(genome),
+            assets=assets,
             log=logger,
         )
+        captured = captured_repeats(assets, assay, targets) if gc_model else None
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)
@@ -426,6 +433,12 @@ def mfsd(
                     f"mFSD: no {population} GC model ({option}): {population} fragments run "
                     "without GC correction, never with the other population's model"
                 )
+        if gc_model and captured is None:
+            logger.warning(
+                f"mFSD: no list of captured repeats for {assay or 'these targets'} (--assay): an "
+                "off-target fragment on one is weighed by the off-target model, where it should "
+                "count as 1"
+            )
 
     try:
         mfsd_stage(
@@ -437,6 +450,7 @@ def mfsd(
             gc_model=gc_model,
             gc_model_ontarget=gc_model_ontarget,
             targets=targets,
+            captured=captured,
             mapq=mapq,
             minlen=minlen,
             maxlen=maxlen,

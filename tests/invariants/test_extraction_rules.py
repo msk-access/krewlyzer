@@ -535,7 +535,8 @@ def extracted(
     rows = []
     with gzip.open(bed, "rt") as fh:
         for line in fh:
-            contig, a, b, gc_text, counted = line.rstrip("\n").split("\t")
+            contig, a, b, gc_text, counted, captured = line.rstrip("\n").split("\t")
+            assert captured == "0", "no list of captured repeats was given"
             rows.append((contig, int(a), int(b), gc_text, counted))
     exported = []
     if export:

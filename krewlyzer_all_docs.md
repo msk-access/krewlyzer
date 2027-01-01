@@ -2117,25 +2117,26 @@ to lower memory, lower `--threads`.
 
 ### The Fragment BED
 
-`{sample}.bed.gz` has five tab-separated columns and no header, sorted by contig and start:
+`{sample}.bed.gz` has six tab-separated columns and no header, sorted by contig and start:
 
 | Column | Description |
 |--------|-------------|
 | `chrom`, `start`, `end` | The fragment, 0-based and half-open |
 | `gc` | GC fraction of all its bases on the reference, to 4 decimals. `NA` where the reference has no A, C, G or T there, or lacks the contig |
 | `gc_count` | How many of its bases are G or C, without the outer 10 on each side: with the length, what the [GC model](../../guides/gc-correction.md) looks it up by. `.` where one of the bases counted is unknown (N), or fewer than 20 are left to count |
+| `captured_repeat` | `1` where the fragment shares a base with a repeat that the panel's probes also capture ([listed for XS1 and XS2 on hg19](../../guides/gc-correction.md)), else `0`. Off target such a fragment counts as 1 in every GC-weighted value. `0` throughout without targets, or without a list for them |
 
 Every feature but the motifs, mFSD and UXM is computed from this file. A line that is not of this form
-is an error that names it, and no table is written. So is a BED of an earlier version, which has four
+is an error that names it, and no table is written. So is a BED of an earlier version, which has fewer
 columns: extract the sample again.
 
 ### The Fragments File
 
-The BED keeps five values of each fragment. `--fragment-export` also
+The BED keeps six values of each fragment. `--fragment-export` also
 writes `{sample}.fragments.parquet`, with what else the fragment's two reads say of it: how they
 align, their qualities, clips and first 8 bases, the raw reads behind a consensus read, and the
 fragment's distance to the nearest target. Row *i* of the file is line *i* of the BED.
-[Output files](../../reference/output-files.md#fragments) lists its 49 columns and shows how to read
+[Output files](../../reference/output-files.md#fragments) lists its 50 columns and shows how to read
 one region of it.
 
 - No feature is computed from it, and no other output changes when it is written.
@@ -2423,7 +2424,7 @@ weight = gc_model[(length, gc_count)]
 channel_count += weight  # Instead of += 1
 ```
 
-This removes GC bias **before** ML, not after. A fragment without a weight is left out. The weights come from:
+This removes GC bias **before** ML, not after. A fragment without a weight is left out. Off target, a fragment on a repeat that the panel's probes also capture counts as 1 ([why](../../guides/gc-correction.md#how-it-works)). The weights come from:
 
 - **WGS**: one model, fitted on the fragments genome-wide
 - **Panel** (`--target-regions`): one model per population, each fitted on its own fragments; a fragment is weighted by its population's model ([GC correction](../../guides/gc-correction.md#panel-data-target-regions))
@@ -6161,7 +6162,7 @@ ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,,/path/to
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
 | `--reference` | `-g` | PATH | | Reference FASTA for GC correction |
-| `--gc-model` | | PATH | | extract's off-target (genome-wide) GC model: weights every fragment not on a target. Needs `--reference` |
+| `--gc-model` | | PATH | | extract's off-target (genome-wide) GC model: weights every fragment not on a target. Needs `--reference`, and on a panel the sample's `--assay`, which names the captured repeats where a fragment counts as 1 |
 | `--gc-model-ontarget` | | PATH | | extract's on-target GC model on a panel: weights the fragments on a target. Refused without targets |
 | `--target-regions` | `-T` | PATH | | Target BED: a fragment sharing a base with a target is on target |
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for its bundled targets |
@@ -6462,7 +6463,7 @@ $$
 |--------------|---------|-------------|
 | **Variant Info** (5) | `Chrom`, `Pos`, `Ref`, `Alt`, `VarType` | Variant coordinates and type |
 | **Raw Counts** (5) | `REF_Count`, `ALT_Count`, `NonREF_Count`, `N_Count`, `Total_Count` | Fragment counts per allele class |
-| **GC-Weighted Counts** (5) | `REF_Weighted`, `ALT_Weighted`, `NonREF_Weighted`, `N_Weighted`, `VAF_GC_Corrected` | GC-bias corrected counts and VAF. A fragment the GC model has no weight for is in the raw counts only |
+| **GC-Weighted Counts** (5) | `REF_Weighted`, `ALT_Weighted`, `NonREF_Weighted`, `N_Weighted`, `VAF_GC_Corrected` | GC-bias corrected counts and VAF. A fragment the GC model has no weight for is in the raw counts only. Off target, one on a repeat that the assay's probes also capture counts as 1 |
 | **Log-Likelihood Ratio** (2) | `ALT_LLR`, `REF_LLR` | Log-likelihood ratios (useful for low-N duplex variants where KS unreliable) |
 | **Mean Sizes** (4) | `REF_MeanSize`, `ALT_MeanSize`, `NonREF_MeanSize`, `N_MeanSize` | Mean fragment size per allele class |
 | **KS Tests** (18) | `Delta_*/KS_*/KS_Pval_*` × 6 allele pairings | Kolmogorov–Smirnov distance + p-value for: ALT-REF, ALT-NonREF, REF-NonREF, ALT-N, REF-N, NonREF-N |
@@ -7634,7 +7635,12 @@ blacklist depends on the run:
   have no such list: their off-target model may take that capture for GC bias, and the log says so.
 
 These regions decide what a model is fitted on, not what it weights: a fragment on chromosome X or near
-a target gets its weight from the same model.
+a target gets its weight from the same model. Captured repeats are the one exception.
+
+**Captured repeats.** Off target, a fragment that shares a base with a repeat on the assay's list counts
+as 1 in every GC-weighted value. The probes pulled it in, so its number says more about the capture than
+about GC, and the off-target model, fitted on other DNA, does not describe it. The BED's sixth column
+marks these fragments, on all chromosomes. On target they are weighted like any other.
 
 A saved table of these counts is used only for the reference and regions it was counted for; otherwise
 the run counts anew. At each length, only the GC counts holding 99.5% of the windows are fitted: the
@@ -7654,10 +7660,11 @@ autosomes' bases.
    total. For a length that borrows, the mean is over the fragments behind it: its own few would
    pull their weights back to 1. Its total can move a little.
 
-**What has no weight.** Below 100,000 fragments in its regions, a population has no model. With a
+**What has no weight.** A population needs a number of fragments in its regions for a model: 25,000
+for a whole genome or for a panel's off-target fragments, 100,000 for the on-target ones. With a
 model, a fragment without a key, or of a length outside it, has no weight: it is left out of every
-GC-weighted value, never counted as 1. mFSD's raw counts still hold it, and the sample's record says
-how many there were (`gc_unweighted_fragments_*`).
+GC-weighted value, never counted as 1 (off target on a captured repeat it is). mFSD's raw counts
+still hold it, and the sample's record says how many there were (`gc_unweighted_fragments_*`).
 
 **What a model says of itself.** The share of weight taken from the support's edge or held at the cap,
 the share of fragments at lengths that borrowed, and, for each length, the SD used and the fragments
@@ -7787,8 +7794,8 @@ turned correction off over an extraction that fitted a model. The single `mfsd` 
 
 !!! warning "Samples from an earlier release"
     Every GC-weighted value changes with this model, so values from before and after it cannot be
-    compared. A BED from an earlier release has no `gc_count` column and is refused: extract the sample
-    again. Up to 0.9.2, panel WPS, every TFBS and ATAC table, and gene FSC also ran **without GC
+    compared. A BED from an earlier release has no `gc_count` and no `captured_repeat` column and is
+    refused: extract the sample again. Up to 0.9.2, panel WPS, every TFBS and ATAC table, and gene FSC also ran **without GC
     correction** under `--output-format parquet` or `--compress` (the Nextflow default), while the PON's
     donors were corrected.
 
@@ -7842,7 +7849,7 @@ taking their ratio.
 | `extract_motif.rs` | Counts the GC of each fragment it writes, and hands the fits their counts |
 | `gc_reference.rs` | The regions a model is fitted against, and the windows expected there |
 | `gc_model.rs` | The fit, the model's file, and its hash |
-| `gc_models.rs` | A run's one or two models. `GcModels::weight` gives every feature a fragment's weight: 1 without a model, none for a fragment its model has no weight for |
+| `gc_models.rs` | A run's one or two models. `GcModels::weight` gives every feature a fragment's weight: 1 without a model and, off target, on a captured repeat; none for a fragment its model has no weight for |
 | `core/gc_assets.py` | Which regions a run leaves out, which models it uses, and the warnings |
 
 Why this model, and the measurements behind each choice, is in
@@ -8110,10 +8117,11 @@ Panel mode addresses both by:
 
 ### GC Assets
 
-XS1 and XS2 on hg19 come with the list of repeats their probes also capture, which the off-target GC
-model leaves out, and with the counts that model is fitted against. Another panel needs only its
-targets BED: its off-target model is then fitted without such a list, which the log says, and each run
-makes the counts, which takes minutes, unless
+XS1 and XS2 on hg19 come with the list of repeats their probes also capture, and with the counts the
+off-target GC model is fitted against. That model leaves those repeats out, and an off-target fragment
+on one [counts as 1](gc-correction.md#how-it-works). Another panel needs only its
+targets BED: its off-target model is then fitted without such a list, which the log says, and weighs
+every off-target fragment. Each run makes the counts, which takes minutes, unless
 [`build-gc-reference`](gc-correction.md#building-gc-reference-assets) has saved them.
 
 ### At PON Build Time
@@ -9622,7 +9630,7 @@ print(assets.file_prefix)      # "hg19"
 | `wps_background` | `WpsBackground/{genome}/{prefix}.alu_consensus.bed.gz` | WPS |
 | `ocf_regions` | `OpenChromatinRegion/{genome}/7specificTissue.all.OC.bed.gz` | OCF |
 | `not_unique` | `gc/{genome}/{prefix}.not_unique.bed.gz` | GC model, off target: left out of a whole genome |
-| `gc_mask(assay)` | `gc/{genome}/{assay}.gc_mask.bed.gz` | GC model, off target: left out of a panel (XS1 and XS2, hg19) |
+| `gc_mask(assay)` | `gc/{genome}/{assay}.gc_mask.bed.gz` | GC model, off target: left out of a panel (XS1 and XS2, hg19); there a fragment counts as 1 |
 | `gc_expected(assay)` | `gc/{genome}/{prefix}.{assay}.gc_expected.parquet` | GC model, off target: the counted windows, `wgs` for a whole genome (hg19) |
 | `exclude_regions` | `exclude-regions/{genome}/{prefix}-blacklist.v2.bed.gz` | Extract |
 
@@ -11610,6 +11618,7 @@ never 0, where there is nothing to measure.
 | `family_pos_*`, `family_neg_*` | Raw reads of each strand behind the consensus read, from its Marianas name or from fgbio's `aD` and `bD` |
 | `consensus_depth_max`, `consensus_depth_min`, `consensus_error` | Read 1's fgbio `cD`, `cM` and `cE` |
 | `gc`, `gc_count` | The BED's [GC fraction and GC count](../features/core/extract.md#the-fragment-bed), empty where the BED says `NA` and `.` |
+| `captured_repeat` | The BED's [mark](../features/core/extract.md#the-fragment-bed) of a repeat that the panel's probes also capture |
 | `target_overlap_bp` | Bases of the fragment inside a target, each counted once |
 | `target_distance` | Bases between the fragment and the nearest target on its contig, 0 when they overlap or touch |
 
@@ -11655,7 +11664,8 @@ The [GC model](../guides/gc-correction.md) extraction fitted on each population 
 fragments: those that overlap a target (`.ontarget`) and those that do not. A whole genome has the
 first file only. Always Parquet, whatever `--output-format` says: the file's metadata names what
 the model was fitted against, so that a tool can refuse one that does not fit its input. A population
-with fewer than 100,000 fragments to fit it on has no file; the log and the record say why.
+with too few fragments to fit it on has no file (25,000 are needed, and 100,000 on target); the log and
+the record say why.
 
 #### Columns
 
@@ -11719,11 +11729,11 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `gc_territory_offtarget` / `gc_territory_ontarget` | str | The regions each population's model was fitted on, by the SHA-256 of their intervals: they follow from the targets, the blacklist and, off target, `gc_mask` |
 | `gc_correction_applied_offtarget` / `gc_correction_applied_ontarget` | bool | Whether that population's features are corrected with that model. `False` without one, and where run-all's `--no-gc-correct` left one unused. It does not describe a single `mfsd`, which takes its models by name |
 | `gc_fit_fragments_offtarget` / `gc_fit_fragments_ontarget` | int | The fragments the model was fitted on, or that there were for one: those in the regions it is fitted against, with a GC count and a length from 40 to 1,000 bp |
-| `gc_unweighted_fragments_offtarget` / `gc_unweighted_fragments_ontarget` | int | The population's fragments that the model has no weight for: the reference does not know all the bases that count, or the length is outside 40-1,000 bp. They are left out of every GC-weighted value; mFSD's raw counts hold them. 0 without a model |
+| `gc_unweighted_fragments_offtarget` / `gc_unweighted_fragments_ontarget` | int | The population's fragments that the model has no weight for: the reference does not know all the bases that count, or the length is outside 40-1,000 bp. They are left out of every GC-weighted value; mFSD's raw counts hold them. Off-target fragments on a captured repeat are not among them: they count as 1. 0 without a model |
 | `gc_capped_share_offtarget` / `gc_capped_share_ontarget` | float | The share of the fitted fragments' weight in cells held at 0.1 or 10. Empty without a model, as are the next two |
 | `gc_clamped_share_offtarget` / `gc_clamped_share_ontarget` | float | The share of it in cells the fit did not use, which take the nearest GC count's weight |
 | `gc_widened_share_offtarget` / `gc_widened_share_ontarget` | float | The share of the fitted fragments at lengths that borrowed from more neighbours than usual, for want of fragments |
-| `gc_mask` | str | The list the off-target model leaves out beside the blacklist, by its SHA-256: for a whole genome the places a 100-base read cannot be placed in, for a panel the repeats its probes also capture. `none` for targets krewlyzer has no such list for, and with `--no-gc-correct` |
+| `gc_mask` | str | The list the off-target model leaves out beside the blacklist, by its SHA-256: for a whole genome the places a 100-base read cannot be placed in, for a panel the repeats its probes also capture, on which an off-target fragment counts as 1. `none` for targets krewlyzer has no such list for, and with `--no-gc-correct` |
 | `fragments_on_missing_contig` | int | Fragments on contigs the reference FASTA lacks under either `chr` spelling, such as decoys and alts; their GC is unresolved and they enter no GC model. A non-primary contig at another length counts here too. Warned about above 1% of fragments. A primary contig the reference lacks, or has at another length, is refused before extraction |
 | `gc_fetch_failed` | int | Fragments whose reference sequence could not be fetched; they enter no GC model, and any is warned about |
 | `ends_restored` | int | Fragments written whose reads Marianas (XS1) had trimmed by 3 bases at both ends, and which are placed as before the trim ([extract](../features/core/extract.md#reads-that-marianas-trimmed-xs1)): `total_fragments` for a Marianas BAM, 0 for any other. New in this release: an XS1 record without it has fragments 6 bases too short |
@@ -11922,7 +11932,7 @@ region_mds = features["region_mds"]["gene"]
 
 The Panel of Normals (PON) is a unified model built from healthy plasma samples that enables:
 
-1. **GC bias correction** - Per-fragment correction for GC content bias
+1. **Comparison at equal GC** - What GC-corrected healthy samples look like; each sample is corrected with [its own models](../guides/gc-correction.md)
 2. **Z-score normalization** - Detect deviations from healthy baseline for all features
 3. **Panel mode support** - Dual on/off-target baselines for capture panels
 
@@ -12927,8 +12937,8 @@ before its pass over the BAM, rather than writing no model.
    ```
 
 ### "No off-target GC model" or "No on-target GC model"
-**Cause**: The warning says why: most often fewer than 100,000 fragments in the regions the model is
-fitted against. That population's fragments then count uncorrected in every table, and a PON is
+**Cause**: The warning says why: most often too few fragments in the regions the model is fitted
+against (100,000 are needed on target, 25,000 otherwise). That population's fragments then count uncorrected in every table, and a PON is
 refused for the sample.
 
 **Solutions**:

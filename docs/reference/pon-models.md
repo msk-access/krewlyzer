@@ -2,7 +2,7 @@
 
 The Panel of Normals (PON) is a unified model built from healthy plasma samples that enables:
 
-1. **GC bias correction** - Per-fragment correction for GC content bias
+1. **Comparison at equal GC** - What GC-corrected healthy samples look like; each sample is corrected with [its own models](../guides/gc-correction.md)
 2. **Z-score normalization** - Detect deviations from healthy baseline for all features
 3. **Panel mode support** - Dual on/off-target baselines for capture panels
 

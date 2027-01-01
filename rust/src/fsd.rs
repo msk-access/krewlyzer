@@ -284,7 +284,7 @@ impl FragmentConsumer for FsdConsumer {
                 
                 // On- or off-target, and the GC weight of that population's model
                 let on_target = self.targets.as_ref().is_some_and(|t| t.covers(fragment));
-                let Some(weight) = self.models.weight(len, fragment.gc_count, on_target) else { return };
+                let Some(weight) = self.models.weight(fragment, on_target) else { return };
                 
                 tree.query(start, end_closed, |node| {
                     let idx = node.metadata.to_owned();

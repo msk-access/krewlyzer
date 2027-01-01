@@ -295,6 +295,7 @@ class mfsd:
         gc_model: str | PathLike[str] | None = None,
         gc_model_ontarget: str | PathLike[str] | None = None,
         targets: Targets | None = None,
+        captured: Blacklist | None = None,
         require_proper_pair: bool = False,
         duplex_mode: bool = False,
         silent: bool = False,
@@ -306,8 +307,9 @@ class mfsd:
         Each fragment's GC weight is its own population's model's, at the fragment's length and GC
         count, both from its span as extraction computes them: on-target (sharing a base with a
         target in ``targets``) from ``gc_model_ontarget``, any other from ``gc_model``. A population
-        without its model weighs 1.0, never the other's. A fragment its model has no weight for is
-        in the raw counts only.
+        without its model weighs 1.0, never the other's. Off target, one sharing a base with a
+        repeat in ``captured`` weighs 1.0 too. A fragment its model has no weight for is in the raw
+        counts only.
         """
         ...
 

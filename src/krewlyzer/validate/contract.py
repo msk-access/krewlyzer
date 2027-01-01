@@ -371,6 +371,11 @@ _FRAGMENTS_COLS: Tuple[ColumnRule, ...] = (
     metric("gc"),
     metric("gc_count"),
     ColumnRule(
+        "captured_repeat",
+        vary=Vary.NEVER,
+        constant_reason="a run without targets, or without a list of such repeats, has none",
+    ),
+    ColumnRule(
         "target_overlap_bp",
         vary=Vary.NEVER,
         constant_reason="no target may lie where the first rows, which are what is checked, do",

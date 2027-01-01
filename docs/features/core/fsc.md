@@ -141,7 +141,7 @@ weight = gc_model[(length, gc_count)]
 channel_count += weight  # Instead of += 1
 ```
 
-This removes GC bias **before** ML, not after. A fragment without a weight is left out. The weights come from:
+This removes GC bias **before** ML, not after. A fragment without a weight is left out. Off target, a fragment on a repeat that the panel's probes also capture counts as 1 ([why](../../guides/gc-correction.md#how-it-works)). The weights come from:
 
 - **WGS**: one model, fitted on the fragments genome-wide
 - **Panel** (`--target-regions`): one model per population, each fitted on its own fragments; a fragment is weighted by its population's model ([GC correction](../../guides/gc-correction.md#panel-data-target-regions))

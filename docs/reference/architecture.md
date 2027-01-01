@@ -255,7 +255,7 @@ print(assets.file_prefix)      # "hg19"
 | `wps_background` | `WpsBackground/{genome}/{prefix}.alu_consensus.bed.gz` | WPS |
 | `ocf_regions` | `OpenChromatinRegion/{genome}/7specificTissue.all.OC.bed.gz` | OCF |
 | `not_unique` | `gc/{genome}/{prefix}.not_unique.bed.gz` | GC model, off target: left out of a whole genome |
-| `gc_mask(assay)` | `gc/{genome}/{assay}.gc_mask.bed.gz` | GC model, off target: left out of a panel (XS1 and XS2, hg19) |
+| `gc_mask(assay)` | `gc/{genome}/{assay}.gc_mask.bed.gz` | GC model, off target: left out of a panel (XS1 and XS2, hg19); there a fragment counts as 1 |
 | `gc_expected(assay)` | `gc/{genome}/{prefix}.{assay}.gc_expected.parquet` | GC model, off target: the counted windows, `wgs` for a whole genome (hg19) |
 | `exclude_regions` | `exclude-regions/{genome}/{prefix}-blacklist.v2.bed.gz` | Extract |
 

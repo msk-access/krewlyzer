@@ -306,7 +306,7 @@ impl FragmentConsumer for FscConsumer {
     fn consume(&mut self, fragment: &Fragment) {
         // Check if this fragment is on-target (for routing to correct count vector)
         let on_target = self.targets.as_ref().is_some_and(|t| t.covers(fragment));
-        let Some(weight) = self.models.weight(fragment.length, fragment.gc_count, on_target) else { return };
+        let Some(weight) = self.models.weight(fragment, on_target) else { return };
         
         if let Some(tree) = self.trees.get(&fragment.chrom_id) {
             let start = fragment.start as u32;
@@ -819,7 +819,7 @@ impl FragmentConsumer for GeneFscConsumer {
             return;
         }
         let on_target = self.targets.is_some();
-        let Some(weight) = self.models.weight(fragment.length, fragment.gc_count, on_target) else { return };
+        let Some(weight) = self.models.weight(fragment, on_target) else { return };
 
         self.total_fragments += 1;
         
@@ -972,7 +972,7 @@ mod tests {
             let chrom_id = chrom_map.get_id(norm_chrom("chr1"));
             // One fragment over the target, one inside the gene and off target.
             for start in [10, 500] {
-                let fragment = Fragment { chrom_id, start, end: start + 167, length: 167, gc: Some(0.5), gc_count: None };
+                let fragment = Fragment { chrom_id, start, end: start + 167, length: 167, gc: Some(0.5), gc_count: None, captured: false };
                 consumer.consume(&fragment);
             }
             let expected = if panel { 1 } else { 2 };
@@ -991,7 +991,7 @@ mod tests {
         let mut consumer = FscConsumer::new(&bins, &mut chrom_map, GcModels::default(), None);
         let chrom_id = chrom_map.get_id("1");
         for (start, gc) in [(100, Some(0.4)), (200, Some(0.6)), (300, None), (1_300, None)] {
-            consumer.consume(&Fragment { chrom_id, start, end: start + 167, length: 167, gc, gc_count: None });
+            consumer.consume(&Fragment { chrom_id, start, end: start + 167, length: 167, gc, gc_count: None, captured: false });
         }
         consumer.write_output(&path).unwrap();
         let table = std::fs::read_to_string(&path).unwrap();

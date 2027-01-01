@@ -7,6 +7,7 @@ corrected with the wrong weights, or not at all, under a record that says otherw
 
 from __future__ import annotations
 
+import gzip
 import logging
 import math
 import os
@@ -48,6 +49,16 @@ def dense(tmp_path_factory) -> SynthSample:
     profile = SynthProfile("dense", 300_000, ((167, 8, 1.0),), seed=7)
     contigs = (Contig("chr1", 300_000), Contig("chr2", 300_000))
     sample = make_sample(tmp_path_factory.mktemp("dense"), profile, contigs=contigs)
+    (sample.directory / "chr1.bed").write_text("chr1\t0\t300000\n")
+    return sample
+
+
+@pytest.fixture(scope="module")
+def thin(tmp_path_factory) -> SynthSample:
+    """40,000 fragments on either half of a panel whose targets are all of chr1: enough for a model
+    off target, where one needs 25,000, and not on target, where one needs 100,000."""
+    profile = SynthProfile("thin", 80_000, ((167, 8, 1.0),), seed=7)
+    sample = make_sample(tmp_path_factory.mktemp("thin"), profile)
     (sample.directory / "chr1.bed").write_text("chr1\t0\t300000\n")
     return sample
 
@@ -134,13 +145,35 @@ def test_a_panel_gets_one_model_for_each_population_on_any_number_of_threads(
 def test_the_record_names_the_list_the_off_target_model_leaves_out(
     sparse, tmp_path, assay
 ):
+    """And the BED marks the fragments on a panel's list, which count as 1: its probes capture what
+    lies there. A whole genome's list is of places a read cannot be placed in, and marks nothing.
+    """
     out = tmp_path / "out"
     targets = sparse.assets.targets if assay else None
-    result = extract(sparse, out, targets, *(["--assay", assay] if assay else []))
+    options = ["--fragment-export", *(["--assay", assay] if assay else [])]
+    result = extract(sparse, out, targets, *options)
     assert result.exit_code == 0, result.output
     assets = AssetManager("hg19")
     left_out = assets.gc_mask(assay) if assay else assets.not_unique
     assert record(out)["gc_mask"] == read_blacklist(left_out).sha256
+    with gzip.open(out / f"{SAMPLE}.bed.gz", "rt") as bed:
+        rows = [line.rstrip("\n").removeprefix("chr").split("\t") for line in bed]
+    with gzip.open(left_out, "rt") as listed:
+        places = [line.removeprefix("chr").split("\t")[:3] for line in listed]
+    near = [
+        (c, int(s), int(e))
+        for c, s, e in places
+        if c in ("1", "2") and int(s) < 300_000
+    ]
+    on_it = [
+        str(int(any(c == at and s < int(end) and int(start) < e for c, s, e in near)))
+        for at, start, end, *_ in rows
+    ]
+    assert len(set(on_it)) == 2, "no fragment on the list, or none off it: void"
+    marked = on_it if assay else ["0"] * len(rows)
+    assert [row[5] for row in rows] == marked
+    export = pq.read_table(out / f"{SAMPLE}.fragments.parquet").to_pydict()
+    assert [str(int(on)) for on in export["captured_repeat"]] == marked
 
 
 def _panel_no_fragment_reaches(sample: SynthSample) -> Path:
@@ -171,14 +204,16 @@ def _extracts(route: str, sample: SynthSample, out: Path, targets) -> None:
         ("extract", "none on target", "to fit it on", "0 fragments to fit it on"),
         ("extract", "no autosome", "none of the chromosomes 1 to 22", "none of the"),
         ("extract", "whole genome", "fragments to fit it on", None),
+        ("extract", "enough off target", "", "at least 100000 needed"),
     ],
 )
 def test_a_population_without_a_model_is_warned_about_with_the_reason(
-    sparse, tmp_path, caplog, route, case, off, on
+    sparse, thin, tmp_path, caplog, route, case, off, on
 ):
     """One warning each from every route, the same reason in the record, and no file, not even one
     an earlier run left there: its weights would be taken for the new BED's. A whole genome has no
-    on-target fragments, which is no fault."""
+    on-target fragments, which is no fault. And nothing is said of a population with a model ("").
+    """
     sample = sparse
     if case == "no autosome":
         contigs = (Contig("chrX", 300_000),)
@@ -187,6 +222,8 @@ def test_a_population_without_a_model_is_warned_about_with_the_reason(
         targets.write_text("chrX\t0\t100000\n")
     elif case == "none on target":
         targets = _panel_no_fragment_reaches(sample)
+    elif case == "enough off target":
+        sample, targets = thin, thin.directory / "chr1.bed"
     else:
         targets = None if case == "whole genome" else sample.assets.targets
     out = tmp_path / "out"
@@ -195,7 +232,7 @@ def test_a_population_without_a_model_is_warned_about_with_the_reason(
         write_gc_model(out / earlier)
     with caplog.at_level(logging.WARNING):
         _extracts(route, sample, out, targets)
-    assert _models(out) == {}
+    assert set(_models(out)) == {n for n, why in ((OFF, off), (ON, on)) if why == ""}
     row = record(out)
     for population, label, why in (
         ("offtarget", "off-target", off),
@@ -204,6 +241,9 @@ def test_a_population_without_a_model_is_warned_about_with_the_reason(
         said, warned = _of(row, population), _warnings(caplog, label)
         if why is None:
             assert (said["model"], warned) == ("none:not panel mode", [])
+            continue
+        if why == "":
+            assert len(said["model"]) == 64 and warned == []
             continue
         assert said["model"].startswith("none:") and why in said["model"]
         assert len(warned) == 1 and said["model"][len("none:") :] in warned[0]

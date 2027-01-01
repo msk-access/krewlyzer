@@ -34,6 +34,7 @@ use std::hash::{Hash, Hasher};
 use log::{info, warn, debug};
 use crate::contigs::ContigNames;
 use crate::extract_motif::fragment_gc_count;
+use crate::bed::Fragment;
 use crate::gc_models::GcModels;
 use crate::fragment::{tlen_span, Placement, MARIANAS_TRIM};
 use crate::molecule::{count_tag, MarianasCounts};
@@ -1160,6 +1161,8 @@ fn read_rejection(
 /// * `targets` - The panel's targets: a fragment sharing a base with one is on target
 ///   and weighted by the on-target model; any other by the off-target one. A population without
 ///   its model runs uncorrected, never with the other's.
+/// * `captured` - The repeats the panel's probes also capture: off target, a fragment sharing a base
+///   with one counts as 1, as in every table made from the BED
 /// * `require_proper_pair` - Drop paired reads not flagged a proper pair (0x2), the run's setting.
 ///   Consensus BAMs carry no such flag: run them with it off.
 /// * `duplex_mode` - Enable duplex weighting (fgbio cD tag / Marianas)
@@ -1168,7 +1171,7 @@ fn read_rejection(
 /// * `skip_duplicates` - Drop reads flagged duplicate (0x400). Consensus BAMs carry no such flag,
 ///   so there it changes nothing.
 #[pyfunction]
-#[pyo3(signature = (bam_path, input_file, output_file, input_format, map_quality, min_frag_len=65, max_frag_len=400, output_distributions=false, reference_path=None, gc_model=None, gc_model_ontarget=None, targets=None, require_proper_pair=false, duplex_mode=false, silent=false, min_baseq=20, skip_duplicates=true))]
+#[pyo3(signature = (bam_path, input_file, output_file, input_format, map_quality, min_frag_len=65, max_frag_len=400, output_distributions=false, reference_path=None, gc_model=None, gc_model_ontarget=None, targets=None, captured=None, require_proper_pair=false, duplex_mode=false, silent=false, min_baseq=20, skip_duplicates=true))]
 pub fn calculate_mfsd(
     py: Python<'_>,
     bam_path: PathBuf,
@@ -1183,6 +1186,7 @@ pub fn calculate_mfsd(
     gc_model: Option<PathBuf>,
     gc_model_ontarget: Option<PathBuf>,
     targets: Option<Py<crate::targets::Targets>>,
+    captured: Option<Py<crate::blacklist::Blacklist>>,
     require_proper_pair: bool,
     duplex_mode: bool,
     silent: bool,
@@ -1196,6 +1200,7 @@ pub fn calculate_mfsd(
     }
     // A fragment is on target when it shares a base with a target, by the same rule as extraction.
     let targets = targets.as_ref().map(Py::get);
+    let captured = captured.as_ref().map(Py::get);
     if let (Some(t), false) = (targets, models.is_empty()) {
         info!("mfsd: {} target intervals; a fragment sharing a base with one is weighted by the on-target GC model", t.len());
     }
@@ -1434,11 +1439,18 @@ pub fn calculate_mfsd(
                 // read gives the same one) as extraction computes it. A fragment the model has no
                 // weight for adds 0 to the weighted counts and stays in the raw ones.
                 let gc_weight = {
-                    let (frag_start, frag_end) = tlen_span(at.pos, at.end, at.tlen, frag_len as u64);
-                    let on_target = targets.is_some_and(|t| t.overlaps(&var.chrom, frag_start, frag_end));
-                    let gc_count = thread_fasta.as_ref().zip(fasta_name)
-                        .and_then(|reference| fragment_gc_count(reference, frag_start, frag_end));
-                    models.weight(frag_len as u64, gc_count, on_target)
+                    let (start, end) = tlen_span(at.pos, at.end, at.tlen, frag_len as u64);
+                    let fragment = Fragment {
+                        chrom_id: 0, // each fragment here is on the variant's contig
+                        start,
+                        end,
+                        length: frag_len as u64,
+                        gc: None,
+                        gc_count: thread_fasta.as_ref().zip(fasta_name)
+                            .and_then(|reference| fragment_gc_count(reference, start, end)),
+                        captured: captured.is_some_and(|repeats| repeats.overlaps(&var.chrom, start, end)),
+                    };
+                    models.weight(&fragment, targets.is_some_and(|t| t.overlaps(&var.chrom, start, end)))
                 };
                 
                 // Compute duplex consensus weight (for fgbio/Marianas duplex BAMs)

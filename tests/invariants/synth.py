@@ -118,8 +118,8 @@ ALL_REVERSE = SynthProfile(
     "all_reverse", reverse_r1_fraction=1.0, seed=_ORIENTATION_SEED
 )
 STEREOTYPED_ENDS = SynthProfile("stereotyped_ends", stereotyped_ends=True, seed=6)
-#: Enough fragments for extract to fit a GC model on each half of the genome (`MIN_FRAGMENTS`, 100,000
-#: a population). At BASELINE's 400 it fits none, and every "GC-corrected" table is uncorrected, so a
+#: Enough fragments for extract to fit a GC model on each half of the genome
+#: (`MIN_FIT_FRAGMENTS_ON_TARGET`, 100,000). At BASELINE's 400 it fits none, and every "GC-corrected" table is uncorrected, so a
 #: test of GC correction on BASELINE passes whether or not anything corrects.
 GC_FIT = SynthProfile(
     "gc_fit", n_fragments=240_000, length_mixture=((171, 1, 1.0),), seed=11

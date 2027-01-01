@@ -83,9 +83,11 @@ What the GC models are fitted against.
   `wgEncodeCrgMapabilityAlign100mer` (hg19, up to 2 mismatches) and Umap `k100.Unique.Mappability`
   (hg38, no mismatch); the two therefore differ a little in what they call unique
 - `xs1.gc_mask.bed.gz` / `xs2.gc_mask.bed.gz` (GRCh37) - the off-target repeats each panel's probes
-  also capture: 375 families of UCSC's hg19 repeat table (`rmsk`), each copy with 250 bases on either
-  side, and the 1 kb windows still over 10 times the usual depth for their GC. Which they are was
-  read from the pooled depth of healthy donors, as a PON is
+  also capture: the 375 families of `captured_families.txt` in UCSC's hg19 repeat table (`rmsk`), each
+  copy with 250 bases on either side (`scripts/add_captured_repeats.py`), and on the autosomes the
+  1 kb windows still over 10 times the usual depth for their GC. Which they are was read from the
+  pooled depth of healthy donors, as a PON is. The GC model is fitted without them, and off target a
+  fragment on one counts as 1
 - `hg19.wgs.gc_expected.parquet`, `hg19.xs1.gc_expected.parquet`, `hg19.xs2.gc_expected.parquet` -
   how many windows of each length and GC count the model's regions hold, made by
   `krewlyzer build-gc-reference`. A run uses one only for the regions it was counted for, so make

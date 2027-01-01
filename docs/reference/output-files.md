@@ -1183,6 +1183,7 @@ never 0, where there is nothing to measure.
 | `family_pos_*`, `family_neg_*` | Raw reads of each strand behind the consensus read, from its Marianas name or from fgbio's `aD` and `bD` |
 | `consensus_depth_max`, `consensus_depth_min`, `consensus_error` | Read 1's fgbio `cD`, `cM` and `cE` |
 | `gc`, `gc_count` | The BED's [GC fraction and GC count](../features/core/extract.md#the-fragment-bed), empty where the BED says `NA` and `.` |
+| `captured_repeat` | The BED's [mark](../features/core/extract.md#the-fragment-bed) of a repeat that the panel's probes also capture |
 | `target_overlap_bp` | Bases of the fragment inside a target, each counted once |
 | `target_distance` | Bases between the fragment and the nearest target on its contig, 0 when they overlap or touch |
 
@@ -1228,7 +1229,8 @@ The [GC model](../guides/gc-correction.md) extraction fitted on each population 
 fragments: those that overlap a target (`.ontarget`) and those that do not. A whole genome has the
 first file only. Always Parquet, whatever `--output-format` says: the file's metadata names what
 the model was fitted against, so that a tool can refuse one that does not fit its input. A population
-with fewer than 100,000 fragments to fit it on has no file; the log and the record say why.
+with too few fragments to fit it on has no file (25,000 are needed, and 100,000 on target); the log and
+the record say why.
 
 #### Columns
 
@@ -1292,11 +1294,11 @@ print(meta["total_fragments"], meta["krewlyzer_version"], meta["pon_applied"])
 | `gc_territory_offtarget` / `gc_territory_ontarget` | str | The regions each population's model was fitted on, by the SHA-256 of their intervals: they follow from the targets, the blacklist and, off target, `gc_mask` |
 | `gc_correction_applied_offtarget` / `gc_correction_applied_ontarget` | bool | Whether that population's features are corrected with that model. `False` without one, and where run-all's `--no-gc-correct` left one unused. It does not describe a single `mfsd`, which takes its models by name |
 | `gc_fit_fragments_offtarget` / `gc_fit_fragments_ontarget` | int | The fragments the model was fitted on, or that there were for one: those in the regions it is fitted against, with a GC count and a length from 40 to 1,000 bp |
-| `gc_unweighted_fragments_offtarget` / `gc_unweighted_fragments_ontarget` | int | The population's fragments that the model has no weight for: the reference does not know all the bases that count, or the length is outside 40-1,000 bp. They are left out of every GC-weighted value; mFSD's raw counts hold them. 0 without a model |
+| `gc_unweighted_fragments_offtarget` / `gc_unweighted_fragments_ontarget` | int | The population's fragments that the model has no weight for: the reference does not know all the bases that count, or the length is outside 40-1,000 bp. They are left out of every GC-weighted value; mFSD's raw counts hold them. Off-target fragments on a captured repeat are not among them: they count as 1. 0 without a model |
 | `gc_capped_share_offtarget` / `gc_capped_share_ontarget` | float | The share of the fitted fragments' weight in cells held at 0.1 or 10. Empty without a model, as are the next two |
 | `gc_clamped_share_offtarget` / `gc_clamped_share_ontarget` | float | The share of it in cells the fit did not use, which take the nearest GC count's weight |
 | `gc_widened_share_offtarget` / `gc_widened_share_ontarget` | float | The share of the fitted fragments at lengths that borrowed from more neighbours than usual, for want of fragments |
-| `gc_mask` | str | The list the off-target model leaves out beside the blacklist, by its SHA-256: for a whole genome the places a 100-base read cannot be placed in, for a panel the repeats its probes also capture. `none` for targets krewlyzer has no such list for, and with `--no-gc-correct` |
+| `gc_mask` | str | The list the off-target model leaves out beside the blacklist, by its SHA-256: for a whole genome the places a 100-base read cannot be placed in, for a panel the repeats its probes also capture, on which an off-target fragment counts as 1. `none` for targets krewlyzer has no such list for, and with `--no-gc-correct` |
 | `fragments_on_missing_contig` | int | Fragments on contigs the reference FASTA lacks under either `chr` spelling, such as decoys and alts; their GC is unresolved and they enter no GC model. A non-primary contig at another length counts here too. Warned about above 1% of fragments. A primary contig the reference lacks, or has at another length, is refused before extraction |
 | `gc_fetch_failed` | int | Fragments whose reference sequence could not be fetched; they enter no GC model, and any is warned about |
 | `ends_restored` | int | Fragments written whose reads Marianas (XS1) had trimmed by 3 bases at both ends, and which are placed as before the trim ([extract](../features/core/extract.md#reads-that-marianas-trimmed-xs1)): `total_fragments` for a Marianas BAM, 0 for any other. New in this release: an XS1 record without it has fragments 6 bases too short |

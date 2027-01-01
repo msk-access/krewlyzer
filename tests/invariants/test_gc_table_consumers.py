@@ -173,7 +173,7 @@ def test_a_fragment_without_a_weight_is_left_out(weighed, feature):
 
     def unknown(lines):
         return [
-            line if i % 3 else "\t".join([*line.split("\t")[:3], "NA", "."])
+            line if i % 3 else "\t".join([*line.split("\t")[:3], "NA", ".", "0"])
             for i, line in enumerate(lines)
         ]
 
@@ -189,6 +189,33 @@ def test_a_fragment_without_a_weight_is_left_out(weighed, feature):
             pd.read_parquet(out / f"{SAMPLE}.{table}.parquet") for out in (some, none)
         )
         pd.testing.assert_frame_equal(left, right)
+
+
+@pytest.mark.parametrize("feature", WEIGHED)
+def test_a_fragment_on_a_captured_repeat_counts_as_one_off_target(weighed, feature):
+    """The off-target model is fitted on other DNA, and does not describe what the probes pull in
+    with their targets: there a fragment counts as 1, whether its GC count is known or not. On
+    target it is the targets' own, and its model weighs it as any other."""
+
+    def captured(lines):
+        rows = [line.split("\t") for line in lines]
+        for i, row in enumerate(rows[::3]):
+            row[4:] = ["." if i % 2 and row[0] == "chr2" else row[4], "1"]
+        return ["\t".join(row) for row in rows]
+
+    def without(lines):
+        return [line for i, line in enumerate(lines) if i % 3]
+
+    main, ontarget, columns = WEIGHED[feature]
+    some = weighed("some-captured", 2.0, 3.0, captured)
+    if main is not None:
+        plain, others = weighed("plain"), weighed("none-captured", keep=without)
+        expected = _sums(plain, main, columns) + _sums(others, main, columns)
+        assert _sums(some, main, columns) == pytest.approx(expected)
+    if ontarget is not None:
+        corrected = weighed("models", 2.0, 3.0)
+        expected = _sums(corrected, ontarget, columns)
+        assert _sums(some, ontarget, columns) == pytest.approx(expected)
 
 
 def _extracted(sample, out, targets):
@@ -299,21 +326,33 @@ def test_an_unreadable_model_is_refused_before_any_table_is_written(
 
 @clean_commit
 def test_run_all_mfsd_takes_both_models_and_repeats_no_gc_warning(
-    dense, chr1, tmp_path, caplog
+    dense, chr1, tmp_path, caplog, monkeypatch
 ):
-    """run-all gives mFSD both models and the targets, so each fragment is weighted by its own
-    population's. On a rerun over a folder whose on-target model is gone (the BED is reused, so
+    """run-all gives mFSD both models, the targets and the list of captured repeats, so each fragment
+    is weighted as in every other table: one on such a repeat counts as 1. On a rerun over a folder whose on-target model is gone (the BED is reused, so
     nothing fits it again), the feature pass warns once, and mFSD runs its on-target fragments
     uncorrected and adds no warning of its own."""
     sample, _ = dense
     out = tmp_path / "out"
+    repeats = tmp_path / "repeats.bed"
+    repeats.write_text("chr2\t100000\t110000\n")
+    monkeypatch.setattr(AssetManager, "gc_mask", lambda self, assay: repeats)
+    vcf = write_vcf(tmp_path / "variants.vcf")
+    with open(vcf, "a") as rows, pysam.FastaFile(str(sample.reference)) as fasta:
+        for at in (105_000, 200_000):  # on the repeat, and off it
+            base = fasta.fetch("chr2", at - 1, at)
+            rows.write(f"chr2\t{at}\t.\t{base}\t{'AC'[base == 'A']}\t.\t.\t.\n")
     options = dict(
         skip_target_regions=False,
         target_regions=chr1,
-        variants=write_vcf(tmp_path / "variants.vcf"),
+        variants=vcf,
     )
     with caplog.at_level(logging.INFO):
         assert synth_run_all(sample, out, **options) is None
+    table = pd.read_parquet(out / f"{SAMPLE}.mFSD.parquet").set_index(["Chrom", "Pos"])
+    on_it, off_it = (table.loc["chr2"].loc[at] for at in (105_000, 200_000))
+    assert on_it["REF_Count"] > 20 and on_it["REF_Weighted"] == on_it["REF_Count"]
+    assert off_it["REF_Count"] > 20 and off_it["REF_Weighted"] != off_it["REF_Count"]
     off, on = (gc_model_path(out, SAMPLE, p) for p in ("off_target", "on_target"))
     assert _mfsd_models(caplog) == [f"off-target {off.name}, on-target {on.name}"]
     on.unlink()
@@ -402,17 +441,28 @@ def _mfsd_models(caplog):
 
 
 @pytest.mark.parametrize(
-    "targets, unknown, weight",
+    "targets, unknown, captured, weight",
     [
-        (None, False, 1 + 140 / 100),
-        ("chr1\t1100\t1110\n", False, 3 + 140 / 100),
-        ("chr1\t5000\t5100\n", False, 1 + 140 / 100),
-        (None, True, 0),
+        (None, False, False, 1 + 140 / 100),
+        ("chr1\t1100\t1110\n", False, False, 3 + 140 / 100),
+        ("chr1\t5000\t5100\n", False, False, 1 + 140 / 100),
+        (None, True, False, 0),
+        ("chr1\t5000\t5100\n", False, True, 1),
+        ("chr1\t5000\t5100\n", True, True, 1),
+        ("chr1\t1100\t1110\n", False, True, 3 + 140 / 100),
     ],
-    ids=["wgs", "panel-on-target", "panel-off-target", "a-base-unknown"],
+    ids=[
+        "wgs",
+        "panel-on-target",
+        "panel-off-target",
+        "a-base-unknown",
+        "on-a-captured-repeat",
+        "on-a-captured-repeat-a-base-unknown",
+        "on-target-and-on-a-captured-repeat",
+    ],
 )
 def test_mfsd_weights_each_fragment_by_its_populations_model_at_its_gc(
-    tmp_path, targets, unknown, weight
+    tmp_path, monkeypatch, caplog, targets, unknown, captured, weight
 ):
     """A fragment's GC weight is its own population's at the fragment's length and GC count, which
     mFSD takes from the reference as extraction does, its outer 10 bases left out. On target means
@@ -422,7 +472,9 @@ def test_mfsd_weights_each_fragment_by_its_populations_model_at_its_gc(
     The fragment [1000, 1200) is 150 G then 50 A, so 140 of its inner 180 bases are G; its right-hand
     read [1150, 1200), the only one over the variant, has none and misses the on-target interval.
     Weights are 1 + GC / 100 off target and 3 + GC / 100 on target. With one base of the reference
-    unknown the fragment has no GC count: it is counted, and weighs nothing."""
+    unknown the fragment has no GC count: it is counted, and weighs nothing. Off target on a repeat
+    the assay's probes also capture, it counts as 1; a panel run that has no such list says so.
+    """
     contig = Contig("chr1", 10000)
     fasta = tmp_path / "ref.fa"
     inside = "G" * 149 + "N" if unknown else "G" * 150
@@ -442,6 +494,11 @@ def test_mfsd_weights_each_fragment_by_its_populations_model_at_its_gc(
         options += ["-T", str(tmp_path / "targets.bed")]
         on = write_gc_model(tmp_path / "on.parquet", 3, 0.01)
         options += ["--gc-model-ontarget", str(on)]
+    if captured:
+        repeats = tmp_path / "repeats.bed"
+        repeats.write_text("chr1\t1000\t1010\n")
+        monkeypatch.setattr(AssetManager, "gc_mask", lambda self, assay: repeats)
+        options += ["--assay", "xs2"]
     out = tmp_path / "out"
     result = CliRunner().invoke(
         app,
@@ -451,3 +508,6 @@ def test_mfsd_weights_each_fragment_by_its_populations_model_at_its_gc(
     row = pd.read_csv(out / "s.mFSD.tsv", sep="\t").iloc[0]
     assert int(row["REF_Count"]) == 1, "the fragment was not counted: void"
     assert row["REF_Weighted"] == pytest.approx(weight)
+    assert ("no list of captured repeats" in caplog.text) == bool(
+        targets and not captured
+    )

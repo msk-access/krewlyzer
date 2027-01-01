@@ -65,6 +65,8 @@ struct Row {
     gc: Option<f64>,
     /// By [`gc_key`]: `None` when the reference does not know each base it counts.
     gc_count: Option<u16>,
+    /// Whether it touches a repeat that the panel's probes also capture.
+    captured: bool,
     on_target: bool,
     /// Whether the GC model of its population is fitted on it.
     fitted: bool,
@@ -92,9 +94,10 @@ impl Row {
             None => write!(bed, "{NO_GC}\t"),
         }?;
         match self.gc_count {
-            Some(n) => writeln!(bed, "{n}"),
-            None => writeln!(bed, "{NO_GC_COUNT}"),
-        }
+            Some(n) => write!(bed, "{n}"),
+            None => write!(bed, "{NO_GC_COUNT}"),
+        }?;
+        writeln!(bed, "\t{}", u8::from(self.captured))
     }
 }
 
@@ -283,6 +286,8 @@ struct Extraction<'a> {
     blacklist: Option<&'a Blacklist>,
     /// For the off-target GC model and motifs (panel data like MSK-ACCESS).
     targets: Option<&'a Targets>,
+    /// The repeats that the panel's probes also capture.
+    captured: Option<&'a Blacklist>,
     kmer: usize,
     count_motifs: bool,
     output_bed: bool,
@@ -409,9 +414,11 @@ impl Extraction<'_> {
         if insert.is_none() && chunk.fasta_name.is_some() { result.n_gc_fetch_failed += 1; }
         let gc = insert.as_deref().and_then(calculate_gc);
         let gc_count = insert.as_deref().and_then(gc_count);
+        let captured = self.captured.is_some_and(|repeats| repeats.overlaps(&chunk.chrom, start, end));
 
-        let export =
-            self.fragment_row(record, first, joined, insert.as_deref(), (gc, gc_count), &chunk.chrom, reference);
+        let export = self.fragment_row(
+            record, first, joined, insert.as_deref(), (gc, gc_count, captured), &chunk.chrom, reference,
+        );
         if let Some(row) = export {
             let has_family = |read: &Side| read.detail.family.is_some();
             if has_family(&row.first) || row.second.as_ref().is_some_and(has_family) {
@@ -423,14 +430,14 @@ impl Extraction<'_> {
         let export = result.rows.bed.len();
         let fitted = self.fitting.is_some_and(|fitting| fitting.takes(on_target, &chunk.chrom, start, end));
         let read = (first.pos, first.nth_at_pos);
-        result.rows.bed.push(Row { start, end, gc, gc_count, on_target, fitted, read, export });
+        result.rows.bed.push(Row { start, end, gc, gc_count, captured, on_target, fitted, read, export });
     }
 
     /// The fragments file's row for a fragment written from `first`. `None` when the run writes no
     /// such file, and so keeps no read's detail.
     fn fragment_row(
         &self, record: &FragmentRecord, first: &Mate, joined: Joined, insert: Option<&[u8]>,
-        (gc, gc_count): (Option<f64>, Option<u16>), chrom: &str, reference: Option<(&Reference, &str)>,
+        (gc, gc_count, captured): (Option<f64>, Option<u16>, bool), chrom: &str, reference: Option<(&Reference, &str)>,
     ) -> Option<FragmentRow> {
         let (start, end) = first.at.span();
         let side = |mate: &Mate| {
@@ -451,6 +458,7 @@ impl Extraction<'_> {
             }),
             gc: gc.and_then(|gc| format!("{gc:.4}").parse().ok()), // the BED's digits
             gc_count,
+            captured,
             target_overlap: self.targets.map(|t| t.overlap_bp(chrom, start, end) as u32),
             target_distance: self.targets.and_then(|t| t.distance(chrom, start, end)).map(|gap| gap as u32),
         })
@@ -565,7 +573,7 @@ impl<'a> FragmentFiles<'a> {
             for row in &rows.bed {
                 row.write(&mut self.bed, chrom).map_err(unwritable(self.paths.bed))?;
                 if let Some(counted) = &mut self.counted {
-                    counted.add(row.on_target, row.end - row.start, row.gc_count, row.fitted)
+                    counted.add(row.on_target, row.end - row.start, row.gc_count, row.captured, row.fitted)
                         .map_err(|e| format!("{e:#}"))?;
                 }
             }
@@ -700,6 +708,7 @@ pub fn process_bam_parallel(
         .map(|fa| ContigNames::from_faidx(&fa))
         .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
 
+    let gc_mask = gc_mask.as_ref().map(Py::get);
     // The GC models of the assembly `gc_genome`, which are fitted on the BED's lines. A reference whose
     // chromosomes cannot be told has none, and says why; one that cannot be read is an error, before
     // the BAM is read.
@@ -709,8 +718,7 @@ pub fn process_bam_parallel(
         (Some(genome), Some(_)) => Some(match contig_names.autosomes() {
             Err(why) => Err(why),
             Ok(_) => Ok(py.allow_threads(|| {
-                let mask = gc_mask.as_ref().map(Py::get);
-                Fitting::new(Path::new(&fasta_path), genome, targets, blacklist, mask, gc_expected.as_deref())
+                Fitting::new(Path::new(&fasta_path), genome, targets, blacklist, gc_mask, gc_expected.as_deref())
             }).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("{e:#}")))?),
         }),
         (None, _) => None,
@@ -722,6 +730,7 @@ pub fn process_bam_parallel(
         filter: FilterPolicy { mapq, min_len, max_len, skip_duplicates, require_proper_pair },
         blacklist,
         targets,
+        captured: targets.and(gc_mask), // a whole genome's list is of places no read can be placed in
         kmer,
         count_motifs: output_motif_prefix.is_some(),
         output_bed: output_bed_path.is_some(),
@@ -950,6 +959,7 @@ mod tests {
                 },
                 blacklist: Some(&blacklist),
                 targets: Some(&targets),
+                captured: Some(&mask),
                 kmer: 4,
                 count_motifs: false,
                 output_bed: true,
@@ -986,7 +996,11 @@ mod tests {
             let (start, end): (u64, u64) = (field[1].parse().unwrap(), field[2].parse().unwrap());
             let gc: Option<u16> = field[4].parse().ok();
             let on_target = panel.targets.overlaps(field[0], start, end);
-            if on_target == (territory.population() == "on-target") && (gc.is_none() || end - start > 1_000) {
+            let captured = panel.mask.overlaps(field[0], start, end);
+            assert_eq!(field[5], if captured { "1" } else { "0" }, "{line}");
+            // Off target, a fragment on a captured repeat counts as 1, with a key or without.
+            let weighed = on_target || !captured;
+            if on_target == (territory.population() == "on-target") && weighed && (gc.is_none() || end - start > 1_000) {
                 unplaced += 1;
             }
             match gc {
@@ -1029,7 +1043,8 @@ mod tests {
             let support = CellSet::from_expected(&expected, SUPPORT_SHARE).unwrap();
             let files = [panel.dir.path().join("extracted.parquet"), panel.dir.path().join("again.parquet")];
             panel.models[population].write_parquet(&files[0]).unwrap();
-            fit(&tally, &expected, &support, &FitConfig::default()).unwrap().write_parquet(&files[1]).unwrap();
+            let config = FitConfig::of_population(population == "on_target");
+            fit(&tally, &expected, &support, &config).unwrap().write_parquet(&files[1]).unwrap();
             let [extracted, again] = files.map(|path| std::fs::read(path).unwrap());
             assert!(extracted == again, "{population}: {} fragments in the BED's tally, {} in the run's",
                     tally.total(), panel.models[population].fit_fragments());

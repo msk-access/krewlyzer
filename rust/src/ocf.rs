@@ -462,7 +462,7 @@ impl FragmentConsumer for OcfConsumer {
     fn consume(&mut self, fragment: &Fragment) {
         // Panel mode: a fragment over a target is on-target; without targets none is
         let on_target = self.targets.as_ref().is_some_and(|t| t.covers(fragment));
-        let Some(weight) = self.models.weight(fragment.length, fragment.gc_count, on_target) else { return };
+        let Some(weight) = self.models.weight(fragment, on_target) else { return };
         
         if let Some(tree) = self.trees.get(&fragment.chrom_id) {
             let start = fragment.start as i32;
@@ -754,7 +754,7 @@ mod split_table_tests {
 
     fn fragment(chrom_map: &mut ChromosomeMap, start: u64, end: u64) -> Fragment {
         let chrom_id = chrom_map.get_id("1");
-        Fragment { chrom_id, start, end, length: end - start, gc: Some(0.5), gc_count: None }
+        Fragment { chrom_id, start, end, length: end - start, gc: Some(0.5), gc_count: None, captured: false }
     }
 
     fn plant(dir: &Path) {

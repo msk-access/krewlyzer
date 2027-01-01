@@ -162,8 +162,8 @@ impl<C: FragmentConsumer> FragmentAnalyzer<C> {
 /// The fragment on one line of the BED, or what is wrong with the line.
 fn parse_line(line: &str, chrom_map: &mut ChromosomeMap) -> Result<Fragment, String> {
     let fields: Vec<&str> = line.split('\t').collect();
-    let &[chrom, start, end, gc, gc_count] = fields.as_slice() else {
-        return Err(format!("it has {} columns, not 5", fields.len()));
+    let &[chrom, start, end, gc, gc_count, captured] = fields.as_slice() else {
+        return Err(format!("it has {} columns, not 6", fields.len()));
     };
     let start: u64 = start.parse().map_err(|_| "its start is not a whole number")?;
     let end = end.parse().ok().filter(|&end: &u64| end >= start).ok_or("its end is not a whole number from its start on")?;
@@ -178,9 +178,14 @@ fn parse_line(line: &str, chrom_map: &mut ChromosomeMap) -> Result<Fragment, Str
         n => Some(n.parse().ok().filter(|&n| u64::from(n) + 2 * u64::from(DEFAULT_TRIM_K) <= length)
             .ok_or("its GC count is not a whole number of the bases counted")?),
     };
+    let captured = match captured {
+        "0" => false,
+        "1" => true,
+        _ => return Err("it does not say with 0 or 1 whether it is on a captured repeat".to_string()),
+    };
     // The contig by the rule every region and targets reader names it with.
     let chrom_id = chrom_map.get_id(norm_chrom(chrom));
-    Ok(Fragment { chrom_id, start, end, length, gc, gc_count })
+    Ok(Fragment { chrom_id, start, end, length, gc, gc_count, captured })
 }
 
 #[cfg(test)]
@@ -235,7 +240,7 @@ mod tests {
         let mut bed = tempfile::NamedTempFile::new().unwrap();
         for i in 0..FRAGMENTS {
             let gc = ((i * 2_654_435_761) % 1_000_003) as f64 / 1_000_003.0;
-            writeln!(bed, "chr1\t{}\t{}\t{}\t.", i * 10, i * 10 + 167, gc).unwrap();
+            writeln!(bed, "chr1\t{}\t{}\t{}\t.\t0", i * 10, i * 10 + 167, gc).unwrap();
         }
         bed.flush().unwrap();
         let one = summed_on(1, bed.path());
@@ -280,35 +285,37 @@ mod tests {
     }
 
     /// A line extraction did not write says nothing of its fragment's GC: read as GC 0, or left out,
-    /// it would change the sample without a word. A BED from before the GC count is such a file.
+    /// it would change the sample without a word. A BED from before the GC count, or before the captured repeats, is such a file.
     #[test]
     fn a_line_that_cannot_be_read_is_an_error_naming_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("S.bed");
-        let good = "chr1\t100\t267\t0.4500\t66";
+        let good = "chr1\t100\t267\t0.4500\t66\t0";
         let read = |line: &str| {
             std::fs::write(&path, format!("{good}\n{line}\n{good}\n")).unwrap();
             count(&path).map_err(|e| e.to_string())
         };
-        for (line, want) in [(good, 3), ("chr1\t100\t267\t0.4500\t.", 3), ("chr1\t100\t267\tNA\t.", 3), ("", 2)] {
+        for (line, want) in [(good, 3), ("chr1\t100\t267\t0.4500\t.\t0", 3), ("chr1\t100\t267\tNA\t.\t1", 3), ("", 2)] {
             assert_eq!(read(line), Ok(want), "{line:?}");
         }
         let mut wrong = Vec::new();
         for (line, what) in [
-            ("chr1\t100\t267\t0.4500", "4 columns"),
-            ("chr1\t100\t267\t0.4500\t66\t1.0", "6 columns"),
-            ("chr1\tx\t267\t0.4500\t66", "start"),
-            ("chr1\t100\t-1\t0.4500\t66", "end"),
-            ("chr1\t100\t99\t0.4500\t66", "end"),
-            ("chr1\t100\t267\tabc\t66", "GC fraction"),
-            ("chr1\t100\t267\t\t66", "GC fraction"),
-            ("chr1\t100\t267\tNaN\t66", "GC fraction"),
-            ("chr1\t100\t267\t1.5\t66", "GC fraction"),
-            ("chr1\t100\t267\t0.4500\tx", "GC count"),
-            ("chr1\t100\t267\t0.4500\t-1", "GC count"),
-            ("chr1\t100\t267\t0.4500\t", "GC count"),
-            ("chr1\t100\t267\t0.4500\t0.45", "GC count"),
-            ("chr1\t100\t267\t0.4500\t148", "GC count"), // of the 147 bases that are counted
+            ("chr1\t100\t267\t0.4500\t66", "5 columns"),
+            ("chr1\t100\t267\t0.4500\t66\t0\t1.0", "7 columns"),
+            ("chr1\t100\t267\t0.4500\t66\t", "captured repeat"),
+            ("chr1\t100\t267\t0.4500\t66\t2", "captured repeat"),
+            ("chr1\tx\t267\t0.4500\t66\t0", "start"),
+            ("chr1\t100\t-1\t0.4500\t66\t0", "end"),
+            ("chr1\t100\t99\t0.4500\t66\t0", "end"),
+            ("chr1\t100\t267\tabc\t66\t0", "GC fraction"),
+            ("chr1\t100\t267\t\t66\t0", "GC fraction"),
+            ("chr1\t100\t267\tNaN\t66\t0", "GC fraction"),
+            ("chr1\t100\t267\t1.5\t66\t0", "GC fraction"),
+            ("chr1\t100\t267\t0.4500\tx\t0", "GC count"),
+            ("chr1\t100\t267\t0.4500\t-1\t0", "GC count"),
+            ("chr1\t100\t267\t0.4500\t\t0", "GC count"),
+            ("chr1\t100\t267\t0.4500\t0.45\t0", "GC count"),
+            ("chr1\t100\t267\t0.4500\t148\t0", "GC count"), // of the 147 bases that are counted
         ] {
             match read(line) {
                 Ok(n) => wrong.push(format!("{line:?}: read as {n} fragments, without an error")),

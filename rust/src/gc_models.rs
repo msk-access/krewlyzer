@@ -12,6 +12,7 @@ use anyhow::{anyhow, Context, Result};
 use log::info;
 use pyo3::prelude::*;
 
+use crate::bed::Fragment;
 use crate::blacklist::Blacklist;
 use crate::gc_model::{fit, CellSet, FitConfig, FitError, GcGrid, GcKey, GcModel, Tally, DEFAULT_TRIM_K, SUPPORT_SHARE};
 use crate::gc_reference::{off_target_territory, on_target_territory, ExpectedTable, ModelReference, Territory};
@@ -48,8 +49,8 @@ pub struct Counted {
 struct Population {
     /// Those its model is fitted on.
     tally: Tally,
-    /// Those of all its fragments that no model has a weight for: their GC count is not known, or
-    /// their length is none of the model's.
+    /// Those of all its fragments that [`GcModels::weight`] has no weight for: their GC count is not
+    /// known, or their length is none of the model's.
     unplaced: u64,
 }
 
@@ -98,9 +99,9 @@ impl Fitting {
     /// Fit each population's model on the fragments `counted` for it.
     pub fn fit(self, counted: Counted) -> Result<HashMap<&'static str, GcFit>> {
         let Self { genome, reference, off_target, on_target } = self;
-        let mut fits = HashMap::from([(key(false), counted.off_target.fit(off_target, &reference, &genome)?)]);
+        let mut fits = HashMap::from([(key(false), counted.off_target.fit(false, off_target, &reference, &genome)?)]);
         if let Some((population, against)) = counted.on_target.zip(on_target) {
-            fits.insert(key(true), population.fit(against, &reference, &genome)?);
+            fits.insert(key(true), population.fit(true, against, &reference, &genome)?);
         }
         Ok(fits)
     }
@@ -108,12 +109,14 @@ impl Fitting {
 
 impl Counted {
     /// Count a fragment of `length` bp and of GC count `gc`; `fitted` is whether its model is fitted
-    /// on it ([`Fitting::takes`]).
-    pub fn add(&mut self, on_target: bool, length: u64, gc: Option<u16>, fitted: bool) -> Result<()> {
+    /// on it ([`Fitting::takes`]), and `captured` whether it is on a captured repeat.
+    pub fn add(&mut self, on_target: bool, length: u64, gc: Option<u16>, captured: bool, fitted: bool) -> Result<()> {
         let population = if on_target { self.on_target.as_mut() } else { Some(&mut self.off_target) };
         let Some(Population { tally, unplaced }) = population else { return Ok(()) };
         let key = gc.and_then(|gc| Some(GcKey { length: u16::try_from(length).ok()?, gc }));
-        *unplaced += u64::from(key.is_none_or(|key| tally.counts().index(key.length, key.gc).is_none()));
+        *unplaced += u64::from(
+            !counts_as_one(captured, on_target) && key.is_none_or(|key| tally.counts().index(key.length, key.gc).is_none()),
+        );
         match key {
             Some(key) if fitted => tally.add(key, 1).map(|_| ()),
             None if fitted => {
@@ -126,8 +129,8 @@ impl Counted {
 }
 
 impl Population {
-    fn fit(self, against: Against, reference: &ModelReference, genome: &str) -> Result<GcFit> {
-        let (config, tally) = (FitConfig::default(), self.tally);
+    fn fit(self, on_target: bool, against: Against, reference: &ModelReference, genome: &str) -> Result<GcFit> {
+        let (config, tally) = (FitConfig::of_population(on_target), self.tally);
         let model = match (config.enough(tally.total()), against.saved) {
             (Err(too_few), _) => Err(too_few), // and no need to count what it is fitted against
             (Ok(()), saved) => {
@@ -223,6 +226,13 @@ impl GcFit {
     }
 }
 
+/// Whether a fragment counts as 1 beside a model. Off target on a captured repeat it does: that model
+/// is fitted on other DNA, and says nothing of what the probes pull in. On target that is what the
+/// model is fitted on.
+fn counts_as_one(captured: bool, on_target: bool) -> bool {
+    captured && !on_target
+}
+
 /// The GC models a run's features weigh its fragments by: the files extraction wrote beside the BED.
 ///
 /// A population without a model runs uncorrected. The other population's never stands in for it: its
@@ -244,13 +254,15 @@ impl GcModels {
         Ok(Self { off_target: load(off_target, "off-target")?, on_target: load(on_target, "on-target")? })
     }
 
-    /// The weight of a fragment of `length` bp and of GC count `gc_count`, by its own population's
-    /// model: 1 where that population has none. `None` for a fragment its model has no weight for: its
-    /// GC count is not known, or its length is none of the model's. No weighted value takes it in.
-    pub fn weight(&self, length: u64, gc_count: Option<u16>, on_target: bool) -> Option<f64> {
+    /// The weight of a fragment by its own population's model: 1 where that population has none, and
+    /// off target on a captured repeat. `None` for a fragment its model has no weight for: its GC
+    /// count is not known, or its length is none of the model's. No weighted value takes it in.
+    pub fn weight(&self, fragment: &Fragment, on_target: bool) -> Option<f64> {
         match if on_target { &self.on_target } else { &self.off_target } {
-            Some(model) => model.weight(u16::try_from(length).ok()?, gc_count),
-            None => Some(1.0),
+            Some(model) if !counts_as_one(fragment.captured, on_target) => {
+                model.weight(u16::try_from(fragment.length).ok()?, fragment.gc_count)
+            }
+            _ => Some(1.0),
         }
     }
 

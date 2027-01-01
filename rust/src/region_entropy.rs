@@ -359,7 +359,7 @@ impl FragmentConsumer for RegionEntropyConsumer {
     }
 
     fn consume(&mut self, frag: &Fragment) {
-        let Some(weight) = self.models.weight(frag.length, frag.gc_count, self.on_target) else { return };
+        let Some(weight) = self.models.weight(frag, self.on_target) else { return };
         if let Some(tree) = self.trees.get(&frag.chrom_id) {
             let start = frag.start as i32;
             let end = (frag.end - 1) as i32; // closed interval
@@ -863,7 +863,7 @@ mod population_tests {
         let mut p = PopulationEntropy::new(sites(dir.path(), panel, &mut chrom_map), GcModels::default());
         let chrom_id = chrom_map.get_id("1");
         for (start, end) in [(110, 140), (140, 175)] {
-            p.consume(&Fragment { chrom_id, start, end, length: end - start, gc: Some(0.5), gc_count: None });
+            p.consume(&Fragment { chrom_id, start, end, length: end - start, gc: Some(0.5), gc_count: None, captured: false });
         }
         p
     }
@@ -922,7 +922,7 @@ mod population_tests {
         let mut chrom_map = ChromosomeMap::new();
         let mut p = PopulationEntropy::new(sites(dir.path(), true, &mut chrom_map), GcModels::default());
         let chrom_id = chrom_map.get_id("1");
-        p.consume(&Fragment { chrom_id, start: 110, end: 140, length: 30, gc: Some(0.5), gc_count: None });
+        p.consume(&Fragment { chrom_id, start: 110, end: 140, length: 30, gc: Some(0.5), gc_count: None, captured: false });
         let names = ["s.TFBS.tsv", "s.TFBS.sync.tsv", "s.TFBS.ontarget.tsv", "s.TFBS.ontarget.sync.tsv"];
         for name in names {
             std::fs::write(dir.path().join(name), "earlier run\n").unwrap();

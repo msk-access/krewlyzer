@@ -146,25 +146,26 @@ to lower memory, lower `--threads`.
 
 ### The Fragment BED
 
-`{sample}.bed.gz` has five tab-separated columns and no header, sorted by contig and start:
+`{sample}.bed.gz` has six tab-separated columns and no header, sorted by contig and start:
 
 | Column | Description |
 |--------|-------------|
 | `chrom`, `start`, `end` | The fragment, 0-based and half-open |
 | `gc` | GC fraction of all its bases on the reference, to 4 decimals. `NA` where the reference has no A, C, G or T there, or lacks the contig |
 | `gc_count` | How many of its bases are G or C, without the outer 10 on each side: with the length, what the [GC model](../../guides/gc-correction.md) looks it up by. `.` where one of the bases counted is unknown (N), or fewer than 20 are left to count |
+| `captured_repeat` | `1` where the fragment shares a base with a repeat that the panel's probes also capture ([listed for XS1 and XS2 on hg19](../../guides/gc-correction.md)), else `0`. Off target such a fragment counts as 1 in every GC-weighted value. `0` throughout without targets, or without a list for them |
 
 Every feature but the motifs, mFSD and UXM is computed from this file. A line that is not of this form
-is an error that names it, and no table is written. So is a BED of an earlier version, which has four
+is an error that names it, and no table is written. So is a BED of an earlier version, which has fewer
 columns: extract the sample again.
 
 ### The Fragments File
 
-The BED keeps five values of each fragment. `--fragment-export` also
+The BED keeps six values of each fragment. `--fragment-export` also
 writes `{sample}.fragments.parquet`, with what else the fragment's two reads say of it: how they
 align, their qualities, clips and first 8 bases, the raw reads behind a consensus read, and the
 fragment's distance to the nearest target. Row *i* of the file is line *i* of the BED.
-[Output files](../../reference/output-files.md#fragments) lists its 49 columns and shows how to read
+[Output files](../../reference/output-files.md#fragments) lists its 50 columns and shows how to read
 one region of it.
 
 - No feature is computed from it, and no other output changes when it is written.

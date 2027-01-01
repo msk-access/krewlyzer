@@ -42,7 +42,12 @@ blacklist depends on the run:
   have no such list: their off-target model may take that capture for GC bias, and the log says so.
 
 These regions decide what a model is fitted on, not what it weights: a fragment on chromosome X or near
-a target gets its weight from the same model.
+a target gets its weight from the same model. Captured repeats are the one exception.
+
+**Captured repeats.** Off target, a fragment that shares a base with a repeat on the assay's list counts
+as 1 in every GC-weighted value. The probes pulled it in, so its number says more about the capture than
+about GC, and the off-target model, fitted on other DNA, does not describe it. The BED's sixth column
+marks these fragments, on all chromosomes. On target they are weighted like any other.
 
 A saved table of these counts is used only for the reference and regions it was counted for; otherwise
 the run counts anew. At each length, only the GC counts holding 99.5% of the windows are fitted: the
@@ -62,10 +67,11 @@ autosomes' bases.
    total. For a length that borrows, the mean is over the fragments behind it: its own few would
    pull their weights back to 1. Its total can move a little.
 
-**What has no weight.** Below 100,000 fragments in its regions, a population has no model. With a
+**What has no weight.** A population needs a number of fragments in its regions for a model: 25,000
+for a whole genome or for a panel's off-target fragments, 100,000 for the on-target ones. With a
 model, a fragment without a key, or of a length outside it, has no weight: it is left out of every
-GC-weighted value, never counted as 1. mFSD's raw counts still hold it, and the sample's record says
-how many there were (`gc_unweighted_fragments_*`).
+GC-weighted value, never counted as 1 (off target on a captured repeat it is). mFSD's raw counts
+still hold it, and the sample's record says how many there were (`gc_unweighted_fragments_*`).
 
 **What a model says of itself.** The share of weight taken from the support's edge or held at the cap,
 the share of fragments at lengths that borrowed, and, for each length, the SD used and the fragments
@@ -195,8 +201,8 @@ turned correction off over an extraction that fitted a model. The single `mfsd` 
 
 !!! warning "Samples from an earlier release"
     Every GC-weighted value changes with this model, so values from before and after it cannot be
-    compared. A BED from an earlier release has no `gc_count` column and is refused: extract the sample
-    again. Up to 0.9.2, panel WPS, every TFBS and ATAC table, and gene FSC also ran **without GC
+    compared. A BED from an earlier release has no `gc_count` and no `captured_repeat` column and is
+    refused: extract the sample again. Up to 0.9.2, panel WPS, every TFBS and ATAC table, and gene FSC also ran **without GC
     correction** under `--output-format parquet` or `--compress` (the Nextflow default), while the PON's
     donors were corrected.
 
@@ -250,7 +256,7 @@ taking their ratio.
 | `extract_motif.rs` | Counts the GC of each fragment it writes, and hands the fits their counts |
 | `gc_reference.rs` | The regions a model is fitted against, and the windows expected there |
 | `gc_model.rs` | The fit, the model's file, and its hash |
-| `gc_models.rs` | A run's one or two models. `GcModels::weight` gives every feature a fragment's weight: 1 without a model, none for a fragment its model has no weight for |
+| `gc_models.rs` | A run's one or two models. `GcModels::weight` gives every feature a fragment's weight: 1 without a model and, off target, on a captured repeat; none for a fragment its model has no weight for |
 | `core/gc_assets.py` | Which regions a run leaves out, which models it uses, and the warnings |
 
 Why this model, and the measurements behind each choice, is in

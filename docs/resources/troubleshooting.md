@@ -175,8 +175,8 @@ before its pass over the BAM, rather than writing no model.
    ```
 
 ### "No off-target GC model" or "No on-target GC model"
-**Cause**: The warning says why: most often fewer than 100,000 fragments in the regions the model is
-fitted against. That population's fragments then count uncorrected in every table, and a PON is
+**Cause**: The warning says why: most often too few fragments in the regions the model is fitted
+against (100,000 are needed on target, 25,000 otherwise). That population's fragments then count uncorrected in every table, and a PON is
 refused for the sample.
 
 **Solutions**:

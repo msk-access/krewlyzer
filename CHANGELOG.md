@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - **`--fragment-export` on `extract` and `run-all`: a file with a row for each fragment (#92).**
-  `{sample}.fragments.parquet` has one row for each line of the BED, in its order, and 49 columns
+  `{sample}.fragments.parquet` has one row for each line of the BED, in its order, and 50 columns
   with what the fragment's two reads say of it: how they joined, their spans, indels, MAPQ, base
   quality, `NM` and `AS`; the soft- and hard-clipped bases at each end; the first 8 bases of each
   read, and how many differ from the reference; the raw reads of each strand behind a consensus read
@@ -45,7 +45,8 @@ All notable changes to this project will be documented in this file.
   pins. `docs/guides/gc-correction.md` describes the model.
   The data folder gains what it leaves out of its regions: for a whole genome, the places a
   100-base read cannot be placed in (hg19 and hg38, from UCSC's tracks); for XS1 and XS2, the
-  off-target repeats their probes also capture (hg19). It also gains the counted windows of XS1,
+  off-target repeats their probes also capture (hg19), on chromosomes 1-22, X and Y, with the 375
+  families they are of (`captured_families.txt`, `scripts/add_captured_repeats.py`). It also gains the counted windows of XS1,
   XS2 and whole genomes on hg19, so that a run need not count them.
 - **Extraction fits that GC model for each population of fragments (#92).** With GC correction on it
   writes `{sample}.gc_model.parquet` and, for a panel, `{sample}.gc_model.ontarget.parquet`, fitted on
@@ -279,6 +280,12 @@ All notable changes to this project will be documented in this file.
   - A fragment without a weight (an unknown base among those counted, or a length outside 40-1,000 bp)
     is left out of GC-weighted values. It counted as 1. mFSD's raw counts still hold it, and the record
     says how many there were.
+  - **XS1 and XS2: off target, a fragment on a repeat that the probes also capture counts as 1.** How
+    many such fragments a sample holds follows the capture, which differs several-fold between samples,
+    and the off-target model is fitted on other DNA. Most off-target fragments of these panels are on
+    such repeats. `krewlyzer mfsd` finds the list by `--assay`, and warns without one.
+  - A model needs 25,000 fragments for a whole genome or off target, and 100,000 on target. Below that
+    the population has none.
   - Gene FSC of a whole genome is corrected, with the genome-wide model.
   - A population without a model is warned about once for each run, with the reason, by whichever
     command finds it. A model whose hash is not the one the sample's record names stops the run.
@@ -288,15 +295,16 @@ All notable changes to this project will be documented in this file.
     `--gc-model`.
   - Entries of this section that speak of GC factor tables describe what the models replaced. Their
     rules hold for the models: only extraction fits one, beside its BED, and none outlives that BED.
-- **The fragment BED has a fifth column, each fragment's GC count, and a fragment of unknown GC no
-  longer has GC 0 (#92, breaking).** `gc_count` is how many of the fragment's bases are G or C,
+- **The fragment BED has two more columns, and a fragment of unknown GC no longer has GC 0 (#92,
+  breaking).** `captured_repeat` is 1 where the fragment shares a base with a repeat that the panel's
+  probes also capture. `gc_count` is how many of the fragment's bases are G or C,
   without the outer 10 on each side: with the length, what the new GC model looks a fragment up by.
   It is `.` where the reference does not know one of those bases. The GC fraction beside it is `NA`
   where the reference knows none of the fragment's bases; it was 0, which nothing told from a
   measured 0. `mean_gc` in `fsc_counts` leaves such fragments out, and is empty for a bin without a
   known GC, where it was 0. **A BED of an earlier version is refused: extract the sample again.** A
   line that cannot be read is an error that names it. Such lines were skipped, or counted at GC 0,
-  without a word. `{sample}.fragments.parquet` has the column too.
+  without a word. `{sample}.fragments.parquet` has both columns too.
 - **`build-gc-reference` counts what the new GC model is fitted against (breaking).** It writes one
   file, `{genome}.{assay}.gc_expected.parquet`, in place of `valid_regions_{genome}.bed.gz` and
   `ref_genome_GC_{genome}.parquet`. `--genome`, `--assay` and `--target-regions` say which regions it is for; `--bin-size` and

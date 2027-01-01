@@ -129,7 +129,7 @@ ACCESS_001,/path/to/sample.all_unique.bam,/path/to/sample.duplex.bam,,,,/path/to
 | `--output` | `-o` | PATH | *required* | Output directory |
 | `--sample-name` | `-s` | TEXT | | Override sample name |
 | `--reference` | `-g` | PATH | | Reference FASTA for GC correction |
-| `--gc-model` | | PATH | | extract's off-target (genome-wide) GC model: weights every fragment not on a target. Needs `--reference` |
+| `--gc-model` | | PATH | | extract's off-target (genome-wide) GC model: weights every fragment not on a target. Needs `--reference`, and on a panel the sample's `--assay`, which names the captured repeats where a fragment counts as 1 |
 | `--gc-model-ontarget` | | PATH | | extract's on-target GC model on a panel: weights the fragments on a target. Refused without targets |
 | `--target-regions` | `-T` | PATH | | Target BED: a fragment sharing a base with a target is on target |
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for its bundled targets |
@@ -430,7 +430,7 @@ $$
 |--------------|---------|-------------|
 | **Variant Info** (5) | `Chrom`, `Pos`, `Ref`, `Alt`, `VarType` | Variant coordinates and type |
 | **Raw Counts** (5) | `REF_Count`, `ALT_Count`, `NonREF_Count`, `N_Count`, `Total_Count` | Fragment counts per allele class |
-| **GC-Weighted Counts** (5) | `REF_Weighted`, `ALT_Weighted`, `NonREF_Weighted`, `N_Weighted`, `VAF_GC_Corrected` | GC-bias corrected counts and VAF. A fragment the GC model has no weight for is in the raw counts only |
+| **GC-Weighted Counts** (5) | `REF_Weighted`, `ALT_Weighted`, `NonREF_Weighted`, `N_Weighted`, `VAF_GC_Corrected` | GC-bias corrected counts and VAF. A fragment the GC model has no weight for is in the raw counts only. Off target, one on a repeat that the assay's probes also capture counts as 1 |
 | **Log-Likelihood Ratio** (2) | `ALT_LLR`, `REF_LLR` | Log-likelihood ratios (useful for low-N duplex variants where KS unreliable) |
 | **Mean Sizes** (4) | `REF_MeanSize`, `ALT_MeanSize`, `NonREF_MeanSize`, `N_MeanSize` | Mean fragment size per allele class |
 | **KS Tests** (18) | `Delta_*/KS_*/KS_Pval_*` × 6 allele pairings | Kolmogorov–Smirnov distance + p-value for: ALT-REF, ALT-NonREF, REF-NonREF, ALT-N, REF-N, NonREF-N |

@@ -1027,7 +1027,7 @@ impl FragmentConsumer for WpsConsumer {
                 return;
             }
             // The GC weight of the fragment's population's model
-            let Some(gc_weight) = self.models.weight(fragment.length, fragment.gc_count, on_target) else { return };
+            let Some(gc_weight) = self.models.weight(fragment, on_target) else { return };
             
             // Now update accumulators
             for region_idx in matches {
@@ -2770,7 +2770,7 @@ mod reach_mask_tests {
             let chrom_id = chrom_map.get_id("1");
             for length in (cfg.tf_min..=cfg.tf_max).chain(cfg.nuc_secondary_min..=cfg.nuc_secondary_max) {
                 for start in 50_001 - length..50_100 {
-                    c.consume(&Fragment { chrom_id, start, end: start + length, length, gc: Some(0.5), gc_count: None });
+                    c.consume(&Fragment { chrom_id, start, end: start + length, length, gc: Some(0.5), gc_count: None, captured: false });
                 }
             }
             let out = dir.path().join("panel.parquet");
@@ -3277,7 +3277,7 @@ mod population_tests {
         let mut c = WpsBackgroundConsumer::new(alus, &mut chrom_map, targets, WpsConfig::default());
         for &(start, length) in fragments {
             let chrom_id = chrom_map.get_id("1");
-            c.consume(&Fragment { chrom_id, start, end: start + length, length, gc: Some(0.5), gc_count: None });
+            c.consume(&Fragment { chrom_id, start, end: start + length, length, gc: Some(0.5), gc_count: None, captured: false });
         }
         let (nuc, tf, ..) = &c.accumulators["Global_All"];
         (nuc.clone(), tf.clone())
@@ -3348,7 +3348,7 @@ mod population_tests {
         );
         for &start in fragments {
             let chrom_id = chrom_map.get_id("1");
-            c.consume(&Fragment { chrom_id, start, end: start + 167, length: 167, gc: Some(0.5), gc_count: None });
+            c.consume(&Fragment { chrom_id, start, end: start + 167, length: 167, gc: Some(0.5), gc_count: None, captured: false });
         }
         c.accumulators.get(&0).map(|acc| acc.wps_long.clone())
     }

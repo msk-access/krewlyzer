@@ -17,10 +17,11 @@ Panel mode addresses both by:
 
 ### GC Assets
 
-XS1 and XS2 on hg19 come with the list of repeats their probes also capture, which the off-target GC
-model leaves out, and with the counts that model is fitted against. Another panel needs only its
-targets BED: its off-target model is then fitted without such a list, which the log says, and each run
-makes the counts, which takes minutes, unless
+XS1 and XS2 on hg19 come with the list of repeats their probes also capture, and with the counts the
+off-target GC model is fitted against. That model leaves those repeats out, and an off-target fragment
+on one [counts as 1](gc-correction.md#how-it-works). Another panel needs only its
+targets BED: its off-target model is then fitted without such a list, which the log says, and weighs
+every off-target fragment. Each run makes the counts, which takes minutes, unless
 [`build-gc-reference`](gc-correction.md#building-gc-reference-assets) has saved them.
 
 ### At PON Build Time

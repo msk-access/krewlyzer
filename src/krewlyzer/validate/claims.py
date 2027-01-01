@@ -360,10 +360,16 @@ CLAIMS: Tuple[Claim, ...] = (
         "raw weights are capped to [1/10, 10] before each length is normalised (GC guide)",
     ),
     Claim(
-        "gc_model.min_fit_fragments",
+        "gc_model.min_fit_fragments_off_target",
+        "25_000",
+        RustConst("gc_model.rs", "MIN_FIT_FRAGMENTS_OFF_TARGET"),
+        "below this many fragments there is no off-target model (GC guide)",
+    ),
+    Claim(
+        "gc_model.min_fit_fragments_on_target",
         "100_000",
-        RustConst("gc_model.rs", "MIN_FIT_FRAGMENTS"),
-        "below this many fragments there is no model, not weights of 1 (GC guide)",
+        RustConst("gc_model.rs", "MIN_FIT_FRAGMENTS_ON_TARGET"),
+        "below this many fragments there is no on-target model (GC guide)",
     ),
     Claim(
         "gc_model.truth_share",

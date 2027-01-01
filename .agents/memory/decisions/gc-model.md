@@ -42,8 +42,8 @@ more. A weight of 1 reads as "no bias here".
   (`gc_reference.rs`, `Territory`): on an autosome, touching no excluded interval and, on target,
   touching a target. X and Y are left out, for a sample's copies of them would read as GC bias.
 - **What is excluded off target** (`gc_assets.py`, `resolve_off_target_territory`): the blacklist; for
-  a panel, 1,000 bp round each target (see "How far from a target") and the repeats its probes also capture; for a whole genome,
-  the places a 100-base read cannot be placed in (see "Places no read can be placed in").
+  a panel, 1,000 bp round each target (see "How far from a target") and the repeats its probes also
+  capture (see "Captured repeats"); for a whole genome, the places a 100-base read cannot be placed in (see "Places no read can be placed in").
 - **A model names the reference it was fitted against** by a checksum of its autosomes' bases
   (`gc_reference.rs`, `ModelReference`), not by their names and lengths, which a masked or patched
   copy shares. Every letter but A, C, G and T is hashed as N, the way the key reads it.
@@ -54,10 +54,12 @@ more. A weight of 1 reads as "no bias here".
 - **Raw weights are capped at 10-fold** either way, before each length is normalised.
 - **What the model cannot place has no weight.** An unresolved GC, or a cell outside the model, gives
   no value, never 1: the fragment is left out of weighted values, kept in mFSD's raw counts and counted
-  in the record. Below 100,000 fragments there is no model.
+  in the record.
+- **A model needs 25,000 fragments off target and for a whole genome, 100,000 on target** (see "Fragments
+  for a fit").
 - **The territory decides what is fitted, not what is weighted.** A fragment on X, or within 1,000 bp of
   a target, takes its weight from its population's model. A population without one is not corrected, and
-  never takes the other's.
+  never takes the other's. One exception: off target, a fragment on a captured repeat counts as 1.
 - **The trim and the bandwidths** (10 bp; 5 bp and 0.02) were compared with others on the held-out
   chromosomes of XS1 and XS2 samples (December 2026). None gained the 1% asked for in both panels.
 - **A length with few fragments borrows**, and the model covers 40-1,000 bp (see "Lengths with few
@@ -69,7 +71,7 @@ more. A weight of 1 reads as "no bias here".
 
 ## Lengths with few fragments
 
-The 100,000 is for all lengths together, so a length can have a handful. A length with fewer than 2,512
+The number a fit needs is for all lengths together, so a length can have a handful. A length with fewer than 2,512
 fragments behind it, its neighbours' counted by the kernel, is smoothed over more of them (fit version
 2). On donors of both panels a length's weights are within 10% from 2,512 on (90th percentile, odd
 chromosomes against even).
@@ -156,6 +158,48 @@ WPS comes nearest to chance: 0.22% against 0.47% in XS2. In XS2 IGO samples, whi
 (0.37% against 0.31%). The spread between samples does not change (0.996 to 1.003 of what it was). So the values
 are no better and no worse. What changed is that the distance is measured, and that 0.9-1.3% more fragments
 are fitted. 200 bp moves the values as little, but the DNA between 200 and 1,000 bp is still captured.
+
+## Fragments for a fit
+
+100,000 was the limit for both populations until 1 January 2027, and nobody had measured it. Each sample's
+fragments were thinned to 25,000 and fitted, and its curve compared with the one its own full count gives.
+Beside it stands what a sample without a model could take instead: the healthy donors' curve. Median error
+of a weight (log2), own thin fit against the donors' curve; the rule, written first, asked the thin fit to be
+the nearer one in every group:
+
+| | XS1 healthy | XS1 clinical | XS1 IGO | XS2 healthy | XS2 clinical | XS2 IGO |
+|---|---|---|---|---|---|---|
+| Off target | .100 / .121 | .098 / .147 | .094 / .591 | .107 / .139 | .104 / .175 | .082 / .673 |
+| On target | **.101 / .054** | .096 / .108 | .093 / .130 | **.092 / .050** | **.094 / .073** | .096 / .155 |
+
+Off target it holds in all six, so the limit is 25,000; no sample had fewer. On target it fails in three, so the
+limit stays at 100,000, which no sample there comes near.
+
+## Captured repeats
+
+The probes of XS1 and XS2 also pull in repeats all over the genome: 87% and 98% of the off-target fragments
+of clinical samples lie on one. How many of a family a sample holds follows its capture: the same family
+differs 4.5- to 9.2-fold between XS1 samples and 1.9- to 2.7-fold between XS2 ones. That is not GC bias, so
+the off-target model is fitted without them, and its weight does not describe them.
+
+What to count them as was decided by a planted signal: a share of a place's own fragments was counted twice,
+each model fitted again, and the share of the signal left divided by the spread between samples. Counting
+as 1 is 1.00. The rule was written before the second half of the clinical samples was opened (1 January
+2027); median and 95% interval over 5 Mb windows, first half and second:
+
+| | XS1 | XS2 |
+|---|---|---|
+| The off-target model's weight | 1.10 [0.92, 1.34], 1.08 [0.94, 1.27] | 0.86 [0.71, 1.12], 0.75 [0.57, 1.00] |
+| Each family's own level, and GC | 1.22 [1.07, 1.56], 1.20 [1.02, 1.43] | 1.24 [1.03, 1.48], 1.31 [1.12, 1.54] |
+
+**They count as 1 in every weighted value**: the model's weight is not better in XS1, and worse in XS2 if
+anything. The depth of these repeats against their families' levels beats both, in both halves. It needs an
+index of each panel's families that is not shipped yet, and will be a column of its own beside the plain
+count, with the levels, for a family's own change in a cancer is divided away with its level. Measured for
+depth and for fragment sizes (no difference there); not for OCF, TFBS, ATAC, WPS and mFSD.
+
+Extraction writes the mark into the BED, once, so that no tool decides it again. mFSD reads the BAM and asks the
+same list. The list covers X and Y by the same families; the fit does not use them there.
 
 ## Why not the alternatives
 
