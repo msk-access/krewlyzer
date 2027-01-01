@@ -562,7 +562,7 @@ def _fragment_file(directory):
     with text.open("w") as fh:
         for i in range(200):
             start = 50_000 + i * 100
-            fh.write(f"chr1\t{start}\t{start + 167}\t0.45\t66\n")
+            fh.write(f"chr1\t{start}\t{start + 167}\t0.45\t66\t0\n")
     pysam.tabix_compress(str(text), str(directory / "S.bed.gz"), force=True)
     return directory / "S.bed.gz"
 

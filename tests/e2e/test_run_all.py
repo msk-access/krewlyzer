@@ -44,7 +44,7 @@ def create_dummy_data(temp_dir):
     with gzip.open(bed_gz, "wt") as f:
         for chrom, start, end, gc in fragments:
             counted = round(gc * (end - start - 20))
-            f.write(f"{chrom}\t{start}\t{end}\t{gc:.4f}\t{counted}\n")
+            f.write(f"{chrom}\t{start}\t{end}\t{gc:.4f}\t{counted}\t0\n")
 
     # 4. Dummy Resources (Bins, Arms, etc.)
     # We need valid resource files because the pipeline will read them.

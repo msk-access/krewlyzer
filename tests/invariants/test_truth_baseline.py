@@ -112,8 +112,15 @@ NOT_IN_THE_FILE = {
     "family_source",
     "reference_available",
 }
-#: Columns every case has alike. ``test_extraction_rules.py`` varies them.
-ALIKE = {"left_reverse", "right_reverse", "proper_pair", "is_duplicate"}
+#: Columns every case has alike. ``test_extraction_rules.py`` varies the reads' own, and
+#: ``test_gc_model_writes.py`` the captured repeats.
+ALIKE = {
+    "left_reverse",
+    "right_reverse",
+    "proper_pair",
+    "is_duplicate",
+    "captured_repeat",
+}
 
 
 def _as_exported(name, value):

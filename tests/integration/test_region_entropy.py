@@ -111,7 +111,7 @@ class TestRegionEntropyOutput:
                 start = 1000 + i * 200
                 end = start + 167
                 gc = 0.4 + (i % 10) * 0.02
-                f.write(f"chr1\t{start}\t{end}\t{gc:.4f}\t{round(gc * 147)}\n")
+                f.write(f"chr1\t{start}\t{end}\t{gc:.4f}\t{round(gc * 147)}\t0\n")
 
         return bed_file
 

@@ -497,6 +497,7 @@ def _truth(case: Case, left: _Built, right: _Built, seqs: Dict[str, str]) -> Dic
         "consensus_error": fgbio[2] if fgbio else None,
         "gc": _gc(seqs, case.chrom, case.start, case.end),
         "gc_count": gc_count(seqs, case.chrom, case.start, case.end),
+        "captured_repeat": False,  # no run on it is given a list of them
         "target_overlap_bp": overlap,
         "target_distance": distance,
         "reference_available": case.chrom in seqs,
