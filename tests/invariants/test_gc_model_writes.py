@@ -18,6 +18,7 @@ from pathlib import Path
 import pyarrow.parquet as pq
 import pytest
 
+import krewlyzer
 from conftest import requires_data
 from krewlyzer import _core
 from krewlyzer.assets import AssetManager
@@ -94,7 +95,7 @@ def test_a_panel_gets_one_model_for_each_population_on_any_number_of_threads(
     of their tables, which a model's file does not follow."""
     env = {
         **os.environ,
-        "PYTHONPATH": str(Path(__file__).parents[2] / "src"),
+        "PYTHONPATH": str(Path(krewlyzer.__file__).resolve().parents[1]),
     }
     runs = {
         threads: subprocess.Popen(
