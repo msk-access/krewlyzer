@@ -476,14 +476,30 @@ def test_a_half_written_directory_is_refused_by_name(corpus):
     assert len(collected.sample_ids) == N_SAMPLES - 1
 
 
-def test_a_directory_from_before_the_gc_models_is_refused(corpus):
+@pytest.mark.parametrize(
+    "drop, says",
+    [
+        (
+            ["gc_model_offtarget", "gc_model_ontarget"],
+            "written before extraction fitted GC models",
+        ),
+        (["gc_reference_sha256"], "no gc_reference_sha256"),
+        (["gc_territory_ontarget"], "no gc_territory_ontarget"),
+    ],
+    ids=["no-model", "no-reference", "no-territory"],
+)
+def test_a_directory_from_before_the_gc_models_is_refused(corpus, drop, says):
     """An earlier run-all corrected each fragment by another model, or left panel WPS, TFBS, ATAC
     and gene FSC uncorrected, and its record names no GC model. Such a donor in the baseline would
-    be read as signal in every sample scored against it."""
+    be read as signal in every sample scored against it. A record that names its models and not
+    what they were fitted on was admitted, and then ended the build in a KeyError, with
+    --allow-failures too."""
     victim = sorted(corpus.iterdir())[2]
-    _set_record(victim, drop=["gc_model_offtarget", "gc_model_ontarget"])
-    reason = from_outputs.incomplete_reason(victim) or ""
-    assert "written before extraction fitted GC models" in reason
+    _set_record(victim, drop=drop)
+    collected, skipped = from_outputs.collect(from_outputs.discover_samples(corpus))
+    assert [folder for folder, _ in skipped] == [victim]
+    assert says in skipped[0][1]
+    assert len(collected.sample_ids) == N_SAMPLES - 1
 
 
 def test_an_uncorrected_donor_is_refused(corpus):
@@ -1509,6 +1525,9 @@ def test_a_donor_needs_the_gc_model_of_each_of_its_populations(
         gc_correction_applied_offtarget=off[1],
         gc_model_ontarget=on[0],
         gc_correction_applied_ontarget=on[1],
+        gc_reference_sha256="c" * 64,
+        gc_territory_offtarget="d" * 64,
+        gc_territory_ontarget="e" * 64,
     )
     reason = from_outputs.gc_reason(donor, "s")
     if refused is None:

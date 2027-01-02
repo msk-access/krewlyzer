@@ -12268,7 +12268,8 @@ blacklists without `-x`.
 Nor are the donors' GC models the build's to decide. They must be the same for every donor, off
 target and, for a panel, on target (`gc_model_offtarget`, `gc_model_ontarget`), or the build stops,
 even with `--allow-failures`, and says how many donors have each. The PON names the ones they agree
-on.
+on. A donor whose record lacks what its models were fitted on (`gc_reference_sha256`,
+`gc_territory_*`) is refused like any other.
 
 Every donor must have been made by the build's own code, as its record says
 (`krewlyzer_commit`, `krewlyzer_dirty`): a donor folder or a BED made by another

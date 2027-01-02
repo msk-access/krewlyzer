@@ -83,7 +83,16 @@ def _reads_markdown(path: Path) -> bool:
             name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
             if name in _CALLS and any(is_md(a) for a in node.args):
                 return True
-    return False
+    # `ROOTS = ("src", "docs")` with `SUFFIXES = {".py", ".md"}`, or `PAGES = ["docs/x.md"]`, read
+    # in a loop. Alone, "docs" is also an extra of pyproject.toml, and ".md" a suffix to leave out.
+    listed = {
+        element.value
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set))
+        for element in node.elts
+        if is_md(element)
+    }
+    return {"docs", ".md"} <= listed or bool(listed - {"docs", ".md"})
 
 
 def _readers() -> list[str]:
@@ -118,6 +127,7 @@ def test_the_sweep_still_finds_the_known_readers():
         "tests/unit/test_cli_documented.py",
         "tests/unit/test_nextflow_params.py",
         "tests/unit/test_all_docs_generated.py",
+        "tests/unit/test_gc_model_paths_static.py",
     ):
         assert known in found, (
             f"the markdown-reader sweep no longer detects {known}; the detector "

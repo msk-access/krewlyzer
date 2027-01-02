@@ -525,10 +525,11 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
     extraction.
     """
     meta = _read_record(sample_dir / f"{stem}.metadata")
+    again = "re-run run-all on it (a BED donor: re-extract it)"
     if meta is None or meta.empty or "gc_model_offtarget" not in meta.columns:
         return (
             "written before extraction fitted GC models (no gc_model_offtarget in its metadata); "
-            "re-run run-all on it (a BED donor: re-extract it)"
+            f"{again}"
         )
     row = meta.iloc[0]
     # A panel donor needs both models: its on-target features are corrected with their own.
@@ -539,6 +540,10 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
             return f"not GC-corrected, {label} ({model})"
         if not bool(row.get(f"gc_correction_applied_{tag}", False)):
             return f"not GC-corrected, {label} (it was run with --no-gc-correct)"
+    try:
+        recorded_identities(row)  # what `donor_gc_models` reads of a donor let in here
+    except KeyError as exc:
+        return f"its metadata has no {exc.args[0]}, a field of its GC models; {again}"
     return None
 
 

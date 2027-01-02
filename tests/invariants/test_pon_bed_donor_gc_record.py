@@ -47,8 +47,14 @@ def sample(tmp_path_factory):
             {},
             "written before extraction fitted GC models",
         ),
+        (("gc_reference_sha256",), {}, "no gc_reference_sha256"),
     ],
-    ids=["none-fitted", "features-uncorrected", "before-the-gc-record"],
+    ids=[
+        "none-fitted",
+        "features-uncorrected",
+        "before-the-gc-record",
+        "without-what-it-was-fitted-on",
+    ],
 )
 def test_a_bed_donor_is_refused_by_its_gc_record_before_any_donor_is_read(
     sample, tmp_path, caplog, drop, columns, says
