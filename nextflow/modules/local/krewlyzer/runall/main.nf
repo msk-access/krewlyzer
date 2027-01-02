@@ -176,13 +176,9 @@ process KREWLYZER_RUNALL {
     tuple val(meta), path("*.UXM.tsv.gz"),           emit: uxm_gz, optional: true
     tuple val(meta), path("*.UXM.parquet"),          emit: uxm_parquet, optional: true
     
-    // GC correction outputs — TSV/TSV.gz/Parquet
-    tuple val(meta), path("*.correction_factors.tsv"), emit: gc_factors, optional: true
-    tuple val(meta), path("*.correction_factors.tsv.gz"), emit: gc_factors_gz, optional: true
-    tuple val(meta), path("*.correction_factors.parquet"), emit: gc_factors_parquet, optional: true
-    tuple val(meta), path("*.correction_factors.ontarget.tsv"), emit: gc_factors_ontarget, optional: true
-    tuple val(meta), path("*.correction_factors.ontarget.tsv.gz"), emit: gc_factors_ontarget_gz, optional: true
-    tuple val(meta), path("*.correction_factors.ontarget.parquet"), emit: gc_factors_ontarget_parquet, optional: true
+    // GC models, off- and on-target; always Parquet
+    tuple val(meta), path("*.gc_model.parquet"), emit: gc_model, optional: true
+    tuple val(meta), path("*.gc_model.ontarget.parquet"), emit: gc_model_ontarget, optional: true
     
     // With --fragment-export; always Parquet
     tuple val(meta), path("*.fragments.parquet"), emit: fragments, optional: true
@@ -303,7 +299,7 @@ process KREWLYZER_RUNALL {
     touch ${prefix}.TFBS.sync.tsv
     touch ${prefix}.ATAC.tsv
     touch ${prefix}.ATAC.sync.tsv
-    touch ${prefix}.correction_factors.tsv
+    touch ${prefix}.gc_model.parquet
     touch ${prefix}.fsc_counts.tsv
     touch ${prefix}.mFSD.tsv
     touch ${prefix}.MDS.exon.tsv

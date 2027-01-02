@@ -5,14 +5,13 @@ record another stage wrote into.
 from scratch. Run into a folder run-all had finished, it dropped about thirty columns --
 `krewlyzer_version`, `pon_applied`, every `{stage}_status` -- and the sample still looked
 complete to a reader of the marker alone. It also recorded filters it had not used (always
-20/65/1000) and `gc_correction_computed=True` for a run that fitted no factor and wrote no table.
+20/65/1000) and a GC correction for a run that fitted none.
 Every one of those values was present and plausible, so each is pinned here by giving two
 different runs and asserting two different records (invariant #1).
 """
 
 from __future__ import annotations
 
-import logging
 from dataclasses import replace
 
 import pandas as pd
@@ -21,7 +20,7 @@ import pysam
 import pytest
 from typer.testing import CliRunner
 
-from conftest import own_data_dir, requires_data
+from conftest import requires_data
 from krewlyzer import __version__
 from krewlyzer.cli import app
 
@@ -107,7 +106,7 @@ def test_extract_into_a_run_all_folder_is_refused(sample, tmp_path):
     assert result.exit_code == 1, result.output
     assert "Traceback" not in result.output
     assert _files(out) == before, "a refused extract wrote into the folder"
-    assert record(out) == kept
+    pd.testing.assert_series_equal(pd.Series(record(out)), pd.Series(kept))
 
 
 def test_extract_into_a_folder_a_single_tool_recorded_into_is_refused(sample, tmp_path):
@@ -267,90 +266,22 @@ def test_extract_and_run_all_write_the_same_export(sample, tmp_path, fmt):
 
 
 @pytest.mark.parametrize("commit, dirty", [("a" * 40, False), ("b" * 40, True)])
-def test_the_record_names_the_code_that_ran(tmp_path, monkeypatch, commit, dirty):
+def test_the_record_names_the_code_that_ran(
+    sample, tmp_path, monkeypatch, commit, dirty
+):
     """A folder extracted from a BED holds extraction's record alone, and build-pon reads which
     code made the donor there."""
     from krewlyzer import identity
-    from krewlyzer.core.sample_processor import write_extraction_outputs
 
     monkeypatch.setattr(
         identity,
         "code_identity",
         lambda: identity.CodeIdentity(commit, dirty, "checkout"),
     )
-    write_extraction_outputs(
-        _extraction(tmp_path, {(40, 50): 1}), tmp_path, output_format="parquet"
-    )
+    result = _extract(sample, tmp_path, "--no-gc-correct")
+    assert result.exit_code == 0, result.output
     row = record(tmp_path)
     assert (row["krewlyzer_commit"], bool(row["krewlyzer_dirty"])) == (commit, dirty)
-
-
-def _extraction(directory, gc_observations):
-    """An `ExtractionResult` as `extract_sample` returns one, over a one-fragment BED."""
-    from krewlyzer.core.sample_processor import ExtractionResult
-
-    raw = directory / f"{SAMPLE}.bed"
-    raw.write_text("chr1\t1000\t1167\t0.5\t1.0\n")
-    bed_gz = directory / f"{SAMPLE}.bed.gz"
-    pysam.tabix_compress(str(raw), str(bed_gz), force=True)
-    raw.unlink()
-    return ExtractionResult(
-        sample_id=SAMPLE,
-        input_path=directory / "in.bam",
-        fragment_count=1,
-        bed_path=bed_gz,
-        gc_observations=gc_observations,
-        mapq=20,
-        minlen=65,
-        maxlen=1000,
-        skip_duplicates=True,
-        require_proper_pair=True,
-        blacklist=None,
-    )
-
-
-def test_gc_correction_computed_says_whether_a_table_was_written(tmp_path):
-    """Rust returns 0 and writes nothing when no length bin has enough points to fit; the record
-    said True regardless, and nothing reading the marker could tell."""
-    from krewlyzer.core.gc_assets import factor_table_base
-    from krewlyzer.core.sample_processor import write_extraction_outputs
-
-    observations = {
-        # Every (length bin, GC%) well populated: every bin the reference covers can be fitted.
-        "dense": {(b, gc): 10_000 for b in range(188) for gc in range(101)},
-        # One cell: no bin reaches the ten points a fit needs.
-        "sparse": {(40, 50): 1},
-    }
-    computed = {}
-    for name, obs in observations.items():
-        out = tmp_path / name
-        out.mkdir()
-        write_extraction_outputs(
-            _extraction(out, obs), out, genome="hg19", output_format="parquet"
-        )
-        row = pd.read_parquet(out / f"{SAMPLE}.metadata.parquet").iloc[0]
-        table = factor_table_base(out, SAMPLE, "off_target").name
-        written = any(p.name.startswith(table) for p in out.iterdir())
-        assert bool(row["gc_correction_computed"]) == written, name
-        computed[name] = bool(row["gc_correction_computed"])
-    assert computed == {"dense": True, "sparse": False}
-
-
-def test_extract_names_no_factor_table_it_did_not_write(sample, tmp_path, caplog):
-    """The synthetic sample is too small to fit any GC factor, so no table is written."""
-    out = tmp_path / "out"
-    with caplog.at_level(logging.INFO):
-        result = _extract(sample, out)
-    assert result.exit_code == 0, result.output
-    assert not any("correction_factors" in p.name for p in out.iterdir())
-    claims = [
-        r.getMessage() for r in caplog.records if "Correction factors" in r.getMessage()
-    ]
-    assert claims == [], f"logged a factor table that does not exist: {claims}"
-    assert bool(record(out)["gc_correction_computed"]) is False
-
-
-# ── 3. --chromosomes is not silently ignored ─────────────────────────────────────────────────
 
 
 def test_extract_refuses_chromosomes_rather_than_ignoring_it(sample, tmp_path):
@@ -361,26 +292,3 @@ def test_extract_refuses_chromosomes_rather_than_ignoring_it(sample, tmp_path):
     assert result.exit_code == 2, f"not refused as a usage error: {result.output}"
     assert "No such option" in result.output
     assert not (out / f"{SAMPLE}.bed.gz").exists()
-
-
-def test_a_failed_gc_computation_fails_and_writes_no_record(tmp_path, monkeypatch):
-    """A factor computation that raises (a data folder without the genome's GC reference, one
-    Rust cannot read) was logged at debug only, then warned about, and the record said
-    `gc_correction_computed=False`: either way the run looked like one that had fitted nothing,
-    and every feature ran uncorrected. It raises now, before the record is written: no record
-    marks the sample complete."""
-    from krewlyzer.core.sample_processor import write_extraction_outputs
-
-    data = own_data_dir(tmp_path / "data")
-    monkeypatch.setenv("KREWLYZER_DATA_DIR", str(data))
-    out = tmp_path / "out"
-    out.mkdir()
-    dense = {(b, gc): 10_000 for b in range(188) for gc in range(101)}
-    with pytest.raises(FileNotFoundError, match="gc_reference"):
-        write_extraction_outputs(
-            _extraction(out, dense),
-            out,
-            genome="hg19",
-            output_format="parquet",
-        )
-    assert list(out.glob(f"{SAMPLE}.metadata.*")) == []

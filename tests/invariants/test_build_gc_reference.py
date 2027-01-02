@@ -1,7 +1,7 @@
 """``krewlyzer build-gc-reference``: the counts the off-target GC model is fitted against.
 
 The table must leave out what the model leaves out: the blacklist, and for a whole genome the places
-a 100-base read cannot be placed in, or for a panel the repeats its probes also capture and 20,000
+a 100-base read cannot be placed in, or for a panel the repeats its probes also capture and 1,000
 bases round each target. What is left in by mistake, the fit takes for GC bias.
 """
 
@@ -63,11 +63,11 @@ def _build(reference, out, *args):
     "args, name, between",
     [
         ([], "hg19.wgs", [299_000, 250_000, 40_000]),
-        (["--assay", "xs1"], "hg19.xs1", [79_000, 79_900, 90_000, 300_000]),
+        (["--assay", "xs1"], "hg19.xs1", [98_000, 98_900, 90_000, 300_000]),
         (
             ["--assay", "mine", "-T", "own.bed"],
             "hg19.mine",
-            [79_000, 179_900, 300_000],
+            [98_000, 198_900, 300_000],
         ),
     ],
     ids=["whole-genome", "bundled-assay", "own-targets"],
@@ -141,7 +141,7 @@ def test_a_shipped_table_is_for_the_shipped_lists(assay):
     if assay == "wgs":
         left_out.append((assets.not_unique, 0))
     else:
-        left_out += [(assets.gc_mask(assay), 0), (assets.get_target_bed(assay), 20_000)]
+        left_out += [(assets.gc_mask(assay), 0), (assets.get_target_bed(assay), 1_000)]
     cuts = {}
     for path, flank in left_out:
         for line in gzip.open(path, "rt"):

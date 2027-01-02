@@ -19,8 +19,8 @@ process KREWLYZER_FSC {
 
     input:
     // The sample's PON and targets, resolved once by INPUT_CHECK as run-all's are ([] if none).
-    // gc_factors: extract's tables, staged beside the BED ([] if none).
-    tuple val(meta), path(bed), path(gc_factors), path(pon), path(targets)
+    // gc_models: extract's GC models, staged beside the BED ([] if none).
+    tuple val(meta), path(bed), path(gc_models), path(pon), path(targets)
 
     output:
     // In params.output_format; on-target and panel tables only in panel mode.

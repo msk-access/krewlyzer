@@ -1106,59 +1106,46 @@ def wps_panel_profile(wps: Optional[pd.DataFrame]) -> Chart:
     )
 
 
-def gc_correction_curve(
-    factors: Optional[pd.DataFrame], record: Optional[pd.DataFrame] = None
+def gc_model_curve(
+    model: Optional[pd.DataFrame], record: Optional[pd.DataFrame] = None
 ) -> Chart:
     """Is the GC model sane? Every corrected count depends on the answer.
 
-    ``record`` is the sample's `.metadata` row. A table beside it is no proof that a feature used
-    it (a refit no extraction wrote, for one), so where the record says the off-target table was
-    not applied, the curve is not drawn as the weight applied to each fragment.
+    ``record`` is the sample's `.metadata` row. A model beside it is no proof that a feature used it
+    (a run-all with --no-gc-correct keeps extraction's), so where the record says it was not
+    applied, the curve is not drawn as the weight of each fragment.
     """
-    suffix, title = ".correction_factors.parquet", "GC correction factors"
+    suffix, title = ".gc_model.parquet", "GC model"
     caption = (
-        "The weight applied to each fragment before it is counted, by GC "
-        "content. Everything GC-corrected downstream — FSC, gene-level "
-        "coverage — is multiplied by this, so a wild curve propagates "
-        "everywhere. Values near 1 mean little bias to correct."
+        "The weight each off-target fragment (a whole genome's: every fragment) is counted with, by "
+        "the share of G and C between its outer 10 bases. Everything GC-corrected downstream sums "
+        "these weights, so a wild curve propagates everywhere. Values near 1 mean little bias to "
+        "correct."
     )
-    # Absent before not-applied: with no table, the record's "not applied" names no table found.
-    if factors is None or "correction_factor" not in getattr(factors, "columns", []):
-        return _no(suffix, title, caption, "correction factors absent")
+    # Absent before not-applied: with no model, the record's "not applied" names no model found.
+    needed = {"length", "gc", "weight", "in_support"}
+    if model is None or not needed <= set(getattr(model, "columns", [])):
+        return _no(suffix, title, caption, "no GC model")
     applied = _recorded(record, "gc_correction_applied_offtarget")
     if applied is not None and not applied:
         return _no(
             suffix,
             title,
             caption,
-            "a table was found but not applied: the sample's record says "
-            f"{_recorded(record, 'gc_factors_offtarget')}",
+            "a model was fitted but not applied: the sample's record says its features are not "
+            "GC-corrected",
         )
     go = _plotly()
     if go is None:
         return _no(suffix, title, caption, _NO_PLOTLY)
-    if "gc_percent" not in factors.columns:
-        return _no(suffix, title, caption, "no gc_percent column")
 
-    work = (
-        factors[["gc_percent", "correction_factor"]]
-        .apply(pd.to_numeric, errors="coerce")
-        .dropna()
-    )
-    if work.empty:
-        return _no(suffix, title, caption, "no finite correction factors")
-    if _is_constant(work["correction_factor"]):
-        value = work["correction_factor"].iloc[0]
-        return _no(
-            suffix,
-            title,
-            caption,
-            f"every factor is {value:.4g} — no GC correction was fitted",
-        )
-
-    summary = work.groupby("gc_percent")["correction_factor"].agg(
-        ["median", "min", "max"]
-    )
+    cells = model[model["in_support"]]
+    if cells.empty or _is_constant(cells["weight"]):
+        return _no(suffix, title, caption, "every weight is the same")
+    # A length's most G and C bases are all its counted bases
+    counted = model.groupby("length")["gc"].max()
+    percent = (100 * cells["gc"] / cells["length"].map(counted)).round()
+    summary = cells["weight"].groupby(percent).agg(["median", "min", "max"])
     fig = go.Figure()
     fig.add_trace(
         go.Scatter(
@@ -1177,7 +1164,7 @@ def gc_correction_curve(
             y=summary["median"],
             mode="lines",
             line=dict(color=ACCENT, width=2),
-            hovertemplate="GC %{x}%<br>median factor %{y:.3f}<extra></extra>",
+            hovertemplate="GC %{x}%<br>median weight %{y:.3f}<extra></extra>",
         )
     )
     fig.add_hline(
@@ -1188,11 +1175,11 @@ def gc_correction_curve(
         annotation_font_size=10,
     )
     fig.update_layout(
-        **_layout(
-            go, 260, xaxis_title="GC content (%)", yaxis_title="correction factor"
-        )
+        **_layout(go, 260, xaxis_title="GC content (%)", yaxis_title="weight")
     )
-    caption += " The band spans the range across fragment-length bins."
+    caption += (
+        " The line is the median over the fragment lengths, the band their range."
+    )
     return Chart(suffix, title, caption, fig)
 
 
@@ -1233,15 +1220,15 @@ def build_charts(
     unread = unread or {}
     g = tables.get
     ocf_suffix, ocf = _first_present(tables, *OCF_PREFERENCE, unread=unread)
-    factors = g(".correction_factors.parquet")
-    gc = gc_correction_curve(factors, g(".metadata.parquet"))
-    if factors is not None and ".metadata.parquet" in unread:
-        # Whether the factors were applied is the record's to say, and it could not be read.
+    model = g(".gc_model.parquet")
+    gc = gc_model_curve(model, g(".metadata.parquet"))
+    if model is not None and ".metadata.parquet" in unread:
+        # Whether the model was applied is the record's to say, and it could not be read.
         gc = _no(
             gc.suffix,
             gc.title,
             gc.caption,
-            "whether these were applied is unknown: " + unread[".metadata.parquet"],
+            "whether it was applied is unknown: " + unread[".metadata.parquet"],
         )
     # Ordered as the five acts of the audit notebook's report structure:
     # size, cutting, nucleosome positioning, tissue and accessibility.

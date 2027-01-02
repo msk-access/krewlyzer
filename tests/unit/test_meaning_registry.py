@@ -69,7 +69,8 @@ _DIRECTIONLESS = {
     ".metadata.parquet": "provenance, not a measurement",
     ".fsc_counts.parquet": "the input to FSC, not a result — a raw count has no direction",
     ".fsc_counts.ontarget.parquet": "the input to FSC on target, as the whole-sample counts",
-    ".correction_factors.parquet": "a property of the library preparation, not of the tumour",
+    ".gc_model.parquet": "a property of the library preparation, not of the tumour",
+    ".gc_model.ontarget.parquet": "as the off-target model, for the capture",
     ".fragments.parquet": "the fragments themselves, before any measurement is made of them",
 }
 

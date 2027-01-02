@@ -10,16 +10,19 @@ When using targeted capture panels, two key issues affect cfDNA analysis:
 2. **Coverage Splitting**: On-target fragments behave differently than off-target fragments
 
 Panel mode addresses both by:
-- Correcting each fragment with its own population's GC model: off-target fragments with one fitted on them against the genome's GC, on-target fragments with one fitted on them against the targets' GC
+- Correcting each fragment with its own population's GC model: off-target fragments with one fitted against the genome away from the targets, on-target fragments with one fitted against the targets
 - Computing **dual baselines** for on-target and off-target regions separately
 
 ## Enabling Panel Mode
 
-### GC Reference Assets
+### GC Assets
 
-A panel needs no GC assets of its own. The genome's GC reference, shipped for GRCh37 and GRCh38,
-is what the off-target model is fitted against; the on-target model is fitted at extraction, against the fragments the panel's targets
-could yield. A new panel needs only its targets BED.
+XS1 and XS2 on hg19 come with the list of repeats their probes also capture, and with the counts the
+off-target GC model is fitted against. That model leaves those repeats out, and an off-target fragment
+on one [counts as 1](gc-correction.md#how-it-works). Another panel needs only its
+targets BED: its off-target model is then fitted without such a list, which the log says, and weighs
+every off-target fragment. Each run makes the counts, which takes minutes, unless
+[`build-gc-reference`](gc-correction.md#building-gc-reference-assets) has saved them.
 
 ### At PON Build Time
 
@@ -145,16 +148,17 @@ Panel Mode:   Off-target fragments → GC model → Unbiased correction curve
 Each population has its own GC model because:
 - On-target fragments carry the probes' capture GC bias, which off-target fragments do not
 - The targets' GC composition is not the genome's, so the on-target model is fitted against the
-  fragments its targets could yield, and the off-target one against the genome's GC reference
+  windows that overlap a target, and the off-target one against the genome 1,000 bases and more from
+  one, without the repeats the probes also capture
 
-### Dual Correction Factor Files
+### Two GC Models
 
-In panel mode, `krewlyzer extract` generates TWO correction factor files:
+In panel mode, `krewlyzer extract` writes two GC models:
 
-| File | Source | Used For |
-|------|--------|----------|
-| `{sample}.correction_factors.tsv` | Off-target fragments | Primary biomarker analysis |
-| `{sample}.correction_factors.ontarget.tsv` | On-target fragments | Copy number, variant calling |
+| File | Fitted on | Weights |
+|------|-----------|---------|
+| `{sample}.gc_model.parquet` | Off-target fragments | Every fragment that touches no target |
+| `{sample}.gc_model.ontarget.parquet` | On-target fragments | Every fragment that touches a target |
 
 ### Feature Splitting
 
@@ -179,9 +183,9 @@ The panel's own regions are read from its on-target fragments: gene FSC (`.FSC.g
 background hold the off-target fragments, over the anchors and elements no captured one reaches.
 
 !!! note
-    Each fragment is corrected with its own population's GC table: on-target fragments with
-    `.correction_factors.ontarget.*` (any format), every other fragment with
-    `.correction_factors.*`. See [GC correction](gc-correction.md#panel-data-target-regions).
+    Each fragment is corrected with its own population's GC model: on-target fragments with
+    `.gc_model.ontarget.parquet`, every other fragment with
+    `.gc_model.parquet`. See [GC correction](gc-correction.md#panel-data-target-regions).
 
 **Note on OCF**: `.OCF.tsv` holds the off-target fragments and `.OCF.ontarget.tsv` the on-target ones, over the same OCF regions. See [OCF Feature](../features/regulatory/ocf.md#panel-mode) for details.
 

@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - **`--fragment-export` on `extract` and `run-all`: a file with a row for each fragment (#92).**
-  `{sample}.fragments.parquet` has one row for each line of the BED, in its order, and 48 columns
+  `{sample}.fragments.parquet` has one row for each line of the BED, in its order, and 50 columns
   with what the fragment's two reads say of it: how they joined, their spans, indels, MAPQ, base
   quality, `NM` and `AS`; the soft- and hard-clipped bases at each end; the first 8 bases of each
   read, and how many differ from the reference; the raw reads of each strand behind a consensus read
@@ -29,30 +29,48 @@ All notable changes to this project will be documented in this file.
   Marianas trimmed their reads, and `end_motif_source`: `reads`, `reference`, `mixed` when the
   EndMotif tables hold letters of both, or `none` when they hold no motif. `validate-output`
   reports a sample where only some fragments were restored, or where the two disagree.
-- **A GC model by exact fragment length and GC count, which no feature uses yet (#92).** No output
-  changes. `gc_model.rs` fits one weight per length and GC count, against every window of the
-  regions the fragments were counted over (`gc_reference.rs`, `ExpectedTable`), smoothed over
+- **A GC model by exact fragment length and GC count (#92).** Every GC-corrected feature uses it (see
+  Changed). `gc_model.rs` fits one weight per length and GC count, against every window of the
+  regions the fragments were counted over (`gc_reference.rs`, `ExpectedTable`; off target, from 1,000
+  bases past a target on, where capture is over), smoothed over
   neighbouring lengths and GC counts: over more of them where fewer than 2,512 fragments are behind
   a length. It covers 40-1,000 bp. A length keeps its total weight, or, where it borrows, the
-  fragments behind it keep theirs. Today's factors do not: on one length bin with genome-shaped
+  fragments behind it keep theirs. The factors it replaces did not: on one length bin with genome-shaped
   expected counts, a moderate GC bias (`exp(4 GC)`) raises the bin's total by 21% at 100,000
   fragments and 39% at 10,000,000. A fragment the model cannot place, one with an N in its trimmed
-  window among them, has no weight. Today's code ignores the N and looks up a factor by the GC of
-  the other bases; it gives 1 where its table has no entry.
+  window among them, has no weight. The factors ignored the N and went by the GC of
+  the other bases, and a fragment without an entry in the table weighed 1.
   On a synthetic 600 kb reference, an injected bias is recovered within 5% in cells holding 99.2% of
   2,000,000 fragments; at a tenth of that depth, 97.9%, short of the 98% asked for, which a test
   pins. `docs/guides/gc-correction.md` describes the model.
   The data folder gains what it leaves out of its regions: for a whole genome, the places a
   100-base read cannot be placed in (hg19 and hg38, from UCSC's tracks); for XS1 and XS2, the
-  off-target repeats their probes also capture (hg19). It also gains the counted windows of XS1,
+  off-target repeats their probes also capture (hg19), on chromosomes 1-22, X and Y, with the 375
+  families they are of (`captured_families.txt`, `scripts/add_captured_repeats.py`). It also gains the counted windows of XS1,
   XS2 and whole genomes on hg19, so that a run need not count them.
+- **Extraction fits that GC model for each population of fragments (#92).** With GC correction on it
+  writes `{sample}.gc_model.parquet` and, for a panel, `{sample}.gc_model.ontarget.parquet`, fitted on
+  the BED's own lines, and warns of a population without one, with the reason. The record gains, for
+  each population, the model's hash or `none:<reason>`, how many fragments it was fitted on and has
+  no weight for, and three shares that say where the fit is thin; and `gc_mask`, the list its
+  regions leave out. Without a saved count of the model's windows (hg38, or targets krewlyzer does
+  not ship) the run counts them, which takes minutes for a whole genome;
+  `krewlyzer build-gc-reference` saves them.
 - **Simulated BAMs with known answers, and extraction scored on them (#92).** Each of 31 fragments
   is one case extraction can get wrong (`tests/invariants/truth.py`): clips, indels, either mate
   missing or of low MAPQ, mates across a chunk boundary, end-motif mismatches, family tags, a
   target's edge, an insert of N only, a contig the FASTA lacks. Extraction places 29 of them
   correctly. It loses the two whose R1 is missing or of low MAPQ, because it writes a fragment from
-  its R1 alone; the same fault in R2 loses no fragment. For the insert of N and the absent contig it
-  writes a GC of 0.0, though they have none. All four are pinned, so a fix has to say so.
+  its R1 alone; the same fault in R2 loses no fragment. Both are pinned, so a fix has to say so.
+- **A PON names the GC models its donors were corrected with, and scores only samples corrected with
+  the same (#92, breaking).** build-pon stops when its donors' models differ, saying how many have
+  each, and writes the ones they agree on into the PON (`gc_models`). A sample corrected with others
+  was scored all the same, under `pon_applied=True`. run-all, the tools on the unified pipeline and
+  `region-entropy` now refuse it before any table is scored, and say whether the models differ in
+  the reference, in the regions they are fitted on, or in how they are fitted. For that the record
+  gains `gc_reference_sha256`, `gc_territory_offtarget` and `gc_territory_ontarget`. A PON that
+  names no models is refused before any work, by run-all and by `check-pon`, which is every PON
+  built before this one: rebuild it, pass `--skip-pon`, or set `KREWLYZER_ALLOW_OLD_PON=1`.
 - **build-pon admits only donors made by its own code, and the PON records the commit (#99).**
   A donor folder or a BED whose record names another commit, names none (a package built
   without one, or a source tree git could not name), says its code had uncommitted changes, or
@@ -155,6 +173,12 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+- **The GC factor tables and all that read them (#92, breaking).** `{sample}.correction_factors.*` and
+  its `.ontarget` copy are no longer written, and with them go `mfsd --correction-factors`,
+  `--correction-factors-ontarget` and `-F`, `validate --gc-factors`, the `gc_factors` section of
+  `features.json`, the record's `gc_correction_computed` and `gc_factors_*`, and the data folder's
+  `ref_genome_GC_*.parquet` and `valid_regions_*.bed.gz`. The GC models take their place (see Changed).
+  Tables an earlier version left in a folder stay there, and nothing reads them.
 - **GC code nothing called.** `gc_correction::correct_gc_bias` and `correct_gc_bias_wps`, a LOESS
   correction per region, with their tests, and `gc_reference::GcCorrectionFactors`, a factor table
   nothing built or read, with `get_length_bin_index`, which only it called. No output changes.
@@ -249,10 +273,42 @@ All notable changes to this project will be documented in this file.
   CLI's app is now the only one, and `tests/unit/test_cli_tracebacks.py` covers it.
 ### Changed
 
+- **Every GC-corrected feature uses the GC model; the LOESS factors are gone (#92, breaking).** FSC, FSR,
+  FSD, OCF, WPS, TFBS, ATAC, gene FSC and mFSD weight a fragment by its exact length and GC count, with
+  the model of its own population (`gc_models.rs`, `GcModels::weight`). **Every GC-weighted value
+  changes, and values from before and after cannot be compared: extract samples again.** What else
+  changes:
+  - A fragment without a weight (an unknown base among those counted, or a length outside 40-1,000 bp)
+    is left out of GC-weighted values. It counted as 1. mFSD's raw counts still hold it, and the record
+    says how many there were.
+  - **XS1 and XS2: off target, a fragment on a repeat that the probes also capture counts as 1.** How
+    many such fragments a sample holds follows the capture, which differs several-fold between samples,
+    and the off-target model is fitted on other DNA. Most off-target fragments of these panels are on
+    such repeats. `krewlyzer mfsd` finds the list by `--assay`, and warns without one.
+  - A model needs 25,000 fragments for a whole genome or off target, and 100,000 on target. Below that
+    the population has none.
+  - Gene FSC of a whole genome is corrected, with the genome-wide model.
+  - A population without a model is warned about once for each run, with the reason, by whichever
+    command finds it. A model whose hash is not the one the sample's record names stops the run.
+  - The record names the models (`gc_model_*`), and `gc_correction_applied_*` says whether the features
+    were corrected with them. `build-pon` refuses a donor whose record names none.
+  - `krewlyzer mfsd` takes `--gc-model` and `--gc-model-ontarget`, and `krewlyzer validate` takes
+    `--gc-model`.
+  - Entries of this section that speak of GC factor tables describe what the models replaced. Their
+    rules hold for the models: only extraction fits one, beside its BED, and none outlives that BED.
+- **The fragment BED has two more columns, and a fragment of unknown GC no longer has GC 0 (#92,
+  breaking).** `captured_repeat` is 1 where the fragment shares a base with a repeat that the panel's
+  probes also capture. `gc_count` is how many of the fragment's bases are G or C,
+  without the outer 10 on each side: with the length, what the new GC model looks a fragment up by.
+  It is `.` where the reference does not know one of those bases. The GC fraction beside it is `NA`
+  where the reference knows none of the fragment's bases; it was 0, which nothing told from a
+  measured 0. `mean_gc` in `fsc_counts` leaves such fragments out, and is empty for a bin without a
+  known GC, where it was 0. **A BED of an earlier version is refused: extract the sample again.** A
+  line that cannot be read is an error that names it. Such lines were skipped, or counted at GC 0,
+  without a word. `{sample}.fragments.parquet` has both columns too.
 - **`build-gc-reference` counts what the new GC model is fitted against (breaking).** It writes one
   file, `{genome}.{assay}.gc_expected.parquet`, in place of `valid_regions_{genome}.bed.gz` and
-  `ref_genome_GC_{genome}.parquet`, which stay shipped for today's factors until the model replaces
-  them. `--genome`, `--assay` and `--target-regions` say which regions it is for; `--bin-size` and
+  `ref_genome_GC_{genome}.parquet`. `--genome`, `--assay` and `--target-regions` say which regions it is for; `--bin-size` and
   `--genome-name` are gone. It took the blacklist's genome from the FASTA's file name and went on
   without a blacklist when it found none; both are errors now.
 - **XS1: the 3 bases that Marianas trims from each end of a fragment are put back (#92). Every XS1
@@ -712,6 +768,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **An assay's bundled files are found however its name is written.** `--assay XS1` looked for
+  `XS1.targets.bed.gz` and the like, which a disk that tells upper from lower case does not have.
 - **A Parquet table of FSD, OCF or the GC factors is written whole or not at all (#92).** The table
   was written in place, so a write that failed part way, on a full disk for one, left an empty or
   cut file where an earlier run's table had been. It is now written beside the table, under a name

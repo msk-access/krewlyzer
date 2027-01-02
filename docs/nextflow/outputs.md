@@ -10,7 +10,7 @@ results/
 ├── {sample}.bed.gz.tbi                     # Tabix index
 ├── {sample}.fragments.parquet              # A row a fragment (only with --fragment_export)
 ├── {sample}.metadata.tsv                   # Run metadata and QC metrics (tabular)
-├── {sample}.correction_factors.tsv         # GC correction factors
+├── {sample}.gc_model.parquet               # GC model of the off-target fragments (WGS: all)
 ├── {sample}.EndMotif.tsv                   # 4-mer end motif frequencies
 ├── {sample}.EndMotif1mer.tsv               # 1-mer end motif + Jagged Index
 ├── {sample}.BreakPointMotif.tsv            # Breakpoint motif frequencies
@@ -39,7 +39,7 @@ results/
 ├── ... (all WGS outputs above) ...
 │
 │── # GC Correction
-├── {sample}.correction_factors.ontarget.tsv    # On-target GC factors
+├── {sample}.gc_model.ontarget.parquet          # GC model of the on-target fragments
 │
 │── # Motif (on-target split)
 ├── {sample}.EndMotif.ontarget.tsv
@@ -150,11 +150,11 @@ into.
     A sample whose `{outdir}/{sample}/` already holds a record (`*.metadata.parquet`, `.tsv` or
     `.tsv.gz`), which only run-all publishes, stops the pipeline before any of that sample's
     tool-level tasks runs. Every tool-level module publishes into that folder, so the run would
-    replace run-all's BED, GC factor tables and feature tables while run-all's record still said
-    `ran`, and keep a factor table the new extraction did not fit. Use a fresh `--outdir`. Samples
+    replace run-all's BED, GC models and feature tables while run-all's record still said
+    `ran`, and keep a model the new extraction did not fit. Use a fresh `--outdir`. Samples
     are checked as they arrive, so other samples' tasks may already have published when one is
     refused. Not covered: over an earlier tool-level run's folder nothing is refused (there is no
-    record, so `-resume` works), and files the second run does not write, such as a factor table
+    record, so `-resume` works), and files the second run does not write, such as a GC model
     it could not fit, stay; nor is run-all over a tool-level folder, where tool-level tables
     run-all does not write stay beside its new record.
 

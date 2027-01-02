@@ -38,8 +38,9 @@ from ..assets import AssetManager
 from .asset_resolution import is_wgs_assay
 from .gc_assets import (
     gc_populations_needed,
-    report_gc_tables,
-    resolve_feature_gc_tables,
+    GcModelChoices,
+    report_gc_models,
+    resolve_gc_models,
 )
 from .fsc_processor import process_fsc, read_fsc_counts
 from .fsr_processor import process_fsr
@@ -92,8 +93,8 @@ class FeatureOutputs:
     ocf_sync: Optional[Path] = None
     ocf_ontarget: Optional[Path] = None
     ocf_ontarget_sync: Optional[Path] = None
-    # Which factor table each population used, or why none (recorded in metadata)
-    gc_factors_choice: Optional[dict] = None
+    # The GC model each population's fragments were weighed by, or why none
+    gc_models: Optional[GcModelChoices] = None
     panel_mode: bool = (
         False  # on/off-target split active (targets given or resolved from assay)
     )
@@ -349,56 +350,39 @@ def run_features(
     except ValueError as e:
         raise FileNotFoundError(f"Invalid genome: {e}")
 
-    # GC factor tables: the ones extraction fitted beside the BED, or none -- no feature step fits
-    # one. One resolver (core.gc_assets.resolve_gc_factors) for the Rust pass and for gene FSC,
-    # TFBS and ATAC. Each Python call site used to build its own
-    # `.correction_factors[.ontarget].tsv` path; production (`--output-format both --compress`)
-    # writes only `.tsv.gz` and `.parquet`, so those features ran uncorrected against PON donors
-    # that were corrected (TSV is forced for PON builds).
-    gc_off, gc_on = resolve_feature_gc_tables(
-        bed_path, gc_correct=gc_correct, panel_mode=bool(is_panel_mode)
-    )
+    # The GC models extraction fitted, beside the BED, or none: no feature step fits one. One lookup
+    # for the shared pass, gene FSC, TFBS and ATAC, and for run-all's mFSD, which takes
+    # `outputs.gc_models`.
+    panel_mode = bool(is_panel_mode)
+    models = resolve_gc_models(bed_path, gc_correct=gc_correct, panel_mode=panel_mode)
     if not owns_sample_record:
         from .output_provenance import refuse_a_different_gc_choice
 
-        # Before any work: the record names the tables this sample's features correct with. Over
-        # a panel's targets the unified pass corrects on-target fragments with the on-target
-        # table, so both are compared; a WGS run has the off-target (genome-wide) one only.
+        # Before any work: the record names the models this sample's features correct with.
         refuse_a_different_gc_choice(
             output_dir,
             sample_name,
-            {"off_target": gc_off, "on_target": gc_on},
-            populations=gc_populations_needed(bool(is_panel_mode)),
+            models,
+            populations=gc_populations_needed(panel_mode),
             output_format=resolved_output_format,
             compress=resolved_compress,
         )
-    gc_str = str(gc_off.path) if gc_off.found else None
-    gc_ontarget_str = str(gc_on.path) if gc_on.found else None
-    report_gc_tables(
-        gc_off,
-        gc_on,
-        gc_correct=gc_correct,
-        panel_mode=bool(is_panel_mode),
-        off_effect="Every feature that corrects with it runs without GC correction.",
-        on_effect=(
-            "on-target fragments run without GC correction in every table, never with the "
-            "off-target table."
-        ),
-        log=logger,
+    report_gc_models(models, panel_mode=panel_mode, log=logger)
+    outputs.gc_models = models
+    gc_model, gc_model_ontarget = (
+        models[population].path for population in ("off_target", "on_target")
     )
-    # run-all's mFSD corrects with these too, so it neither looks again nor warns again.
-    outputs.gc_factors_choice = {"off_target": gc_off, "on_target": gc_on}
     # Before any work: uncorrected fragments, every one under --no-gc-correct or a population's
     # without its model, are not z-scored against corrected baselines.
     refuse_uncorrected_scoring(
         loaded_pon,
         gc_correct=gc_correct,
         skip_pon=skip_pon_zscore,
-        choices=outputs.gc_factors_choice,
-        populations=gc_populations_needed(bool(is_panel_mode)),
+        choices=models,
+        populations=gc_populations_needed(panel_mode),
         bed_path=bed_path,
     )
-    outputs.panel_mode = bool(is_panel_mode)
+    outputs.panel_mode = panel_mode
 
     # FSC/FSR bins (shared - only load if either enabled)
     need_fsc_bins = enable_fsc or enable_fsr
@@ -515,10 +499,9 @@ def run_features(
         ocf_written = set(
             _core.run_unified_pipeline(
                 str(bed_path),
-                # GC models: extraction's off-target and on-target tables. Each fragment is weighted
-                # by its own population's; a population without a table runs uncorrected.
-                gc_str,
-                gc_ontarget_str,
+                # Each fragment is weighed by its own population's model
+                gc_model,
+                gc_model_ontarget,
                 # FSC
                 str(res_bins) if need_fsc_bins else None,
                 str(out_fsc_counts) if need_fsc_bins else None,
@@ -779,20 +762,15 @@ def run_features(
             genes = load_gene_bed(assay=resolved_assay, genome=gene_genome)
             outputs.fsc_gene = output_dir / f"{sample_name}.FSC.gene.tsv"
 
-            # Gene regions are on-target: use the on-target table (resolved in section 2). Rust
-            # loads it from the path; the Python dict path it replaces loaded zero factors.
-            gene_fsc_factors = gc_ontarget_str
-            if gene_fsc_factors:
-                logger.info(
-                    f"Gene FSC: on-target GC factors ({Path(gene_fsc_factors).name})"
-                )
+            # The model of the fragments the gene tables count: a panel's on-target ones, else all
+            gene_model = gc_model_ontarget if panel_mode else gc_model
 
             outputs.fsc_gene = aggregate_by_gene(
                 bed_path,
                 genes,
                 outputs.fsc_gene,
                 pon=pon_for_zscore,
-                correction_factors=gene_fsc_factors,
+                gc_model=gene_model,
                 aggregate_by="gene",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
@@ -839,7 +817,7 @@ def run_features(
                 genes,
                 output_dir / f"{sample_name}.FSC.regions.tsv",
                 pon=pon_for_zscore,
-                correction_factors=gene_fsc_factors,
+                gc_model=gene_model,
                 aggregate_by="region",
                 output_format=resolved_output_format,
                 compress=resolved_compress,
@@ -1183,8 +1161,8 @@ def run_features(
                 str(bed_path),
                 str(sites),
                 str(raw[name]),
-                gc_str,
-                gc_ontarget_str,  # none: on-target fragments uncorrected, never off-target's
+                gc_model,
+                gc_model_ontarget,
                 targets,
                 True,  # silent
             )
@@ -1284,7 +1262,7 @@ def run_features(
         pon_path=pon_parquet if pon_for_zscore is not None else None,
         output_format=resolved_output_format,
         compress=resolved_compress,
-        gc_factors=outputs.gc_factors_choice,
+        gc_models=outputs.gc_models,
         owns_record=owns_sample_record,
         settings={"fsc_e1_aggregation": not disable_e1_aggregation},
     )

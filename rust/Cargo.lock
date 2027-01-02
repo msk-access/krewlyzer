@@ -1103,7 +1103,6 @@ dependencies = [
  "flate2",
  "indicatif",
  "log",
- "lowess",
  "ndarray",
  "noodles",
  "num_cpus",
@@ -1252,15 +1251,6 @@ name = "log"
 version = "0.4.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
-
-[[package]]
-name = "lowess"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7174df894be3ec1370493cb7fab2c07330ea9914aeabcecaebfd263fc8220a3"
-dependencies = [
- "num-traits",
-]
 
 [[package]]
 name = "lstsq"

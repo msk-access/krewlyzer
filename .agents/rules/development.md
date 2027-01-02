@@ -155,8 +155,8 @@ docker build -t msk-access/krewlyzer:dev .
 > ```
 
 > [!WARNING]
-> **Rust `Path::with_extension()` MUST NOT be used on compound extensions** like `.correction_factors.tsv` or `.ontarget.tsv`.
-> Rust treats only the text after the **last** dot as the extension, so `with_extension("")` on `sample.correction_factors.tsv` strips `.tsv` to get `sample.correction_factors`, then `with_extension("tsv")` replaces `.correction_factors` → `sample.tsv` (wrong!).
+> **Rust `Path::with_extension()` MUST NOT be used on compound extensions** like `.OCF.tsv` or `.ontarget.tsv`.
+> Rust treats only the text after the **last** dot as the extension, so `with_extension("")` on `sample.OCF.tsv` strips `.tsv` to get `sample.OCF`, then `with_extension("tsv")` replaces `.OCF` → `sample.tsv` (wrong!).
 > Use **string-based suffix stripping** instead: `output_path.strip_suffix(".tsv")`.
 
 ## Lint & Type Checking — Run Before Every Commit
@@ -298,7 +298,6 @@ python scripts/check_output_format.py
 |----------|------|
 | `write_table()` | `core/output_utils.py` |
 | `process_region_entropy()` | `core/region_entropy_processor.py` |
-| `compute_and_write_gc_factors()` | Rust via `_core.gc` |
 | `write_extraction_outputs()` | `core/sample_processor.py` |
 | `_core.run_unified_pipeline()` | Rust via `_core` |
 

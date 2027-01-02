@@ -18,10 +18,10 @@ process KREWLYZER_OCF {
 
     input:
     // The sample's PON and targets, resolved once by INPUT_CHECK as run-all's are ([] if none).
-    // gc_factors: extract's tables, staged beside the BED ([] if none).
+    // gc_models: extract's GC models, staged beside the BED ([] if none).
     // No reference: `krewlyzer ocf` reads none. Its `-r` is `--ocr-input`, the open chromatin
     // regions: a FASTA passed as `-r` is checked as a region BED and refused, failing every task.
-    tuple val(meta), path(bed), path(gc_factors), path(pon), path(targets)
+    tuple val(meta), path(bed), path(gc_models), path(pon), path(targets)
 
     output:
     // In params.output_format. One population per table: the main one holds a panel's

@@ -14,7 +14,7 @@ it is read as one sample. Two reruns broke that while every stage still said `ra
   replaced the BED and the marker beside them. It now also refuses when any table the output
   contract declares exists for the sample.
 - **run-all reused a BED made by other code** (#99). A rerun after a code change kept the earlier
-  commit's BED, GC factors and motif tables, and the record then named the new commit, so
+  commit's BED, GC models and motif tables, and the record then named the new commit, so
   build-pon admitted the donor as the new code's. A BED is now reused only when the record names
   this run's commit and neither run had uncommitted changes.
 """
@@ -332,7 +332,7 @@ def test_a_rerun_stopped_after_extraction_leaves_no_table_of_the_earlier_code(
     unchanged: downstream read them as the new code's, a single tool at the new commit was
     admitted beside them, and a later run-all reused the old motif tables once a tool had stamped
     the record. UXM's table reads the BAM, not the BED, so it goes only with the code: at the same
-    commit, extracting again because the first run fitted no GC factor table, it is still this
+    commit, extracting again because the first run fitted no GC model, it is still this
     code's. The synthetic run computes no UXM, so its table is planted."""
     out = tmp_path / "out"
     monkeypatch.setattr(identity, "code_identity", lambda: _code(OWN_COMMIT, False))
@@ -366,9 +366,9 @@ def test_a_rerun_stopped_after_extraction_leaves_no_table_of_the_earlier_code(
         ("remove_earlier_tables", 1, True),
         # The BED's tables are left with no record, which the retry refuses.
         ("remove_earlier_tables", 2, False),
-        ("remove_factor_tables", 1, True),
+        ("remove_gc_models", 1, True),
     ],
-    ids=["first-removal", "second-removal", "factor-tables"],
+    ids=["first-removal", "second-removal", "gc-models"],
 )
 @pytest.mark.parametrize(
     "stopped",
@@ -379,10 +379,10 @@ def test_a_rerun_stopped_while_clearing_then_retried_keeps_no_uxm_table_of_the_e
     sample, tmp_path, monkeypatch, stopped, step, nth, retry_writes
 ):
     """run-all extracting again, stopped as it clears the earlier extraction (at its first or
-    second removal of the earlier tables, or at the GC factor tables, after both), then run again
+    second removal of the earlier tables, or at the GC models, after both), then run again
     by another commit. The stopped run was
     the other commit's, or the first one's, which keeps the UXM table (extracting again because
-    the first run fitted no GC factor table). Once the earlier record was gone, nothing said
+    the first run fitted no GC model). Once the earlier record was gone, nothing said
     whose the UXM table was, and the retry kept it under its own record. A retry may also refuse
     a folder whose tables no record vouches for; it must not vouch for the earlier UXM table.
     """
@@ -1225,7 +1225,7 @@ def test_a_bed_tool_refuses_a_bed_extracted_for_another_genome(sample, tmp_path)
 def test_a_bed_tool_refuses_a_bed_extracted_for_other_targets(
     sample, tmp_path, field, value, shown
 ):
-    """The fifth review's case: a BED from another folder brings that folder's GC factor table,
+    """The fifth review's case: a BED from another folder brings that folder's GC model,
     fitted on the off-target fragments its targets left, or on all of them."""
     a, b = tmp_path / "a", tmp_path / "b"
     assert _extract(sample, a).exit_code == 0
@@ -1428,7 +1428,7 @@ def test_a_bed_tool_refuses_a_chain_through_a_renamed_link_to_another_extraction
         ".bed.gz.tbi",
         ".fragments.parquet",
         ".metadata.parquet",
-        ".correction_factors.parquet",
+        ".gc_model.parquet",
     ],
 )
 @pytest.mark.parametrize("tool", ["extract", "run-all"])
@@ -1436,7 +1436,7 @@ def test_extraction_refuses_to_write_through_a_link(sample, tmp_path, tool, link
     a, b = tmp_path / "a", tmp_path / "b"
     assert synth_run_all(sample, a) is None
     target = a / f"{SAMPLE}{linked}"
-    if not target.exists():  # no factor table fitted, no fragments file asked for
+    if not target.exists():  # no GC model fitted, no fragments file asked for
         target.write_bytes(b"a's table")
     b.mkdir()
     (b / f"{SAMPLE}{linked}").symlink_to(target)
@@ -1554,7 +1554,7 @@ def test_feature_table_suffixes_are_the_tables_made_from_fragments():
         assert made in suffixes, made
     assert not suffixes & {
         ".metadata.parquet",
-        ".correction_factors.parquet",
+        ".gc_model.parquet",
         ".fragments.parquet",
     }
     # UXM reads the BAM at its own fixed mapq, never the BED: a new BED leaves it no staler.

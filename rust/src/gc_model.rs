@@ -1,16 +1,13 @@
 //! The GC model (#92): one definition of fragment GC, one table of weights with its provenance, and
-//! a strict loader.
-//!
-//! **Not used by any feature yet.** Every GC-weighted feature still reads
-//! [`crate::gc_correction::CorrectionFactors`], and nothing here changes an output. What was decided
-//! and what is still open is in `.agents/memory/decisions/gc-model.md`.
+//! a strict loader. A run fits one for each population of its fragments ([`crate::gc_models`]). What
+//! was decided and what is still open is in `.agents/memory/decisions/gc-model.md`.
 //!
 //! ## The unit
 //!
 //! A cell is an **exact fragment length** and an **integer GC count** over the fragment's insert
 //! with `trim_k` bp dropped from each end ([`gc_key`]). The GC count is never rounded to a
-//! percent: at 40 bp a percent is not a whole base, and rounding is what left GC holes at short
-//! lengths in the old table. A length `L` has the cells `gc = 0..=L - 2k`.
+//! percent: at 40 bp a percent is not a whole base, and rounding leaves GC holes at short lengths.
+//! A length `L` has the cells `gc = 0..=L - 2k`.
 //!
 //! ## Determinism
 //!
@@ -705,10 +702,19 @@ pub const WEIGHT_CAP: f64 = 10.0;
 /// The largest cap a config may ask for: with it, a length's summed weights and the weights
 /// normalised by them stay within `f64`, whatever the counts.
 const MAX_WEIGHT_CAP: f64 = 1e100;
-/// Fewer off-target fragments than this in the tally, and the fit refuses.
-pub const MIN_FIT_FRAGMENTS: u64 = 100_000;
+/// Fewer fragments than this in the tally, and the fit refuses. Off target, samples thinned to so few
+/// gave weights nearer to their own on all their fragments than the healthy donors' average weights
+/// were, in every group of samples. On target that did not hold, and the limit is higher.
+pub const MIN_FIT_FRAGMENTS_OFF_TARGET: u64 = 25_000;
+pub const MIN_FIT_FRAGMENTS_ON_TARGET: u64 = 100_000;
 
 impl FitConfig {
+    /// How the model of one population of a run is fitted.
+    pub fn of_population(on_target: bool) -> Self {
+        let min_fragments = if on_target { MIN_FIT_FRAGMENTS_ON_TARGET } else { MIN_FIT_FRAGMENTS_OFF_TARGET };
+        Self { min_fragments, ..Self::default() }
+    }
+
     /// Bandwidths finite and positive, that of length no longer than the longest length a grid can
     /// hold, the cap from 1 to [`MAX_WEIGHT_CAP`], a positive minimum. Anything else cannot define
     /// a model: a zero bandwidth makes every smoothed ratio NaN, a longer one overflows the
@@ -735,22 +741,31 @@ impl FitConfig {
         }
         Ok(())
     }
+
+    /// Whether so many fragments are enough for a fit.
+    pub fn enough(&self, fragments: u64) -> std::result::Result<(), FitError> {
+        if fragments < self.min_fragments {
+            return Err(FitError::TooFewFragments { fragments, required: self.min_fragments });
+        }
+        Ok(())
+    }
 }
 
 impl Default for FitConfig {
+    /// That of a whole genome, and of a panel's off-target fragments.
     fn default() -> Self {
         Self {
             bandwidth_length_bp: DEFAULT_BANDWIDTH_LENGTH_BP,
             bandwidth_gc: DEFAULT_BANDWIDTH_GC,
             cap: WEIGHT_CAP,
-            min_fragments: MIN_FIT_FRAGMENTS,
+            min_fragments: MIN_FIT_FRAGMENTS_OFF_TARGET,
             fragments_behind: MIN_FRAGMENTS_BEHIND,
         }
     }
 }
 
-/// A sample's fragments counted per cell, for one territory at one trim: add with
-/// [`Self::add_insert`] each fragment the territory contains
+/// A sample's fragments counted per cell, for one territory at one trim: add each fragment the
+/// territory contains
 /// ([`crate::gc_reference::Territory::contains`]). [`fit`] refuses a tally whose reference, territory
 /// or trim is not the expected table's.
 #[derive(Debug, Clone, PartialEq)]
@@ -781,16 +796,9 @@ impl Tally {
             .expect("an existing grid's shape is valid")
     }
 
-    /// Key a fragment's insert with this tally's own trim ([`gc_key`]) and count it. An insert
-    /// with no key (shorter than `2k + 20` bp, or a non-ACGT base in its window) is counted in
-    /// [`Self::without_key`]; one whose length is outside the grid in [`Self::outside_lengths`].
-    pub fn add_insert(&mut self, insert: &[u8]) -> Option<GcKey> {
-        let Some(key) = gc_key(insert, self.trim_k()) else {
-            self.without_key += 1;
-            return None;
-        };
-        self.add(key, 1).expect("gc_key yields only keys an insert can have");
-        Some(key)
+    /// Count `n` fragments that have no key.
+    pub fn add_without_key(&mut self, n: u64) {
+        self.without_key += n;
     }
 
     /// Count `n` fragments with this key: `Ok(true)` in the grid, `Ok(false)` counted in
@@ -872,22 +880,22 @@ impl std::fmt::Display for FitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             FitError::TooFewFragments { fragments, required } => write!(
-                f, "cannot fit a GC model: {fragments} fragments in the tally, at least {required} needed"),
+                f, "{fragments} fragments to fit it on, at least {required} needed"),
             FitError::NoSupport { length } => write!(
-                f, "cannot fit a GC model: length {length} bp has no cell in the support"),
-            FitError::ShapeMismatch(why) => write!(f, "cannot fit a GC model: {why}"),
+                f, "no window of {length} bp in the regions it is fitted on"),
+            FitError::ShapeMismatch(why) => write!(f, "{why}"),
             FitError::TerritoryMismatch { tally, expected } => write!(
-                f, "cannot fit a GC model: the tally was counted over territory {tally}, the \
+                f, "the tally was counted over territory {tally}, the \
                     expected table over {expected}"),
             FitError::ReferenceMismatch { tally, expected } => write!(
-                f, "cannot fit a GC model: the fragments' GC was read from reference {tally}, the \
+                f, "the fragments' GC was read from reference {tally}, the \
                     expected counts from {expected}"),
-            FitError::InvalidConfig(why) => write!(f, "cannot fit a GC model: {why}"),
+            FitError::InvalidConfig(why) => write!(f, "{why}"),
             FitError::ForeignSupport { support_from, expected } => write!(
-                f, "cannot fit a GC model: the support was built from expected table {support_from}, \
+                f, "the support was built from expected table {support_from}, \
                     not {expected}"),
             FitError::NothingInReach { length } => write!(
-                f, "cannot fit a GC model: length {length} has no fragment in the support within the \
+                f, "length {length} has no fragment in the support within the \
                     kernel's reach"),
         }
     }
@@ -977,9 +985,7 @@ fn fit_with_scales(
         });
     }
     let fragments = observed.total();
-    if fragments < cfg.min_fragments {
-        return Err(FitError::TooFewFragments { fragments, required: cfg.min_fragments });
-    }
+    cfg.enough(fragments)?;
     let lengths: Vec<u16> = (exp.min_len()..=exp.max_len()).collect();
     if let Some(&length) = lengths.iter().find(|&&l| !sup.row(l).iter().any(|&b| b)) {
         return Err(FitError::NoSupport { length });
@@ -1012,7 +1018,7 @@ fn fit_with_scales(
     let (smoothing, smoothed): (Vec<LengthFit>, Vec<SmoothedRow>) = lengths.par_iter()
         .map(|&len| {
             let fit = length_fit(len, exp, &in_support, cfg);
-            (fit, smooth_row(len, exp, sup, &y, &v, fit.bandwidth_bp, cfg.bandwidth_gc))
+            (fit, smooth_row(len, exp, sup, &in_support, &y, &v, fit.bandwidth_bp, cfg.bandwidth_gc))
         })
         .unzip();
 
@@ -1174,8 +1180,10 @@ fn length_fit(len: u16, grid: &GcGrid<u64>, in_support: &[f64], cfg: &FitConfig)
 }
 
 /// Local-linear Gaussian-kernel estimate of `r` at every support cell of one length. Cells outside
-/// the support, or with nothing in reach, are `None`.
-fn smooth_row(len: u16, grid: &GcGrid<u64>, sup: &GcGrid<bool>, y: &[f64], v: &[f64], hl: f64, hx: f64) -> SmoothedRow {
+/// the support, or with nothing in reach, are `None`. A length without a fragment `in_support` has
+/// no weight in any sum, and is passed over: that saves most of the work of a thin tally.
+fn smooth_row(len: u16, grid: &GcGrid<u64>, sup: &GcGrid<bool>, in_support: &[f64], y: &[f64], v: &[f64], hl: f64,
+              hx: f64) -> SmoothedRow {
     let reach_x = KERNEL_REACH_SD * hx;
     let n = grid.gc_max(len) as f64;
     sup.row(len).iter().enumerate().map(|(g, &in_s)| {
@@ -1186,7 +1194,7 @@ fn smooth_row(len: u16, grid: &GcGrid<u64>, sup: &GcGrid<bool>, y: &[f64], v: &[
         // Weighted sums for the normal equations of r ~ a + b·dL + c·dx, in index order.
         let mut m = [0.0f64; 6]; // S0, SL, Sx, SLL, SLx, Sxx
         let mut t = [0.0f64; 3]; // T0, TL, Tx
-        for l2 in lengths_in_reach(len, grid, hl) {
+        for l2 in lengths_in_reach(len, grid, hl).filter(|l2| in_support[usize::from(l2 - grid.min_len())] > 0.0) {
             let dl = (l2 as i32 - len as i32) as f64;
             let n2 = grid.gc_max(l2) as f64;
             let g_lo = ((x - reach_x) * n2).ceil().max(0.0) as usize;
@@ -1974,15 +1982,19 @@ pub(crate) mod fit_tests {
     }
 
     #[test]
-    fn a_tally_below_the_minimum_cannot_be_fitted() {
+    fn a_tally_below_its_populations_minimum_cannot_be_fitted() {
         let e = expected_table(genome_shaped);
         let s = nonzero_support(&e);
-        let zero = Tally::for_expected(&e);
-        assert_eq!(fit(&zero, &e, &s, &FitConfig::default()).unwrap_err(),
-                   FitError::TooFewFragments { fragments: 0, required: MIN_FIT_FRAGMENTS });
-        let small = tally_from(&e, &mean_tally(&e, 90_000.0, &steep(4.0)), None);
-        assert!(matches!(fit(&small, &e, &s, &FitConfig::default()),
-                         Err(FitError::TooFewFragments { .. })));
+        for (on_target, required, too_few, enough) in
+            [(false, 25_000, 24_000.0, 26_000.0), (true, 100_000, 90_000.0, 110_000.0)]
+        {
+            let config = FitConfig::of_population(on_target);
+            let zero = Tally::for_expected(&e);
+            assert_eq!(fit(&zero, &e, &s, &config).unwrap_err(), FitError::TooFewFragments { fragments: 0, required });
+            let of = |fragments| fit(&tally_from(&e, &mean_tally(&e, fragments, &steep(4.0)), None), &e, &s, &config);
+            assert!(matches!(of(too_few), Err(FitError::TooFewFragments { .. })));
+            assert!(of(enough).is_ok());
+        }
     }
 
     #[test]
@@ -2048,27 +2060,6 @@ pub(crate) mod fit_tests {
     }
 
     #[test]
-    fn add_insert_keys_with_the_tallys_own_trim() {
-        let e = expected_table(genome_shaped);
-        let mut t = Tally::for_expected(&e);
-        // 70 bp at k = 5: GGGGG ends are trimmed off, the 60 bp window holds 15 G.
-        let mut insert = b"GGGGG".to_vec();
-        insert.extend(std::iter::repeat_n(b"GAAA", 15).flatten());
-        insert.extend(b"GGGGG");
-        assert_eq!(t.add_insert(&insert), Some(GcKey { length: 70, gc: 15 }));
-        assert_eq!(*t.counts().get(70, 15).unwrap(), 1);
-        // No key: an N in the window, or too short for the trim. Not "outside lengths".
-        let mut with_n = insert.clone();
-        with_n[30] = b'N';
-        assert_eq!(t.add_insert(&with_n), None);
-        assert_eq!(t.add_insert(&[b'A'; 29]), None);
-        assert_eq!((t.without_key(), t.outside_lengths()), (2, 0));
-        // A keyed insert longer than the grid: outside lengths, not without key.
-        assert_eq!(t.add_insert(&[b'A'; 300]), Some(GcKey { length: 300, gc: 0 }));
-        assert_eq!((t.without_key(), t.outside_lengths()), (2, 1));
-    }
-
-    #[test]
     fn a_key_no_insert_can_have_is_an_error() {
         let e = expected_table(genome_shaped);
         let mut t = Tally::for_expected(&e);
@@ -2082,10 +2073,9 @@ pub(crate) mod fit_tests {
     fn the_qc_separates_no_key_from_outside_lengths() {
         let e = expected_table(genome_shaped);
         let mut t = tally_from(&e, &mean_tally(&e, 2e6, &steep(4.0)), None);
-        t.add_insert(&[b'N'; 100]);
-        t.add_insert(&[b'N'; 100]);
-        t.add_insert(&[b'A'; 250]); // above the lengths
-        t.add_insert(&[b'A'; LO as usize - 1]); // and below
+        t.add_without_key(2);
+        assert!(!t.add(GcKey { length: 250, gc: 0 }, 1).unwrap(), "above the lengths");
+        assert!(!t.add(GcKey { length: LO - 1, gc: 0 }, 1).unwrap(), "and below");
         let q = fit(&t, &e, &nonzero_support(&e), &FitConfig::default()).unwrap().qc().clone();
         assert_eq!((q.fragments, q.fragments_without_key, q.fragments_outside_lengths), (t.total(), 2, 2));
     }
@@ -2249,6 +2239,22 @@ mod sparse_tests {
         assert!(widened > 0 && widened < all, "{widened} of {all}");
         assert_eq!(m.qc().widened_fragment_share, widened as f64 / all as f64);
         assert_eq!(never.qc().widened_fragment_share, 0.0);
+        // The one fragment of a length counts for its neighbours too: it moves their curve, and not
+        // only its scale.
+        let alone = HI - 1;
+        let mut means = mean_tally(&e, 3e5, &steep(6.0));
+        e.counts().keys().zip(&mut means).filter(|(key, _)| key.length == alone).for_each(|(_, n)| *n = 0.0);
+        let t = tally_from(&e, &means, Some(&mut Rng::new(8)));
+        let m = fit(&t, &e, &s, &FitConfig::default()).unwrap();
+        let inside: Vec<u16> = (0..=e.counts().gc_max(alone)).filter(|&g| s.contains(alone, g)).collect();
+        let mut one = t.clone();
+        one.add(GcKey { length: alone, gc: inside[0] }, 1).unwrap();
+        let one = fit(&one, &e, &s, &FitConfig::default()).unwrap();
+        assert_eq!(one.smoothing(alone + 1).unwrap().bandwidth_bp, m.smoothing(alone + 1).unwrap().bandwidth_bp);
+        let slope = |m: &GcModel| {
+            m.weight(alone + 1, Some(inside[0])).unwrap() / m.weight(alone + 1, Some(inside[inside.len() / 2])).unwrap()
+        };
+        assert!((slope(&one) / slope(&m) - 1.0).abs() > 1e-6, "{} and {}", slope(&one), slope(&m));
         // More than the tally has: the search ends at the width of the model, a multiple of the first SD
         // or not, and says what it found.
         for bandwidth_length_bp in [5.0, 6.0] {
@@ -2400,7 +2406,7 @@ mod sparse_tests {
 /// and fragments drawn from it with a peaked size distribution, keyed by `gc_key`, and thinned by a
 /// known `f(length, GC)`. Obs/exp then mixes size and GC, as a sample's does.
 #[cfg(test)]
-mod truth_tests {
+pub(crate) mod truth_tests {
     use super::fit_tests::{share_recovered, Rng, TRUTH_SHARE};
     use super::*;
     use crate::gc_reference::{expected_tests::write_fasta, ExpectedTable, ModelReference, Territory};
@@ -2412,7 +2418,7 @@ mod truth_tests {
     const HI: u16 = 250;
 
     /// Blocks of 3 kb whose GC probability cycles through 35-65%.
-    fn genome() -> Vec<u8> {
+    pub(crate) fn genome() -> Vec<u8> {
         let mut rng = Rng::new(42);
         (0..GENOME_BP).map(|i| {
             let p_gc = 0.35 + 0.05 * ((i / BLOCK_BP * 3) % 7) as f64;

@@ -32,10 +32,12 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Optional
 
 if TYPE_CHECKING:
     import pandas as pd
+
+    from krewlyzer.core.gc_assets import GcIdentities
 
 #: Domain separator. Public by design, and stable: changing it changes every
 #: digest and silently breaks "same cohort?" comparisons against older models.
@@ -196,7 +198,7 @@ def build_provenance(
 
 
 #: The oldest PON release this code can score against, and the oldest release whose
-#: extraction's GC factor tables it scores against one (`check_extraction_version`).
+#: extraction's GC models it scores against one (`check_extraction_version`).
 #:
 #: 0.9.0 changed what the features *mean*, so an older model is not merely
 #: stale -- it is measuring something else, and every z-score computed against
@@ -226,24 +228,46 @@ def parse_baseline_donors(raw: object) -> Dict[str, Dict[str, Any]]:
     ``baseline_donors`` (JSON, written by `build-pon`), or empty for a model built before it was
     recorded: no such column, or nothing in it.
 
-    A value of another shape raises `ValueError`: the build writes it with `json.dumps`, so it is
-    a damaged file, not an old one. Loading the model lets that stop the run; the gate
-    (`validate-pon`) reports it.
+    A value of another shape raises `ValueError` (`_parse_cell`). Loading the model lets that stop
+    the run; the gate (`validate-pon`) reports it.
     """
+
+    def check(block: Any) -> None:
+        int(block["used"])
+        dict(block["excluded"])
+
+    return _parse_cell("baseline_donors", raw, check)
+
+
+def parse_gc_models(raw: object) -> "GcIdentities":
+    """What the GC model of each population the donors were corrected with is known by, from a PON's
+    metadata cell ``gc_models`` (JSON, written by `build-pon`); empty for a model built before it
+    was recorded, as in `parse_baseline_donors`."""
+
+    def check(model: Any) -> None:
+        for part in ("sha256", "reference_sha256", "territory_sha256"):
+            model[part]
+
+    return _parse_cell("gc_models", raw, check)
+
+
+def _parse_cell(
+    name: str, raw: object, check: Callable[[Any], None]
+) -> Dict[str, Dict[str, Any]]:
+    """The metadata cell ``name``, a JSON object whose values each pass ``check``; empty when there
+    is no such column, or nothing in it. The build writes it with `json.dumps`, so another shape is
+    a damaged file, not an old one: `ValueError`."""
     import json
 
     if not isinstance(raw, str) or not raw.strip():
         return {}
     try:
-        counts = json.loads(raw)
-        for block in counts.values():
-            int(block["used"])
-            dict(block["excluded"])
+        cell = json.loads(raw)
+        for value in cell.values():
+            check(value)
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
-        raise ValueError(
-            f"baseline_donors is not readable ({type(exc).__name__})"
-        ) from exc
-    return counts
+        raise ValueError(f"{name} is not readable ({type(exc).__name__})") from exc
+    return cell
 
 
 def format_version(version: tuple) -> str:
@@ -257,6 +281,13 @@ def format_version(version: tuple) -> str:
 #: wants an old model for comparison edits the parquet instead, and then the
 #: version no longer means anything at all.
 ALLOW_OLD_PON_ENV = "KREWLYZER_ALLOW_OLD_PON"
+
+
+def old_pon_allowed() -> bool:
+    """Whether the run asked to score against an old PON all the same (`ALLOW_OLD_PON_ENV`)."""
+    import os
+
+    return bool(os.environ.get(ALLOW_OLD_PON_ENV, "").strip())
 
 
 def parse_version(text: str) -> Optional[tuple]:
@@ -307,13 +338,11 @@ def check_pon_version(recorded: str, path_name: str = "PON") -> Optional[str]:
 
 
 def check_extraction_version(recorded: str) -> Optional[str]:
-    """Why the GC factor tables of an extraction that recorded the release ``recorded`` must not
+    """Why the GC models of an extraction that recorded the release ``recorded`` must not
     be scored against a PON, or None when they may be.
 
-    A table says nothing of how it was fitted, and a PON's donors were corrected as the extraction
-    of its release fits: an older extraction's on-target model counted the expected fragments of
-    the whole genome, not those its targets could yield. So the floor that refuses an older PON
-    refuses an older extraction's tables, and its escape hatch lifts both. ``""`` is a record that
+    A PON's donors were corrected as the extraction of its release fits, so the floor that refuses
+    an older PON refuses an older extraction's models, and its escape hatch lifts both. ``""`` is a record that
     names no release: every extraction before one was recorded. A message, as `check_pon_version`
     gives, for the caller to raise.
     """
@@ -328,9 +357,8 @@ def check_extraction_version(recorded: str) -> Optional[str]:
         else f"were fitted by krewlyzer {recorded}, older than the {floor} floor"
     )
     return (
-        f"This sample's GC factor tables {fitted_by}. The PON's donors were corrected as "
-        f"extraction at {floor} or later fits, and a table says nothing of how it was fitted, "
-        "so these cannot be z-scored against its baselines. Re-extract the sample with this "
+        f"This sample's GC models {fitted_by}. The PON's donors were corrected as extraction at "
+        f"{floor} or later fits, so its features cannot be z-scored against the baselines. Re-extract the sample with this "
         "release, or pass --skip-pon to write the features unscored. To score them anyway, set "
         f"{ALLOW_OLD_PON_ENV}=1."
     )
@@ -341,9 +369,7 @@ def _below_the_floor(recorded: str) -> Optional[str]:
     is no version, ``"older"`` when it is an older one; None when it is at or past the floor, or
     when `ALLOW_OLD_PON_ENV` lifts it. The one test for a PON and for an extraction's tables.
     """
-    import os
-
-    if os.environ.get(ALLOW_OLD_PON_ENV, "").strip():
+    if old_pon_allowed():
         return None
     version = parse_version(recorded)
     if version is None:

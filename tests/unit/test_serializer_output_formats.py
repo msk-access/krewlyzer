@@ -226,13 +226,6 @@ POPULATION_KEYS = [
     ("motif", "EndMotif", "edm", "EndMotif.ontarget", "edm_on_target"),
     ("motif", "BreakPointMotif", "bpm", "BreakPointMotif.ontarget", "bpm_on_target"),
     ("motif", "MDS", "mds", "MDS.ontarget", "mds_on_target"),
-    (
-        "gc_factors",
-        "correction_factors",
-        "off_target",
-        "correction_factors.ontarget",
-        "on_target",
-    ),
 ]
 
 

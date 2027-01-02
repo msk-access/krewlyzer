@@ -54,6 +54,8 @@ pub struct FragmentRow {
     /// How far the outermost bases of both reads lie from `start` and `end`; `None` without read 2.
     pub outer_shift: Option<(i32, i32)>,
     pub gc: Option<f32>,
+    pub gc_count: Option<u16>,
+    pub captured: bool,
     /// `None` without targets.
     pub target_overlap: Option<u32>,
     /// `None` without targets on the contig.
@@ -132,6 +134,8 @@ fn columns(chrom: &str, rows: &[&FragmentRow]) -> Vec<(&'static str, ArrayRef, b
         maybe!("consensus_depth_min", UInt32Array, |row| row.first.detail.depth_min),
         maybe!("consensus_error", Float32Array, |row| row.first.detail.error),
         maybe!("gc", Float32Array, |row| row.gc),
+        maybe!("gc_count", UInt16Array, |row| row.gc_count),
+        always!("captured_repeat", BooleanArray, |row| row.captured),
         maybe!("target_overlap_bp", UInt32Array, |row| row.target_overlap),
         maybe!("target_distance", UInt32Array, |row| row.target_distance),
     ]);
@@ -205,7 +209,7 @@ mod tests {
         let first = Side { reverse: false, detail: ReadDetail::of(&read), end_mismatch: Some(0) };
         let row = |start| FragmentRow {
             start, end: start + 167, first, second: None, joined: Joined::MateAbsent, first_is_left: true,
-            outer_shift: None, gc: Some(0.5), target_overlap: Some(0), target_distance: Some(1_000 - start),
+            outer_shift: None, gc: Some(0.5), gc_count: Some(73), captured: false, target_overlap: Some(0), target_distance: Some(1_000 - start),
         };
         let file = tempfile::NamedTempFile::new().unwrap();
         let mut writer = FragmentWriter::new(file.reopen().unwrap(), 3).unwrap();

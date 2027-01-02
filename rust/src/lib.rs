@@ -16,8 +16,8 @@
 //! - **output_utils**: Shared write_parquet_batch / write_tsv_batch utilities (all modules use these)
 //! - **engine**: Generic fragment analysis engine with parallel processing
 //! - **pipeline**: Unified pipeline orchestration for run-all
-//! - **gc_correction**: LOESS-based GC bias correction
-//! - **gc_model**: the GC model that will replace it (key, fit, provenance); no feature uses it yet
+//! - **gc_model**: the GC model: a fragment's key, the fit, the file and its provenance
+//! - **gc_models**: a run's GC models, one for each population: fitted by extraction, used by every feature
 //! - **filters**: Read filtering (MAPQ, length, proper pair, duplicates)
 //! - **fragment**: One fragment, joined from both its reads
 //! - **intervals**: The one overlap rule, for the targets and the blacklist
@@ -52,10 +52,10 @@ pub mod blacklist;       // The regions a run leaves out
 pub mod inputs;          // One way to open a BAM or reference FASTA
 pub mod engine;
 pub mod pipeline;
-pub mod gc_correction;
 pub mod pon_builder;  // PON aggregation functions
 pub mod gc_reference;
-pub mod gc_model;        // GC key, weights and provenance (no feature uses it yet)
+pub mod gc_model;        // GC key, weights and provenance
+pub mod gc_models;       // The models of one run, one for each population
 pub mod region_entropy;  // TFBS/ATAC size entropy
 pub mod motif_utils;     // Shared motif/sequence utilities
 pub mod region_mds;      // Per-region MDS (Helzer et al.)
@@ -112,18 +112,15 @@ fn krewlyzer_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // The files of regions a run reads once and hands to every step
     m.add_class::<targets::Targets>()?;
     m.add_class::<blacklist::Blacklist>()?;
+    m.add_class::<gc_models::GcFit>()?;
 
     // Unified Pipeline (FSC/FSD/WPS/OCF)
     m.add_function(wrap_pyfunction!(pipeline::run_unified_pipeline, m)?)?;
     
-    // GC Reference submodule (pre-computed assets)
+    // GC models: what they are fitted against, and their files
     let gc_mod = PyModule::new(m.py(), "gc")?;
-    gc_mod.add_function(wrap_pyfunction!(gc_reference::generate_valid_regions, &gc_mod)?)?;
-    gc_mod.add_function(wrap_pyfunction!(gc_reference::generate_ref_genome_gc, &gc_mod)?)?;
     gc_mod.add_function(wrap_pyfunction!(gc_reference::write_expected_counts, &gc_mod)?)?;
-    gc_mod.add_function(wrap_pyfunction!(gc_correction::compute_and_write_gc_factors, &gc_mod)?)?;
-    gc_mod.add_function(wrap_pyfunction!(gc_correction::validate_factor_table, &gc_mod)?)?;
-    gc_mod.add_function(wrap_pyfunction!(gc_correction::validate_gc_reference, &gc_mod)?)?;
+    gc_mod.add_function(wrap_pyfunction!(gc_models::gc_model_identity, &gc_mod)?)?;
     m.add_submodule(&gc_mod)?;
     
     // PON Builder submodule (aggregation functions)

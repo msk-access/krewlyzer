@@ -181,7 +181,7 @@ mod tests {
             ("GL000220.1", 50, 60, true), ("2", 10, 20, false),
         ] {
             let fragment = Fragment {
-                chrom_id: chrom_map.get_id(contig), start, end, length: end - start, gc: 0.0, weight: 1.0,
+                chrom_id: chrom_map.get_id(contig), start, end, length: end - start, gc: None, gc_count: None, captured: false,
             };
             assert_eq!(
                 (t.overlaps(contig, start, end), by_id.covers(&fragment)), (covered, covered),
@@ -220,7 +220,7 @@ mod tests {
                 let mut chrom_map = ChromosomeMap::new();
                 let by_id = targets(&format!("{contig}\t100\t200\n")).by_id(&mut chrom_map);
                 let mut bed = tempfile::NamedTempFile::new().unwrap();
-                writeln!(bed, "{contig}\t120\t180\t0.5").unwrap();
+                writeln!(bed, "{contig}\t120\t180\t0.5000\t20\t0").unwrap();
                 bed.flush().unwrap();
                 let consumer = OnTarget { targets: std::sync::Arc::new(by_id), covered: 0 };
                 let counted = crate::engine::FragmentAnalyzer::new(consumer, 1_000)

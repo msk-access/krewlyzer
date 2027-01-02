@@ -9,7 +9,17 @@ import shlex
 import typer
 from collections import Counter
 from pathlib import Path
-from typing import Callable, Optional, List, Dict, Iterable, Sequence, Tuple
+from typing import (
+    Any,
+    Callable,
+    Optional,
+    List,
+    Dict,
+    Iterable,
+    Mapping,
+    Sequence,
+    Tuple,
+)
 from datetime import datetime
 import logging
 import tempfile
@@ -108,6 +118,7 @@ from krewlyzer.core.asset_resolution import (
     resolve_exclude_regions,
     resolve_target_regions,
 )
+from krewlyzer.core.gc_assets import GcIdentities, gc_populations_needed
 from krewlyzer.core.output_provenance import (
     Outcome,
     comparable_setting,
@@ -185,7 +196,7 @@ def _sample_failed(sample_name: str, exc: BaseException) -> None:
 def _check_made_donor(folder: Path) -> None:
     """Raise `PonBuildError` naming why the ``folder`` a donor's run just wrote cannot be built
     from, as `--from-outputs` refuses such a folder (`incomplete_reason`): a donor without a GC
-    factor table to correct its features with, say, or without a table its record says a stage
+    model to correct its features with, say, or without a table its record says a stage
     wrote. Asked as each donor finishes, so a sequential build stops at that donor."""
     reason = _from_outputs.incomplete_reason(folder)
     if reason is not None:
@@ -274,7 +285,7 @@ def _check_sample_list(
 
 
 def _stop_unless_donors_agree(
-    values: Dict[Path, str], what: str, show: Callable[[str], str], remedy: str
+    values: Mapping[Any, str], what: str, show: Callable[[str], str], remedy: str
 ) -> None:
     """Stop the build when its donors hold more than one value of a setting it does not decide
     (``values``, by donor). Which one the PON is for is not the build's to guess, so
@@ -288,6 +299,23 @@ def _stop_unless_donors_agree(
             + f"). {remedy}"
         )
         raise typer.Exit(1)
+
+
+def _stop_unless_corrected_alike(
+    donors: Mapping[Any, GcIdentities], panel: bool
+) -> None:
+    """Stop the build when its ``donors`` (each one's GC models) were corrected with more than one
+    model of a population: their features are not on one scale."""
+    for population in gc_populations_needed(panel):
+        _stop_unless_donors_agree(
+            {donor: models[population]["sha256"] for donor, models in donors.items()},
+            f"{population.replace('_', '-')} GC models",
+            lambda sha256: f"{sha256[:12]}...",
+            "Models agree when they were fitted by one release, against one reference, and with "
+            "one set of targets, blacklist and list of repeats. In the donors' records, "
+            "gc_reference_sha256 and gc_territory_* say which of these differ; extract those "
+            "donors again as the others were.",
+        )
 
 
 def _region_mds_for_donor(
@@ -610,7 +638,7 @@ def build_pon(
 
     Every donor is read with the same filters. BAM/CRAM donors are extracted with the build's
     read filters and blacklist; a BED.gz or --from-outputs donor is refused, by name, unless the
-    record its extraction wrote names the same ones and the GC factor tables extraction fitted
+    record its extraction wrote names the same ones and the GC models extraction fitted
     (--allow-failures builds without it).
 
     Example:
@@ -736,7 +764,7 @@ def build_pon(
     # (`SampleParams`, the genome and the target BED); a donor made elsewhere, a BED or a
     # --from-outputs folder, is held to it by its record (`from_outputs.configuration_reason`), as
     # to the blacklist. A donor read at another mapq or length range, on another genome, or split
-    # by another target BED holds fragments, or GC factors, the others do not. The assay too for a
+    # by another target BED holds fragments, or GC models, the others do not. The assay too for a
     # --from-outputs donor, whose tables the build reads: it decides which ones there are. A BED
     # donor's features are made here, with the build's, which the record in its folder names
     # (`adopt_extraction_record`), so a rebuild from that folder holds it to the PON's.
@@ -891,6 +919,7 @@ def build_pon(
         blacklist_name = Path(blacklist.path).name
         wanted = regions_digest(blacklist)
         refused_beds = []
+        bed_models: Dict[Path, GcIdentities] = {}
         for sample_path in samples:
             if str(sample_path).endswith((".bam", ".cram")):
                 continue
@@ -910,6 +939,8 @@ def build_pon(
                     )
                     or _from_outputs.gc_reason(record.parent, record.stem)
                 )
+                if reason is None:
+                    bed_models[sample_path] = _from_outputs.donor_gc_models(record)
             except _from_outputs.UnreadableTableError as exc:
                 # A record that cannot be read is not one that does not say: name it.
                 reason = str(exc)
@@ -925,6 +956,9 @@ def build_pon(
                 "build without them."
             )
             raise typer.Exit(1)
+        # Now, before any donor is read. A BAM's are known once it is extracted, and compared with
+        # these where the donors are collected.
+        _stop_unless_corrected_alike(bed_models, panel=targets is not None)
         samples = [s for s in samples if s not in refused_beds]
         n_samples = len(samples)
         if n_samples < 1:
@@ -1308,6 +1342,9 @@ def build_pon(
             _refuse_or_stop(refused, len(made), allow_failures=allow_failures)
         assert collected is not None
         logger.info(f"  {_from_outputs.describe(collected)}")
+        _stop_unless_corrected_alike(
+            dict(zip(collected.sample_ids, collected.gc_models)), panel=is_panel_mode
+        )
 
         all_gc_data = collected.gc
         all_gc_data_ontarget = collected.gc_ontarget
@@ -1546,6 +1583,8 @@ def build_pon(
             # legitimate for a fragment-BED cohort and a defect for a BAM one.
             **build_provenance(donor_names, __version__, cohort_label, input_kind),
             baseline_donors=donor_counts,
+            # Every donor's: `_stop_unless_corrected_alike`.
+            gc_models=collected.gc_models[0],
             gc_bias=gc_bias,
             fsd_baseline=fsd_baseline,
             wps_baseline=wps_baseline,
@@ -2735,6 +2774,7 @@ def _save_pon_model(
                 # JSON: one cell per field. Null in every baseline row, so `baseline_digest`
                 # skips it, as it does every metadata field.
                 "baseline_donors": json.dumps(model.baseline_donors, sort_keys=True),
+                "gc_models": json.dumps(model.gc_models, sort_keys=True),
             }
         ]
     )

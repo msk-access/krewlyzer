@@ -40,7 +40,6 @@ This generates `{sample}.features.json` alongside the standard TSV/Parquet outpu
     "ocf": { ... },
     "tfbs": { ... },
     "atac": { ... },
-    "gc_factors": { ... },
     "mfsd": { ... },
     "region_mds": { ... },
     "uxm": { ... }
@@ -193,7 +192,7 @@ The fragment counts `fsc` and `fsr` are computed from, one record per 100 kb bin
 ```
 
 !!! note
-    With GC correction on, each fragment adds its GC correction factor rather than 1, so the counts are GC-weighted and not whole numbers. They are written exactly, so a bin's six channels add up to its `total` to float precision.
+    With GC correction on, each fragment adds its GC weight rather than 1, so the counts are not whole numbers. They are written exactly, so a bin's six channels add up to its `total` to float precision.
 
 ---
 
@@ -443,27 +442,6 @@ Fragment size entropy at ATAC-seq accessible regions. Includes sync (per-tissue 
 
 ---
 
-### GC Factors (Diagnostic)
-
-Each population's GC factor table, as extraction wrote it: `off_target` fitted against the
-genome's GC reference, `on_target` (panel only) against the fragments its targets could yield. A
-population without a table has no key.
-
-!!! note
-    **Not recommended for ML features.** The GC correction is already applied to FSC/FSR/FSD. Use those corrected values instead. GC factors are useful for QC, batch effect detection, and panel development.
-
-```json
-"gc_factors": {
-  "off_target": [
-    { "length_bin_min": 165, "length_bin_max": 170, "gc_percent": 45,
-      "observed": 1520, "expected": 1384211, "correction_factor": 1.12 }
-  ],
-  "on_target": [ ... ]
-}
-```
-
----
-
 ### mFSD (Mutant Fragment Size Distribution)
 
 Per-variant fragment size distribution metrics. Only present when a MAF file is provided.
@@ -650,7 +628,7 @@ out/
 ├── sample.FSC.regions.tsv           # Exon-level FSC (aggregate_by='region')
 ├── sample.FSC.regions.e1only.tsv    # E1-only FSC (first exon per gene)
 ├── sample.fsc_counts.tsv            # Per-bin fragment counts behind FSC/FSR (GC-weighted)
-└── sample.correction_factors.tsv    # GC correction factors
+└── sample.gc_model.parquet          # GC model (not in features.json)
 ```
 
 ### WPS (Windowed Protection Score)

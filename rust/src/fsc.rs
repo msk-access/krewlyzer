@@ -31,7 +31,7 @@ use std::io::Write;
 
 use crate::bed::{Region, Fragment, ChromosomeMap};
 use crate::engine::{FragmentConsumer, FragmentAnalyzer};
-use crate::gc_correction::{CorrectionFactors, PopulationModels};
+use crate::gc_models::GcModels;
 use crate::targets::TargetsById;
 use crate::contigs::norm_chrom;
 use crate::output_utils::remove_if_present;
@@ -108,10 +108,16 @@ pub struct BinResult {
     /// pyo3-log into Python, which deadlocks under the GIL when it fires at
     /// volume. Reported once, with a count, at write time.
     pub unclassified_count: f64,
-    pub mean_gc: f64,
-    // Internal use for mean calc
-    pub gc_sum: f64,
-    pub gc_count: f64,
+    // Internal use for mean calc: over the fragments whose GC is known
+    gc_sum: f64,
+    gc_weight: f64,
+}
+
+impl BinResult {
+    /// The mean GC fraction of the bin's fragments, NaN when none has a known one.
+    fn mean_gc(&self) -> f64 {
+        self.gc_sum / self.gc_weight
+    }
 }
 
 /// Parse a BED file (plain or BGZF-compressed) to get regions (bins)
@@ -159,7 +165,7 @@ pub struct FscConsumer {
     // Read-only shared state
     trees: Arc<HashMap<u32, COITree<usize, u32>>>, // ChromID -> (IntervalTree<Data=usize, Coords=u32>)
     // Each population's GC model: a fragment is weighted by its own population's
-    models: PopulationModels,
+    models: GcModels,
     
     // Target regions for on/off-target split (panel data)
     targets: Option<Arc<TargetsById>>,
@@ -175,7 +181,7 @@ impl FscConsumer {
     pub fn new(
         regions: &[Region], 
         chrom_map: &mut ChromosomeMap, 
-        models: PopulationModels,
+        models: GcModels,
         target_regions: Option<Arc<TargetsById>>
     ) -> Self {
         let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
@@ -241,11 +247,10 @@ impl FscConsumer {
         writeln!(writer, "chrom\tstart\tend\tultra_short\tcore_short\tmono_nucl\tdi_nucl\tlong\tultra_long\ttotal\tmean_gc")?;
 
         for bin in counts {
-            let mean_gc = if bin.gc_count > 0.0 { bin.gc_sum / bin.gc_count } else { 0.0 };
             writeln!(writer, "{}\t{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:.4}",
                 bin.chrom, bin.start, bin.end,
                 bin.ultra_short_count, bin.core_short_count, bin.mono_nucl_count, 
-                bin.di_nucl_count, bin.long_count, bin.ultra_long_count, bin.total_count, mean_gc
+                bin.di_nucl_count, bin.long_count, bin.ultra_long_count, bin.total_count, bin.mean_gc()
             )?;
         }
         warn_if_unclassified(
@@ -301,6 +306,7 @@ impl FragmentConsumer for FscConsumer {
     fn consume(&mut self, fragment: &Fragment) {
         // Check if this fragment is on-target (for routing to correct count vector)
         let on_target = self.targets.as_ref().is_some_and(|t| t.covers(fragment));
+        let Some(weight) = self.models.weight(fragment, on_target) else { return };
         
         if let Some(tree) = self.trees.get(&fragment.chrom_id) {
             let start = fragment.start as u32;
@@ -313,8 +319,6 @@ impl FragmentConsumer for FscConsumer {
                 
                 // Accept fragments in 65-1000bp range (extended for ultra-long analysis)
                 if fragment.length >= MIN_FRAGMENT_LEN && fragment.length <= MAX_FRAGMENT_LEN {
-                    let weight = self.models.weight(fragment, on_target);
-
                     // Route to correct vector (on-target or off-target)
                     // SAFETY: bin_idx comes from initialization, guaranteed valid.
                     unsafe {
@@ -325,8 +329,10 @@ impl FragmentConsumer for FscConsumer {
                         };
                         
                         res.total_count += weight;
-                        res.gc_sum += fragment.gc * weight;
-                        res.gc_count += weight;
+                        if let Some(gc) = fragment.gc {
+                            res.gc_sum += gc * weight;
+                            res.gc_weight += weight;
+                        }
                         
                         // 6 non-overlapping channels for ML features
                         match SizeChannel::of(fragment.length) {
@@ -361,7 +367,7 @@ impl FragmentConsumer for FscConsumer {
             my_bin.unclassified_count += other_bin.unclassified_count;
             my_bin.total_count += other_bin.total_count;
             my_bin.gc_sum += other_bin.gc_sum;
-            my_bin.gc_count += other_bin.gc_count;
+            my_bin.gc_weight += other_bin.gc_weight;
         }
         
         // Merge on-target counts
@@ -376,7 +382,7 @@ impl FragmentConsumer for FscConsumer {
             my_bin.unclassified_count += other_bin.unclassified_count;
             my_bin.total_count += other_bin.total_count;
             my_bin.gc_sum += other_bin.gc_sum;
-            my_bin.gc_count += other_bin.gc_count;
+            my_bin.gc_weight += other_bin.gc_weight;
         }
     }
 }
@@ -423,31 +429,22 @@ pub fn count_fragments_by_bins(
         .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
         
     let mut chrom_map = ChromosomeMap::new();
-    let consumer = FscConsumer::new(&regions, &mut chrom_map, PopulationModels::default(), None);  // No target_regions for legacy API
+    let consumer = FscConsumer::new(&regions, &mut chrom_map, GcModels::default(), None);  // No target_regions for legacy API
     
     // 2. Run Engine (Using logic similar to Unified Pipeline but for single consumer)
     let engine = FragmentAnalyzer::new(consumer, 100_000); // 100k chunks
-    let mut final_consumer = engine.process_file(bed_path, &mut chrom_map, false)
-        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-        
+    let results = engine.process_file(bed_path, &mut chrom_map, false)
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?
+        .counts;
+
     // 3. Convert Results
-    // Calculate mean GC (Logic ported from legacy struct handling)
-    for bin in &mut final_consumer.counts {
-        bin.mean_gc = if bin.gc_count > 0.0 {
-            bin.gc_sum / bin.gc_count
-        } else {
-            f64::NAN
-        };
-    }
-    
-    let results = final_consumer.counts;
     let ultra_shorts: Vec<u32> = results.iter().map(|r| r.ultra_short_count as u32).collect();
     let core_shorts: Vec<u32> = results.iter().map(|r| r.core_short_count as u32).collect();
     let mono_nucls: Vec<u32> = results.iter().map(|r| r.mono_nucl_count as u32).collect();
     let di_nucls: Vec<u32> = results.iter().map(|r| r.di_nucl_count as u32).collect();
     let longs: Vec<u32> = results.iter().map(|r| r.long_count as u32).collect();
     let totals: Vec<u32> = results.iter().map(|r| r.total_count as u32).collect();
-    let gcs: Vec<f64> = results.iter().map(|r| r.mean_gc).collect();
+    let gcs: Vec<f64> = results.iter().map(BinResult::mean_gc).collect();
     
     Ok((
         ultra_shorts.into_pyarray(py).into(),
@@ -612,8 +609,7 @@ pub struct GeneFscConsumer {
     trees: Arc<HashMap<u32, COITree<usize, u32>>>,
     // All regions
     regions: Arc<Vec<GeneRegion>>,
-    // GC correction factors
-    factors: Option<Arc<CorrectionFactors>>,
+    models: GcModels,
     // Per-region counts (thread-local, merged after)
     region_counts: Vec<GeneResult>,
     // The fragments counted, for normalization: only this table's population (on-target ones
@@ -629,7 +625,7 @@ impl GeneFscConsumer {
     pub fn new(
         regions: Vec<GeneRegion>,
         chrom_map: &mut ChromosomeMap,
-        factors: Option<Arc<CorrectionFactors>>,
+        models: GcModels,
         targets: Option<Arc<TargetsById>>,
     ) -> Self {
         let mut nodes_by_chrom: HashMap<u32, Vec<IntervalNode<usize, u32>>> = HashMap::new();
@@ -663,7 +659,7 @@ impl GeneFscConsumer {
         Self {
             trees: Arc::new(trees),
             regions: Arc::new(regions),
-            factors,
+            models,
             region_counts,
             total_fragments: 0,
             targets,
@@ -822,6 +818,8 @@ impl FragmentConsumer for GeneFscConsumer {
         if self.targets.as_ref().is_some_and(|t| !t.covers(fragment)) {
             return;
         }
+        let on_target = self.targets.is_some();
+        let Some(weight) = self.models.weight(fragment, on_target) else { return };
 
         self.total_fragments += 1;
         
@@ -831,15 +829,7 @@ impl FragmentConsumer for GeneFscConsumer {
             
             // Query overlapping regions
             tree.query(mid, mid, |node| {
-                let region_idx = node.metadata.to_owned();
-                
-                // Calculate GC weight
-                let gc_pct = (fragment.gc * 100.0).round() as u8;
-                let weight = self.factors.as_ref()
-                    .map(|f| f.get_factor(fragment.length, gc_pct))
-                    .unwrap_or(1.0);
-                
-                self.region_counts[region_idx].add_fragment(fragment.length, weight);
+                self.region_counts[node.metadata.to_owned()].add_fragment(fragment.length, weight);
             });
         }
     }
@@ -861,7 +851,8 @@ impl FragmentConsumer for GeneFscConsumer {
 /// * `bed_path` - Path to fragment BED.gz file
 /// * `gene_bed_path` - Path to gene regions BED (chrom, start, end, gene, [name])
 /// * `output_path` - Path to output TSV
-/// * `gc_factors_path` - Optional path to GC correction factors TSV
+/// * `gc_model` - The GC model of the fragments counted: with `targets` the on-target one. None
+///   counts them uncorrected.
 /// * `aggregate_by` - "gene" for gene-level aggregation, "region" for per-exon output
 /// * `targets` - A panel run's targets: only fragments that share a base with one
 ///   are counted, normalization included. None counts every fragment.
@@ -869,12 +860,12 @@ impl FragmentConsumer for GeneFscConsumer {
 /// # Returns
 /// Number of rows in output (genes or regions)
 #[pyfunction]
-#[pyo3(signature = (bed_path, gene_bed_path, output_path, gc_factors_path=None, aggregate_by="gene", targets=None))]
+#[pyo3(signature = (bed_path, gene_bed_path, output_path, gc_model=None, aggregate_by="gene", targets=None))]
 pub fn aggregate_by_gene(
     bed_path: PathBuf,
     gene_bed_path: PathBuf,
     output_path: PathBuf,
-    gc_factors_path: Option<PathBuf>,
+    gc_model: Option<PathBuf>,
     aggregate_by: &str,
     targets: Option<Py<crate::targets::Targets>>,
 ) -> PyResult<usize> {
@@ -893,23 +884,10 @@ pub fn aggregate_by_gene(
     
     let n_regions = gene_regions.len();
     
-    // 2. Load GC correction factors from exactly the table the caller resolved
-    let factors = if let Some(ref path) = gc_factors_path {
-        match CorrectionFactors::load(path) {
-            Ok(f) => {
-                log::info!("GeneFSC: Loaded {} GC correction factor bins from {:?}", f.data.len(), path);
-                Some(Arc::new(f))
-            }
-            Err(e) => {
-                // The caller asked for correction with this table; carrying on uncorrected is how
-                // gene FSC ran without correction while logging that it was corrected.
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "GeneFSC: cannot load GC correction factors: {:#}", e)));
-            }
-        }
-    } else {
-        None
-    };
+    // 2. The model of the one population counted
+    let (off_target, on_target) = if targets.is_some() { (None, gc_model) } else { (gc_model, None) };
+    let models = GcModels::load(off_target.as_deref(), on_target.as_deref())
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("GeneFSC: {e:#}")))?;
     
     // 3. Create consumer and process
     let mut chrom_map = ChromosomeMap::new();
@@ -918,7 +896,7 @@ pub fn aggregate_by_gene(
         log::info!("GeneFSC: on-target fragments only ({} target intervals)", t.len());
     }
     let targets = targets.map(|t| Arc::new(t.by_id(&mut chrom_map)));
-    let consumer = GeneFscConsumer::new(gene_regions, &mut chrom_map, factors, targets);
+    let consumer = GeneFscConsumer::new(gene_regions, &mut chrom_map, models, targets);
     
     let engine = FragmentAnalyzer::new(consumer, 100_000);
     let final_consumer = engine.process_file(&bed_path, &mut chrom_map, false)
@@ -963,7 +941,7 @@ mod tests {
         std::fs::write(&on, "earlier run\n").unwrap();
         let mut chrom_map = ChromosomeMap::new();
         let targets = far_targets(dir.path(), &mut chrom_map);
-        FscConsumer::new(&[], &mut chrom_map, PopulationModels::default(), targets).write_output(&path).unwrap();
+        FscConsumer::new(&[], &mut chrom_map, GcModels::default(), targets).write_output(&path).unwrap();
         assert!(path.exists());
         assert!(!on.exists(), "the earlier run's on-target counts survived a pass that wrote none");
     }
@@ -990,17 +968,36 @@ mod tests {
                 is_e1: None,
                 is_alt_e1: None,
             };
-            let mut consumer = GeneFscConsumer::new(vec![gene], &mut chrom_map, None, targets);
+            let mut consumer = GeneFscConsumer::new(vec![gene], &mut chrom_map, GcModels::default(), targets);
             let chrom_id = chrom_map.get_id(norm_chrom("chr1"));
             // One fragment over the target, one inside the gene and off target.
             for start in [10, 500] {
-                let fragment = Fragment { chrom_id, start, end: start + 167, length: 167, gc: 0.5, weight: 1.0 };
+                let fragment = Fragment { chrom_id, start, end: start + 167, length: 167, gc: Some(0.5), gc_count: None, captured: false };
                 consumer.consume(&fragment);
             }
             let expected = if panel { 1 } else { 2 };
             assert_eq!(consumer.region_counts[0].total, expected as f64, "panel={panel}");
             assert_eq!(consumer.total_fragments, expected, "panel={panel}");
         }
+    }
+
+    /// A bin's mean GC is over the fragments whose GC is known; without one it has none, not 0.
+    #[test]
+    fn a_bins_mean_gc_leaves_out_fragments_of_unknown_gc() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("S.fsc_counts.tsv");
+        let bins: Vec<Region> = (0..3).map(|i| Region::new("1".into(), i * 1000, (i + 1) * 1000)).collect();
+        let mut chrom_map = ChromosomeMap::new();
+        let mut consumer = FscConsumer::new(&bins, &mut chrom_map, GcModels::default(), None);
+        let chrom_id = chrom_map.get_id("1");
+        for (start, gc) in [(100, Some(0.4)), (200, Some(0.6)), (300, None), (1_300, None)] {
+            consumer.consume(&Fragment { chrom_id, start, end: start + 167, length: 167, gc, gc_count: None, captured: false });
+        }
+        consumer.write_output(&path).unwrap();
+        let table = std::fs::read_to_string(&path).unwrap();
+        let total_and_gc: Vec<Vec<&str>> =
+            table.lines().skip(1).map(|row| row.split('\t').skip(9).collect()).collect();
+        assert_eq!(total_and_gc, [["3.0", "0.5000"], ["1.0", "NaN"], ["0.0", "NaN"]]);
     }
 
     /// Without targets the writer has no on-target name to own.
@@ -1010,7 +1007,7 @@ mod tests {
         let path = dir.path().join("S.fsc_counts.tsv");
         let on = dir.path().join("S.fsc_counts.ontarget.tsv");
         std::fs::write(&on, "earlier run\n").unwrap();
-        FscConsumer::new(&[], &mut ChromosomeMap::new(), PopulationModels::default(), None).write_output(&path).unwrap();
+        FscConsumer::new(&[], &mut ChromosomeMap::new(), GcModels::default(), None).write_output(&path).unwrap();
         assert_eq!(std::fs::read_to_string(&on).unwrap(), "earlier run\n");
     }
 
@@ -1192,7 +1189,7 @@ mod tests {
             .collect();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("S.fsc_counts.tsv");
-        FscConsumer::new(&[], &mut ChromosomeMap::new(), PopulationModels::default(), None)
+        FscConsumer::new(&[], &mut ChromosomeMap::new(), GcModels::default(), None)
             .write_counts(&bins, &path)
             .unwrap();
 

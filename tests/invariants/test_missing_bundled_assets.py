@@ -13,9 +13,9 @@ so (AGENTS.md invariant #1).
 but none of the files, so the AssetManager accepts it, the genome is known, and only the
 files are missing. An explicit `--target-regions` that does not exist is the same defect by
 another route, and is refused the same way. A test that expects a run to succeed gives that
-folder the genome's GC reference (`gc_only_data_dir`): GC correction is on by default and fails
-without it (`test_atomic_extract_outputs.py`), and these tests are about the targets and the
-blacklist.
+folder what GC correction reads for a whole genome (`gc_only_data_dir`): GC correction is on by
+default and fails without it (`test_atomic_extract_outputs.py`), and these tests are about the
+targets and the blacklist.
 """
 
 from __future__ import annotations
@@ -72,21 +72,19 @@ def empty_data_dir(tmp_path, monkeypatch) -> Path:
 
 
 @pytest.fixture(scope="module")
-def gc_reference_file() -> Path:
-    """The genome's GC reference, from the real data folder. Module scope sets it up before
-    `empty_data_dir` points `KREWLYZER_DATA_DIR` elsewhere."""
+def not_unique() -> Path:
+    """The places a whole genome's GC model leaves out, from the bundled data. Module scope finds
+    it before `empty_data_dir` points `KREWLYZER_DATA_DIR` elsewhere."""
     from krewlyzer.assets import AssetManager
 
-    return AssetManager("hg19").resolve("gc_reference")
+    return AssetManager("hg19").not_unique
 
 
 @pytest.fixture
-def gc_only_data_dir(empty_data_dir, gc_reference_file) -> Path:
-    """`empty_data_dir` with the genome's GC reference and nothing else: not the valid regions
-    beside it, which the fit does not read (and which were once required with it)."""
-    shutil.copy(
-        gc_reference_file, empty_data_dir / "gc" / "GRCh37" / gc_reference_file.name
-    )
+def gc_only_data_dir(empty_data_dir, not_unique) -> Path:
+    """`empty_data_dir` with what GC correction needs for a whole genome and nothing else: not the
+    saved counts, which a run makes when they are absent."""
+    shutil.copy(not_unique, empty_data_dir / "gc" / "GRCh37" / not_unique.name)
     return empty_data_dir
 
 
@@ -146,6 +144,19 @@ def test_extract_refuses_a_named_assay_without_its_targets(
     result = _extract(sample, out, "-A", "xs1", "-x", sample.assets.blacklist, gc_flag)
     _refused(result)
     assert _said(result.output, "xs1", "--target-regions")
+    assert not (out / f"{SAMPLE}.bed.gz").exists()
+
+
+@GC_FLAGS
+def test_extract_refuses_a_panel_without_its_list_of_captured_repeats(
+    sample, tmp_path, empty_data_dir, caplog, gc_flag
+):
+    """Whether or not it corrects for GC: the BED would say that no fragment is on a repeat."""
+    out = tmp_path / "out"
+    options = ["-A", "xs1", "-T", sample.assets.targets, "-x", sample.assets.blacklist]
+    result = _extract(sample, out, *options, gc_flag)
+    _refused(result)
+    assert _said(caplog.text, "xs1.gc_mask.bed.gz", "KREWLYZER_DATA_DIR")
     assert not (out / f"{SAMPLE}.bed.gz").exists()
 
 

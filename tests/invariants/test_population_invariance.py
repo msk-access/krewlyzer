@@ -52,7 +52,7 @@ OFF_TARGET = (
     ".FSR.parquet",
     ".FSC.parquet",
     ".fsc_counts.parquet",
-    ".correction_factors.parquet",
+    ".gc_model.parquet",
     ".EndMotif.parquet",
     ".EndMotif1mer.parquet",
     ".BreakPointMotif.parquet",
@@ -74,7 +74,7 @@ ON_TARGET = (
     ".FSR.ontarget.parquet",
     ".FSC.ontarget.parquet",
     ".fsc_counts.ontarget.parquet",
-    ".correction_factors.ontarget.parquet",
+    ".gc_model.ontarget.parquet",
     ".EndMotif.ontarget.parquet",
     ".BreakPointMotif.ontarget.parquet",
     ".MDS.ontarget.parquet",
@@ -116,6 +116,10 @@ REGION_SUMMARIES = (
     ".WPS.panel.parquet",
 )
 
+#: Enough fragments for a GC model on either side of the targets: the off-target one leaves out the
+#: repeats XS1's probes also capture, 40% of chr2 here.
+DENSE = dataclasses.replace(GC_FIT, name="dense", n_fragments=400_000)
+
 #: Fragments added to one side of the targets: enough to move every table there.
 ADDED = 6_000
 
@@ -138,7 +142,7 @@ def runs(tmp_path_factory) -> Dict[str, Path]:
     """``{"base" | "on" | "off": the run's output folder}``: the sample, and the sample with
     fragments added on target (chr1) or off target (chr2), each through a panel run-all with every
     stage."""
-    s = make_sample(tmp_path_factory.mktemp("population_in"), GC_FIT)
+    s = make_sample(tmp_path_factory.mktemp("population_in"), DENSE)
     vcf = write_vcf(s.directory / "v.vcf")
     on_target, off_target = s.contigs  # the panel's targets are the whole of chr1
     added = {"base": [], "on": _added(on_target, 31), "off": _added(off_target, 32)}

@@ -35,7 +35,7 @@ def sample_bedgz(tmp_path):
                 length = 145  # Secondary nucleosome range
             else:
                 length = 55  # TF range
-            f.write(f"chr1\t{start}\t{start + length}\t0.50\n")
+            f.write(f"chr1\t{start}\t{start + length}\t0.50\t{length // 2 - 10}\t0\n")
 
     bedgz = tmp_path / "sample.bed.gz"
     pysam.tabix_compress(str(bed), str(bedgz), force=True)
@@ -66,7 +66,7 @@ def early_closing_bedgz(tmp_path):
             # registers no coverage at all, and leaves the region genuinely empty
             # rather than wrongly dropped, which tests nothing.
             length = 167 if i % 2 == 0 else 55
-            f.write(f"chr1\t{start}\t{start + length}\t0.50\n")
+            f.write(f"chr1\t{start}\t{start + length}\t0.50\t{length // 2 - 10}\t0\n")
 
     bedgz = tmp_path / "early.bed.gz"
     pysam.tabix_compress(str(bed), str(bedgz), force=True)
@@ -290,7 +290,7 @@ def _edge_run(tmp_path, name, strand, edge):
     fragments = [(2300 + i * 20, 2300 + i * 20 + 167) for i in range(20)]
     with open(bed, "w") as f:
         for start, end in sorted(fragments + ([edge] if edge else [])):
-            f.write(f"chr1\t{start}\t{end}\t0.50\n")
+            f.write(f"chr1\t{start}\t{end}\t0.50\t.\t0\n")
     bedgz = tmp_path / f"{name}.bed.gz"
     pysam.tabix_compress(str(bed), str(bedgz), force=True)
     anchors = tmp_path / f"{name}.anchors.bed"

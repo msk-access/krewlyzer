@@ -25,11 +25,11 @@ def test_fsc_count_fragments_by_bins(tmp_path):
     bed_file = tmp_path / "test.bed"
     with open(bed_file, "w") as f:
         # 80bp - counts as ultra_short
-        f.write("chr1\t100\t180\t0.5\n")
+        f.write("chr1\t100\t180\t0.5\t30\t0\n")
         # 170bp - counts as mono_nucl
-        f.write("chr1\t200\t370\t0.5\n")
+        f.write("chr1\t200\t370\t0.5\t75\t0\n")
         # 300bp - counts as long
-        f.write("chr1\t500\t800\t0.5\n")
+        f.write("chr1\t500\t800\t0.5\t140\t0\n")
 
     pysam.tabix_compress(str(bed_file), str(bed_file) + ".gz", force=True)
     pysam.tabix_index(str(bed_file) + ".gz", preset="bed", force=True)
@@ -59,10 +59,10 @@ def test_fsc_multiple_bins(tmp_path):
     bed_file = tmp_path / "test.bed"
     with open(bed_file, "w") as f:
         # Bin 1 (0-1000): 2 fragments
-        f.write("chr1\t100\t220\t0.5\n")  # 120bp - core_short (101-149)
-        f.write("chr1\t300\t500\t0.5\n")  # 200bp - mono_nucl (150-220)
+        f.write("chr1\t100\t220\t0.5\t50\t0\n")  # 120bp - core_short (101-149)
+        f.write("chr1\t300\t500\t0.5\t90\t0\n")  # 200bp - mono_nucl (150-220)
         # Bin 2 (1000-2000): 1 fragment
-        f.write("chr1\t1100\t1400\t0.5\n")  # 300bp - long (261-400)
+        f.write("chr1\t1100\t1400\t0.5\t140\t0\n")  # 300bp - long (261-400)
 
     pysam.tabix_compress(str(bed_file), str(bed_file) + ".gz", force=True)
     pysam.tabix_index(str(bed_file) + ".gz", preset="bed", force=True)
@@ -93,7 +93,7 @@ def test_fsc_empty_bin(tmp_path):
     """Test FSC handles empty bins correctly."""
     bed_file = tmp_path / "test.bed"
     with open(bed_file, "w") as f:
-        f.write("chr1\t100\t200\t0.5\n")  # 100bp - ultra_short
+        f.write("chr1\t100\t200\t0.5\t40\t0\n")  # 100bp - ultra_short
 
     pysam.tabix_compress(str(bed_file), str(bed_file) + ".gz", force=True)
     pysam.tabix_index(str(bed_file) + ".gz", preset="bed", force=True)
@@ -124,9 +124,9 @@ def test_aggregate_by_gene_gene_mode(tmp_path):
 
     with gzip.open(bed_file, "wt") as f:
         # 170bp fragments → mono_nucl (150-260bp)
-        f.write("chr1\t100\t270\t0.5\n")  # Gene1 region
-        f.write("chr1\t100\t270\t0.5\n")  # Gene1 region
-        f.write("chr2\t500\t670\t0.5\n")  # Gene2 region
+        f.write("chr1\t100\t270\t0.5\t75\t0\n")  # Gene1 region
+        f.write("chr1\t100\t270\t0.5\t75\t0\n")  # Gene1 region
+        f.write("chr2\t500\t670\t0.5\t75\t0\n")  # Gene2 region
 
     # Create mock genes dict with regions
     genes = {
@@ -167,8 +167,8 @@ def test_aggregate_by_gene_region_mode(tmp_path):
     import gzip
 
     with gzip.open(bed_file, "wt") as f:
-        f.write("chr1\t100\t270\t0.5\n")  # Gene1 region1
-        f.write("chr1\t600\t770\t0.5\n")  # Gene1 region2
+        f.write("chr1\t100\t270\t0.5\t75\t0\n")  # Gene1 region1
+        f.write("chr1\t600\t770\t0.5\t75\t0\n")  # Gene1 region2
 
     # Create mock genes dict with multiple regions per gene
     genes = {
@@ -284,7 +284,7 @@ def test_aggregate_by_gene_returns_the_path_it_wrote(
     from krewlyzer.core.fsc_processor import aggregate_by_gene
 
     bed_file = tmp_path / "frags.bed"
-    bed_file.write_text("chr1\t100\t270\t0.5\nchr1\t300\t470\t0.5\n")
+    bed_file.write_text("chr1\t100\t270\t0.5\t75\t0\nchr1\t300\t470\t0.5\t75\t0\n")
     pysam.tabix_compress(str(bed_file), str(bed_file) + ".gz", force=True)
     pysam.tabix_index(str(bed_file) + ".gz", preset="bed", force=True)
 
@@ -324,7 +324,7 @@ def test_aggregate_by_gene_returns_the_tsv_when_conversion_is_skipped(
     from krewlyzer.core import fsc_processor
 
     bed_file = tmp_path / "frags.bed"
-    bed_file.write_text("chr1\t100\t270\t0.5\n")
+    bed_file.write_text("chr1\t100\t270\t0.5\t75\t0\n")
     pysam.tabix_compress(str(bed_file), str(bed_file) + ".gz", force=True)
     pysam.tabix_index(str(bed_file) + ".gz", preset="bed", force=True)
 

@@ -2,7 +2,7 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     KREWLYZER_EXTRACT
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    Extract cfDNA fragments from BAM to BED.gz with GC correction factors.
+    Extract cfDNA fragments from BAM to BED.gz, and fit their GC models.
     First step in krewlyzer pipeline - generates input for all feature tools.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
@@ -32,9 +32,9 @@ process KREWLYZER_EXTRACT {
     tuple val(meta), path("*.metadata.tsv")    , emit: metadata,         optional: true
     tuple val(meta), path("*.metadata.tsv.gz") , emit: metadata_gz,      optional: true
     tuple val(meta), path("*.metadata.parquet"), emit: metadata_parquet, optional: true
-    // GC factor tables (.parquet / .tsv.gz / .tsv, off- and on-target). The tool-level
-    // subworkflow stages them beside the BED so each tool uses extract's factors, as run-all does.
-    tuple val(meta), path("*.correction_factors*"), emit: gc_factors, optional: true
+    // The GC models, off- and on-target, always Parquet. The tool-level subworkflow stages them
+    // beside the BED so each tool corrects with extract's, as run-all does.
+    tuple val(meta), path("*.gc_model{,.ontarget}.parquet"), emit: gc_models, optional: true
     // With --fragment-export; no tool reads it.
     tuple val(meta), path("*.fragments.parquet"), emit: fragments, optional: true
     path "versions.yml"                   , emit: versions

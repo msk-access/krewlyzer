@@ -37,9 +37,9 @@ workflow TOOL_LEVEL {
     // =====================================================
     // `{sample}.metadata.*` is downstream's completion marker, and only run-all publishes it
     // (extract's is held back). Every module here publishes into the same `{outdir}/{sample}/`:
-    // over a run-all sample, a new BED, new GC factor tables and new feature tables replaced
-    // run-all's while its record still said `ran`, and a factor table the new extract did not fit
-    // was left as it was. The CLI refuses such a rerun, but each task starts in an empty work
+    // over a run-all sample, a new BED, new GC models and new feature tables replaced run-all's
+    // while its record still said `ran`, and a GC model the new extract did not fit was left as it
+    // was. The CLI refuses such a rerun, but each task starts in an empty work
     // folder and never sees the published one, so each sample is checked here, before any of its
     // tool-level tasks: other samples' tasks may already have published when one is refused.
     // Tool-level mode publishes no record, so `-resume` of a tool-level run is not refused.
@@ -85,20 +85,20 @@ workflow TOOL_LEVEL {
     )
     ch_versions = ch_versions.mix(KREWLYZER_EXTRACT.out.versions)
 
-    // Combine extracted BEDs with extract's GC factor tables and the sample's settings.
-    // A tool looks for the tables beside the BED (`gc_assets.resolve_gc_factors`), as run-all's
+    // Combine extracted BEDs with extract's GC models and the sample's settings.
+    // A tool looks for the models beside the BED (`gc_assets.resolve_gc_models`), as run-all's
     // feature pass does, and follows a linked BED to where extraction wrote it (`bed_as_extracted`).
     // Nextflow stages inputs as links by default, so that is extract's work folder: the tool reads
-    // the tables extraction wrote there, and the staged ones go unread. Staged as copies
-    // (`stageInMode 'copy'`), the staged tables are the only ones beside the BED, and without them
-    // every tool would run without GC correction: only extraction fits a table.
+    // the models extraction wrote there, and the staged ones go unread. Staged as copies
+    // (`stageInMode 'copy'`), the staged models are the only ones beside the BED, and without them
+    // every tool would run without GC correction: only extraction fits a model.
     ch_extracted = KREWLYZER_EXTRACT.out.bed
-        .join(KREWLYZER_EXTRACT.out.gc_factors, remainder: true)
+        .join(KREWLYZER_EXTRACT.out.gc_models, remainder: true)
         .join(ch_extract.map { meta, bam, bai, pon, targets, anchors -> [meta, pon, targets, anchors] })
         .map { meta, bed, gc, pon, targets, anchors -> [meta, bed, gc ?: [], pon, targets, anchors] }
 
-    // Merge with pre-extracted BEDs, which come with no tables staged: staged as a link, a BED is
-    // read with any tables beside the file it links to; staged as a copy, with none.
+    // Merge with pre-extracted BEDs, which come with no models staged: staged as a link, a BED is
+    // read with any models beside the file it links to; staged as a copy, with none.
     ch_all_beds = ch_extracted.mix(
         ch_beds.map { meta, bed, pon, targets, anchors -> [meta, bed, [], pon, targets, anchors] }
     )
@@ -107,7 +107,7 @@ workflow TOOL_LEVEL {
     // 2. PARALLEL FEATURE EXTRACTION
     // =====================================================
 
-    // [meta, bed, gc_factors, pon, targets]: what every BED-reading tool but WPS takes
+    // [meta, bed, gc_models, pon, targets]: what every BED-reading tool but WPS takes
     ch_bed_settings = ch_all_beds.map { meta, bed, gc, pon, targets, anchors -> [meta, bed, gc, pon, targets] }
 
     // FSC - Fragment Size Coverage

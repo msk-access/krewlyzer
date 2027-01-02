@@ -45,11 +45,14 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import pandas as pd
 
-from krewlyzer.core.gc_assets import FACTOR_KINDS, gc_populations_needed
+from krewlyzer.core.gc_assets import (
+    GcIdentities,
+    gc_populations_needed,
+    recorded_identities,
+)
 from krewlyzer.core.output_provenance import (
     CONFIGURATION_FIELDS,
     comparable_setting,
-    extraction_wrote_no_factor_table,
     other_code_reason,
     record_dtypes,
     record_file,
@@ -96,7 +99,7 @@ def unreadable_reason(path: Path, exc: BaseException) -> str:
 
 class PonBuildError(Exception):
     """The donors given cannot make this PON: a baseline came out empty or short of a block, or a
-    donor has no GC factor table to correct its features with. An expected stop, not a bug: its
+    donor has no GC model to correct its features with. An expected stop, not a bug: its
     message names files by their name only, never a path, so `build-pon` stops on it with that
     one line and exit 1, and no traceback (`--verbose` adds it).
     """
@@ -264,6 +267,10 @@ class CollectedInputs:
     #: record says its motifs were unavailable, which only a fragment BED leaves them, and
     #: ``"bam"`` otherwise (`cohort_kind`).
     input_kinds: List[str] = field(default_factory=list)
+
+    #: The GC models each donor was corrected with, in the order of `sample_ids`. The build stops
+    #: unless they are the same (`build._stop_unless_corrected_alike`).
+    gc_models: List[GcIdentities] = field(default_factory=list)
 
     #: Per input above, one reason for each donor left out of it because its record says the stage
     #: that writes the input did not run: ``"gene_fsc failed (KeyError)"``. Reasons only, never
@@ -507,47 +514,47 @@ def names_reason(sample_dir: Path, stem: str) -> Optional[str]:
 
 
 def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
-    """Why this donor's features cannot enter a baseline on GC grounds, or None.
-
-    Builds before the GC-lookup fix wrote `.tsv.gz`/`.parquet` factor tables that three consumers
-    never found, so their panel WPS, TFBS, ATAC and gene FSC are uncorrected and their metadata
-    does not say so. A baseline from such donors would be compared with corrected samples.
+    """Why this donor's features cannot enter a baseline on GC grounds, or None: a population of its
+    fragments was not corrected, so its features would be a baseline for corrected samples.
 
     Asked of a `--from-outputs` folder, and of the record `{stem}.metadata` beside a BED donor in
-    ``sample_dir``, whose features the build corrects with the table beside it (`build_pon`).
+    ``sample_dir``, whose features the build corrects with the models beside it (`build_pon`).
 
     Raises `UnreadableTableError` for a record that exists but cannot be read: that is not one
-    written before the fix, and saying so would send its owner to re-run a sound extraction.
+    written before extraction fitted GC models, and saying so would send its owner to re-run a sound
+    extraction.
     """
     meta = _read_record(sample_dir / f"{stem}.metadata")
-    if meta is None or meta.empty or "gc_factors_offtarget" not in meta.columns:
+    again = "re-run run-all on it (a BED donor: re-extract it)"
+    if meta is None or meta.empty or "gc_model_offtarget" not in meta.columns:
         return (
-            "written before the GC-lookup fix (no gc_factors_offtarget in its metadata), so it "
-            "does not say which GC factor tables its extraction wrote, and a run-all folder's "
-            "panel WPS, TFBS, ATAC and gene FSC may not be GC-corrected; re-run run-all on it "
-            "(a BED donor: re-extract it)"
+            "written before extraction fitted GC models (no gc_model_offtarget in its metadata); "
+            f"{again}"
         )
-    # A panel donor needs both tables, since its on-target features (gene FSC, panel WPS) use the
-    # on-target one.
-    panel = "panel_mode" in meta.columns and bool(meta["panel_mode"].iloc[0])
-    for population in gc_populations_needed(panel):
-        column = f"gc_factors_{population.replace('_', '')}"
-        kind = (
-            str(meta[column].iloc[0]) if column in meta.columns else "none:not recorded"
-        )
-        if kind.startswith("none"):
-            return f"not GC-corrected, {population.replace('_', '-')} ({kind})"
-        # The in-process build reads only extraction's table (`resolve_gc_factors`). Builds before
-        # the refit's removal recorded a feature step's refit as `recomputed`, or, over a folder a
-        # tool had refitted into, as a table kind beside extraction's record of computing none.
-        if kind not in {k for k, _ in FACTOR_KINDS} or (
-            population == "off_target" and extraction_wrote_no_factor_table(meta)
-        ):
-            return (
-                f"GC-corrected with a {population.replace('_', '-')} table not extraction's "
-                f"({kind}); re-extract it"
-            )
+    row: Dict[Any, Any] = meta.iloc[0].to_dict()
+    # A panel donor needs both models: its on-target features are corrected with their own.
+    for population in gc_populations_needed(bool(row.get("panel_mode", False))):
+        tag, label = population.replace("_", ""), population.replace("_", "-")
+        model = str(row.get(f"gc_model_{tag}", "none:not recorded"))
+        if model.startswith("none"):
+            return f"not GC-corrected, {label} ({model})"
+        if not bool(row.get(f"gc_correction_applied_{tag}", False)):
+            return f"not GC-corrected, {label} (it was run with --no-gc-correct)"
+    try:
+        recorded_identities(row)  # what `donor_gc_models` reads of a donor let in here
+    except KeyError as exc:
+        return f"its metadata has no {exc.args[0]}, a field of its GC models; {again}"
     return None
+
+
+def donor_gc_models(record: Path) -> GcIdentities:
+    """The GC models of a donor `gc_reason` admits, by population, as its record at ``record`` (a
+    path without its extension) names them. Raises `UnreadableTableError` when it cannot be read.
+    """
+    meta = _read_record(record)
+    assert meta is not None and not meta.empty, "gc_reason admits no donor without one"
+    row: Dict[Any, Any] = meta.iloc[0].to_dict()
+    return recorded_identities(row)
 
 
 BLACKLIST_COLUMN = "filters_blacklist_sha256"
@@ -1010,6 +1017,7 @@ def _donor_inputs(sample_dir: Path, stem: str) -> CollectedInputs:
     donor = CollectedInputs(
         sample_ids=[stem],
         input_kinds=[kind],
+        gc_models=[donor_gc_models(sample_dir / f"{stem}.metadata")],
     )
 
     def path(name: str) -> Path:

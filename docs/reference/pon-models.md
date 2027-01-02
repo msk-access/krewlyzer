@@ -2,7 +2,7 @@
 
 The Panel of Normals (PON) is a unified model built from healthy plasma samples that enables:
 
-1. **GC bias correction** - Per-fragment correction for GC content bias
+1. **Comparison at equal GC** - What GC-corrected healthy samples look like; each sample is corrected with [its own models](../guides/gc-correction.md)
 2. **Z-score normalization** - Detect deviations from healthy baseline for all features
 3. **Panel mode support** - Dual on/off-target baselines for capture panels
 
@@ -115,6 +115,7 @@ one value of it. All 24 are present in the shipped GRCh37 models.
 | `input_kind` | `bam`, `bed` or `mixed` — what the cohort was read from, as its donors' records say (a donor whose motifs were `unavailable` was read from a fragment BED), so the gate can tell a block that was never asked for from one that failed. A PON `--from-outputs` built before it read the records says `outputs`, which the gate takes as read from BAMs: that route then refused a donor without motif tables, which only a BAM gives |
 | `n_samples` | The donors the PON was built from: not one it refused, or one that failed under `--allow-failures` |
 | `baseline_donors` | Per baseline, how many of those donors it was built from and why it left out any of the rest, as JSON: `{"fsc_gene_baseline": {"used": 20, "excluded": {"gene_fsc failed (KeyError)": 1}}, ...}`. `validate-pon` holds each baseline to the floor `n_samples` is held to |
+| `gc_models` | The [GC models](output-files.md#gc-models) every donor was corrected with, as JSON: for each population its hash, and the hashes of the reference and the regions it was fitted against. A sample corrected with others is refused (see [GC model compatibility](#gc-model-compatibility)) |
 | `build_date`, `assay`, `panel_mode` | As named |
 | `target_regions_file`, `target_regions_sha256` | The target BED the PON was built for, by name and by its intervals (`""` without one). Its donors were run with those intervals; a run on other targets is refused (see [Targets compatibility](#targets-compatibility)) |
 
@@ -130,12 +131,10 @@ The floor is a compatibility floor, not the package version: it moves only when 
 release changes what a feature means, not with every release. The release that ships
 the new WPS coordinate convention raises it, and every bundled PON is rebuilt with it.
 
-**A sample's GC tables are held to the same floor.** A GC factor table says nothing of how it
-was fitted, and a PON's donors were corrected as the extraction of its release fits GC models.
-So a run scored against a PON reads the release that extracted the sample, recorded beside its
-BED (`extraction_krewlyzer_version`), and refuses tables from an extraction older than the floor,
-or from one that recorded none: every extraction before the release was recorded there, which on
-a panel fitted the on-target model against the genome. Re-extract the sample, or pass `--skip-pon` to
+**A sample's GC models are held to the same floor.** A PON's donors were corrected as the extraction
+of its release fits GC models. So a run scored against a PON reads the release that extracted the sample, recorded beside its
+BED (`extraction_krewlyzer_version`), and refuses models from an extraction older than the floor,
+or from one that recorded none. Re-extract the sample, or pass `--skip-pon` to
 write its features unscored.
 
 ```bash
@@ -143,9 +142,11 @@ write its features unscored.
 KREWLYZER_ALLOW_OLD_PON=1 krewlyzer run-all ...
 ```
 
-It lifts both version checks, the PON's and its tables', and nothing else: tables whose record
-cannot be read are still refused, and a panel PON built before the targets digest is still
-refused by the [targets check](#targets-compatibility) below.
+It lifts both version checks, the PON's and the GC models', and lets a PON that names no GC models
+score (see [GC model compatibility](#gc-model-compatibility)). It lifts nothing else: models whose
+record cannot be read, or that differ from the ones the PON names, are still refused, and a panel
+PON built before the targets digest is still refused by the
+[targets check](#targets-compatibility) below.
 
 The escape hatch exists on purpose. Without a documented way out, someone who
 genuinely wants an old model for comparison edits the Parquet instead, and then
@@ -167,6 +168,28 @@ targets, or pass `--skip-pon` to write the features unscored.
 There is no override, unlike the version check's `KREWLYZER_ALLOW_OLD_PON`, on purpose: a
 z-score against baselines fitted to other regions measures nothing, and `--skip-pon` already
 writes everything else.
+
+### GC model compatibility
+
+**A sample corrected with other GC models than the PON's donors is refused** before any table is
+scored. Two models of one hash were fitted against the same reference and the same regions, in the
+same way; the features of a sample whose hash differs are not on the scale of the PON's baselines.
+The PON names the model of each population its donors were corrected with (`gc_models`), and
+run-all, the tools on the unified pipeline and `region-entropy` compare the sample's own with them,
+off target and, for a panel, on target. The refusal says what differs:
+
+| It says they differ in | Look at |
+|---|---|
+| the reference | the FASTA the sample was extracted with (`--reference`) |
+| the regions they are fitted on | the targets, the blacklist (`--exclude-regions`), and the list of captured repeats, which the assay picks (`--assay`) |
+| how they are fitted | the krewlyzer version: a release that changes the fit changes the hash |
+
+Extract the sample as the donors were, pass a PON whose donors were extracted as it was, or pass
+`--skip-pon` to write its features unscored. `motif` and `region-mds` score features nothing
+GC-weights, and do not compare the models.
+
+A PON built before it named them cannot show how its donors were corrected, and is refused before
+any work, by run-all and by [`check-pon`](../cli/index.md#check-pon).
 
 ### σ that is not a measurement
 
@@ -307,6 +330,12 @@ setting that takes it. run-all's E1 setting (`fsc_e1_aggregation`), which made
 the gene FSC tables, is not the build's to decide: the donors must name it and
 agree on it, or the build stops, even with `--allow-failures`, as it does for two
 blacklists without `-x`.
+
+Nor are the donors' GC models the build's to decide. They must be the same for every donor, off
+target and, for a panel, on target (`gc_model_offtarget`, `gc_model_ontarget`), or the build stops,
+even with `--allow-failures`, and says how many donors have each. The PON names the ones they agree
+on. A donor whose record lacks what its models were fitted on (`gc_reference_sha256`,
+`gc_territory_*`) is refused like any other.
 
 Every donor must have been made by the build's own code, as its record says
 (`krewlyzer_commit`, `krewlyzer_dirty`): a donor folder or a BED made by another

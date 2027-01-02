@@ -49,7 +49,7 @@ empty or cut-short reference used to crash with a segmentation fault (exit 139).
 was cut short, usually by an interrupted copy; one with a block that cannot be decoded was damaged
 there. fsc, fsr, fsd, wps, ocf, region-entropy and run-all (reusing its `.bed.gz`) stop before
 writing a table. They used to count the fragments before the damage and write every table, exit
-0. The same check refuses a bin, region, target or marker `.bed.gz`, a GC correction factor table
+0. The same check refuses a bin, region, target or marker `.bed.gz`, a GC model
 and an mfsd variant file (`-V`) cut short.
 
 **Solution**: Run extract again from the BAM, into a new folder or after deleting the sample's
@@ -155,13 +155,12 @@ If you see this warning, rerun the same command with `--no-require-proper-pair`.
 
 ## GC Correction Issues {#gc-correction}
 
-### "Asset 'gc_reference' not found", "GC reference ... is a Git LFS pointer", "GC reference ... cannot be read" or "Failed to load GC reference"
-**Cause**: Extraction (`extract`, run-all, `build-pon`) fits GC correction factors with the
-genome's GC reference, and the data folder has none for that genome, has only its unfetched Git
-LFS pointer, has one this user may not read, or has a file the fit cannot use ("Failed to load
-GC reference", then the reason: a download cut short, say, "gc_percent ... is outside 0-100", or
-"has no entries in the length bins the fit uses"). The extraction
-fails before its pass over the BAM, rather than writing no factor table.
+### "The GC model cannot be fitted without ..."
+**Cause**: Extraction (`extract`, run-all, `build-pon`) fits a GC model for each population, and the
+off-target one leaves out a bundled list: the places no read can be placed in (a whole genome), or the
+repeats the panel's probes also capture (XS1 and XS2). The data folder has no such file, has only its
+unfetched Git LFS pointer, or has one that cannot be read; the message says which. The extraction fails
+before its pass over the BAM, rather than writing no model.
 
 **Solutions**:
 1. Point `KREWLYZER_DATA_DIR` at a data clone with the LFS files fetched (a pip install carries
@@ -170,21 +169,26 @@ fails before its pass over the BAM, rather than writing no factor table.
    krewlyzer extract -i sample.bam -r hg19.fa -o output/ -G hg19
    ```
 2. Use `--no-gc-correct` to extract without GC correction (`extract` and `run-all` only: a PON
-   is built from GC-corrected features, so `build-pon` needs the reference):
+   is built from GC-corrected features, so `build-pon` needs the list):
    ```bash
    krewlyzer extract -i sample.bam -r hg19.fa -o output/ --no-gc-correct
    ```
 
-### Correction factors look wrong
-**Cause**: Insufficient coverage or extreme GC bias.
-
-**Diagnosis**: Check `correction_factors.tsv`:
-- Factors should be ~0.5-2.0 for most bins
-- Extreme factors (>10 or <0.1) indicate problems
+### "No off-target GC model" or "No on-target GC model"
+**Cause**: The warning says why: most often too few fragments in the regions the model is fitted
+against (100,000 are needed on target, 25,000 otherwise). That population's fragments then count uncorrected in every table, and a PON is
+refused for the sample.
 
 **Solutions**:
-1. Increase coverage (>1M fragments recommended)
-2. Check BAM for quality issues (duplicates, low MAPQ)
+1. Look at `gc_fit_fragments_*` in `{sample}.metadata`: how many fragments there were for a fit
+2. Add `--skip-pon` to write the features unscored
+
+### The GC weights look extreme
+**Diagnosis**: `gc_capped_share_*` in `{sample}.metadata` is the share of the sample's weight in cells
+held at 10 times up or down, and `gc_widened_share_*` the share of its fragments at lengths with too
+few of them. `krewlyzer report` draws the weights.
+
+**Solution**: Check the BAM for quality issues (duplicates, low MAPQ) and for its depth.
 
 ---
 

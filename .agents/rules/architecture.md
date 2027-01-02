@@ -12,7 +12,7 @@ alwaysApply: true
 | File I/O (BAM, BED, BED.gz, TSV, Parquet) | CLI / Typer commands |
 | Row-level computation | Asset path resolution |
 | Loops over >1000 rows | PON model building (metadata) |
-| GC correction (LOESS) | Workflow orchestration |
+| GC model fit and weights | Workflow orchestration |
 | PON z-score / log-ratio | High-level coordination |
 | Interval tree lookups | |
 | Fragment counting/aggregation | |
@@ -43,9 +43,9 @@ alwaysApply: true
 | `region_mds.rs` | Per-region MDS at exon/gene level |
 | `region_entropy.rs` | TFBS/ATAC entropy + PON z-score |
 | `uxm.rs` | Fragment-level methylation |
-| `gc_correction.rs` | LOESS GC bias correction |
-| `gc_reference.rs` | Pre-computed GC reference generation; expected counts over a territory |
-| `gc_model.rs` | The GC model that will replace the LOESS fit; no feature uses it yet (`memory/decisions/gc-model.md`) |
+| `gc_reference.rs` | The territory a GC model is fitted against, and the windows expected there |
+| `gc_model.rs` | The GC model: the fit, its file and its hash (`memory/decisions/gc-model.md`) |
+| `gc_models.rs` | A run's GC models: `GcModels::weight` is the one lookup, for every feature |
 | `pon_builder.rs` | PON model construction |
 | `filters.rs` | Which reads extraction uses |
 
@@ -162,8 +162,8 @@ an error through `inputs::undecodable_read`, never a skipped read.
 
 ## Gzip Support
 
-Open every file the Rust core reads from a user or an asset (BED, fragment file,
-GC factor table, GC reference regions, variant file) through `bed::get_reader()`,
+Open every text file the Rust core reads from a user or an asset (BED, fragment file,
+variant file) through `bed::get_reader()`,
 never a decoder of your own: four readers once had one each, and none checked the
 marker below. (The feature tables a run has just written, read back for PON scoring,
 are opened directly. The targets and the blacklist are read once, whole, by
@@ -255,7 +255,7 @@ _core.configure_threads(num_threads)  # Sets Rayon thread pool size
 |----------|---------|
 | `aggregate_by_gene()` | Counts fragments per gene/region with GC correction |
 | Output | `FSC.gene.tsv`, `FSC.regions.tsv` |
-| Uses | On-target GC factors for panel mode |
+| Uses | The on-target GC model for a panel, the genome-wide one otherwise |
 
 ---
 

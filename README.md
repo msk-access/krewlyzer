@@ -118,7 +118,7 @@ These read inputs or a finished output directory rather than producing features.
 
 | Command | Description |
 |---------|-------------|
-| `validate` | Check input **assets** — BEDs, anchors, GC factors — before a run |
+| `validate` | Check input **assets** — BEDs, anchors, GC models — before a run |
 | `describe-output` | What is in each output file: shape, columns, ranges |
 | `report` | Single-sample HTML report — verdict, charts, interpretation |
 | `validate-output` | Check results against the downstream output contract |

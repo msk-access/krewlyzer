@@ -6,7 +6,7 @@
     Extract converts your BAM file into cfDNA fragments with quality information.
     It's the first step for most analyses—think of it as "preprocessing" your sequencing data.
 
-    **Key output**: `.bed.gz` file containing fragment coordinates and GC correction factors.
+    **Key output**: `.bed.gz` file containing fragment coordinates and GC, and the GC model fitted on them.
 
 ---
 
@@ -21,15 +21,15 @@ The `extract` module serves as the entry point for most analysis workflows. It p
 flowchart LR
     BAM[BAM File] --> RUST[Rust Backend]
     REF[Reference FASTA] --> RUST
-    GC_REF[GC Reference] --> RUST
+    GC_REF["Places a GC model leaves out"] --> RUST
     
     RUST --> BED["sample.bed.gz"]
     RUST --> META["metadata.tsv"]
-    RUST --> FACTORS["correction_factors.tsv"]
+    RUST --> MODEL["gc_model.parquet"]
     
     subgraph "With --target-regions"
         TARGETS[Target BED] --> RUST
-        RUST --> GC_OFF["GC model from OFF-target only"]
+        RUST --> GC_ON["gc_model.ontarget.parquet"]
     end
 ```
 
@@ -52,11 +52,11 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 | `--input` | `-i` | PATH | *required* | Input BAM file |
 | `--reference` | `-r` | PATH | *required* | Reference genome FASTA (indexed) |
 | `--output` | `-o` | PATH | *required* | Output directory |
-| `--genome` | `-G` | TEXT | hg19 | Genome build for bundled assets (targets, blacklist, GC reference); an unknown build is an error, and so is a bundled file the run needs that is missing (see `--assay` and `--exclude-regions`) |
+| `--genome` | `-G` | TEXT | hg19 | Genome build for bundled assets (targets, blacklist, the places a GC model leaves out); an unknown build is an error, and so is a bundled file the run needs that is missing (see `--assay` and `--exclude-regions`) |
 | `--assay` | `-A` | TEXT | | Assay code (xs1/xs2) for auto-loading bundled targets. A named assay whose bundled targets are missing is an error, not WGS; `wgs` has none by design |
 | `--target-regions` | `-T` | PATH | | Target BED (panel mode: one GC model per population) |
 | `--skip-target-regions` | | FLAG | | Disable panel mode even when --assay is specified |
-| `--gc-correct` | | FLAG | True | Compute GC correction factors. The genome's GC reference must then be in the data folder (`KREWLYZER_DATA_DIR`, or the copy in the package): a missing one, an unfetched LFS pointer, or a file the fit cannot read, fails the run before the pass over the BAM. `--no-gc-correct` skips only the factor tables: `--assay` targets and the blacklist still apply, as in `run-all` |
+| `--gc-correct` | | FLAG | True | Fit a [GC model](../../guides/gc-correction.md) for each population. The list of places the model leaves out (for a whole genome, or for XS1 and XS2) must then be in the data folder (`KREWLYZER_DATA_DIR`, or the copy in the package): a missing one, an unfetched LFS pointer, or a file that cannot be read, fails the run before the pass over the BAM. `--no-gc-correct` skips only the models: `--assay` targets and the blacklist still apply, as in `run-all` |
 | `--exclude-regions` | `-x` | PATH | bundled blacklist | BED file of regions to exclude (default: the genome's bundled blacklist, with or without `--gc-correct`; if it is missing, that is an error). To exclude nothing, pass an empty file or `/dev/null`. A directory is refused, and so is anything else not a regular file (a pipe, as process substitution gives, or a device, which may never end). So is a file with a line that cannot be read (fewer than 3 tab-separated fields, a coordinate that is not a whole number or is above 2147483647, an end not past its start), named with its line |
 | `--mapq` | `-q` | INT | 20 | Minimum mapping quality |
 | `--minlen` | | INT | 65 | Minimum fragment length |
@@ -74,17 +74,17 @@ krewlyzer extract -i sample.bam -r hg19.fa -o output_dir/ [options]
 
 | File | Description |
 |------|-------------|
-| `{sample}.bed.gz` | Block-gzipped BED with fragment coordinates + GC |
+| `{sample}.bed.gz` | [One line for each fragment](#the-fragment-bed): its place and its GC, block-gzipped |
 | `{sample}.bed.gz.tbi` | Tabix index for random access |
 | `{sample}.metadata.tsv`  | Run statistics and configuration (tabular) |
-| `{sample}.correction_factors.tsv` | GC correction factors (with --gc-correct), when at least one length bin had enough fragments to fit |
+| `{sample}.gc_model.parquet`, `{sample}.gc_model.ontarget.parquet` | The [GC model](../../reference/output-files.md#gc-models) of the off-target fragments and, with targets, of the on-target ones: for each population with [enough fragments](../../reference/output-files.md#gc-models) to fit it on. Not with `--no-gc-correct` |
 | `{sample}.fragments.parquet` | With `--fragment-export`: a row for each line of the BED |
 
 `{sample}.metadata.*` is the sample's record, and downstream's completion marker. It repeats the
 filters this run applied (`filters_mapq`, `filters_min_length`, `filters_max_length`,
 `filters_skip_duplicates`, `filters_require_proper_pair`, and `filters_blacklist_sha256`, the
-blacklist's SHA-256) and says in `gc_correction_computed` whether the off-target factor table was
-written.
+blacklist's SHA-256) and names each population's GC model, or says why it has none
+(`gc_model_offtarget`, `gc_model_ontarget`).
 
 `extract` refuses, before writing anything, a folder that holds any feature table for the sample
 (UXM's aside: it reads the BAM at a fixed mapq, never the BED) or whose record run-all or a single
@@ -96,7 +96,7 @@ intervals (`target_regions_sha256`): another `targets.bed` of the same name is r
 file at another path, as Nextflow stages it, is accepted. run-all reuses a BED `extract` wrote only when the
 filters match; with others it is refused. It also reuses one only when the record names this run's
 commit and neither run had uncommitted changes (`krewlyzer_commit`, `krewlyzer_dirty`); otherwise
-it extracts the BED again, with its GC factor and motif tables, so the record never names code
+it extracts the BED again, with its GC models and motif tables, so the record never names code
 that did not make them. From a tree with uncommitted changes, or an install that names no commit
 (a plain `pip install .`), every run-all extracts again.
 
@@ -112,16 +112,16 @@ record naming this run's code. The tools reading the BED
 cannot extract: under such a record, the folder's or the one beside
 a BED they are given from another folder, they compare the target BED by name only and say so
 in a WARNING, and their on-target tables are corrected with the GC
-factors fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record,
-a GC factor table or the fragments file is a link to a file elsewhere: every check would read it as this folder's own,
+model fitted on the earlier split until run-all extracts the BED again. Both refuse a folder where the BED, its index, the record,
+a GC model or the fragments file is a link to a file elsewhere: every check would read it as this folder's own,
 and the record is stamped in place, through the link into the other folder.
 
-A rerun writes its BED, index, GC factor tables, fragments file and record into a hidden folder inside the output
+A rerun writes its BED, index, GC models, fragments file and record into a hidden folder inside the output
 folder (`.{sample}.extracting.*`) and moves them in only once every one is written, so a rerun
-that fails before then (a BAM damaged mid-file, a full disk while the BED, its index, a GC factor
-table or the record is written, a GC reference that cannot be read, Ctrl-C) exits non-zero and
-leaves the earlier files byte-identical, still matching each other. Only a population with no
-fragments, or none that can be fitted, writes no table and goes on with a warning; like any rerun
+that fails before then (a BAM damaged mid-file, a full disk while the BED, its index, a GC
+model or the record is written, a bundled GC file that cannot be read, Ctrl-C) exits non-zero and
+leaves the earlier files byte-identical, still matching each other. Only a population with too few
+fragments for a fit writes no model and goes on with a warning; like any rerun
 that writes none, it removes the earlier one. The earlier record is removed before anything moves
 and the new one moves in last, so a record is in the folder only once every other file of its run
 is. If a move
@@ -131,7 +131,7 @@ folder holding feature tables refuses `extract` and run-all without a record). W
 `--output-format both`, a move failing between the record's two copies leaves the new set whole,
 and the error names the copy that is in; if a copy of the earlier record cannot be removed, nothing
 has moved, and the error names the copies left. A successful rerun replaces the index, and removes
-the earlier tables whether or not it fitted its own, since a table belongs to the BED it was fitted
+the earlier GC models whether or not it fitted its own, since a model belongs to the BED it was fitted
 on. The
 earlier BED stays until the new one is moved in, so the folder needs room for both. The hidden
 folder is removed however the run fails, unless the process is ended by a signal (a scheduler's
@@ -144,13 +144,28 @@ PON build's for each donor, work the same way.
 wrote the whole genome; it is now refused as an unknown option. There is no chromosome subset:
 to lower memory, lower `--threads`.
 
+### The Fragment BED
+
+`{sample}.bed.gz` has six tab-separated columns and no header, sorted by contig and start:
+
+| Column | Description |
+|--------|-------------|
+| `chrom`, `start`, `end` | The fragment, 0-based and half-open |
+| `gc` | GC fraction of all its bases on the reference, to 4 decimals. `NA` where the reference has no A, C, G or T there, or lacks the contig |
+| `gc_count` | How many of its bases are G or C, without the outer 10 on each side: with the length, what the [GC model](../../guides/gc-correction.md) looks it up by. `.` where one of the bases counted is unknown (N), or fewer than 20 are left to count |
+| `captured_repeat` | `1` where the fragment shares a base with a repeat that the panel's probes also capture ([listed for XS1 and XS2 on hg19](../../guides/gc-correction.md)), else `0`. Off target such a fragment counts as 1 in every GC-weighted value. `0` throughout without targets, or without a list for them |
+
+Every feature but the motifs, mFSD and UXM is computed from this file. A line that is not of this form
+is an error that names it, and no table is written. So is a BED of an earlier version, which has fewer
+columns: extract the sample again.
+
 ### The Fragments File
 
-The BED keeps four values of each fragment: `chrom`, `start`, `end` and GC. `--fragment-export` also
+The BED keeps six values of each fragment. `--fragment-export` also
 writes `{sample}.fragments.parquet`, with what else the fragment's two reads say of it: how they
 align, their qualities, clips and first 8 bases, the raw reads behind a consensus read, and the
 fragment's distance to the nearest target. Row *i* of the file is line *i* of the BED.
-[Output files](../../reference/output-files.md#fragments) lists its 48 columns and shows how to read
+[Output files](../../reference/output-files.md#fragments) lists its 50 columns and shows how to read
 one region of it.
 
 - No feature is computed from it, and no other output changes when it is written.
@@ -209,17 +224,6 @@ The UMI is not used, nor the positions in the read's name. XS2's reads (fgbio) a
 and XS2 end-motif tables still differ for reasons other than the trim, so do not compare one with
 the other.
 
-### GC Correction Factors Format
-
-| Column | Description |
-|--------|-------------|
-| `len_bin` | Fragment length bin (0-16) |
-| `gc_bin` | GC content (0.00-1.00) |
-| `factor` | Correction multiplier |
-| `observed` | Raw fragment count |
-| `expected` | LOESS-predicted count |
-| `n_fragments` | Number of fragments in bin |
-
 ---
 
 ## Panel Mode (--assay or --target-regions)
@@ -250,23 +254,22 @@ flowchart TB
     end
 ```
 
-**Problem**: On-target fragments have GC bias from hybridization probes. Using all fragments for GC modeling contaminates the correction factors.
+**Problem**: On-target fragments carry the probes' GC bias, and off-target ones do not. One model for both would fit neither.
 
-**Solution**: With `--target-regions`, extraction fits two GC models, each from its own population's fragments: the off-target one against the genome's GC reference, the on-target one against the fragments its targets could yield. Every table weights each fragment by its own population's model ([GC correction](../../guides/gc-correction.md#panel-data-target-regions)).
+**Solution**: With `--target-regions`, extraction fits two GC models, each from its own population's fragments: each against the windows that population could have come from. Every table weights each fragment by its own population's model ([GC correction](../../guides/gc-correction.md#panel-data-target-regions)).
 
 ### Outputs in Panel Mode
 
 | Output | Description |
 |--------|-------------|
-| `correction_factors.tsv` | GC factors from **off-target only** (unbiased) |
-| `correction_factors.ontarget.tsv` | GC factors from **on-target only**, fitted against the targets' GC (for on-target fragments) |
+| `sample.gc_model.parquet` | The GC model of the **off-target** fragments |
+| `sample.gc_model.ontarget.parquet` | The GC model of the **on-target** fragments, fitted against the targets' GC |
 | `sample.bed.gz` | All fragments (on + off-target) |
 
 !!! tip
     Every table weights each fragment by its own population's model. For `krewlyzer mfsd`, give
-    both: `--correction-factors` the off-target table, `--correction-factors-ontarget` the
-    on-target one, with the panel's targets (`--target-regions` or `--assay`). run-all passes
-    them itself.
+    both: `--gc-model` the off-target one, `--gc-model-ontarget` the on-target one, with the assay (`--assay`) for XS1 and XS2, which
+    finds the targets and the list of captured repeats, or your own targets (`--target-regions`). run-all passes them itself.
 
 !!! important
     The BED file contains all fragments. Target filtering happens **per-tool** using the same `--target-regions` flag in FSC, FSD, WPS, etc.
@@ -299,6 +302,6 @@ The `run-all` command automatically detects BAM compatibility issues and suggest
 
 ## See Also
 
-- [GC Correction](../../guides/gc-correction.md) - LOESS algorithm details
+- [GC Correction](../../guides/gc-correction.md) - How the models are fitted and used
 - [Troubleshooting](../../resources/troubleshooting.md) - Common issues
 - [Glossary](../../reference/glossary.md) - Terminology reference

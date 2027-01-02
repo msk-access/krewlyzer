@@ -13,6 +13,8 @@ plausible wrong number is the exact failure this release exists to remove.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import pandas as pd
 import re
 
@@ -159,7 +161,17 @@ def test_an_empty_escape_hatch_does_not_count(monkeypatch):
 def _pon(tmp_path, version, fitted=1.0, assay="xs1", name="t.pon.parquet", **metadata):
     """A minimal PON. ``fitted`` stands for its baselines: two PONs that differ in it are two
     PONs, whatever they are called (`pon_digest` hashes the baseline rows). ``assay`` is the
-    assay it records, ``""`` for none; ``metadata`` adds to its metadata row."""
+    assay it records, ``""`` for none; ``metadata`` adds to its metadata row. Its donors were
+    corrected with the GC models `_fragments` leaves beside its BED."""
+    from krewlyzer import _core
+    from krewlyzer.core.gc_assets import POPULATIONS
+    from tests.invariants.synth import write_gc_model
+
+    model = _core.gc.gc_model_identity(write_gc_model(tmp_path / "donors.gc_model"))
+    metadata = {
+        "gc_models": json.dumps({population: model for population in POPULATIONS}),
+        **metadata,
+    }
     frame = pd.DataFrame(
         [
             {
@@ -228,27 +240,28 @@ NO_RECORD = object()
 UNREADABLE = object()
 
 
-def _fragments(directory, record=None):
-    """A fragment file in extract's format, on contig 1, with both populations' GC factor tables
-    beside it, as extraction leaves them: a PON scores only GC-corrected tables, and only those
+def _fragments(directory, record=None, **provenance):
+    """A fragment file in extract's format, on contig 1, with both populations' GC models beside
+    it, as extraction leaves them: a PON scores only GC-corrected tables, and only those
     its record shows a release at the floor fitted. The record's columns are ``record``'s, by
-    default the release this one (`EXTRACTION_VERSION`); `NO_RECORD` writes none."""
+    default the release this one (`EXTRACTION_VERSION`); `NO_RECORD` writes none. The models were
+    fitted as its PON's donors' were (`_pon`), but for ``provenance``."""
     import pysam
 
     from krewlyzer import __version__
-    from krewlyzer.core.gc_assets import POPULATIONS, factor_table_path
+    from krewlyzer.core.gc_assets import POPULATIONS, gc_model_path
     from krewlyzer.core.output_provenance import EXTRACTION_VERSION
-    from tests.invariants.synth import write_factor_table
+    from tests.invariants.synth import write_gc_model
 
     text = directory / "s.bed"
     with text.open("w") as fh:
         for i in range(200):
             start = 1_000_000 + i * 100
-            fh.write(f"1\t{start}\t{start + 167}\t0.45\n")
+            fh.write(f"1\t{start}\t{start + 167}\t0.45\t66\t0\n")
     gz = directory / "s.bed.gz"
     pysam.tabix_compress(str(text), str(gz), force=True)
     for population in POPULATIONS:
-        write_factor_table(factor_table_path(directory, "s", population))
+        write_gc_model(gc_model_path(directory, "s", population), **provenance)
     if record is not NO_RECORD:
         columns = {EXTRACTION_VERSION: __version__} if record is None else record
         pd.DataFrame([{"sample_id": "s", **columns}]).to_csv(
@@ -257,13 +270,28 @@ def _fragments(directory, record=None):
     return gz
 
 
-def _run_all_input(directory):
+def _extracted_models(directory, run_input, *options):
+    """``gc_models`` of a PON whose donors were corrected as a run of ``run_input``
+    (`_run_all_input`) with ``options`` corrects its sample."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+    from tests.invariants.synth import gc_models_cell
+
+    bam, reference, blacklist, sample = run_input
+    args = ["extract", "-i", bam, "-r", reference, "-x", blacklist, "-s", sample]
+    result = CliRunner().invoke(app, [*args, "-o", str(directory), *options])
+    assert result.exit_code == 0, result.output[-800:]
+    return gc_models_cell(directory, sample)
+
+
+def _run_all_input(directory, **profile):
     """``(bam, reference, blacklist, sample)`` for run-all: a sample whose extraction fits a GC
     model in each population, since a PON scores only GC-corrected tables. The fixture BAM, 3,142
     reads, fits none."""
     from tests.invariants.synth import GC_FIT, make_sample
 
-    s = make_sample(directory / "s", GC_FIT)
+    s = make_sample(directory / "s", dataclasses.replace(GC_FIT, **profile))
     return str(s.bam), str(s.reference), str(s.assets.blacklist), s.bam.stem
 
 
@@ -302,12 +330,15 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
         FIXTURES_DIR / "test_genome.fa"
     )
     # Only run-all's entry is used for run-all; building its sample costs seconds.
-    run_bam, run_ref, blacklist, run_sample = (
+    run_bam, run_ref, blacklist, run_sample = run_input = (
         _run_all_input(tmp_path) if route == "run-all" else (None,) * 4
     )
-    pon = _pon(tmp_path, CURRENT, name="t[red].pon.parquet")
-    scored = ["-P", str(pon), "--assay", run_assay]
-    untargeted = [*scored, "--skip-target-regions"]
+    options = ["--assay", run_assay, "--skip-target-regions"]
+    donors = {}
+    if route == "run-all" and not refused:
+        donors["gc_models"] = _extracted_models(tmp_path / "d", run_input, *options)
+    pon = _pon(tmp_path, CURRENT, name="t[red].pon.parquet", **donors)
+    untargeted = ["-P", str(pon), *options]
     args = {
         "run-all": [
             "run-all",
@@ -383,14 +414,13 @@ def test_every_scoring_route_refuses_a_pon_built_for_another_assay(
         "at-the-floor",
     ],
 )
-def test_scoring_refuses_gc_tables_an_extraction_below_the_floor_fitted(
+def test_scoring_refuses_gc_models_an_extraction_below_the_floor_fitted(
     route, release, allow, says, tmp_path, monkeypatch
 ):
-    """A GC factor table says nothing of how it was fitted, and a PON's donors were corrected as
-    the extraction of its release fits. Before the on-target model counted only the fragments its
-    targets could yield, it counted those of the whole genome: a table fitted so, scored against
-    a PON rebuilt since, reads the difference as signal under `pon_applied=True`. So the floor
-    that refuses an older PON refuses such tables, by the release extraction recorded beside the
+    """A PON's donors were corrected as the extraction of its release fits, and features corrected
+    as an earlier one fitted, scored against it, read the difference as signal under
+    `pon_applied=True`. So the floor
+    that refuses an older PON refuses such models, by the release extraction recorded beside the
     BED; a BED whose record names none, every extraction before it was recorded, is refused too.
     The PON's escape hatch lifts it, and not a record that cannot be read, which says nothing of
     the release. run-all is not a route here: it extracts, or reuses a BED
@@ -427,12 +457,78 @@ def test_scoring_refuses_gc_tables_an_extraction_below_the_floor_fitted(
         return
     assert result.exit_code == 1, said[-800:]
     assert "Traceback" not in said
-    for named in ("GC factor tables", "--skip-pon", *says):
+    for named in ("GC models", "--skip-pon", *says):
         assert named in said, (named, said[-800:])
     written = (
         sorted(p.name for p in out.rglob("*") if p.is_file()) if out.exists() else []
     )
     assert not written, f"{route} wrote {written}"
+
+
+@pytest.mark.parametrize("route", ["fsd", "region-entropy"])
+@pytest.mark.parametrize(
+    "sample, donors, allow, says",
+    [
+        ({"reference_sha256": "1" * 64}, {}, True, "off-target, in the reference."),
+        (
+            {"territory_sha256": "1" * 64},
+            {},
+            False,
+            "off-target, in the regions they are fitted on (targets, blacklist and repeats).",
+        ),
+        (
+            {"reference_sha256": "1" * 64, "territory_sha256": "1" * 64},
+            {},
+            False,
+            "off-target, in the reference and the regions they are fitted on",
+        ),
+        ({"fit_version": 1}, {}, False, "off-target, in how they are fitted."),
+        ({}, {"gc_models": ""}, False, "does not name the GC models"),
+        pytest.param({}, {"gc_models": ""}, True, None, marks=requires_data),
+        pytest.param(
+            {"krewlyzer_version": "another"}, {}, False, None, marks=requires_data
+        ),
+    ],
+    ids=[
+        "reference",
+        "regions",
+        "both",
+        "settings",
+        "pon-names-none",
+        "pon-names-none-allowed",
+        "same",
+    ],
+)
+def test_a_pon_scores_only_a_sample_corrected_as_its_donors_were(
+    route, sample, donors, allow, says, tmp_path, monkeypatch
+):
+    """Two GC models of one hash were fitted against the same reference and regions in the same
+    way; features corrected with another are not measured on the PON's scale. They were scored
+    all the same, under `pon_applied=True`. Refused before any table is written, saying what
+    differs. The escape hatch for an old PON lets one that names no models score, as its age is
+    what the hatch is for; not a sample known to be corrected otherwise."""
+    from typer.testing import CliRunner
+
+    from krewlyzer.cli import app
+
+    if allow:
+        monkeypatch.setenv(ALLOW_OLD_PON_ENV, "1")
+    else:
+        monkeypatch.delenv(ALLOW_OLD_PON_ENV, raising=False)
+    bed, pon = _fragments(tmp_path, **sample), _pon(tmp_path, CURRENT, **donors)
+    out = tmp_path / "out"
+    args = [route, "-i", str(bed), "-s", "S", "-o", str(out), "-P", str(pon)]
+    result = CliRunner().invoke(app, args + ["--assay", "xs1", "--skip-target-regions"])
+
+    said = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", result.output).split())
+    if says is None:
+        assert result.exit_code == 0, said[-800:]
+        assert any(out.iterdir())
+        return
+    assert result.exit_code == 1, said[-800:]
+    assert says in said and "--skip-pon" in said, said[-800:]
+    assert "Traceback" not in said
+    assert not out.exists() or not any(out.iterdir()), f"{route} wrote into the folder"
 
 
 @pytest.mark.parametrize(
@@ -448,6 +544,7 @@ def test_scoring_refuses_gc_tables_an_extraction_below_the_floor_fitted(
         ("unreadable", [], 1, "cannot be loaded"),
         ("missing", [], 1, "no such file"),
         ("no-assay", [], 0, "t.pon.parquet: usable (no assay recorded, n=21"),
+        ("no-gc-models", [], 1, "does not name the GC models"),
         (None, [], 0, "No PON resolved"),
         # The targets are resolved as run-all resolves them, with a PON or without: an assay with
         # none bundled for this genome or data folder is refused, as each sample refuses it.
@@ -559,6 +656,8 @@ def test_check_pon_refuses_the_pon_every_run_would(
         _pon(tmp_path, CURRENT if pon == "current" else "0.8.3")
     elif pon == "no-assay":
         _pon(tmp_path, CURRENT, assay="")
+    elif pon == "no-gc-models":
+        _pon(tmp_path, CURRENT, gc_models="")
     elif pon == "no data folder":
         request.getfixturevalue("dataless_package")
     elif pon == "on-xs1-targets":
@@ -963,7 +1062,7 @@ def _targets(directory, name, text=_TARGETS_A):
     return path
 
 
-def _panel_pon(tmp_path, targets, *, digest=True):
+def _panel_pon(tmp_path, targets, *, digest=True, **metadata):
     """`_pon` built in panel mode on ``targets``; with ``digest=False`` it records no targets
     digest, as a PON built before the digest existed."""
     from krewlyzer._core import Targets
@@ -974,6 +1073,7 @@ def _panel_pon(tmp_path, targets, *, digest=True):
         panel_mode=True,
         target_regions_file=targets.name,
         target_regions_sha256=Targets.read(targets).sha256 if digest else "",
+        **metadata,
     )
 
 
@@ -1070,7 +1170,6 @@ def test_every_scoring_route_compares_its_targets_with_the_pon(
 
     from krewlyzer.cli import app
 
-    pon = _panel_pon(tmp_path, _targets(tmp_path, "a.targets.bed"))
     other = (
         _targets(tmp_path, "b[red].targets.bed", "1\t5000\t6000\n")
         if refused
@@ -1080,10 +1179,18 @@ def test_every_scoring_route_compares_its_targets_with_the_pon(
     bam, ref = str(FIXTURES_DIR / "test_sample.bam"), str(
         FIXTURES_DIR / "test_genome.fa"
     )
-    # Only run-all's entry is used for run-all; building its sample costs seconds.
-    run_bam, run_ref, blacklist, run_sample = (
-        _run_all_input(tmp_path) if route == "run-all" else (None,) * 4
+    # Only run-all's entry is used for run-all; building its sample costs seconds. Off target it has
+    # half its fragments, less those in the repeats XS1's probes also capture.
+    run_bam, run_ref, blacklist, run_sample = run_input = (
+        _run_all_input(tmp_path, n_fragments=400_000)
+        if route == "run-all"
+        else (None,) * 4
     )
+    donors = {}
+    if route == "run-all" and not refused:
+        options = ["-T", str(other), "-A", "xs1"]
+        donors["gc_models"] = _extracted_models(tmp_path / "d", run_input, *options)
+    pon = _panel_pon(tmp_path, _targets(tmp_path, "a.targets.bed"), **donors)
     scored = ["-T", str(other), "-P", str(pon)]
     args = {
         # An assay, so run-all's region MDS runs: a stage of its own that loads the PON again.

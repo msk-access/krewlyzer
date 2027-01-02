@@ -308,6 +308,14 @@ def _of_each_read(name: str, **rule: Any) -> Tuple[ColumnRule, ColumnRule]:
 #: A row for each line of the fragment BED (`fragments.rs`), so tens of millions: read in part.
 FRAGMENTS_TABLE = ".fragments.parquet"
 
+#: The GC models an extraction fitted, one for each population of the BED's fragments. Parquet
+#: whatever `--output-format` says: what a model was fitted against is in the file's metadata, which
+#: a TSV has not.
+GC_MODEL_TABLES = {
+    "off_target": ".gc_model.parquet",
+    "on_target": ".gc_model.ontarget.parquet",
+}
+
 _INWARD = "nearly every pair points inwards: left read forward, right read reverse"
 _SOFT_CLIP = "0 from an aligner that aligns whole reads, as Bowtie 2 does by default"
 _HARD_CLIP = "0 unless a tool hard-clipped primary reads, as fgbio's ClipBam does"
@@ -361,6 +369,12 @@ _FRAGMENTS_COLS: Tuple[ColumnRule, ...] = (
     ColumnRule("consensus_depth_min", sparse_reason=_FGBIO),
     ColumnRule("consensus_error", sparse_reason=_FGBIO),
     metric("gc"),
+    metric("gc_count"),
+    ColumnRule(
+        "captured_repeat",
+        vary=Vary.NEVER,
+        constant_reason="a run without targets, or without a list of such repeats, has none",
+    ),
     ColumnRule(
         "target_overlap_bp",
         vary=Vary.NEVER,
@@ -849,23 +863,6 @@ CONTRACT: Tuple[TableRule, ...] = (
                 required=False,
                 constant_reason="one PON per cohort, by the release it ships with",
             ),
-            # Which GC factor table each population was corrected with, by kind
-            # (parquet / tsv.gz / tsv / none:<reason>), never a filename.
-            # Not required: directories from builds before the GC-lookup fix lack them,
-            # and `build-pon --from-outputs` refuses those separately.
-            *(
-                ColumnRule(
-                    f"gc_factors_{tag}",
-                    Kind.STRING,
-                    Vary.NEVER,
-                    required=False,
-                    constant_reason=(
-                        "one pipeline configuration writes one kind of table for a "
-                        "whole cohort; a cohort-wide `none:` is the finding to read"
-                    ),
-                )
-                for tag in ("offtarget", "ontarget")
-            ),
             *(
                 ColumnRule(
                     f"gc_correction_applied_{tag}",
@@ -876,6 +873,48 @@ CONTRACT: Tuple[TableRule, ...] = (
                         "a cohort is corrected or not as a whole; all-False is the "
                         "finding this flag exists to surface"
                     ),
+                )
+                for tag in ("offtarget", "ontarget")
+            ),
+            # The GC model of each population: its hash or `none:<reason>`, and what the fit says of
+            # itself. Not required: records from before extraction fitted them lack them.
+            *(
+                ColumnRule(
+                    name,
+                    Kind.STRING,
+                    Vary.NEVER,
+                    required=False,
+                    constant_reason=(
+                        "one reference, panel and version give every sample's model the same hash; "
+                        "a cohort-wide `none:` is the finding to read"
+                    ),
+                )
+                for name in (
+                    "gc_mask",
+                    "gc_reference_sha256",
+                    "gc_model_offtarget",
+                    "gc_model_ontarget",
+                    "gc_territory_offtarget",
+                    "gc_territory_ontarget",
+                )
+            ),
+            *(
+                ColumnRule(
+                    f"gc_{name}_{tag}",
+                    Kind.NUMERIC,
+                    Vary.NEVER,
+                    required=False,
+                    constant_reason=(
+                        "0 or empty in every sample of a cohort without on-target fragments, or "
+                        "one run with --no-gc-correct"
+                    ),
+                )
+                for name in (
+                    "fit_fragments",
+                    "unweighted_fragments",
+                    "capped_share",
+                    "clamped_share",
+                    "widened_share",
                 )
                 for tag in ("offtarget", "ontarget")
             ),
@@ -949,18 +988,18 @@ NOT_CONSUMED: Tuple[str, ...] = (
     ".FSC.regions.e1only.parquet",
     ".fsc_counts.parquet",
     ".fsc_counts.ontarget.parquet",
-    ".correction_factors.parquet",
+    *GC_MODEL_TABLES.values(),
     ".TFBS.sync.parquet",
     ".TFBS.ontarget.sync.parquet",
     ".ATAC.sync.parquet",
     ".ATAC.ontarget.sync.parquet",
 )
 
-#: What extraction itself writes beside the BED: the sample's record, its GC factor table and the
-#: fragments file.
+#: What extraction itself writes beside the BED: the sample's record, its GC models and the fragments
+#: file.
 EXTRACTION_TABLES: Tuple[str, ...] = (
     COMPLETION_MARKER,
-    ".correction_factors.parquet",
+    *GC_MODEL_TABLES.values(),
     FRAGMENTS_TABLE,
 )
 

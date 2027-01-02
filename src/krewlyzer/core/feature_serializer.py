@@ -640,24 +640,6 @@ class FeatureSerializer:
                 logger.debug(f"  Loaded atac.{key} from {sync_path.name}")
 
         # =====================================================================
-        # GC Correction Factors
-        # =====================================================================
-        gc_factors_path = _resolve_output_path(
-            output_dir, sample_id, "correction_factors"
-        )
-        gc_factors_on_path = _resolve_output_path(
-            output_dir, sample_id, "correction_factors.ontarget"
-        )
-
-        if gc_factors_path is not None or gc_factors_on_path is not None:
-            gc_data = {}
-            if gc_factors_path is not None:
-                gc_data["off_target"] = _rt(gc_factors_path).to_dict(orient="records")
-            if gc_factors_on_path is not None:
-                gc_data["on_target"] = _rt(gc_factors_on_path).to_dict(orient="records")
-            serializer.features["gc_factors"] = gc_data
-
-        # =====================================================================
         # FSC Counts (raw per-bin size-class counts with GC)
         # =====================================================================
         fsc_counts_path = _resolve_output_path(output_dir, sample_id, "fsc_counts")

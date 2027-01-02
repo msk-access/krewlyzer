@@ -24,7 +24,7 @@ from .synth import (
     FragmentSpec,
     make_reference,
     write_bam,
-    write_factor_table,
+    write_gc_model,
 )
 from .truth import MARIANAS_TRIM
 
@@ -88,7 +88,7 @@ def bams(reference, tmp_path_factory) -> Dict[str, Path]:
 
 
 def extract(bam: Path, reference: Path, directory: Path):
-    """The fragment BED, the motifs and the GC observations, off and on target."""
+    """The fragment BED, with each fragment's GC, and the motifs off and on target."""
     bed, targets = directory / "fragments.bed.gz", directory / "targets.bed"
     targets.write_text(TARGETS)
     result = _core.extract_motif.process_bam_parallel(
@@ -101,7 +101,7 @@ def extract(bam: Path, reference: Path, directory: Path):
         silent=True,
     )
     with gzip.open(bed, "rt") as fh:
-        return fh.read(), result[:7]
+        return fh.read(), result[:5]
 
 
 def region_mds(bam: Path, reference: Path, directory: Path):
@@ -150,8 +150,8 @@ def mfsd(bam: Path, reference: Path, directory: Path):
         max_frag_len=300,
         output_distributions=True,
         reference_path=str(reference),
-        correction_factors_path=str(write_factor_table(directory / "off.tsv")),
-        correction_ontarget_path=str(write_factor_table(directory / "on.tsv", 2.0)),
+        gc_model=write_gc_model(directory / "off.parquet", per_gc=0.01),
+        gc_model_ontarget=write_gc_model(directory / "on.parquet", 2.0, 0.01),
         targets=_core.Targets.read(targets),
         silent=True,
     )

@@ -66,17 +66,17 @@ The performance-critical functions are implemented in Rust and exposed to Python
 | `wps.rs` | 18KB | Windowed protection score |
 | `ocf.rs` | 10KB | Orientation-aware fragmentation |
 | `mfsd.rs` | 35KB | Mutant fragment size analysis |
-| `gc_correction.rs` | 20KB | LOESS-based GC bias correction |
+| `gc_model.rs` | 125KB | The GC model by exact length and GC count: the fit and its file |
+| `gc_models.rs` | 12KB | A run's GC models: the one lookup every feature weights a fragment with |
 | `pon_model.rs` | 7KB | PON model loading and hybrid correction |
-| `gc_reference.rs` | 20KB | Pre-computed GC reference generation |
+| `gc_reference.rs` | 45KB | The regions a GC model is fitted against, and the windows expected there |
 | `filters.rs` | 3KB | Which reads extraction uses |
 | `pon_builder.rs` | 15KB | PON model construction |
 | `uxm.rs` | 12KB | Fragment-level methylation (UXM) |
 
 ### One Reader for Every Input File (`bed.rs`)
 
-`get_reader()` opens every BED, fragment file, GC correction factor table, GC reference regions
-file and mFSD variant file the Rust core reads:
+`get_reader()` opens every BED, fragment file and mFSD variant file the Rust core reads:
 
 ```mermaid
 flowchart LR
@@ -153,7 +153,7 @@ _core.extract_motif.process_bam_parallel(
 
 # Unified pipeline
 _core.run_unified_pipeline(
-    bed_path, correction_input_path,
+    bed_path, gc_model, gc_model_ontarget,
     fsc_bins, fsc_output,
     wps_regions, wps_output, wps_panel_output,
     wps_background_regions, wps_background_output, wps_empty,
@@ -162,9 +162,6 @@ _core.run_unified_pipeline(
     targets,
     output_format, compress, silent
 )
-
-# GC correction
-_core.gc.compute_and_write_gc_factors(...)
 ```
 
 ### run_unified_pipeline Parameters
@@ -172,7 +169,7 @@ _core.gc.compute_and_write_gc_factors(...)
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `bed_path` | PathBuf | Input .bed.gz file path |
-| `correction_input_path` | Option<PathBuf> | The GC factor table extraction wrote beside the BED, any format (`None`: uncorrected; the pipeline fits none) |
+| `gc_model`, `gc_model_ontarget` | Option<PathBuf> | The GC models extraction wrote beside the BED (`None`: that population is uncorrected; the pipeline fits none) |
 | `fsc_bins` | Option<PathBuf> | FSC/FSR bins BED |
 | `fsc_output` | Option<PathBuf> | FSC output TSV path |
 | `wps_regions` | Option<PathBuf> | WPS foreground anchors BED |
@@ -257,10 +254,8 @@ print(assets.file_prefix)      # "hg19"
 | `wps_anchors` | `WpsAnchors/{genome}/{prefix}.wps_anchors.bed.gz` | WPS |
 | `wps_background` | `WpsBackground/{genome}/{prefix}.alu_consensus.bed.gz` | WPS |
 | `ocf_regions` | `OpenChromatinRegion/{genome}/7specificTissue.all.OC.bed.gz` | OCF |
-| `gc_ref` | `gc/{genome}/ref_genome_GC_{prefix}.parquet` | GC correction |
-| `valid_regions` | `gc/{genome}/valid_regions_{prefix}.bed.gz` | Building the GC reference (`gc_ref` is built from it); correction does not read it |
 | `not_unique` | `gc/{genome}/{prefix}.not_unique.bed.gz` | GC model, off target: left out of a whole genome |
-| `gc_mask(assay)` | `gc/{genome}/{assay}.gc_mask.bed.gz` | GC model, off target: left out of a panel (XS1 and XS2, hg19) |
+| `gc_mask(assay)` | `gc/{genome}/{assay}.gc_mask.bed.gz` | GC model, off target: left out of a panel (XS1 and XS2, hg19); there a fragment counts as 1 |
 | `gc_expected(assay)` | `gc/{genome}/{prefix}.{assay}.gc_expected.parquet` | GC model, off target: the counted windows, `wgs` for a whole genome (hg19) |
 | `exclude_regions` | `exclude-regions/{genome}/{prefix}-blacklist.v2.bed.gz` | Extract |
 
@@ -340,9 +335,9 @@ data/
 | BAM reading | **Rust** | `extract_motif.rs` |
 | Fragment extraction | **Rust** | `extract_motif.rs` |
 | Target region intersection | **Rust** | `fsd.rs`, `extract_motif.rs` |
-| GC observation collection | **Rust** | `extract_motif.rs` |
-| GC LOESS fitting | **Rust** | `gc_correction.rs` |
-| Correction factor application | **Rust** | Consumers in `pipeline.rs` |
+| GC count of each fragment | **Rust** | `extract_motif.rs` |
+| GC model fit | **Rust** | `gc_model.rs` |
+| Weight of each fragment | **Rust** | `gc_models.rs`, used by every feature |
 | FSC/FSD/WPS/OCF counting | **Rust** | `pipeline.rs` |
 | Savitzky-Golay smoothing | **Rust** | `wps.rs` |
 | FFT periodicity (NRL) | **Rust** | `wps.rs` |
@@ -408,17 +403,17 @@ flowchart TB
         CONFIG --> EXTRACT["_core.extract_motif.process_bam_parallel()"]
         EXTRACT --> BED["sample.bed.gz"]
         EXTRACT --> MOTIF["EndMotif.tsv, MDS.tsv"]
-        EXTRACT --> GC_OBS["GC observations"]
+        EXTRACT --> GC_OBS["GC count of each fragment"]
     end
     
     subgraph "4. GC Correction (Rust)"
-        GC_OBS --> GC_LOESS["_core.gc.compute_gc_factors()"]
-        GC_LOESS --> GC_FACTORS["correction_factors.tsv"]
+        GC_OBS --> GC_FIT["One fit per population"]
+        GC_FIT --> GC_MODEL["gc_model.parquet"]
     end
     
     subgraph "5. Unified Pipeline (Rust)"
         BED --> UNIFIED["_core.run_unified_pipeline()"]
-        GC_FACTORS --> UNIFIED
+        GC_MODEL --> UNIFIED
         UNIFIED --> FSC_RAW["fsc_counts.tsv"]
         UNIFIED --> FSD_RAW["FSD.tsv"]
         UNIFIED --> WPS_RAW["WPS.parquet"]
@@ -443,7 +438,7 @@ flowchart TB
 **Key Points:**
 
 1. **Single BAM Read**: Extraction reads BAM once, outputs BED.gz + motifs
-2. **GC Correction First**: LOESS-based correction computed before features
+2. **GC Correction First**: the GC models are fitted at extraction, before any feature
 3. **Single BED Pass**: `run_unified_pipeline()` processes BED.gz once for all features
 4. **Python Post-processing**: PON normalization and z-scores added in Python
 5. **Parallel Features**: FSC, FSD, WPS, OCF computed simultaneously in Rust
@@ -458,7 +453,7 @@ flowchart TB
 | Fragment extraction | Rust | Rayon parallel |
 | Motif counting | Rust | Rayon parallel |
 | FSC/FSD/WPS/OCF | Rust pipeline | Single-pass I/O |
-| GC correction | Rust LOESS | Per-fragment-type |
+| GC model fit | Rust | Rayon parallel over lengths |
 | mFSD | Rust | Per-variant parallel |
 | UXM | Rust | Per-region parallel |
 

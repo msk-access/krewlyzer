@@ -66,6 +66,8 @@ if TYPE_CHECKING:  # pandas is imported where it is used, as everywhere in this 
     from krewlyzer._core import Blacklist, Targets
     from krewlyzer.identity import CodeIdentity
 
+    from .gc_assets import GcModelChoice
+
 logger = logging.getLogger("core.output_provenance")
 
 #: The columns this module adds that extraction does not, so a record holding one was written by a
@@ -197,74 +199,84 @@ class ConfigurationMismatch(ValueError):
 
 
 class GcChoiceMismatch(ConfigurationMismatch):
-    """A tool whose GC factor tables differ from the ones the sample's record names. Raised before
+    """A tool whose GC models differ from the ones the sample's record names. Raised before
     anything is written."""
 
 
-def gc_fields(choices: Mapping[str, Any]) -> Dict[str, Any]:
-    """The record's GC columns for a run's tables, one `gc_assets.GcFactorsChoice` per population:
-    which kind of table the population's features correct with, or why none (`record()`), and
-    whether one does. Every writer goes through it: extraction, and a run that owns the record.
-    Readers spell the column names themselves: `refuse_a_different_gc_choice`,
-    `from_outputs.gc_reason`, the validate report's GC chart and the output contract."""
-    fields: Dict[str, Any] = {}
-    for population, choice in choices.items():
-        tag = population.replace("_", "")  # off_target -> offtarget
-        fields[f"gc_factors_{tag}"] = choice.record()
-        fields[f"gc_correction_applied_{tag}"] = bool(choice.found)
-    return fields
+def gc_fields(choices: Mapping[str, "GcModelChoice"]) -> Dict[str, bool]:
+    """The record's columns on what a run did with the GC models: whether each population's features
+    were corrected with its model. Which model that is, is extraction's to say
+    (`gc_assets.gc_model_fields`), and stays when a run corrects with none of them."""
+    return {
+        f"gc_correction_applied_{population.replace('_', '')}": choice.found
+        for population, choice in choices.items()
+    }
+
+
+def recorded_gc_models(base: Path, populations: Sequence[str]) -> Dict[str, str]:
+    """What the record ``base`` (without its extension) says of each population's GC model: its hash,
+    ``none:<reason>``, or ``""`` when nothing says. A record that cannot be read says nothing, and is
+    warned about."""
+    path = record_file(base)
+    try:
+        frame = _read_record(path)
+    except Exception as exc:  # any reader's error
+        name = path.name if path else base.name
+        logger.warning(
+            f"{name} could not be read ({type(exc).__name__}): whether the GC models beside the BED "
+            "are its extraction's cannot be told, so they are used"
+        )
+        frame = None
+    row = {} if frame is None or frame.empty else frame.iloc[0].to_dict()
+    return {p: _as_text(row.get(f"gc_model_{p.replace('_', '')}")) for p in populations}
 
 
 def refuse_a_different_gc_choice(
     output_dir: Path,
     sample: str,
-    choices: Mapping[str, Any],
+    choices: Mapping[str, "GcModelChoice"],
     *,
     populations: Sequence[str],
     output_format: str,
     compress: bool,
 ) -> None:
-    """Refuse a tool that would correct a sample's features with other GC tables than its record
+    """Refuse a tool that would correct a sample's features with other GC models than its record
     names.
 
-    Extraction records the tables (`write_extraction_outputs`) and a single tool never rewrites
-    them (`stamp_metadata`), so a tool correcting otherwise (`--no-gc-correct` in a corrected
-    folder, or a table removed since) would leave features corrected two ways under a record that
-    names one. The first tool to reach the record used to write it, and every later one kept it:
-    `fsd` then `wps --no-gc-correct` left an uncorrected WPS recorded as corrected. Called by
-    `run_features` for a single tool and by `region-entropy`, once their tables are found and
-    before any work; not by run-all or the PON build, which own the record they write.
+    Extraction and run-all record them, and a single tool never rewrites the record
+    (`stamp_metadata`), so a tool correcting otherwise (`--no-gc-correct` in a corrected folder, or a
+    model removed since) would leave features corrected two ways under a record that names one.
+    Called by `run_features` for a single tool, once its models are found and before any work; not by
+    run-all or the PON build, which own the record they write.
 
-    ``choices`` are this run's tables by population, ``populations`` the ones it corrects with.
-    Only those are compared, and only where the record holds the field: a record written before
-    extraction recorded them names none. Refused: a table on one side only, or two kinds. Two nones
-    are not: both runs are uncorrected, whatever their reasons.
+    ``choices`` are this run's models by population, ``populations`` the ones it corrects with. Two
+    nones are the same choice, whatever their reasons, and a record without the columns says nothing.
     """
     frame = _read_record(
         record_path(output_dir, sample, output_format=output_format, compress=compress)
     )
     if frame is None or frame.empty:
         return
+    row = frame.iloc[0].to_dict()
     differing = []
     for population in populations:
-        column = f"gc_factors_{population.replace('_', '')}"
-        recorded = _as_text(frame[column].iloc[0]) if column in frame.columns else ""
-        ours = choices[population]
-        if not recorded or recorded == ours.record():
+        tag, ours = population.replace("_", ""), choices[population]
+        if f"gc_correction_applied_{tag}" not in row:
             continue
-        if recorded.startswith("none") and not ours.found:
-            continue
-        differing.append(
-            f"{population.replace('_', '-')}: the record says {recorded}, "
-            f"this run {ours.record()}"
-        )
+        applied = _flag(row[f"gc_correction_applied_{tag}"])
+        recorded = _as_text(row.get(f"gc_model_{tag}")) if applied else ""
+        if recorded != ours.sha256:
+            differing.append(
+                f"{population.replace('_', '-')}: the record says "
+                f"{recorded[:12] or 'no correction'}, this run {ours}"
+            )
     if differing:
         raise GcChoiceMismatch(
-            f"{sample} in {Path(output_dir).name}/ is GC-corrected with other tables than this "
+            f"{sample} in {Path(output_dir).name}/ is GC-corrected with other models than this "
             "run would use: "
             + "; ".join(differing)
             + ". Its features would be corrected two ways under a record that names one. Rerun "
-            "with the GC setting the record names, restore the table extraction wrote beside the "
+            "with the GC setting the record names, restore the model extraction wrote beside the "
             "BED, or use a fresh output folder."
         )
 
@@ -461,7 +473,7 @@ def cache_code_reason(
 ) -> Optional[str]:
     """Why the extraction cached for ``sample`` cannot be shown to be this run's code's, or None.
 
-    For a cache, as `record_vouches_for_filters`: run-all reuses a BED, and the GC factor and motif
+    For a cache, as `record_vouches_for_filters`: run-all reuses a BED, and the GC models and motif
     tables made with it, only when the record names this run's commit and neither run had
     uncommitted changes, which can differ between two runs at one commit. Otherwise a rerun after
     a code change kept the earlier commit's tables under a record naming the new one, and
@@ -501,11 +513,10 @@ def record_vouches_for_filters(
 #: reader then picks by its own rule: downstream reads the old Parquet.
 TABLE_FORMATS = "table_formats"
 
-#: The record column naming the release that extracted the sample: its BED and the GC factor tables
-#: fitted with it. Its own column, not `krewlyzer_version`, which the stages after extraction write
-#: and which `refuse_a_record_in_use` takes as a sign of them. A scored run holds the tables to the
-#: PON's floor by it (`pon_integration.refuse_uncorrected_scoring`): a table says nothing of how
-#: it was fitted.
+#: The record column naming the release that extracted the sample: its BED and the GC models fitted
+#: with it. Its own column, not `krewlyzer_version`, which the stages after extraction write and
+#: which `refuse_a_record_in_use` takes as a sign of them. A scored run holds the models to the PON's
+#: floor by it (`pon_integration.refuse_uncorrected_scoring`).
 EXTRACTION_VERSION = "extraction_krewlyzer_version"
 
 
@@ -757,15 +768,15 @@ def refuse_links_where_extraction_writes(output_dir: Path, sample: str) -> None:
     Extraction now moves its files in (`sample_processor.extract_to_folder`), which replaces a link
     rather than writing through it. But a linked file is still read as b's by every check and
     stage, and the record is stamped in place, through a link into a/. Checked: the BED and its
-    index, the fragments file, every copy of the record, and every GC factor table (removed as a
-    run moves its own in).
+    index, the fragments file, every copy of the record, and both GC models (removed as a run moves
+    its own in).
 
     Called first by `extract` and run-all, before any check reads the folder. Raises
     `LinkedOutput` naming each link; the files they point to are left as they are.
     """
     from krewlyzer.validate.contract import FRAGMENTS_TABLE
 
-    from .gc_assets import FACTOR_KINDS, POPULATIONS, factor_table_base
+    from .gc_assets import POPULATIONS, gc_model_path
 
     folder = Path(output_dir)
     paths = [
@@ -773,11 +784,7 @@ def refuse_links_where_extraction_writes(output_dir: Path, sample: str) -> None:
         for suffix in (".bed.gz", ".bed.gz.tbi", FRAGMENTS_TABLE)
     ]
     paths += [folder / f"{sample}.metadata{ext}" for ext in TABLE_EXTENSIONS]
-    paths += [
-        Path(f"{factor_table_base(folder, sample, population)}{ext}")
-        for population in POPULATIONS
-        for _, ext in FACTOR_KINDS
-    ]
+    paths += [gc_model_path(folder, sample, population) for population in POPULATIONS]
     linked = [p.name for p in paths if p.is_symlink()]
     if linked:
         raise LinkedOutput(
@@ -906,11 +913,11 @@ def refuse_tables_of_unrecorded_filters(
 
 def bed_as_extracted(bed_path: Path) -> Path:
     """The path that stands for a BED where extraction wrote it: its folder holds the BED's record
-    and GC factor tables, and its name is the one extraction gave it.
+    and GC models, and its name is the one extraction gave it.
 
-    One rule for the BED check (`refuse_a_bed_the_record_does_not_describe`) and the factor-table
-    lookup (`gc_assets.resolve_gc_factors`), so a tool reads a BED's fragments with that BED's
-    table. A link is followed to its end, as the reader follows it, and the BED stands at the last
+    One rule for the BED check (`refuse_a_bed_the_record_does_not_describe`) and the GC models'
+    lookup (`gc_assets.resolve_gc_models`), so a tool reads a BED's fragments with that BED's
+    models. A link is followed to its end, as the reader follows it, and the BED stands at the last
     file along it that an extraction claims: the path given; a file of the same name
     (`c/S.bed.gz -> b/S.bed.gz` is b's BED); or a renamed file with a record of its name beside the
     link, or with any record in its own folder if that is another (`b/S.bed.gz -> a/S.v1.bed.gz` is
@@ -918,8 +925,8 @@ def bed_as_extracted(bed_path: Path) -> Path:
     a's BED). A file no extraction claims holds the bytes of the BED before it: `S.bed.gz ->
     S.v1.bed.gz` beside the link, or a git-annex, DataLad or DVC object in a store that holds no
     record, is the BED of the folder the link is in. Judged by such a file, the folder's own BED
-    was refused as another sample's, and the tools refitted GC factors and removed extract's table;
-    judged short of a's file, a's fragments were read under b's record and table.
+    was refused as another sample's; judged short of a's file, a's fragments were read under b's
+    record and models.
 
     A record here is any file named `*.metadata{.tsv,.tsv.gz,.parquet}`, read by name only. Not
     told apart, and taken as the link's BED: a renamed file in a folder holding no record, and
@@ -959,7 +966,7 @@ def record_beside_bed(bed: Path) -> Path:
     its extension, for `{name}.bed.gz`.
 
     Beside the BED where extraction wrote it, placed as the build places it to read its fragments
-    and find its GC factor tables (`bed_as_extracted`): a link to another extraction's BED is that
+    and find its GC models (`bed_as_extracted`): a link to another extraction's BED is that
     extraction's, whatever record is beside the link.
     """
     bed = bed_as_extracted(bed)
@@ -982,10 +989,10 @@ def record_file(base: Path) -> Optional[Path]:
 
 def extraction_release(bed: Path) -> str:
     """The release the extraction that wrote ``bed`` recorded beside it (`EXTRACTION_VERSION`), and
-    with it the GC factor tables `gc_assets.resolve_gc_factors` finds there; ``""`` when nothing
+    with it the GC models `gc_assets.resolve_gc_models` finds there; ``""`` when nothing
     there names one: no record, or one written before extraction recorded its release.
 
-    Raises when the record cannot be read: what it says decides whether the tables may be scored.
+    Raises when the record cannot be read: what it says decides whether the sample may be scored.
     """
     import pandas as pd
 
@@ -1046,73 +1053,22 @@ def adopt_extraction_record(
 def extracted_without_gc(
     output_dir: Path, sample: str, *, output_format: str, compress: bool
 ) -> bool:
-    """Whether the sample's record says its BED was extracted without GC correction: extraction
-    wrote no off-target factor table (`extraction_wrote_no_factor_table`), and the run that last
-    wrote the record, extraction or run-all, had correction off (`none:` `gc_assets.GC_DISABLED`).
+    """Whether the sample's record says its BED was extracted without GC correction, and so without a
+    GC model.
 
-    For run-all's cache: such a BED has no table, and reused by a run that corrects, every stage
-    ran uncorrected. That run extracts it again instead; the filters, which the configuration
-    guard has held to the record's, give the same fragments. Both halves are needed. Extraction's
-    outcome alone would extract again, for nothing, a BED whose fragments fitted no table with
-    correction on; the setting alone, a BED run-all left with its tables when it ran with
-    correction off (`gc_correction_computed` is extraction's, and a stamp keeps it).
+    For run-all's cache: reused by a run that corrects, every stage ran uncorrected. That run
+    extracts the BED again instead; the filters, which the configuration guard has held to the
+    record's, give the same fragments. A BED whose fragments were too few to fit a model on, with
+    correction on, is not extracted again for nothing.
     """
     from .gc_assets import GC_DISABLED
 
     frame = _read_record(
         record_path(output_dir, sample, output_format=output_format, compress=compress)
     )
-    if frame is None or frame.empty or "gc_factors_offtarget" not in frame.columns:
+    if frame is None or frame.empty or "gc_model_offtarget" not in frame.columns:
         return False
-    disabled = _as_text(frame["gc_factors_offtarget"].iloc[0]) == f"none:{GC_DISABLED}"
-    return disabled and extraction_wrote_no_factor_table(frame)
-
-
-def extraction_wrote_no_factor_table(record: Any) -> bool:
-    """Whether a sample record says its extraction wrote no off-target GC factor table.
-
-    `gc_correction_computed` is extraction's own outcome: `write_extraction_outputs` sets it True
-    only once the table is written, and no later step changes it. Builds before the refit's
-    removal fitted a table from the whole BED when extraction wrote none, into the folder a
-    feature step wrote to, under extraction's name; in run-all's folder that is beside the BED.
-    So a table used beside a record saying False is not extraction's. Only an explicit False
-    says so: a record without the column, or with it empty, says nothing.
-    """
-    import pandas as pd
-
-    if record is None or record.empty or "gc_correction_computed" not in record.columns:
-        return False
-    value = record["gc_correction_computed"].iloc[0]
-    if isinstance(value, str):
-        return value.strip().lower() in ("false", "0")
-    if pd.isna(value):
-        return False
-    return not bool(value)
-
-
-def extraction_wrote_none_beside(directory: Path, stem: str, ext: str) -> bool:
-    """Whether extraction's record of `stem` in `directory` says it wrote no off-target table.
-
-    The record in the table's format (`ext`), else whichever exists: a TSV tool's refit beside a
-    Parquet extraction is judged by that extraction's record. A record that cannot be read says
-    nothing, as no record does, and is warned about.
-    """
-    base = directory / f"{stem}.metadata"
-    own = base.with_name(base.name + ext)
-    path = own if own.exists() else resolve_table_path(base)
-    if path is None:
-        return False
-    try:
-        record = _read_record(path)
-    except (
-        Exception
-    ) as exc:  # a damaged record: say so, and judge the table as without one
-        logger.warning(
-            f"{path.name} could not be read ({type(exc).__name__}): whether extraction wrote the "
-            "GC factor table beside the BED cannot be told, so it is used"
-        )
-        return False
-    return extraction_wrote_no_factor_table(record)
+    return _as_text(frame["gc_model_offtarget"].iloc[0]) == f"none:{GC_DISABLED}"
 
 
 def refuse_a_bed_the_record_does_not_describe(
@@ -1136,7 +1092,7 @@ def refuse_a_bed_the_record_does_not_describe(
     - **A BED from another folder** is compared with the folder's record by the record beside it,
       over `genome`, `assay`, `target_regions`, `target_regions_sha256`, `FILTER_FIELDS` and the
       code that made it (`IDENTITY_COLUMNS`; a record naming none differs from one that does):
-      the GC factor table beside it comes with it. A record that does not hold all six filters
+      the GC models beside it come with it. A record that does not hold all six filters
       (`filters_vouched`), none beside the BED, or one that cannot be read, cannot be compared,
       and is refused too. One beside it from before the target BED's digest (`targets_vouched`)
       is compared by the target BED's name only, with a WARNING, as
@@ -1208,8 +1164,7 @@ def refuse_a_bed_the_record_does_not_describe(
             f"with, so it cannot be compared with the record in {here}." + advice
         )
     differing = []
-    # What extraction recorded: the BED's fragments, and the GC factor table beside it, fitted on
-    # the off-target fragments the targets left (`resolve_gc_factors` looks only beside the BED).
+    # What extraction recorded of the BED's fragments, and of the targets that split them.
     for field in (
         "genome",
         "assay",
@@ -1413,16 +1368,15 @@ def stamp_metadata(
     *,
     output_format: str,
     compress: bool,
-    gc_factors: Optional[dict] = None,
+    gc_models: Optional[Mapping[str, "GcModelChoice"]] = None,
     owns_record: bool = True,
     settings: Optional[Mapping[str, Any]] = None,
 ) -> bool:
     """Add the provenance columns to `{sample}.metadata.*`. True if written.
 
-    `gc_factors` maps "off_target"/"on_target" to the `GcFactorsChoice` the run used; it records
-    which kind of factor table each population was corrected with, or why none was (redesign
-    item 0: production ran panel WPS, TFBS and ATAC uncorrected and nothing said so). Written
-    only by a run that owns the record: extraction wrote them first (`write_extraction_outputs`).
+    `gc_models` is the run's choice for each population: the record says whether its features were
+    corrected (`gc_fields`). Written only by a run that owns the record: extraction wrote it first
+    (`write_extraction_outputs`).
 
     A no-op when there is no metadata table, which is the normal case for a
     single-feature CLI run: those write one feature table and no completion
@@ -1431,7 +1385,7 @@ def stamp_metadata(
     `owns_record` is True for run-all and the PON build, which rewrite the whole record. A single
     tool (False) fills the PON fields in where none exist, and otherwise may only raise
     ``pon_applied``, so that flag does not depend on the order single tools ran in. It never
-    writes the GC fields. Which PON, which GC tables and which code are recorded is kept consistent
+    writes the GC fields. Which PON, which GC models and which code are recorded is kept consistent
     by `refuse_a_second_pon`, `refuse_a_different_gc_choice` and `refuse_a_different_configuration`,
     which stop a single tool before any work.
 
@@ -1470,11 +1424,10 @@ def stamp_metadata(
     if not owns_record:
         # A single tool never writes the GC fields: extraction records them, and a tool that would
         # correct otherwise stops before any work (`refuse_a_different_gc_choice`). A record
-        # without them was written before extraction recorded them, maybe beside tables a build
-        # before the GC-lookup fix left uncorrected; `from_outputs.gc_reason` refuses such a
-        # folder on their absence. One tool's tables written in would vouch for features it never
-        # computed, and the first tool to reach the record decided it for every later one.
-        gc_factors = None
+        # without them was written before extraction recorded them; `from_outputs.gc_reason` refuses
+        # such a folder on their absence, and one tool's choice written in would vouch for features
+        # it never computed.
+        gc_models = None
     if not owns_record and recorded:
         # A single tool keeps the sample's record (run-all's, or an earlier tool's): rewriting
         # pon_applied from one tool's run made validate-output stop checking every other table.
@@ -1495,7 +1448,7 @@ def stamp_metadata(
                     f"unknown setting {name!r}; one of {CONFIGURATION_FIELDS}"
                 )
             frame[name] = value
-    for name, value in gc_fields(gc_factors or {}).items():
+    for name, value in gc_fields(gc_models or {}).items():
         frame[name] = value
     frame[TABLE_FORMATS] = table_formats(output_format=output_format, compress=compress)
 
@@ -1531,6 +1484,12 @@ _RECORD_TEXT = (
     "krewlyzer_version",
     EXTRACTION_VERSION,
     "krewlyzer_commit",
+    "gc_mask",
+    "gc_reference_sha256",
+    "gc_model_offtarget",
+    "gc_model_ontarget",
+    "gc_territory_offtarget",
+    "gc_territory_ontarget",
 )
 
 

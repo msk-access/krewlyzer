@@ -10,7 +10,7 @@ NO z-scores - the plan specifies GC-weighting (Rust) + PoN log-ratios (Python).
 """
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Optional
 import pandas as pd
 import numpy as np
 import logging
@@ -259,7 +259,7 @@ def aggregate_by_gene(
     genes: dict,
     output_path: Path,
     pon=None,
-    correction_factors: Optional[Union[str, Path]] = None,
+    gc_model: Optional[Path] = None,
     aggregate_by: str = "gene",
     gene_bed_path: Optional[Path] = None,
     output_format: str = "tsv",
@@ -270,7 +270,7 @@ def aggregate_by_gene(
     Aggregate fragment counts for panel-specific FSC using Rust implementation.
 
     This function counts fragments per gene using the high-performance Rust engine,
-    applying GC correction if factors are available. Given a panel run's targets, it counts
+    each weighed by the GC model when one is given. Given a panel run's targets, it counts
     only the fragments that share a base with one, normalization included: one population per
     table.
 
@@ -279,8 +279,8 @@ def aggregate_by_gene(
         genes: Dict[gene_name, List[Region]] from gene_bed.load_gene_bed() (used only if gene_bed_path not provided)
         output_path: Path to write FSC output (base name; extension added by write_table)
         pon: Optional PON model for normalization (legacy, not used in Rust)
-        correction_factors: Optional path to a six-column GC factor table (any format Rust
-            loads: .parquet, .tsv.gz, .tsv). Resolve it with core.gc_assets.resolve_gc_factors.
+        gc_model: The GC model of the fragments counted (`core.gc_assets.resolve_gc_models`): with
+            targets the on-target one. None counts them uncorrected
         aggregate_by: 'gene' (sum by gene) or 'region' (one row per exon/region)
         gene_bed_path: Path to gene BED file (if provided, used directly by Rust)
         output_format: "tsv", "parquet", or "both" (default: "tsv")
@@ -323,17 +323,6 @@ def aggregate_by_gene(
                     )
             use_gene_bed = Path(f.name)
 
-    # GC factors: a path Rust loads itself. The dict this replaced was written back out as a
-    # three-column TSV the Rust loader skips row by row, so gene FSC was never corrected.
-    if correction_factors is not None and not isinstance(
-        correction_factors, (str, Path)
-    ):
-        raise TypeError(
-            "correction_factors must be a path to a GC factor table, "
-            f"not {type(correction_factors).__name__}"
-        )
-    gc_factors_path = str(correction_factors) if correction_factors else None
-
     # Rust always writes TSV to output_path; we convert afterward if needed.
     tsv_path = Path(
         str(output_path)
@@ -344,7 +333,7 @@ def aggregate_by_gene(
         str(fragments_bed),
         str(use_gene_bed),
         str(tsv_path),
-        gc_factors_path,
+        gc_model,
         aggregate_by,
         targets,
     )

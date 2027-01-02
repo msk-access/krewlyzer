@@ -183,14 +183,16 @@ Both BAM/CRAM and BED.gz inputs are supported:
 !!! note
     **MDS baseline requires BAM/CRAM input** because it needs fragment end sequences for k-mer extraction. BED.gz files only contain coordinates.
 
-!!! warning "A BED.gz donor needs its GC factor tables"
-    Give each BED.gz beside the GC factor table `krewlyzer extract` wrote with it
-    (`{sample}.correction_factors.*`, and `.ontarget.*` too for a panel). No step but extraction
-    fits one, and a donor without them is refused: the build stops, or with `--allow-failures`
-    leaves that donor out. Its record (`{sample}.metadata.*`) must say so too, as a
-    `--from-outputs` donor folder's must: a BED whose record says no table was fitted, names one
-    extraction did not write (a feature step's refit, `recomputed`), or was written before the
-    record named them, is refused before any donor is read.
+!!! warning "A BED.gz donor needs its GC models"
+    Give each BED.gz beside the GC models `krewlyzer extract` wrote with it
+    (`{sample}.gc_model.parquet`, and `{sample}.gc_model.ontarget.parquet` too for a panel). No step
+    but extraction fits one, and a donor without them is refused: the build stops, or with
+    `--allow-failures` leaves that donor out. Its record (`{sample}.metadata.*`) must name them, as a
+    `--from-outputs` donor folder's must: a BED whose record says there was none, or was written
+    before extraction fitted them, is refused before any donor is read. BED donors whose models
+    differ stop the build there too, with `--allow-failures` or without: the donors of one PON are
+    corrected alike, so extract them with one reference, blacklist, assay and krewlyzer version,
+    the ones the build has. The build compares its BAM donors with them once those are extracted.
 
 !!! warning "A BED.gz donor needs its record, naming the PON's blacklist, read filters, genome and target BED"
     The build does not extract a BED, so neither its blacklist (`-x`, or the genome's bundled
@@ -205,7 +207,7 @@ Both BAM/CRAM and BED.gz inputs are supported:
     reordered, or with or without `chr` are the same targets. The build stops, or with
     `--allow-failures` builds without it. This is the rule `--from-outputs` holds a donor folder
     to. A BED.gz given as a link is judged by the record beside the BED it reaches, where its GC
-    factor tables are found too. Extract BED donors with the blacklist, read filters, genome and
+    models are found too. Extract BED donors with the blacklist, read filters, genome and
     target BED the PON is built with: `krewlyzer extract` requires proper pairs by default and
     `build-pon` does not, so give one of them the other's setting.
 

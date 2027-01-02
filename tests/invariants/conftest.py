@@ -1,4 +1,5 @@
-"""Fixtures for the invariant suite's PON builds: a whole synthetic cohort (`pon_donor.make_cohort`).
+"""Fixtures for the invariant suite: a genome without repeats for the GC models, and a whole
+synthetic cohort for the PON builds (`pon_donor.make_cohort`).
 
 `whole_cohort` is made once per module and mode. Give the mode by indirect parametrization:
 
@@ -10,6 +11,26 @@ and take `cohort_env` in a test that builds from it: the build reads the cohort'
 from __future__ import annotations
 
 import pytest
+
+
+@pytest.fixture(scope="module")
+def no_repeats(tmp_path_factory):
+    """The lists the GC models leave out are empty: the synthetic genome holds no repeat, and hg19's
+    lists cover most of its short contigs, which leaves too few fragments to fit a model on.
+    """
+    from krewlyzer.assets import AssetManager
+
+    empty = tmp_path_factory.mktemp("no_repeats") / "none.bed"
+    empty.write_text("")
+    masked = AssetManager.gc_mask
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(AssetManager, "not_unique", empty)
+        patch.setattr(
+            AssetManager,
+            "gc_mask",
+            lambda self, assay: empty if masked(self, assay) else None,
+        )
+        yield
 
 
 @pytest.fixture(scope="module")

@@ -180,8 +180,8 @@ def test_feature_command_exposes_output_format(command):
 def test_no_command_gives_one_flag_to_two_options():
     """Click binds a flag two options claim to the later one, and warns on every run.
 
-    region-entropy gave `-F` to `--gc-factors` and to `--output-format`, so `-F` never named a
-    factor table, every run (`--help` too) printed four warnings, and the docs advertised it.
+    region-entropy gave `-F` to `--output-format` and to an option it had for a GC table, so `-F`
+    never named the table, every run (`--help` too) printed four warnings, and the docs advertised it.
     """
     import collections
 
@@ -211,3 +211,24 @@ def test_no_command_gives_one_flag_to_two_options():
         if reused:
             shared[name] = reused
     assert shared == {}, f"flags claimed by two options: {shared}"
+
+
+def test_validate_reads_the_files_it_is_given(tmp_path):
+    """By their content: Nextflow stages an input under the name a samplesheet gives it, so a gzip
+    `.bed` was refused as not text, though every reader takes it. A GC model is checked as a run
+    checks it, and one cut short is refused by name."""
+    import gzip
+
+    from tests.invariants.synth import write_gc_model
+
+    bed = tmp_path / "targets.bed"
+    bed.write_bytes(gzip.compress(b"chr1\t100\t200\nchr1\t300\t400\n"))
+    model = write_gc_model(tmp_path / "s.gc_model.parquet")
+    args = ["validate", "--bin-file", str(bed), "--gc-model", str(model)]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+
+    model.write_bytes(model.read_bytes()[:1000])
+    refused = CliRunner().invoke(app, args)
+    assert refused.exit_code == 1
+    assert model.name in f"{refused.output} {refused.exception}"

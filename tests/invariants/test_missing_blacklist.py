@@ -168,7 +168,7 @@ def test_build_pon_accepts_a_bed_donor_extracted_with_the_pons_blacklist(
     sample, tmp_path, caplog
 ):
     """The contrast: the same BED donor, extracted with the blacklist the build applies, goes on
-    to processing with the BAM donor (where no GC factor can be fitted for the synthetic genome,
+    to processing with the BAM donor (where no GC model can be fitted for the synthetic genome,
     which stops it after extraction)."""
     bed = bed_donor(sample, tmp_path / "bed", sample.assets.blacklist)
 

@@ -12,9 +12,11 @@ import logging
 import numpy as np
 import pandas as pd
 
-from .provenance import baseline_digest, parse_baseline_donors
+from .provenance import baseline_digest, parse_baseline_donors, parse_gc_models
 
 if TYPE_CHECKING:
+    from krewlyzer.core.gc_assets import GcIdentities
+
     # RegionEntropyBaseline is defined in region_entropy_processor; imported here
     # only for type checking to avoid a circular import at runtime. TfbsBaseline
     # and AtacBaseline reference it for their .baseline field annotations.
@@ -954,6 +956,11 @@ class PonModel:
     #: failure had left a donor short. Stored in the metadata row as JSON; empty for a model built
     #: before it was recorded.
     baseline_donors: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    #: The GC models every donor was corrected with, by population: ``{"off_target": {"sha256": ...,
+    #: "reference_sha256": ..., "territory_sha256": ...}}``. A sample is scored only when its own are
+    #: the same (`pon_integration.refuse_uncorrected_scoring`). Stored as JSON; empty for a model
+    #: built before they were recorded.
+    gc_models: "GcIdentities" = field(default_factory=dict)
 
     # Off-target baselines (primary - always present)
     gc_bias: Optional[GcBiasModel] = None
@@ -1465,6 +1472,7 @@ class PonModel:
             cohort_label=str(meta.get("cohort_label", "")),
             input_kind=str(meta.get("input_kind", "") or ""),
             baseline_donors=parse_baseline_donors(meta.get("baseline_donors")),
+            gc_models=parse_gc_models(meta.get("gc_models")),
             gc_bias=gc_bias,
             fsd_baseline=fsd_baseline,
             wps_baseline=wps_baseline,

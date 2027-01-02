@@ -6,7 +6,7 @@
 //! Entry point: `run_unified_pipeline()` - exposed to Python via PyO3.
 //!
 //! Features:
-//! - GC correction (compute or load factors)
+//! - GC correction by the models extraction fitted
 //! - On/off-target splitting for panel data
 //! - The WPS anchor split and the panel table's reach masks
 
@@ -148,10 +148,9 @@ impl FragmentConsumer for MultiConsumer {
 #[pyfunction]
 #[pyo3(signature = (
     bed_path,
-    // GC models: the off-target (WGS: genome-wide) and on-target factor tables extraction fitted
-    // beside the BED; a population without one runs uncorrected
-    correction_input_path=None,
-    correction_ontarget_path=None,
+    // The GC models extraction fitted, off-target (WGS: genome-wide) and on-target
+    gc_model=None,
+    gc_model_ontarget=None,
     // FSC Args
     fsc_bins=None, fsc_output=None,
     // WPS Args (Foreground Parquet)
@@ -174,11 +173,10 @@ impl FragmentConsumer for MultiConsumer {
 pub fn run_unified_pipeline(
     _py: Python,
     bed_path: PathBuf,
-    // GC models: the factor tables extraction fitted beside the BED, off-target (WGS: genome-wide)
-    // and on-target. This pipeline fits none; each fragment is weighted by its own population's
-    // model, and a population without one runs uncorrected.
-    correction_input_path: Option<PathBuf>,
-    correction_ontarget_path: Option<PathBuf>,
+    // The files of the GC models extraction fitted, off-target (WGS: genome-wide) and on-target.
+    // This pipeline fits none; a population without one runs uncorrected, and the caller says why.
+    gc_model: Option<PathBuf>,
+    gc_model_ontarget: Option<PathBuf>,
     // FSC
     fsc_bins: Option<PathBuf>, fsc_output: Option<PathBuf>,
     // WPS Foreground (TSS/CTCF Parquet). With targets, `wps_output` holds the off-target fragments
@@ -202,16 +200,15 @@ pub fn run_unified_pipeline(
     // Progress control
     silent: bool,
 ) -> PyResult<Vec<String>> {
-    use crate::gc_correction::PopulationModels;
+    use crate::gc_models::GcModels;
     use std::sync::Arc;
     
     // ═══════════════════════════════════════════════════════════════════
-    // Phase 1: GC models (extraction's tables, one per population, or none)
+    // Phase 1: GC models (extraction's, one per population, or none)
     // ═══════════════════════════════════════════════════════════════════
-    // Exactly the tables the caller resolved beside the BED. One that cannot be read must not
-    // become "no correction": that silently uncorrected run is what PON donors and samples were
-    // then compared on.
-    let models = PopulationModels::load(correction_input_path.as_deref(), correction_ontarget_path.as_deref())
+    // One that cannot be read must not become "no correction": that silently uncorrected run is
+    // what PON donors and samples were then compared on.
+    let models = GcModels::load(gc_model.as_deref(), gc_model_ontarget.as_deref())
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("pipeline: {:#}", e)))?;
 
 
@@ -229,13 +226,6 @@ pub fn run_unified_pipeline(
     let targets_by_id = targets.map(|t| Arc::new(t.by_id(&mut chrom_map)));
     if let Some(t) = targets {
         info!("pipeline: {} target intervals; fragments are split on/off-target", t.len());
-    }
-    // Only extraction fits a table; the caller has warned why one is missing.
-    if correction_input_path.is_none() {
-        info!("pipeline: no off-target GC model; off-target fragments run uncorrected");
-    }
-    if targets.is_some() && correction_ontarget_path.is_none() {
-        info!("pipeline: no on-target GC model; on-target fragments run uncorrected");
     }
     
     let mut fsc_consumer = None;

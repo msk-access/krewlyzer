@@ -6,7 +6,7 @@
 //! ## Key Features
 //! - **Strand asymmetry**: OCF = (Upstream - Downstream) / (Upstream + Downstream)
 //! - **Region types**: Calculates per-OCR and synchronized (pooled) scores
-//! - **GC correction**: Per-fragment weight adjustment via correction factors
+//! - **GC correction**: each fragment is weighed by its population's GC model
 //! - **One population per table**: each fragment is counted in one table, over the same regions:
 //!   - the main table: a panel's off-target fragments, every fragment without targets
 //!   - the on-target table (panel mode only): fragments over a target
@@ -40,7 +40,7 @@ pub fn calculate_ocf(
     output_dir: PathBuf,
 ) -> PyResult<()> {
     let mut chrom_map = ChromosomeMap::new();
-    let consumer = OcfConsumer::new(&ocr_path, &mut chrom_map, PopulationModels::default(), None)  // No target_regions for legacy API
+    let consumer = OcfConsumer::new(&ocr_path, &mut chrom_map, GcModels::default(), None)  // No target_regions for legacy API
         .map_err(|e| pyo3::exceptions::PyIOError::new_err(e.to_string()))?;
         
     let analyzer = FragmentAnalyzer::new(consumer, 100_000);
@@ -59,7 +59,7 @@ use std::sync::Arc;
 use std::path::Path;
 use anyhow::{Result, Context};
 use coitrees::{COITree, IntervalNode, IntervalTree};
-use crate::gc_correction::PopulationModels;
+use crate::gc_models::GcModels;
 use crate::targets::TargetsById;
 use crate::contigs::norm_chrom;
 
@@ -161,7 +161,7 @@ pub struct OcfConsumer {
     region_infos: Arc<Vec<OcrRegionInfo>>, // Index -> Info
     labels: Arc<Vec<String>>, // LabelID -> Name
     // Each population's GC model: a fragment is weighted by its own population's
-    models: PopulationModels,
+    models: GcModels,
     
     // Target regions for on/off-target split (panel data)
     targets: Option<Arc<TargetsById>>,
@@ -177,7 +177,7 @@ impl OcfConsumer {
     pub fn new(
         ocr_path: &Path, 
         chrom_map: &mut ChromosomeMap, 
-        models: PopulationModels,
+        models: GcModels,
         target_regions: Option<Arc<TargetsById>>,
     ) -> Result<Self> {
         // 1. Parse OCR File
@@ -462,6 +462,7 @@ impl FragmentConsumer for OcfConsumer {
     fn consume(&mut self, fragment: &Fragment) {
         // Panel mode: a fragment over a target is on-target; without targets none is
         let on_target = self.targets.as_ref().is_some_and(|t| t.covers(fragment));
+        let Some(weight) = self.models.weight(fragment, on_target) else { return };
         
         if let Some(tree) = self.trees.get(&fragment.chrom_id) {
             let start = fragment.start as i32;
@@ -470,9 +471,6 @@ impl FragmentConsumer for OcfConsumer {
             tree.query(start, end_closed, |node| {
                 let region_idx = node.metadata.to_owned();
                 let region = &self.region_infos[region_idx];
-                
-                // The GC weight of the fragment's population's model
-                let weight = self.models.weight(fragment, on_target);
                 
                 // Helper closure to update stats
                 let update_stats = |label_stats: &mut LabelStats| {
@@ -750,13 +748,13 @@ mod split_table_tests {
             std::fs::write(&bed, line).unwrap();
             Arc::new(crate::targets::Targets::read(&bed).unwrap().by_id(&mut chrom_map))
         });
-        let c = OcfConsumer::new(&ocr, &mut chrom_map, PopulationModels::default(), tree).unwrap();
+        let c = OcfConsumer::new(&ocr, &mut chrom_map, GcModels::default(), tree).unwrap();
         (c, chrom_map)
     }
 
     fn fragment(chrom_map: &mut ChromosomeMap, start: u64, end: u64) -> Fragment {
         let chrom_id = chrom_map.get_id("1");
-        Fragment { chrom_id, start, end, length: end - start, gc: 0.5, weight: 1.0 }
+        Fragment { chrom_id, start, end, length: end - start, gc: Some(0.5), gc_count: None, captured: false }
     }
 
     fn plant(dir: &Path) {

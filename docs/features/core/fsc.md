@@ -134,15 +134,16 @@ flowchart TB
 
 ### GC Correction Details
 
-Each fragment receives a **weight** based on its (length, GC%) bin:
+Each fragment receives a **weight** by its exact length and GC count:
 
 ```
-weight = correction_factors[(length, gc_pct)]
+weight = gc_model[(length, gc_count)]
 channel_count += weight  # Instead of += 1
 ```
 
-This removes GC bias **before** ML, not after. The correction factors come from:
-- **WGS**: Computed from all genome-wide fragments
+This removes GC bias **before** ML, not after. A fragment without a weight is left out. Off target, a fragment on a repeat that the panel's probes also capture counts as 1 ([why](../../guides/gc-correction.md#how-it-works)). The weights come from:
+
+- **WGS**: one model, fitted on the fragments genome-wide
 - **Panel** (`--target-regions`): one model per population, each fitted on its own fragments; a fragment is weighted by its population's model ([GC correction](../../guides/gc-correction.md#panel-data-target-regions))
 
 ### Bin Assignment
@@ -215,7 +216,7 @@ Output: `{sample}.FSC.tsv`
 | `long` | float | GC-weighted count (261–400 bp) |
 | `ultra_long` | float | GC-weighted count (401–1000 bp) |
 | `total` | float | GC-weighted total (65–1000 bp) |
-| `mean_gc` | float | Mean GC fraction of fragments in this window |
+| `mean_gc` | float | Mean GC fraction of this window's fragments, without those of unknown GC; empty when none is known |
 
 ### PoN Columns (when `--pon-model` provided)
 
@@ -303,7 +304,7 @@ Higher ratio = more short fragments = potential tumor signal
 
 ## Normalization Order
 
-1. **GC-weighting** (Rust): Raw counts × correction factor per (length, GC) bin
+1. **GC-weighting** (Rust): each fragment counts as its weight
 2. **Window aggregation** (Python): 50 bins → 5Mb windows
 3. **PoN log-ratio** (Python): log2(sample / PoN mean) when PoN model provided
 
@@ -511,7 +512,7 @@ fragment whose midpoint falls inside a gene counts in neither table. Without tar
 
 ### GC Correction for Gene FSC
 
-In panel mode, gene-level FSC counts on-target fragments only (see *Which fragments count* above) and corrects them with the **on-target GC correction factors** (`.correction_factors.ontarget.*`, any format), the model fitted on that population.
+In panel mode, gene-level FSC counts on-target fragments only (see *Which fragments count* above) and corrects them with the **on-target GC model** (`.gc_model.ontarget.parquet`), the one fitted on that population. A whole genome's gene FSC uses its one model.
 
 **Why this matters:**
 - Different genes have different GC content
@@ -521,19 +522,12 @@ In panel mode, gene-level FSC counts on-target fragments only (see *Which fragme
 **How it works:**
 ```python
 # Instead of raw counting (+= 1):
-weight = correction_factors[(len_bin, gc_pct)]
+weight = gc_model[(length, gc_count)]
 gene_count += weight  # GC-corrected counting
 ```
 
-**Log output example:**
-```
-Aggregating FSC by gene: 146 genes, GC correction: ON (weighted counting)
-Processed 2.4M fragments, 2.4M assigned to genes
-  GC correction: avg_weight=1.898, missing_gc=0
-```
-
 !!! note
-    On-target factors are automatically used when available. If not found, raw counting is used with a debug log message.
+    Without an on-target model the counts are uncorrected, never corrected with the off-target one, and the run warns.
 
 ---
 

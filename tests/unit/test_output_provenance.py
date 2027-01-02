@@ -189,46 +189,18 @@ def test_run_features_stamps_the_marker():
     )
 
 
-# -- which GC factor table each population used (redesign item 0) ------------
+# -- which GC model each population is corrected with --------------------------
 #
-# Production wrote `.tsv.gz` and `.parquet` factor tables while three consumers looked for a
-# plain `.tsv`, so panel WPS, TFBS and ATAC ran uncorrected in every cohort sample and nothing
-# in the product said so. The completion marker now records it, by *kind* (never a filename,
-# which would carry the sample ID and make the column vary for no reason).
-
-
-def test_the_gc_tables_used_are_recorded(tmp_path):
-    from krewlyzer.core.gc_assets import GcFactorsChoice
-
-    marker = _marker(tmp_path)
-    choices = {
-        "off_target": GcFactorsChoice(
-            tmp_path / "S1.correction_factors.parquet", "parquet"
-        ),
-        "on_target": GcFactorsChoice(
-            None, "none", "not found beside the BED or in the output directory"
-        ),
-    }
-    assert stamp_metadata(
-        tmp_path, "S1", output_format="parquet", gc_factors=choices, compress=False
-    )
-    row = pd.read_parquet(marker).iloc[0]
-    assert row["gc_factors_offtarget"] == "parquet"
-    assert (
-        row["gc_factors_ontarget"]
-        == "none:not found beside the BED or in the output directory"
-    )
-    assert bool(row["gc_correction_applied_offtarget"]) is True
-    assert bool(row["gc_correction_applied_ontarget"]) is False
-    assert "S1" not in row["gc_factors_offtarget"] + row["gc_factors_ontarget"]
+# Panel WPS, TFBS and ATAC once ran uncorrected in every cohort sample, and nothing in the product
+# said so. Extraction records each model, and a run records whether its features used it.
 
 
 def test_a_different_gc_choice_is_refused_and_two_nones_are_not(tmp_path):
-    """What a single tool compares before any work (`refuse_a_different_gc_choice`). A table on one
-    side only, or two kinds of table, is refused; two nones are both uncorrected whatever their
-    reasons; a population the run does not correct with, or a record without the field, is not
-    compared."""
-    from krewlyzer.core.gc_assets import GcFactorsChoice
+    """What a single tool compares before any work (`refuse_a_different_gc_choice`). A model on one
+    side only, or two models, is refused; two nones are both uncorrected whatever their reasons,
+    and so are a model run-all did not use and none; a population the run does not correct with, or
+    a record without the field, is not compared."""
+    from krewlyzer.core.gc_assets import GcModelChoice
     from krewlyzer.core.output_provenance import (
         ConfigurationMismatch,
         GcChoiceMismatch,
@@ -236,53 +208,40 @@ def test_a_different_gc_choice_is_refused_and_two_nones_are_not(tmp_path):
     )
 
     marker = _marker(tmp_path)
-    frame = pd.read_parquet(marker)
-    frame["gc_factors_offtarget"] = "parquet"
-    frame["gc_correction_applied_offtarget"] = True
-    frame["gc_factors_ontarget"] = "none:gc correction disabled"
-    frame["gc_correction_applied_ontarget"] = False
-    frame.to_parquet(marker, index=False)
-    parquet = GcFactorsChoice(tmp_path / "S1.correction_factors.parquet", "parquet")
-    tsv_gz = GcFactorsChoice(tmp_path / "S1.correction_factors.tsv.gz", "tsv.gz")
-    none = GcFactorsChoice(None, "none", "not found beside the BED")
+    fitted = {
+        "gc_model_offtarget": "a" * 64,
+        "gc_correction_applied_offtarget": True,
+        "gc_model_ontarget": "none:gc correction disabled",
+        "gc_correction_applied_ontarget": False,
+    }
+    a, b = (
+        GcModelChoice(tmp_path / "S1.gc_model.parquet", {"sha256": sha * 64})
+        for sha in ("a", "b")
+    )
+    none = GcModelChoice(reason="no .gc_model.parquet beside the BED")
 
-    def check(off, on, populations=("off_target", "on_target")):
+    def check(off, on, populations=("off_target", "on_target"), **recorded):
+        frame = pd.read_parquet(marker).assign(**{**fitted, **recorded})
+        frame.dropna(axis="columns").to_parquet(tmp_path / "S2.metadata.parquet")
         refuse_a_different_gc_choice(
             tmp_path,
-            "S1",
+            "S2",
             {"off_target": off, "on_target": on},
             populations=populations,
             output_format="parquet",
             compress=False,
         )
 
-    check(parquet, none)
-    for off in (none, tsv_gz):
+    check(a, none)
+    for off in (none, b):
         with pytest.raises(GcChoiceMismatch, match="off-target") as refused:
             check(off, none)
         assert isinstance(refused.value, ConfigurationMismatch)
     with pytest.raises(GcChoiceMismatch, match="on-target"):
-        check(parquet, parquet)
-    check(parquet, parquet, populations=("off_target",))
-    frame.drop(columns=[c for c in frame.columns if c.startswith("gc_")]).to_parquet(
-        marker, index=False
-    )
-    check(none, parquet)
-
-
-def test_the_contract_declares_the_gc_columns():
-    from krewlyzer.validate.contract import CONTRACT, Vary
-
-    rule = next(t for t in CONTRACT if t.suffix == ".metadata.parquet")
-    by_name = {c.name: c for c in rule.columns}
-    for name in (
-        "gc_factors_offtarget",
-        "gc_factors_ontarget",
-        "gc_correction_applied_offtarget",
-        "gc_correction_applied_ontarget",
-    ):
-        assert name in by_name, name
-        assert by_name[name].vary is Vary.NEVER and by_name[name].constant_reason
+        check(a, a)
+    check(a, a, populations=("off_target",))
+    check(none, none, gc_correction_applied_offtarget=False)
+    check(none, a, **dict.fromkeys(fitted))
 
 
 def test_the_stamp_reads_the_file_this_run_wrote_not_a_stale_sibling(tmp_path):

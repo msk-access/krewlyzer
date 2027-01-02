@@ -43,7 +43,7 @@ _CLONE_HINT = (
 #: Which data this code reads: the sha256 of the bundled files' sha256 list. `data/DIGEST` holds
 #: the same, so a data folder says whose data it is. A test recomputes it and names the new value
 #: after a data file changes.
-DATA_DIGEST = "bdf7783a535b42ff2f352b0af8ead9d7e159001f971ad8924f3baa001ba38442"
+DATA_DIGEST = "74d9da1872c604181f12f244d5f7e5f18057490012d78875736a6f0f5f2aa97b"
 
 
 class DataDirError(Exception):
@@ -153,6 +153,7 @@ class AssetManager:
     """
     Manages access to bundled data assets for specific genomes.
     Resolves paths based on reorganization: data/{Category}/{Genome}/{Filename}
+    An assay's files are named in lower case, and found however the assay is written.
     """
 
     def __init__(self, genome: str):
@@ -189,29 +190,21 @@ class AssetManager:
         return self._get_path("ChromosomeArms", f"{self.file_prefix}.arms.bed.gz")
 
     @property
-    def valid_regions(self) -> Path:
-        """Valid regions BED for GC correction (generated)"""
-        return self._get_path("gc", f"valid_regions_{self.file_prefix}.bed.gz")
-
-    @property
-    def gc_reference(self) -> Path:
-        """GC reference Parquet for GC correction"""
-        return self._get_path("gc", f"ref_genome_GC_{self.file_prefix}.parquet")
-
-    @property
     def not_unique(self) -> Path:
         """The places a 100-base read cannot be placed uniquely in (`scripts/build_not_unique.py`)"""
         return self._get_path("gc", f"{self.file_prefix}.not_unique.bed.gz")
 
     def gc_mask(self, assay: Optional[str]) -> Optional[Path]:
         """The off-target repeats the assay's probes also capture; None when no list was made for it"""
-        if (self.genome_dir, assay) not in GC_MASKED:
+        if assay is None or (self.genome_dir, assay.lower()) not in GC_MASKED:
             return None
-        return self._get_path("gc", f"{assay}.gc_mask.bed.gz")
+        return self._get_path("gc", f"{assay.lower()}.gc_mask.bed.gz")
 
     def gc_expected(self, assay: str) -> Path:
         """Where the off-target model's expected counts for the assay (or ``wgs``) are saved, if they are"""
-        return self._get_path("gc", f"{self.file_prefix}.{assay}.gc_expected.parquet")
+        return self._get_path(
+            "gc", f"{self.file_prefix}.{assay.lower()}.gc_expected.parquet"
+        )
 
     @property
     def bins_100kb(self) -> Path:
@@ -283,7 +276,7 @@ class AssetManager:
         Raises:
             FileNotFoundError: If the asset doesn't exist
         """
-        path = self._get_path("genes", f"{assay}.genes.bed.gz")
+        path = self._get_path("genes", f"{assay.lower()}.genes.bed.gz")
         if not path.exists():
             raise FileNotFoundError(f"Gene BED not found for assay '{assay}': {path}")
         return path
@@ -335,8 +328,8 @@ class AssetManager:
             Path to target BED file (supports .bed.gz and .bed)
         """
         # Try .bed.gz first, then .bed
-        path_gz = self._get_path("targets", f"{assay}.targets.bed.gz")
-        path = self._get_path("targets", f"{assay}.targets.bed")
+        path_gz = self._get_path("targets", f"{assay.lower()}.targets.bed.gz")
+        path = self._get_path("targets", f"{assay.lower()}.targets.bed")
         for candidate in (path_gz, path):
             if candidate.exists():
                 if is_lfs_pointer(candidate):
@@ -380,7 +373,7 @@ class AssetManager:
             / "pon"
             / self.genome_dir
             / variant
-            / f"{assay}.{variant}.pon.parquet"
+            / f"{assay.lower()}.{variant}.pon.parquet"
         )
         if subdir_path.exists():
             logger.debug(f"PON resolved from subdirectory: {subdir_path}")
@@ -388,14 +381,16 @@ class AssetManager:
 
         # Priority 2: Flat structure with variant suffix
         # e.g., pon/GRCh37/xs2.all_unique.pon.parquet
-        flat_variant_path = self._get_path("pon", f"{assay}.{variant}.pon.parquet")
+        flat_variant_path = self._get_path(
+            "pon", f"{assay.lower()}.{variant}.pon.parquet"
+        )
         if flat_variant_path.exists():
             logger.debug(f"PON resolved from flat path: {flat_variant_path}")
             return flat_variant_path
 
         # Priority 3: Legacy naming (no variant suffix)
         # e.g., pon/GRCh37/xs2.pon.parquet
-        legacy_path = self._get_path("pon", f"{assay}.pon.parquet")
+        legacy_path = self._get_path("pon", f"{assay.lower()}.pon.parquet")
         if legacy_path.exists():
             logger.warning(f"Using legacy PON (no variant suffix): {legacy_path}")
             return legacy_path
@@ -420,7 +415,7 @@ class AssetManager:
         Resolve an asset by name and validate it exists.
 
         Args:
-            asset_name: Name of the asset (e.g., 'bins_100kb', 'gc_reference', 'valid_regions')
+            asset_name: Name of the asset (e.g., 'bins_100kb', 'exclude_regions')
 
         Returns:
             Path to the asset
@@ -431,8 +426,6 @@ class AssetManager:
         """
         asset_map = {
             "arms": self.arms,
-            "valid_regions": self.valid_regions,
-            "gc_reference": self.gc_reference,
             "bins_100kb": self.bins_100kb,
             "exclude_regions": self.exclude_regions,
             "ocf_regions": self.ocf_regions,

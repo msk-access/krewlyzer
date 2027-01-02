@@ -36,6 +36,7 @@ import pytest
 
 import krewlyzer
 from krewlyzer import _core
+from tests.invariants.synth import write_gc_model
 
 from conftest import FIXTURES_DIR, requires_data
 
@@ -266,7 +267,7 @@ def _named_with_why(output: str, path: Path, reason: str) -> bool:
     """Whether the output says why `path` could not be read, naming it by its name alone: its
     folders are named for the sample."""
     return (
-        re.search(rf"(?<!/){re.escape(path.name)} {re.escape(reason)}", output)
+        re.search(rf"(?<!/){re.escape(path.name)}:? {re.escape(reason)}", output)
         is not None
     )
 
@@ -307,7 +308,7 @@ def fragment_files(tmp_path):
     with text.open("w") as fh:
         for i in range(20_000):
             start = 1_000_000 + i * 100
-            fh.write(f"chr1\t{start}\t{start + 167}\t0.4{i % 10}00\n")
+            fh.write(f"chr1\t{start}\t{start + 167}\t0.4{i % 10}00\t{59 + i % 10}\t0\n")
     return _broken_bgzf(text, ".bed.gz")
 
 
@@ -366,12 +367,12 @@ def test_a_variant_file_read_short_fails_mfsd(broken, inputs, tmp_path):
 @requires_data
 @pytest.mark.parametrize(
     "route",
-    ["wps_targets", "gc_reference_exclude", "mfsd_factors"],
+    ["wps_targets", "gc_reference_exclude", "mfsd_model"],
 )
 def test_a_side_input_cut_short_is_named_with_why(
     route, inputs, fragment_files, tmp_path
 ):
-    """A region file or factor table a command reads beside its main input, cut short. Each of
+    """A region file or GC model a command reads beside its main input, cut short. Each of
     these wrapped the reader's error in its own, which gave the file's full path, whose folders
     are named for the sample, and dropped why: `wps -T` said only that it failed to open it.
     """
@@ -383,10 +384,11 @@ def test_a_side_input_cut_short_is_named_with_why(
     ) as fh:  # Refused when opened, so the rows' shape does not matter.
         for i in range(20_000):
             fh.write(f"1\t{1_000 + i * 90}\t{1_080 + i * 90}\n")
-    suffix = (
-        ".correction_factors.tsv.gz" if route == "mfsd_factors" else ".regions.bed.gz"
-    )
-    cut = _broken_bgzf(text, suffix)["cut_short"]
+    if route == "mfsd_model":
+        cut = write_gc_model(side / "cut.gc_model.parquet")
+        cut.write_bytes(cut.read_bytes()[:1000])
+    else:
+        cut = _broken_bgzf(text, ".regions.bed.gz")["cut_short"]
     out = tmp_path / "out"
     ref = str(inputs["ref"])
     cli = (
@@ -401,7 +403,7 @@ def test_a_side_input_cut_short_is_named_with_why(
                 str(cut),
             ],
             "gc_reference_exclude": ["build-gc-reference", ref, "-e", str(cut)],
-            "mfsd_factors": [
+            "mfsd_model": [
                 "mfsd",
                 "-i",
                 str(inputs["bam"]["intact"]),
@@ -409,7 +411,7 @@ def test_a_side_input_cut_short_is_named_with_why(
                 str(inputs["vcf"]),
                 "-g",
                 ref,
-                "--correction-factors",
+                "--gc-model",
                 str(cut),
             ],
         }[route]
@@ -419,7 +421,8 @@ def test_a_side_input_cut_short_is_named_with_why(
     errors = _errors(output)
 
     assert code > 0, f"{route}: exit {code}. {output[-600:]}"
-    assert _named_with_why(errors, cut, "is cut short"), errors or output[-800:]
+    why = "not a readable Parquet file" if route == "mfsd_model" else "is cut short"
+    assert _named_with_why(errors, cut, why), errors or output[-800:]
     assert (
         str(cut) not in errors
     ), f"{route}: the error gives the file's folders: {errors}"

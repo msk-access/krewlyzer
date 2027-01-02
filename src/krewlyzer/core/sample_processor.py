@@ -2,7 +2,7 @@
 Unified sample extraction for krewlyzer.
 
 This module provides the core extraction infrastructure used by all commands:
-  - krewlyzer extract: Write BED.gz + GC factors, and the fragments file when asked
+  - krewlyzer extract: Write BED.gz + GC models, and the fragments file when asked
   - krewlyzer motif: Write motif files
   - krewlyzer run-all: Full pipeline
   - krewlyzer build-pon: Multi-sample PON building
@@ -12,7 +12,7 @@ Architecture:
                                 all or none (extract, run-all and the PON build)
     extract_sample()          - Core extraction, returns ExtractionResult
     write_motif_tables()      - Write motif files from ExtractionResult, and their stage outcomes
-    write_extraction_outputs() - Write the record, BED index and GC factor tables (every path)
+    write_extraction_outputs() - Write the record, BED index and GC models (every path)
     process_sample()          - High-level orchestrator (backward compatible)
 
 The separation allows each command to use exactly what it needs while
@@ -21,7 +21,7 @@ sharing the expensive extraction logic.
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Dict, Any, Tuple, Union
+from typing import Optional, Dict, Any, Tuple
 import logging
 import os
 import shutil
@@ -43,6 +43,7 @@ from .output_utils import (
 )  # Unified TSV/Parquet reader + writer for metadata
 
 from krewlyzer import _core, __version__
+from krewlyzer.assets import AssetManager
 from krewlyzer.identity import identity_fields
 from .unified_processor import run_features, FeatureOutputs
 from .output_provenance import (
@@ -51,7 +52,6 @@ from .output_provenance import (
     Outcome,
     adopt_extraction_record,
     feature_tables,
-    gc_fields,
     record_stage_outcomes,
     regions_digest,
     target_settings,
@@ -59,12 +59,13 @@ from .output_provenance import (
 )
 from .motif_processor import compute_mds
 from .gc_assets import (
+    captured_repeats,
     check_reference_contigs,
-    factor_table_base,
-    factor_table_path,
-    remove_factor_tables,
-    require_gc_reference,
-    resolve_feature_gc_tables,
+    gc_model_fields,
+    remove_gc_models,
+    resolve_off_target_territory,
+    saved_expected_counts,
+    write_gc_models,
 )
 
 logger = logging.getLogger("krewlyzer.core.sample_processor")
@@ -72,63 +73,6 @@ logger = logging.getLogger("krewlyzer.core.sample_processor")
 #: The bytes a fragment takes in the fragments file, for `require_space_for_export`: the largest
 #: measured on 12 MSK-ACCESS samples, 16.01, rounded up.
 FRAGMENT_EXPORT_BYTES = 17
-
-
-def write_gc_factor_table(
-    observations: Dict[Any, Any],
-    expected: Union[Path, Dict[Any, Any]],
-    output_dir: Path,
-    sample: str,
-    population: str,
-    *,
-    output_format: str,
-    compress: bool,
-) -> bool:
-    """Fit one population's GC factors and write its table. True only if a table was written.
-
-    The one place a factor table is written from extraction's observations (extract, run-all and
-    the PON build, both populations), so the log names a table only when one was written: the tools
-    reading the folder take the table they find beside the BED, and a line naming one that was not
-    ("Wrote 0 on-target GC factors") sends a reader after a table that does not exist. A population
-    with no observations, or none Rust can fit (it returns 0 and writes nothing), is warned about
-    with that reason: the only two ways to write no table.
-
-    ``expected`` is what the population's model is fitted against: the genome's GC reference
-    (`require_gc_reference`) for the off-target model, the fragments its targets could yield
-    (`ExtractionResult.gc_expected_ontarget`) for the on-target one. Fitted against the genome, the
-    on-target model removed the targets' own GC composition and inverted the bias.
-
-    Anything else raises, failing the extraction: a GC reference Rust cannot read, a table Rust
-    cannot write (a full disk). Each was warned about and the run went on: a rerun exited 0
-    without its tables, having removed the earlier run's, and every feature ran uncorrected. A
-    failed extraction leaves the earlier run's files as they were (`extract_to_folder`).
-
-    No other writer exists: the feature step only reads the table beside the BED, so with none
-    written here every feature that corrects with it runs uncorrected, which run_features warns
-    about and the record shows. Rust's `write_factor_tables` writes every format or none.
-    """
-    label = population.replace("_", "-")  # off_target -> off-target
-    none_written = "no factor table written"
-    if not observations:
-        logger.warning(
-            f"No {label} fragments to fit GC factors for {sample}; {none_written}"
-        )
-        return False
-    n_factors = _core.gc.compute_and_write_gc_factors(
-        observations,
-        str(expected) if isinstance(expected, Path) else expected,
-        str(factor_table_path(output_dir, sample, population)),
-        output_format=output_format,
-        compress=compress,
-    )
-    if n_factors > 0:
-        logger.info(
-            f"Wrote {n_factors} {label} GC factors: "
-            f"{factor_table_base(output_dir, sample, population).name}.*"
-        )
-        return True
-    logger.warning(f"No {label} GC factor could be fitted for {sample}; {none_written}")
-    return False
 
 
 # =============================================================================
@@ -154,14 +98,10 @@ class ExtractionResult:
         # Off-target data (unbiased - use for biomarkers)
         em_counts: End motif k-mer counts (256 values for k=4)
         bpm_counts: Breakpoint motif k-mer counts
-        gc_observations: GC content observations per bin
 
         # On-target data (PCR-affected - for comparison only in panel mode)
         em_counts_ontarget: End motif counts from on-target fragments
         bpm_counts_ontarget: Breakpoint motif counts from on-target
-        gc_observations_ontarget: On-target GC observations
-        gc_expected_ontarget: What the on-target GC model is fitted against: the fragments the
-            targets could yield, keyed as the observations are (empty without targets)
 
         # Derived data (computed from em_counts)
         mds_score: Motif Diversity Score (Shannon entropy)
@@ -179,16 +119,20 @@ class ExtractionResult:
     bed_path: Optional[Path] = None
     fragments_path: Optional[Path] = None
 
-    # Off-target data (primary, unbiased) - dicts map k-mer -> count or (len_bin, gc) -> count
+    # Off-target data (primary, unbiased) - dicts map k-mer -> count
     em_counts: Dict[str, int] = field(default_factory=dict)
     bpm_counts: Dict[str, int] = field(default_factory=dict)
-    gc_observations: Dict[Any, Any] = field(default_factory=dict)
 
-    # On-target data (panel mode only) - dicts map k-mer -> count or (len_bin, gc) -> count
+    # On-target data (panel mode only) - dicts map k-mer -> count
     em_counts_ontarget: Dict[str, int] = field(default_factory=dict)
     bpm_counts_ontarget: Dict[str, int] = field(default_factory=dict)
-    gc_observations_ontarget: Dict[Any, Any] = field(default_factory=dict)
-    gc_expected_ontarget: Dict[Any, Any] = field(default_factory=dict)
+
+    # The GC models, by population (`gc_assets.POPULATIONS`): fitted, or why not. Empty when GC
+    # correction is off, and for an extraction without a BED.
+    gc_fits: Dict[str, _core.GcFit] = field(default_factory=dict)
+    # What the off-target model leaves out beside the blacklist and the targets: for a panel, the
+    # repeats the BED marks, with or without a model
+    gc_mask: Optional[_core.Blacklist] = None
 
     # Fragments without GC, and how each fragment's two reads joined: named in _core.pyi
     fragment_counts: Dict[str, int] = field(default_factory=dict)
@@ -330,10 +274,10 @@ def extract_sample(
     - Fragment coordinates (optionally written to BED.gz)
     - End motif k-mer counts
     - Breakpoint motif k-mer counts
-    - GC content observations for bias correction
 
-    For panel data (when targets are given), the function separates on-target and off-target
-    data: each population's GC observations fit its own model.
+    With ``gc_correct`` it then fits the GC models on the BED's lines. For panel data (when targets
+    are given), the function separates on-target and off-target data: each population's fragments
+    fit its own model.
 
     Args:
         input_path: BAM or CRAM file (sorted, indexed)
@@ -356,10 +300,11 @@ def extract_sample(
             BED. A sample's folder gets its BED from `extract_to_folder`, which passes a new
             staging folder here
         sample_name: Sample ID (derived from input filename if None)
-        genome: Genome build, which the fragments file names (default: hg19)
-        assay: Assay code, which the fragments file names
-        gc_correct: Whether this extraction's GC models will be fitted (default: True). Only
-            then are the on-target model's expected counts made (`gc_expected_ontarget`).
+        genome: Genome build, which the fragments file and the GC models name (default: hg19)
+        assay: Assay code, which the fragments file names, and whose captured repeats the BED
+            marks and the off-target GC model leaves out
+        gc_correct: Whether to fit the GC models (`gc_fits`), on the BED's lines, so only with
+            ``write_bed`` (default: True)
         fragment_export: Whether to write `{sample}.fragments.parquet` beside the BED, which it
             needs: one row for each of its lines (default: False)
 
@@ -367,7 +312,8 @@ def extract_sample(
         ExtractionResult containing all extraction data
 
     Raises:
-        ValueError: If output_dir required but not provided
+        ValueError: If output_dir required but not provided, or a bundled list of captured repeats,
+            or of what the off-target GC model leaves out, cannot be read
         FileNotFoundError: If input file doesn't exist
         OSError: If the BAM is empty, truncated or otherwise unreadable
         RuntimeError: If Rust extraction fails
@@ -442,6 +388,22 @@ def extract_sample(
         assert output_dir is not None, "output_dir required when fragment_export=True"
         fragments_path = Path(output_dir) / f"{sample_name}{FRAGMENTS_TABLE}"
 
+    # Found before the pass over the BAM: the repeats the BED marks, with or without GC correction,
+    # and what the GC models are fitted against
+    gc_mask = None
+    gc_inputs: Dict[str, Any] = {}
+    if write_bed:
+        assets = AssetManager(genome)
+        if gc_correct:
+            territory = resolve_off_target_territory(assets, assay, targets)
+            gc_mask = territory.mask
+            gc_inputs = {
+                "gc_genome": assets.file_prefix,
+                "gc_expected": saved_expected_counts(territory),
+            }
+        else:
+            gc_mask = captured_repeats(assets, assay, targets)
+
     # Call Rust extraction engine
     try:
         result = _core.extract_motif.process_bam_parallel(
@@ -459,13 +421,14 @@ def extract_sample(
             skip_duplicates,
             require_proper_pair,
             True,  # silent=True (no Rust progress bar)
-            gc_correct,
             output_fragments_path=str(fragments_path) if fragments_path else None,
             fragments_settings={
                 "krewlyzer_version": __version__,
                 "genome": genome,
                 "assay": assay or "",
             },
+            gc_mask=gc_mask,
+            **gc_inputs,
         )
     except Exception as e:
         logger.error(f"Rust extraction failed: {e}")
@@ -476,12 +439,10 @@ def extract_sample(
         fragment_count,
         em_counts_raw,
         bpm_counts_raw,
-        gc_obs,
         em_counts_on_raw,
         bpm_counts_on_raw,
-        gc_obs_on,
         fragment_counts,
-        gc_expected_on,
+        gc_fits,
     ) = result
 
     # Fragments on contigs the reference lacks (decoys, alts) and failed fetches have no GC and
@@ -497,14 +458,10 @@ def extract_sample(
     # Keep as dicts for compatibility with motif_processor
     em_counts = dict(em_counts_raw) if em_counts_raw else {}
     bpm_counts = dict(bpm_counts_raw) if bpm_counts_raw else {}
-    # gc_observations is a dict from Rust: (length_bin, gc_pct) -> count
-    # Keep as-is for Rust GC factor computation compatibility
-    gc_observations = gc_obs if gc_obs else {}
 
     # On-target counts (also keep as dicts)
     em_counts_ontarget = dict(em_counts_on_raw) if em_counts_on_raw else {}
     bpm_counts_ontarget = dict(bpm_counts_on_raw) if bpm_counts_on_raw else {}
-    gc_observations_ontarget = gc_obs_on if gc_obs_on else {}
 
     # Compute derived data
     kmer_frequencies = {}
@@ -520,9 +477,7 @@ def extract_sample(
 
     # Log results
     logger.info(f"  Extracted {fragment_count:,} fragments ({elapsed:.1f}s)")
-    logger.debug(
-        f"  Off-target: {sum(em_counts.values()):,} EM, {len(gc_observations):,} GC obs"
-    )
+    logger.debug(f"  Off-target: {sum(em_counts.values()):,} EM")
     if is_panel_mode:
         logger.debug(f"  On-target: {sum(em_counts_ontarget.values()):,} EM")
     logger.debug(f"  MDS: {mds_score:.4f}")
@@ -535,11 +490,10 @@ def extract_sample(
         fragments_path=fragments_path,
         em_counts=em_counts,
         bpm_counts=bpm_counts,
-        gc_observations=gc_observations,
         em_counts_ontarget=em_counts_ontarget,
         bpm_counts_ontarget=bpm_counts_ontarget,
-        gc_observations_ontarget=gc_observations_ontarget,
-        gc_expected_ontarget=dict(gc_expected_on),
+        gc_fits=gc_fits,
+        gc_mask=gc_mask,
         fragment_counts=fragment_counts,
         mds_score=mds_score,
         kmer_frequencies=kmer_frequencies,
@@ -869,13 +823,12 @@ def write_extraction_outputs(
     *,
     genome: str = "hg19",
     assay: Optional[str] = None,
-    compute_gc_factors: bool = True,
     output_format: str = "tsv",  # "tsv" | "parquet" | "both"
     compress: bool = False,  # Gzip TSV when True
     settings_from: Optional[Path] = None,
 ) -> Dict[str, Path]:
     """
-    Write extraction outputs (BED index, metadata, GC factors).
+    Write extraction outputs (BED index, metadata, GC models).
 
     The one writer of what an extraction leaves beside its BED, for every path that extracts:
     run-all, `extract` and the PON build (`process_sample`). The tools reading the folder, and
@@ -885,38 +838,32 @@ def write_extraction_outputs(
     After extract_sample() writes the BED.gz file, this function:
     - Creates tabix index for the BED.gz
     - Writes the sample's record, `{sample}.metadata.*`
-    - Computes and writes GC correction factors, off-target and, for a panel, on-target
+    - Writes the GC models it fitted, off-target and, for a panel, on-target
 
     Files written:
     - {sample}.bed.gz.tbi: Tabix index (for random access)
     - {sample}.metadata.{tsv,tsv.gz,parquet}: The record: the filters the extraction applied,
-      whether an off-target GC factor table was written, and the tables the sample's features
-      correct with (`gc_factors_*`, `gc_correction_applied_*`), which every later tool holds to
-    - {sample}.correction_factors.{parquet,tsv.gz,tsv}: off-target GC correction factors, when
-      any length bin could be fitted
-    - {sample}.correction_factors.ontarget.{parquet,tsv.gz,tsv}: on-target ones, for a panel
+      and the GC models the sample's features correct with (`gc_model_*`,
+      `gc_correction_applied_*`), which every later tool holds to
+    - {sample}.gc_model.parquet, {sample}.gc_model.ontarget.parquet: each population's GC model,
+      when it has one
 
     Args:
         result: ExtractionResult from extract_sample()
         output_dir: Output directory
-        genome: Genome build for asset resolution
+        genome: Genome build for metadata
         assay: Assay code for metadata
-        compute_gc_factors: Whether to compute GC correction (default: True)
         settings_from: The folder whose record this one replaces, for the settings it carries
             over (default ``output_dir``). `extract_to_folder` writes into a staging folder and
             passes the sample's folder here
 
     Returns:
-        Dict mapping output type to file path, naming a factor table only when one was written:
-        {'tbi': Path, 'metadata': Path, 'gc_factors': Path, 'gc_factors_ontarget': Path}
+        Dict mapping output type to file path, naming a GC model only when one was written:
+        {'tbi': Path, 'metadata': Path, 'gc_model': Path, 'gc_model_ontarget': Path}
 
     Raises:
-        ValueError: If result.bed_path is None, or the genome is not one krewlyzer has assets
-            for
-        FileNotFoundError: If the GC reference is missing, or a Git LFS pointer
-            (`require_gc_reference`)
-        OSError, RuntimeError: If the index or a GC factor table cannot be written, or Rust
-            cannot read the GC reference (`write_gc_factor_table`)
+        ValueError: If result.bed_path is None
+        OSError, RuntimeError: If the index or a GC model cannot be written
     """
     if result.bed_path is None:
         raise ValueError("ExtractionResult has no bed_path - was write_bed=False?")
@@ -944,7 +891,7 @@ def write_extraction_outputs(
     logger.info(f"Writing extraction outputs for {sample}")
 
     # Index BED.gz with tabix. An index that cannot be written (a full disk) fails the extraction,
-    # as a factor table does: warned about, it left a rerun that exited 0 with no index.
+    # as a GC model does: warned about, it left a rerun that exited 0 with no index.
     if result.bed_path.exists():
         import pysam
 
@@ -988,7 +935,7 @@ def write_extraction_outputs(
         "filters_skip_duplicates": bool(result.skip_duplicates),
         "filters_require_proper_pair": bool(result.require_proper_pair),
         "filters_blacklist_sha256": regions_digest(result.blacklist),
-        "gc_correction_computed": False,  # True below only if a table was written
+        **gc_model_fields(result.gc_fits, result.gc_mask),
         "fragments_on_missing_contig": int(
             result.fragment_counts.get("fragments_on_missing_contig", 0)
         ),
@@ -1000,8 +947,7 @@ def write_extraction_outputs(
         # Which code made the folder: a folder extracted from a BED holds this record alone, and
         # build-pon reads its donors' code from it (#99).
         **identity_fields(),
-        # Which release, so a scored run can hold the GC factor tables below to the PON's floor:
-        # a table says nothing of how it was fitted.
+        # Which release, so a scored run can hold the GC models above to the PON's floor.
         EXTRACTION_VERSION: __version__,
         # What this folder's tables are written in, so a rerun in another format is refused.
         TABLE_FORMATS: table_formats(output_format=output_format, compress=compress),
@@ -1011,35 +957,9 @@ def write_extraction_outputs(
         "fragment_export_error": "",
     }
 
-    # Compute GC correction factors. The record and `outputs` say a table exists only when one
-    # was written (`write_gc_factor_table`).
-    if compute_gc_factors and write_gc_factor_table(
-        result.gc_observations,
-        require_gc_reference(genome),
-        output_dir,
-        sample,
-        "off_target",
-        output_format=output_format,
-        compress=compress,
-    ):
-        outputs["gc_factors"] = factor_table_path(output_dir, sample, "off_target")
-        meta_flat["gc_correction_computed"] = True
-    # A panel's on-target features (gene FSC, panel WPS, mFSD) correct with their own table.
-    if (
-        compute_gc_factors
-        and result.is_panel_mode
-        and write_gc_factor_table(
-            result.gc_observations_ontarget,
-            result.gc_expected_ontarget,
-            output_dir,
-            sample,
-            "on_target",
-            output_format=output_format,
-            compress=compress,
-        )
-    ):
-        outputs["gc_factors_ontarget"] = factor_table_path(
-            output_dir, sample, "on_target"
+    for population, path in write_gc_models(result.gc_fits, output_dir, sample).items():
+        outputs["gc_model" if population == "off_target" else "gc_model_ontarget"] = (
+            path
         )
 
     # The record is rewritten from scratch, but a setting extraction does not decide (run-all's E1
@@ -1055,26 +975,7 @@ def write_extraction_outputs(
     ).items():
         meta_flat.setdefault(name, value)
 
-    # Write metadata (after GC compute so gc_correction_computed is accurate)
-    # TSV/Parquet only — consistent with all other feature outputs.
-    write_table(
-        pd.DataFrame([meta_flat]),
-        meta_base,
-        output_format=output_format,
-        compress=compress,
-    )
-    # The GC tables this sample's features correct with, found as every tool finds them, and
-    # recorded before any feature exists: a tool that would correct otherwise stops
-    # (`refuse_a_different_gc_choice`). The first tool to reach the record used to write them, and
-    # every later one kept its choice whatever it did itself. Found once the record above is
-    # written: the off-target lookup reads this extraction's `gc_correction_computed`, not that of
-    # a record this one replaced.
-    gc_off, gc_on = resolve_feature_gc_tables(
-        result.bed_path,
-        gc_correct=compute_gc_factors,
-        panel_mode=bool(result.is_panel_mode),
-    )
-    meta_flat.update(gc_fields({"off_target": gc_off, "on_target": gc_on}))
+    # TSV/Parquet only, consistent with all other feature outputs.
     write_table(
         pd.DataFrame([meta_flat]),
         meta_base,
@@ -1141,13 +1042,13 @@ def extract_to_folder(
     blacklist: Optional[_core.Blacklist] = None,
     genome: str = "hg19",
     assay: Optional[str] = None,
-    compute_gc_factors: bool = True,
+    gc_correct: bool = True,
     fragment_export: bool = False,
     output_format: str,
     compress: bool,
 ) -> Tuple[ExtractionResult, Dict[str, Path]]:
-    """Extract a BAM into a sample's folder: its BED, index, GC factor tables, record and, with
-    ``fragment_export``, its fragments file, or none of them.
+    """Extract a BAM into a sample's folder: its BED, index, GC models, record and,
+    with ``fragment_export``, its fragments file, or none of them.
 
     The one way extract, run-all and the PON build put an extraction in a folder. They are one
     set: the record vouches for the BED's filters and for the tables fitted on it, and run-all
@@ -1168,13 +1069,9 @@ def extract_to_folder(
     the earlier one is still there, so the folder briefly needs room for both.
 
     Arguments are `extract_sample`'s and `write_extraction_outputs`'. Returns the result, its
-    ``bed_path`` and ``fragments_path`` in ``output_dir``, and what `write_extraction_outputs` wrote, by its names in
-    ``output_dir`` (a GC factor table by `factor_table_path`'s, whose extension the writer sets).
+    ``bed_path`` and ``fragments_path`` in ``output_dir``, and what `write_extraction_outputs`
+    wrote, by its names in ``output_dir``.
     """
-    # A GC reference that cannot be used fails the extraction. Checked here, before the pass over
-    # the BAM, and not only where the factors are fitted, after the whole pass.
-    if compute_gc_factors:
-        require_gc_reference(genome)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     if fragment_export:
@@ -1209,7 +1106,7 @@ def extract_to_folder(
             sample_name=sample_name,
             genome=genome,
             assay=assay,
-            gc_correct=compute_gc_factors,
+            gc_correct=gc_correct,
             fragment_export=fragment_export,
         )
         written = write_extraction_outputs(
@@ -1217,7 +1114,6 @@ def extract_to_folder(
             stage,
             genome=genome,
             assay=assay,
-            compute_gc_factors=compute_gc_factors,
             output_format=output_format,
             compress=compress,
             settings_from=output_dir,
@@ -1252,9 +1148,9 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
     which downstream does not read, is not a whole one. An interrupt anywhere in here leaves the
     same states, so its message is logged as an error before the interrupt goes on.
 
-    The earlier run's GC factor tables and index go too, whether or not this run wrote its own
-    (`remove_factor_tables`): a table belongs to the BED it was fitted on, so a run that fits none,
-    or writes another format, must not leave the earlier run's beside its own BED. So does the
+    The earlier run's GC models and index go too, whether or not this run wrote its own
+    (`remove_gc_models`): each belongs to the BED it was fitted on, so a run that fits none must not
+    leave the earlier run's beside its own BED. So does the
     earlier fragments file, whose rows are the earlier BED's lines; a warning names it when this
     run writes none in its place.
 
@@ -1300,7 +1196,7 @@ def _move_extraction_in(stage: Path, output_dir: Path, sample: str) -> None:
                 f"{sample}: removed the earlier run's {len(earlier)} table(s), made from the BED "
                 "this extraction replaces: " + ", ".join(p.name for p in earlier)
             )
-        remove_factor_tables(output_dir, sample)
+        remove_gc_models(output_dir, sample)
         (output_dir / f"{sample}.bed.gz.tbi").unlink(missing_ok=True)
         export = f"{sample}{FRAGMENTS_TABLE}"
         if (
@@ -1387,7 +1283,7 @@ def process_sample(
     pon_model: Optional[Path] = None,
     assay: Optional[str] = None,
     temp_dir: Optional[Path] = None,
-    # Output format of every table: extraction's record and factor tables, and the features
+    # Output format of every table: extraction's record, and the features
     output_format: str,
     compress: bool,
     write_motif_files: bool = False,
@@ -1399,12 +1295,12 @@ def process_sample(
     all feature extraction. It is used by pon/build.py (build-pon), once per donor.
 
     From a BAM it writes the BED and what run-all and `extract` write beside it (the record, the
-    GC factor tables and the index) by their writer, `extract_to_folder`, then the features. A BED input
+    GC models and the index) by their writer, `extract_to_folder`, then the features. A BED input
     is not extracted: the record its extraction wrote beside it is adopted into the folder first
     (`adopt_extraction_record`), then the features.
 
     To extract alone into a sample's folder, use `extract_to_folder`. `extract_sample` writes a
-    BED in place and removes no earlier factor table, so it suits a folder of its own, not one an
+    BED in place and removes no earlier GC model, so it suits a folder of its own, not one an
     earlier extraction wrote.
 
     Args:
@@ -1462,7 +1358,7 @@ def process_sample(
         if reference is None:
             raise ValueError("Reference FASTA required for BAM/CRAM input")
 
-        # The BED and what extraction writes beside it -- the record, the GC factor tables and the
+        # The BED and what extraction writes beside it -- the record, the GC models and the
         # index -- by the writer run-all and `extract` use, all or none. `run_features` below
         # stamps this record, and `build-pon --from-outputs` judges a kept cache's donor by it.
         # Without it every donor was refused as written before the GC-lookup fix, or an earlier

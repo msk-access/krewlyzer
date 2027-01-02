@@ -39,7 +39,7 @@ UNDECLARED = {
 }
 
 #: Inputs staged into the task folder, and what every task writes beside its tables.
-_STAGED = ("S.bed.gz", "S.bed.gz.tbi", "*.correction_factors*", "*.log", "*.json")
+_STAGED = ("S.bed.gz", "S.bed.gz.tbi", "*.gc_model*.parquet", "*.log", "*.json")
 
 CONFIGS = {
     "parquet-panel": (["--output-format", "parquet"], True),

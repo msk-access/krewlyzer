@@ -312,6 +312,29 @@ def test_an_undeclared_name_column_stored_as_numbers_is_caught(tmp_path, suffix)
     assert "re-run run-all for this sample" in found[0].message
 
 
+def test_a_gc_field_of_the_record_stored_as_the_wrong_kind_is_caught(tmp_path):
+    """Every field an extraction records on its GC models: a hash read back as a number, or a count
+    or share as text, names no model and cannot be compared."""
+    from krewlyzer.core.gc_assets import gc_model_fields
+
+    fields = gc_model_fields({}, None)
+    wrong = {
+        name: 1017 if isinstance(value, str) else "many"
+        for name, value in fields.items()
+    }
+    (name,) = write_cohort(tmp_path, n_samples=1)
+    path = tmp_path / name / f"{name}.metadata.parquet"
+    row = pd.read_parquet(path)
+
+    def caught(values) -> set:
+        row.assign(**values).to_parquet(path, index=False)
+        found = check_sample(name, tmp_path / name)[0]
+        return {f.column for f in found if ".WRONG_KIND." in f.id}
+
+    assert caught(fields) == set()
+    assert caught(wrong) == set(fields)
+
+
 def test_a_cohort_with_text_names_has_no_wrong_kind_finding(tmp_path):
     """The control: the synthetic cohort stores every name as text."""
     write_cohort(tmp_path, n_samples=3)

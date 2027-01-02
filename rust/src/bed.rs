@@ -146,6 +146,10 @@ impl Region {
     }
 }
 
+/// What the fragment BED says where a fragment has no GC fraction, and where it has no GC count.
+pub const NO_GC: &str = "NA";
+pub const NO_GC_COUNT: &str = ".";
+
 /// Unified Fragment definition for the engine
 #[derive(Debug, Clone, Copy)]
 pub struct Fragment {
@@ -153,9 +157,14 @@ pub struct Fragment {
     pub start: u64,
     pub end: u64,
     pub length: u64,
-    pub gc: f64,
-    /// GC correction weight (default 1.0)
-    pub weight: f64,
+    /// GC fraction of all its bases; `None` where the reference knows none of them.
+    pub gc: Option<f64>,
+    /// G and C of the bases the GC model counts ([`crate::gc_model::gc_key`]); `None` where one of
+    /// those is unknown, or the fragment is too short to have a count.
+    pub gc_count: Option<u16>,
+    /// Whether it shares a base with a repeat that the panel's probes also capture. Extraction decides
+    /// it, by the assay's list; without one no fragment does.
+    pub captured: bool,
 }
 
 /// Helper to map string chromosomes to integer IDs
@@ -212,8 +221,8 @@ mod tests {
     }
 }
 
-/// BED files for the region readers' tests: a valid one in each encoding [`get_reader`] accepts,
-/// and damaged ones a reader must refuse rather than read as a shorter region set.
+/// BED files for the readers' tests: a valid one in each encoding [`get_reader`] accepts,
+/// and damaged ones a reader must refuse rather than read as a shorter one.
 #[cfg(test)]
 pub(crate) mod test_beds {
     use std::io::Write;
@@ -249,16 +258,26 @@ pub(crate) mod test_beds {
         path
     }
 
-    /// The same regions as plain text, gzip and BGZF, and as gzip under a name without `.gz`:
+    /// `n` lines of a fragment BED at the places [`lines`] gives, half of each fragment's counted
+    /// bases G or C.
+    pub fn fragments(n: usize) -> String {
+        (0..n)
+            .map(|i| {
+                let (start, length) = (i * 1000, 150 + i % 50);
+                format!("chr{}\t{start}\t{}\t0.5000\t{}\t0\n", 1 + i % 2, start + length, (length - 20) / 2)
+            })
+            .collect()
+    }
+
+    /// `text`, the lines of a region or a fragment file, as plain text, gzip and BGZF, and as gzip under a name without `.gz`:
     /// each must load in full. Nextflow stages an input under the name a samplesheet gives it, so
     /// only the content says whether it is compressed.
-    pub fn valid(dir: &Path) -> Vec<PathBuf> {
-        let text = lines(N_REGIONS);
+    pub fn valid(dir: &Path, text: &str) -> Vec<PathBuf> {
         vec![
             write(dir, "regions.bed", text.as_bytes()),
-            write(dir, "regions.gzip.bed.gz", &gzip(&text)),
-            write(dir, "regions.bgzf.bed.gz", &bgzf(&text)),
-            write(dir, "regions.gzip-under-a-plain-name.bed", &gzip(&text)),
+            write(dir, "regions.gzip.bed.gz", &gzip(text)),
+            write(dir, "regions.bgzf.bed.gz", &bgzf(text)),
+            write(dir, "regions.gzip-under-a-plain-name.bed", &gzip(text)),
         ]
     }
 
@@ -277,13 +296,12 @@ pub(crate) mod test_beds {
         whole[..whole.len() - super::BGZF_EOF.len()].to_vec()
     }
 
-    /// Files a reader cannot read to the end, each with a distinct name so an error that names
+    /// Copies of `text` a reader cannot read to the end, each with a distinct name so an error that names
     /// the file can be checked. Every one but the missing and the zero-byte file holds the first
     /// regions intact, which is what a reader that stops at the first error returns.
-    pub fn damaged(dir: &Path) -> Vec<PathBuf> {
-        let text = lines(N_REGIONS);
-        let gz = gzip(&text);
-        let bgz = bgzf(&text);
+    pub fn damaged(dir: &Path, text: &str) -> Vec<PathBuf> {
+        let gz = gzip(text);
+        let bgz = bgzf(text);
         // A line that is not UTF-8 halfway down a plain BED: `lines()` cannot decode it.
         let mut not_utf8 = text.as_bytes()[..text.len() / 2].to_vec();
         not_utf8.extend_from_slice(b"chr1\t5\t9\t\xff\xfe\n");
@@ -297,7 +315,7 @@ pub(crate) mod test_beds {
             // decompresses, but nothing checks that they all arrived.
             write(dir, "gzip-cut-in-trailer.bed.gz", &gz[..gz.len() - 4]),
             write(dir, "bgzf-cut-mid-block.bed.gz", &bgz[..bgz.len() / 2]),
-            write(dir, "bgzf-cut-between-blocks.bed.gz", &bgzf_cut_between_blocks(&text)),
+            write(dir, "bgzf-cut-between-blocks.bed.gz", &bgzf_cut_between_blocks(text)),
             write(dir, "lfs-pointer.bed.gz", LFS_POINTER),
             write(dir, "plain-not-utf8.bed", &not_utf8),
         ]

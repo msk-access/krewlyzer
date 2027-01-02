@@ -16,16 +16,17 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::collections::{BTreeMap, HashMap};
 use rust_htslib::bam::{Read, Record};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::sync_channel;
 use rayon::prelude::*;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::time::Duration;
-use log::{info, debug, warn};
+use log::{info, warn};
 use noodles::bgzf;
 
 // Use shared utilities to avoid code duplication
 use crate::motif_utils::{calculate_gc, is_acgt, reverse_complement};
+use crate::bed::{NO_GC, NO_GC_COUNT};
 use crate::blacklist::Blacklist;
 use crate::contigs::ContigNames;
 use crate::filters::FilterPolicy;
@@ -33,6 +34,8 @@ use crate::fragment::{
     owner_position, FragmentRecord, Joined, Mate, MatePairer, OwnEnd, Placement, ReadDetail, MARIANAS_TRIM, READ_KMER,
 };
 use crate::fragments::{FragmentRow, FragmentWriter, Side, ROW_GROUP_ROWS};
+use crate::gc_model::{gc_key, DEFAULT_TRIM_K};
+use crate::gc_models::{Counted, Fitting, GcFit};
 use crate::targets::Targets;
 use crate::inputs::{open_bam, open_reference, undecodable_read, Reference};
 
@@ -58,8 +61,15 @@ struct Chunk {
 struct Row {
     start: u64,
     end: u64,
-    /// `None` when the reference has no A, C, G or T there. The BED says 0.
+    /// `None` when the reference has no A, C, G or T there.
     gc: Option<f64>,
+    /// By [`gc_key`]: `None` when the reference does not know each base it counts.
+    gc_count: Option<u16>,
+    /// Whether it touches a repeat that the panel's probes also capture.
+    captured: bool,
+    on_target: bool,
+    /// Whether the GC model of its population is fitted on it.
+    fitted: bool,
     /// The place of its read 1 in the BAM: position, and number among the reads that start there.
     read: (i64, u32),
     /// Where in [`Rows::exports`] its row of the fragments file is, when the run writes one.
@@ -73,6 +83,22 @@ struct Row {
 struct Rows {
     bed: Vec<Row>,
     exports: Vec<FragmentRow>,
+}
+
+impl Row {
+    /// This row's line of the BED, for `crate::engine` to read.
+    fn write(&self, bed: &mut impl Write, chrom: &str) -> io::Result<()> {
+        write!(bed, "{chrom}\t{}\t{}\t", self.start, self.end)?;
+        match self.gc {
+            Some(gc) => write!(bed, "{gc:.4}\t"),
+            None => write!(bed, "{NO_GC}\t"),
+        }?;
+        match self.gc_count {
+            Some(n) => write!(bed, "{n}"),
+            None => write!(bed, "{NO_GC_COUNT}"),
+        }?;
+        writeln!(bed, "\t{}", u8::from(self.captured))
+    }
 }
 
 impl Rows {
@@ -101,8 +127,6 @@ impl Rows {
 struct Tallies {
     end_motifs: HashMap<String, u64>,
     bp_motifs: HashMap<String, u64>,
-    /// By (length bin, GC percent), for the correction factors.
-    gc_observations: HashMap<(u8, u8), u64>,
 }
 
 #[derive(Default)]
@@ -113,7 +137,7 @@ struct ChunkResult {
     /// Every fragment the blacklist leaves in and at least one read passes for, by how its reads joined.
     joined: HashMap<Joined, u64>,
     // Fragments whose contig the reference lacks (their GC cannot be computed), and fragments
-    // whose GC fetch failed on a contig it has. Neither enters the GC observations.
+    // whose GC fetch failed on a contig it has. Neither enters a GC model.
     n_missing_contig: u64,
     n_gc_fetch_failed: u64,
     // Fragments written whose ends their reads were trimmed of, and the ends of such fragments that
@@ -138,7 +162,6 @@ impl Tallies {
     fn merge(&mut self, other: Self) {
         add_counts(&mut self.end_motifs, other.end_motifs);
         add_counts(&mut self.bp_motifs, other.bp_motifs);
-        add_counts(&mut self.gc_observations, other.gc_observations);
     }
 }
 
@@ -165,11 +188,22 @@ fn reference_bases((fasta, name): (&Reference, &str), start: u64, end: u64) -> O
     fasta.fetch_seq(name, start as usize, (end - 1) as usize).ok()
 }
 
-/// The GC fraction of `[start, end)` on the reference's contig `name`, as extraction computes the
-/// GC its factor tables are fitted on: N bases are not counted, and a stretch of N alone is at 0.
+/// The bases of the insert `[start, end)`, N where they lie past the contig's end and are not known.
 /// None when the fetch fails.
-pub(crate) fn fragment_gc(fasta: &Reference, name: &str, start: u64, end: u64) -> Option<f64> {
-    reference_bases((fasta, name), start, end).map(|bases| calculate_gc(&bases).unwrap_or(0.0))
+fn insert_bases(reference: (&Reference, &str), start: u64, end: u64) -> Option<Vec<u8>> {
+    let mut bases = reference_bases(reference, start, end)?;
+    bases.resize((end - start) as usize, b'N');
+    Some(bases)
+}
+
+/// The GC count a GC model weighs a fragment by. None when a base it counts is not known.
+fn gc_count(insert: &[u8]) -> Option<u16> {
+    gc_key(insert, DEFAULT_TRIM_K).map(|key| key.gc)
+}
+
+/// The GC count of the fragment `[start, end)`, as the BED holds it.
+pub(crate) fn fragment_gc_count(reference: (&Reference, &str), start: u64, end: u64) -> Option<u16> {
+    insert_bases(reference, start, end).as_deref().and_then(gc_count)
 }
 
 /// How many of the first [`READ_KMER`] bases `mate` aligns are not the reference's; `None` where the
@@ -191,120 +225,6 @@ fn end_mismatch(mate: &Mate, detail: &ReadDetail, insert: Option<(u64, &[u8])>, 
     }
     let read = (0..READ_KMER).rev().map(|i| b"ACGT"[usize::from(kmer >> (2 * i) & 3)]);
     Some(read.zip(bases).filter(|(own, base)| own != base).count() as u8)
-}
-
-/// The length bins extraction observes: 5 bp bins from 60 bp, every length from 395 bp in the last.
-pub(crate) const GC_LENGTH_BINS: u8 = 68;
-
-/// The GC percent extraction files a fragment of GC fraction `gc` under.
-pub(crate) fn gc_percent(gc: f64) -> u8 {
-    (gc * 100.0).round() as u8
-}
-
-/// The fragment length the expected counts use for length bin `bin`: its midpoint, as the genome
-/// reference's do.
-pub(crate) fn bin_midpoint(bin: u8) -> u64 {
-    let (lo, hi) = crate::gc_reference::LENGTH_BINS[bin as usize];
-    u64::from((lo + hi) / 2)
-}
-
-/// The expected counts the on-target GC model is fitted against: for each length bin extraction
-/// observes, at the bin's midpoint length, every fragment that overlaps a target, lies inside its
-/// contig and misses the blacklist, at extraction's GC percent ([`fragment_gc`], [`gc_percent`]),
-/// each counted once however many targets it overlaps.
-///
-/// The genome-wide reference is the wrong expected for these fragments: fitted against it, the
-/// model removed the targets' own GC composition along with the bias, and on the PON donors'
-/// panels it inverted the bias. The off-target model keeps the genome's. A target on a contig the
-/// reference lacks adds nothing, as fragments there enter no model.
-pub(crate) fn on_target_expected(
-    fasta: &Reference,
-    contigs: &ContigNames,
-    targets: &Targets,
-    blacklist: Option<&Blacklist>,
-) -> Result<HashMap<(u8, u8), u64>, String> {
-    let longest = bin_midpoint(GC_LENGTH_BINS - 1);
-    // Targets in clusters no fragment can span the gap between (`longest` or more apart), so
-    // each cluster is one fetch and no fragment is counted in two. `intervals` runs by contig,
-    // then start.
-    let mut clusters: Vec<(&str, u64, Vec<(u64, u64)>)> = Vec::new();
-    for (contig, start, end) in targets.intervals() {
-        match clusters.last_mut() {
-            Some((c, reach, blocks)) if *c == contig && start < *reach + longest => {
-                blocks.push((start, end));
-                *reach = (*reach).max(end);
-            }
-            _ => clusters.push((contig, end, vec![(start, end)])),
-        }
-    }
-    let mut table = vec![[0u64; 101]; usize::from(GC_LENGTH_BINS)];
-    let mut absent = 0usize;
-    for (contig, reach, blocks) in &clusters {
-        let Some(name) = contigs.resolve(contig, 0).name().map(str::to_string) else {
-            absent += blocks.len();
-            continue;
-        };
-        let contig_len = fasta.fetch_seq_len(&name);
-        let w0 = blocks[0].0.saturating_sub(longest);
-        let w1 = (reach + longest).min(contig_len);
-        if w0 >= w1 {
-            continue; // targets past the contig's end: no fragment there
-        }
-        let seq = fasta.fetch_seq(&name, w0 as usize, (w1 - 1) as usize).map_err(|e| {
-            format!("cannot fetch {name}:{w0}-{w1} for the on-target GC model's expected counts: {e}")
-        })?;
-        // Running GC and ACGT counts, as `calculate_gc` counts them: an N is neither.
-        let (mut gc, mut acgt) = (vec![0u32; seq.len() + 1], vec![0u32; seq.len() + 1]);
-        for (i, b) in seq.iter().enumerate() {
-            let (g, v) = match b {
-                b'G' | b'g' | b'C' | b'c' => (1, 1),
-                b'A' | b'a' | b'T' | b't' => (0, 1),
-                _ => (0, 0),
-            };
-            gc[i + 1] = gc[i] + g;
-            acgt[i + 1] = acgt[i] + v;
-        }
-        // The few blacklist entries this window can reach, scanned for each fragment below.
-        let blacklisted = blacklist.map_or_else(Vec::new, |b| b.overlapping(contig, w0, w1));
-        for bin in 0..GC_LENGTH_BINS {
-            let len = bin_midpoint(bin);
-            if len > contig_len {
-                continue;
-            }
-            let mut next = 0; // the first start not yet counted
-            for &(a, b) in blocks {
-                let first = a.saturating_sub(len - 1).max(next);
-                let last = (b - 1).min(contig_len - len);
-                if first > last {
-                    continue;
-                }
-                for start in first..=last {
-                    let end = start + len;
-                    if blacklisted.iter().any(|&(s, e)| start < e && end > s) {
-                        continue;
-                    }
-                    let (i, j) = ((start - w0) as usize, (end - w0) as usize);
-                    let valid = acgt[j] - acgt[i];
-                    let fraction = if valid == 0 { 0.0 } else { f64::from(gc[j] - gc[i]) / f64::from(valid) };
-                    table[usize::from(bin)][usize::from(gc_percent(fraction))] += 1;
-                }
-                next = last + 1;
-            }
-        }
-    }
-    let counts: HashMap<(u8, u8), u64> = table
-        .iter()
-        .enumerate()
-        .flat_map(|(bin, row)| {
-            row.iter().enumerate().filter(|(_, n)| **n > 0).map(move |(pct, n)| ((bin as u8, pct as u8), *n))
-        })
-        .collect();
-    info!(
-        "On-target GC model: its expected counts are the {} fragments its targets could yield{}",
-        counts.values().sum::<u64>(),
-        if absent > 0 { format!(" ({absent} target intervals on contigs the reference lacks add none)") } else { String::new() }
-    );
-    Ok(counts)
 }
 
 /// The motif of the fragment end `read` was read from: the first `k` bases of the fragment there, 5'
@@ -366,11 +286,15 @@ struct Extraction<'a> {
     blacklist: Option<&'a Blacklist>,
     /// For the off-target GC model and motifs (panel data like MSK-ACCESS).
     targets: Option<&'a Targets>,
+    /// The repeats that the panel's probes also capture.
+    captured: Option<&'a Blacklist>,
     kmer: usize,
     count_motifs: bool,
     output_bed: bool,
     /// Whether the fragments file is written beside the BED.
     export: bool,
+    /// What the GC models are fitted against, when the run fits them.
+    fitting: Option<&'a Fitting>,
 }
 
 impl Extraction<'_> {
@@ -483,15 +407,18 @@ impl Extraction<'_> {
         if !self.output_bed { return; }
 
         // None when the reference lacks the contig or the fetch fails. Such a fragment is still
-        // written (GC 0.0 in the BED, as before) but enters no GC observation: counted at 0% it
-        // would bias the model's lowest bin.
+        // written, without a GC, but no GC model is fitted on it.
         let (start, end) = first.at.span();
         let reference = fasta.zip(chunk.fasta_name.as_deref());
-        let insert = reference.and_then(|reference| reference_bases(reference, start, end));
+        let insert = reference.and_then(|reference| insert_bases(reference, start, end));
         if insert.is_none() && chunk.fasta_name.is_some() { result.n_gc_fetch_failed += 1; }
         let gc = insert.as_deref().and_then(calculate_gc);
+        let gc_count = insert.as_deref().and_then(gc_count);
+        let captured = self.captured.is_some_and(|repeats| repeats.overlaps(&chunk.chrom, start, end));
 
-        let export = self.fragment_row(record, first, joined, insert.as_deref(), gc, &chunk.chrom, reference);
+        let export = self.fragment_row(
+            record, first, joined, insert.as_deref(), (gc, gc_count, captured), &chunk.chrom, reference,
+        );
         if let Some(row) = export {
             let has_family = |read: &Side| read.detail.family.is_some();
             if has_family(&row.first) || row.second.as_ref().is_some_and(has_family) {
@@ -501,23 +428,16 @@ impl Extraction<'_> {
             result.rows.exports.push(row);
         }
         let export = result.rows.bed.len();
-        result.rows.bed.push(Row { start, end, gc, read: (first.pos, first.nth_at_pos), export });
-
-        // GC observation for correction factor computation, in the bins and at the GC percent
-        // `on_target_expected` counts its fragments in. An insert of N alone counts at 0%.
-        if insert.is_some() {
-            let length = first.at.length();
-            let length_bin = (length.saturating_sub(60) / 5).min(u64::from(GC_LENGTH_BINS - 1)) as u8;
-            let tallies = if on_target { &mut result.on_target } else { &mut result.off_target };
-            *tallies.gc_observations.entry((length_bin, gc_percent(gc.unwrap_or(0.0)))).or_default() += 1;
-        }
+        let fitted = self.fitting.is_some_and(|fitting| fitting.takes(on_target, &chunk.chrom, start, end));
+        let read = (first.pos, first.nth_at_pos);
+        result.rows.bed.push(Row { start, end, gc, gc_count, captured, on_target, fitted, read, export });
     }
 
     /// The fragments file's row for a fragment written from `first`. `None` when the run writes no
     /// such file, and so keeps no read's detail.
     fn fragment_row(
-        &self, record: &FragmentRecord, first: &Mate, joined: Joined, insert: Option<&[u8]>, gc: Option<f64>,
-        chrom: &str, reference: Option<(&Reference, &str)>,
+        &self, record: &FragmentRecord, first: &Mate, joined: Joined, insert: Option<&[u8]>,
+        (gc, gc_count, captured): (Option<f64>, Option<u16>, bool), chrom: &str, reference: Option<(&Reference, &str)>,
     ) -> Option<FragmentRow> {
         let (start, end) = first.at.span();
         let side = |mate: &Mate| {
@@ -537,6 +457,8 @@ impl Extraction<'_> {
                 ((outermost.0 - start as i64) as i32, (outermost.1 - end as i64) as i32)
             }),
             gc: gc.and_then(|gc| format!("{gc:.4}").parse().ok()), // the BED's digits
+            gc_count,
+            captured,
             target_overlap: self.targets.map(|t| t.overlap_bp(chrom, start, end) as u32),
             target_distance: self.targets.and_then(|t| t.distance(chrom, start, end)).map(|gap| gap as u32),
         })
@@ -565,6 +487,7 @@ impl Extraction<'_> {
             ("family_source", of_all(
                 total.n_families_by_name, families, "marianas_name", if families == 0 { "none" } else { "fgbio_tags" },
             )),
+            ("gc_count_trim", DEFAULT_TRIM_K.to_string()),
             ("row_group_rows", ROW_GROUP_ROWS.to_string()),
             ("sort_key", "contigs in the BAM's order; start; read 1's place in the BAM".to_string()),
         ]
@@ -596,6 +519,8 @@ struct FragmentFiles<'a> {
     paths: &'a OutputPaths<'a>,
     bed: bgzf::io::Writer<File>,
     export: Option<FragmentWriter>,
+    /// The BED's lines, counted for the GC models as they are written, when the run fits them.
+    counted: Option<Counted>,
     /// Every chunk, in the BAM's order, which is the order the contigs are written in.
     chunks: &'a [Chunk],
     /// The longest fragment: how far before a chunk its rows can start.
@@ -609,8 +534,10 @@ struct FragmentFiles<'a> {
 
 impl<'a> FragmentFiles<'a> {
     /// `created` gets the path of each file as it comes to be, for whoever removes them on an error.
-    fn create(paths: &'a OutputPaths, chunks: &'a [Chunk], longest: u32, created: &mut Vec<&'a Path>)
-        -> Result<Self, String> {
+    fn create(
+        paths: &'a OutputPaths, chunks: &'a [Chunk], longest: u32, counted: Option<Counted>,
+        created: &mut Vec<&'a Path>,
+    ) -> Result<Self, String> {
         let mut create = |path: &'a Path| {
             let file = File::create(path).map_err(unwritable(path))?;
             created.push(path);
@@ -622,7 +549,9 @@ impl<'a> FragmentFiles<'a> {
             None => None,
         };
         let longest = u64::from(longest);
-        Ok(Self { paths, bed, export, chunks, longest, next: 0, waiting: Rows::default(), early: HashMap::new() })
+        Ok(Self {
+            paths, bed, export, counted, chunks, longest, next: 0, waiting: Rows::default(), early: HashMap::new(),
+        })
     }
 
     /// Take the rows of chunk number `chunk`, and write those that no later chunk can precede.
@@ -642,8 +571,11 @@ impl<'a> FragmentFiles<'a> {
             };
             self.waiting = rows.split_off(settled);
             for row in &rows.bed {
-                writeln!(self.bed, "{chrom}\t{}\t{}\t{:.4}", row.start, row.end, row.gc.unwrap_or(0.0))
-                    .map_err(unwritable(self.paths.bed))?;
+                row.write(&mut self.bed, chrom).map_err(unwritable(self.paths.bed))?;
+                if let Some(counted) = &mut self.counted {
+                    counted.add(row.on_target, row.end - row.start, row.gc_count, row.captured, row.fitted)
+                        .map_err(|e| format!("{e:#}"))?;
+                }
             }
             if let (Some(writer), Some((path, _))) = (&mut self.export, &self.paths.export) {
                 writer.write(chrom, rows.bed.iter().map(|row| &rows.exports[row.export])).map_err(unwritable(path))?;
@@ -654,22 +586,25 @@ impl<'a> FragmentFiles<'a> {
 
     /// Write the ends of the files. `metadata` is what the pass says of itself in the fragments
     /// file, beside what the caller gave.
-    fn finish(self, metadata: Vec<(&str, String)>) -> Result<(), String> {
+    fn finish(self, metadata: Vec<(&str, String)>) -> Result<Option<Counted>, String> {
         self.bed.finish().map_err(unwritable(self.paths.bed))?;
         if let (Some(writer), Some((path, settings))) = (self.export, &self.paths.export) {
             let mut all = settings.clone();
             all.extend(metadata.into_iter().map(|(key, value)| (key.to_string(), value)));
             writer.finish(all).map_err(unwritable(path))?;
         }
-        Ok(())
+        Ok(self.counted)
     }
 }
 
 /// Read every chunk on rayon's threads, add up their counts, and write the fragments as they come in.
+/// The second value is the BED's lines counted for the GC models, when the run fits them.
 fn extract(extraction: &Extraction, chunks: &[Chunk], paths: Option<&OutputPaths>, pb: &ProgressBar)
-    -> Result<ChunkResult, String> {
+    -> Result<(ChunkResult, Option<Counted>), String> {
     let mut created = Vec::new();
-    let files = paths.map(|paths| FragmentFiles::create(paths, chunks, extraction.filter.max_len, &mut created));
+    let counted = extraction.fitting.map(Fitting::none_counted);
+    let files =
+        paths.map(|paths| FragmentFiles::create(paths, chunks, extraction.filter.max_len, counted, &mut created));
     let total = files.transpose().and_then(|mut files| std::thread::scope(|scope| {
         // While rows are written, each thread can finish one chunk and go on with the next. Not when
         // the run exports: writing is then the slowest part, and what waits for it only takes memory.
@@ -690,10 +625,11 @@ fn extract(extraction: &Extraction, chunks: &[Chunk], paths: Option<&OutputPaths
             total.merge_counts(result);
             pb.inc(1);
         }
-        if let Some(files) = files {
-            files.finish(extraction.metadata(&total))?;
-        }
-        Ok(total)
+        let counted = match files {
+            Some(files) => files.finish(extraction.metadata(&total))?,
+            None => None,
+        };
+        Ok((total, counted))
     }));
     // What a pass that failed wrote holds part of the sample, and bgzf ends a BED as a whole one.
     total.map_err(|mut cause: String| {
@@ -709,7 +645,7 @@ fn extract(extraction: &Extraction, chunks: &[Chunk], paths: Option<&OutputPaths
 /// Unified Parallel Engine
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (bam_path, fasta_path, mapq=20, min_len=65, max_len=400, kmer=4, threads=0, output_bed_path=None, output_motif_prefix=None, blacklist=None, targets=None, skip_duplicates=true, require_proper_pair=true, silent=false, gc_correct=true, output_fragments_path=None, fragments_settings=None))]
+#[pyo3(signature = (bam_path, fasta_path, mapq=20, min_len=65, max_len=400, kmer=4, threads=0, output_bed_path=None, output_motif_prefix=None, blacklist=None, targets=None, skip_duplicates=true, require_proper_pair=true, silent=false, output_fragments_path=None, fragments_settings=None, gc_genome=None, gc_mask=None, gc_expected=None))]
 pub fn process_bam_parallel(
     py: Python<'_>,
     bam_path: String,
@@ -726,19 +662,19 @@ pub fn process_bam_parallel(
     skip_duplicates: bool,
     require_proper_pair: bool,
     silent: bool,
-    gc_correct: bool,
     output_fragments_path: Option<String>,
     fragments_settings: Option<BTreeMap<String, String>>,
+    gc_genome: Option<String>,
+    gc_mask: Option<Py<Blacklist>>,
+    gc_expected: Option<PathBuf>,
 ) -> PyResult<(
     u64,                      // fragment count
     HashMap<String, u64>,     // end_motifs (off-target)
     HashMap<String, u64>,     // bp_motifs (off-target)
-    HashMap<(u8, u8), u64>,   // gc_observations (off-target)
     HashMap<String, u64>,     // end_motifs_on (on-target)
     HashMap<String, u64>,     // bp_motifs_on (on-target)
-    HashMap<(u8, u8), u64>,   // gc_observations_ontarget (on-target)
     HashMap<String, u64>,     // counts: fragments_on_missing_contig, gc_fetch_failed, ends_restored, end_motifs_from_reference, and Joined's
-    HashMap<(u8, u8), u64>,   // gc_expected_ontarget: what the on-target model is fitted against
+    HashMap<&'static str, GcFit>, // the GC models, by population; none when the run fits none
 )> {
     
     let paths = match (&output_bed_path, &output_fragments_path) {
@@ -772,15 +708,20 @@ pub fn process_bam_parallel(
         .map(|fa| ContigNames::from_faidx(&fa))
         .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
 
-    // The fragments these targets could yield, under this extraction's blacklist and GC: what the
-    // on-target model is fitted against. Only with the BED, the one way GC is observed, and only
-    // when the model is to be fitted (`gc_correct`).
-    let gc_expected_ontarget = match targets {
-        Some(t) if gc_correct && output_bed_path.is_some() => {
-            let fa = open_reference(Path::new(&fasta_path)).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
-            on_target_expected(&fa, &contig_names, t, blacklist).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?
-        }
-        _ => HashMap::new(),
+    let gc_mask = gc_mask.as_ref().map(Py::get);
+    // The GC models of the assembly `gc_genome`, which are fitted on the BED's lines. A reference whose
+    // chromosomes cannot be told has none, and says why; one that cannot be read is an error, before
+    // the BAM is read.
+    let fitting = match (&gc_genome, &output_bed_path) {
+        (Some(_), None) => return Err(pyo3::exceptions::PyValueError::new_err(
+            "the GC models are fitted on the BED's lines: gc_genome needs output_bed_path")),
+        (Some(genome), Some(_)) => Some(match contig_names.autosomes() {
+            Err(why) => Err(why),
+            Ok(_) => Ok(py.allow_threads(|| {
+                Fitting::new(Path::new(&fasta_path), genome, targets, blacklist, gc_mask, gc_expected.as_deref())
+            }).map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("{e:#}")))?),
+        }),
+        (None, _) => None,
     };
 
     let extraction = Extraction {
@@ -789,10 +730,12 @@ pub fn process_bam_parallel(
         filter: FilterPolicy { mapq, min_len, max_len, skip_duplicates, require_proper_pair },
         blacklist,
         targets,
+        captured: targets.and(gc_mask), // a whole genome's list is of places no read can be placed in
         kmer,
         count_motifs: output_motif_prefix.is_some(),
         output_bed: output_bed_path.is_some(),
         export: output_fragments_path.is_some(),
+        fitting: fitting.as_ref().and_then(|fitting| fitting.as_ref().ok()),
     };
 
     // 2. Scan Header for Chunks
@@ -856,16 +799,21 @@ pub fn process_bam_parallel(
         info!("Writing BED to {}...", path);
     }
     // Release the GIL first: the threads log through pyo3-log, which takes it
-    let total = py.allow_threads(|| extract(&extraction, &chunks, paths.as_ref(), &pb))
+    let (total, counted) = py.allow_threads(|| extract(&extraction, &chunks, paths.as_ref(), &pb))
         .map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
 
     pb.finish_with_message("Done processing chunks.");
 
+    let gc_fits = match (fitting, counted) {
+        (Some(Ok(fitting)), Some(counted)) => py.allow_threads(|| fitting.fit(counted))
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyIOError, _>(format!("{e:#}")))?,
+        (Some(Err(why)), _) => GcFit::none(&why, targets.is_some()),
+        _ => HashMap::new(),
+    };
+
     let joined = |how: Joined| total.joined.get(&how).copied().unwrap_or(0);
     let count = Joined::ALL.iter().filter(|(how, _)| how.has_row()).map(|&(how, _)| joined(how)).sum();
 
-    debug!("Total GC observation bins: {} off-target, {} on-target",
-           total.off_target.gc_observations.len(), total.on_target.gc_observations.len());
     info!("Extracted {count} fragments");
     info!("Their two reads: {} pairs agree on the fragment and {} do not; {} have no read 2 joined to \
            them and {} one that the filter refuses. Not extracted, for a fragment is written from its \
@@ -904,111 +852,219 @@ pub fn process_bam_parallel(
         .map(|(name, n)| (name.to_string(), n))
         .collect();
     let (off, on) = (total.off_target, total.on_target);
-    Ok((count, off.end_motifs, off.bp_motifs, off.gc_observations, on.end_motifs, on.bp_motifs, on.gc_observations,
-        counts, gc_expected_ontarget))
+    Ok((count, off.end_motifs, off.bp_motifs, on.end_motifs, on.bp_motifs, counts, gc_fits))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gc_model::fit_tests::{share_recovered, Rng, TRUTH_SHARE};
+    use crate::gc_model::truth_tests::genome;
+    use crate::gc_model::{fit, CellSet, FitConfig, GcGrid, GcKey, GcModel, Tally, SUPPORT_SHARE};
+    use crate::gc_models::{Fitting, GcFit};
+    use crate::gc_reference::expected_tests::write_fasta;
+    use crate::gc_reference::{off_target_territory, ExpectedTable, ModelReference, Territory};
 
-    /// A one-contig FASTA (`name`, `len` bases) whose GC swings from 20% to 80% every 250 bases,
-    /// with a run of Ns, so the expected counts span many GC percentages.
-    fn write_varied_fasta(path: &Path, name: &str, len: usize) {
-        let mut x: u32 = 2_463_534_242;
-        let mut seq = Vec::with_capacity(len);
-        for i in 0..len {
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            let gc_pct = [20, 35, 50, 65, 80][(i / 250) % 5];
-            let pick = (x >> 8) & 1 == 0;
-            seq.push(match (x % 100 < gc_pct, pick) {
-                _ if (1_200..1_210).contains(&i) => b'N',
-                (true, true) => b'G',
-                (true, false) => b'C',
-                (false, true) => b'A',
-                (false, false) => b'T',
-            });
-        }
-        let mut text = format!(">{name}\n");
-        for line in seq.chunks(60) {
-            text.push_str(std::str::from_utf8(line).unwrap());
-            text.push('\n');
-        }
-        std::fs::write(path, text).unwrap();
+    /// A run over one contig, from the BAM on: a panel with one GC bias off target and another on
+    /// target, and a repeat list that covers half the targets. The reference does not know four of
+    /// its bases, one of them in each kind of region, and some fragments are longer than any the
+    /// models cover.
+    struct Panel {
+        dir: tempfile::TempDir,
+        targets: Targets,
+        blacklist: Blacklist,
+        mask: Blacklist,
+        models: HashMap<&'static str, GcFit>,
     }
 
-    /// Every fragment extraction could count on-target on `contig`, counted the slow way: each
-    /// start of each bin's midpoint length, tested with extraction's own overlap, blacklist and GC.
-    fn brute_force_expected(
-        fa: &Reference,
-        contig: &str,
-        targets: &Targets,
-        blacklist: &Blacklist,
-    ) -> HashMap<(u8, u8), u64> {
-        let len = fa.fetch_seq_len(contig);
-        let mut counts = HashMap::new();
-        for bin in 0..GC_LENGTH_BINS {
-            let l = bin_midpoint(bin);
-            for start in 0..=len - l {
-                let end = start + l;
-                if targets.overlaps(contig, start, end) && !blacklist.overlaps(contig, start, end) {
-                    let gc = fragment_gc(fa, contig, start, end).unwrap();
-                    *counts.entry((bin, gc_percent(gc))).or_insert(0) += 1;
+    /// Relative to a window of half G and C, how much likelier one of GC fraction `x` is sequenced.
+    fn injected(on_target: bool, x: f64) -> f64 {
+        ((if on_target { 3.0 } else { -4.0 }) * (x - 0.5)).exp()
+    }
+
+    /// Extracted once, for the tests below: it takes the most of their time.
+    fn panel() -> &'static Panel {
+        use rust_htslib::bam::{self, header::HeaderRecord, record::{Cigar, CigarString}, Header};
+        static PANEL: std::sync::OnceLock<Panel> = std::sync::OnceLock::new();
+        PANEL.get_or_init(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let at = |name: &str| dir.path().join(name);
+            let write = |name: &str, text: &str| {
+                std::fs::write(at(name), text).unwrap();
+                at(name)
+            };
+            let seq = &genome()[..300_000];
+            let mut known = seq.to_vec();
+            for unknown in [31_500, 75_000, 135_000, 165_000] {
+                known[unknown] = b'N';
+            }
+            write_fasta(&at("ref.fa"), &[("1", &known)]);
+            let targets = Targets::read(&write("targets.bed", "1\t120000\t180000\n")).unwrap();
+            let blacklist = Blacklist::read(&write("blacklist.bed", "1\t50000\t51000\n1\t150000\t151000\n")).unwrap();
+            let mask = Blacklist::read(&write("mask.bed", "1\t30000\t33000\n1\t120000\t150000\n")).unwrap();
+
+            // Fragments of 150-180 bp, 300,000 of each population, drawn with their bias.
+            let mut rng = Rng::new(3);
+            let mut fragments = Vec::new();
+            let mut left = [300_000, 300_000];
+            while left != [0, 0] {
+                let on = rng.uniform() < 0.5;
+                let length = 150 + (rng.uniform() * 31.0) as usize;
+                let (lo, hi) = if on { (119_000, 181_000) } else { (0, seq.len()) };
+                let start = lo + (rng.uniform() * (hi - lo - length) as f64) as usize;
+                let on = targets.overlaps("1", start as u64, (start + length) as u64);
+                let gc = gc_key(&seq[start..start + length], DEFAULT_TRIM_K).unwrap().gc;
+                let x = f64::from(gc) / (length - 20) as f64;
+                let most = injected(on, if on { 0.95 } else { 0.05 });
+                if left[usize::from(on)] > 0 && rng.uniform() < injected(on, x) / most {
+                    left[usize::from(on)] -= 1;
+                    fragments.push((start, length));
                 }
             }
-        }
-        counts
+            fragments.extend((0..seq.len() - 1_100).step_by(10_000).map(|start| (start, 1_050)));
+            let mut reads: Vec<(usize, usize, usize)> = fragments.iter().enumerate()
+                .flat_map(|(i, &(start, length))| [(start, i, length), (start + length - 30, i, length)]).collect();
+            reads.sort_unstable();
+            let mut header = Header::new();
+            let mut sq = HeaderRecord::new(b"SQ");
+            sq.push_tag(b"SN", "1").push_tag(b"LN", seq.len());
+            header.push_record(&sq);
+            {
+                let mut bam = bam::Writer::from_path(at("S.bam"), &header, bam::Format::Bam).unwrap();
+                let cigar = CigarString(vec![Cigar::Match(30)]);
+                for (pos, i, length) in reads {
+                    let (start, _) = fragments[i];
+                    let left = pos == start;
+                    let mut read = Record::new();
+                    read.set(format!("{i}").as_bytes(), Some(&cigar), &seq[pos..pos + 30], &[30; 30]);
+                    read.set_tid(0);
+                    read.set_mtid(0);
+                    read.set_pos(pos as i64);
+                    read.set_mpos(if left { start + length - 30 } else { start } as i64);
+                    read.set_insert_size(if left { length as i64 } else { -(length as i64) });
+                    read.set_mapq(60);
+                    read.set_flags(if left { 99 } else { 147 });
+                    bam.write(&read).unwrap();
+                }
+            }
+            bam::index::build(at("S.bam"), None, bam::index::Type::Bai, 1).unwrap();
+
+            let fitting = Fitting::new(&at("ref.fa"), "synthetic", Some(&targets), Some(&blacklist), Some(&mask), None)
+                .unwrap();
+            let extraction = Extraction {
+                bam: &at("S.bam"),
+                reference: &at("ref.fa"),
+                filter: FilterPolicy {
+                    mapq: 20, min_len: 65, max_len: 1_100, skip_duplicates: true, require_proper_pair: true,
+                },
+                blacklist: Some(&blacklist),
+                targets: Some(&targets),
+                captured: Some(&mask),
+                kmer: 4,
+                count_motifs: false,
+                output_bed: true,
+                export: false,
+                fitting: Some(&fitting),
+            };
+            let contig_len = seq.len() as u64;
+            let chunks: Vec<Chunk> = (0..contig_len).step_by(75_000).map(|start| Chunk {
+                tid: 0,
+                chrom: "1".to_string(),
+                fasta_name: Some("1".to_string()),
+                start,
+                end: start + 75_000,
+                fetch_end: (start + 76_100).min(contig_len),
+                contig_len,
+            }).collect();
+            let paths = OutputPaths { bed: &at("S.bed.gz"), export: None };
+            let (_, counted) = extract(&extraction, &chunks, Some(&paths), &ProgressBar::hidden()).unwrap();
+            let models = fitting.fit(counted.unwrap()).unwrap();
+            Panel { targets, blacklist, mask, models, dir }
+        })
     }
 
-    /// The on-target model's expected counts are the fragments extraction could have counted
-    /// on-target: fitted against the genome instead, the model removed the targets' own GC
-    /// composition and inverted the bias. Each layout is a way to count wrong: a fragment over two
-    /// targets counted twice, one past the contig's end, one under the blacklist, a target on a
-    /// contig the reference lacks, a target inside another or given twice and then one that reaches
-    /// back over them. Each runs against a reference whose contig has the targets' `chr` and one
-    /// whose contig lacks it.
+    /// The fragments of the panel's BED that a model of `territory` is fitted on, and how many of
+    /// their population no model has a weight for.
+    fn tally_of_the_bed(panel: &Panel, reference: &ModelReference, territory: &Territory) -> (Tally, u64) {
+        let (min_len, max_len) = GcGrid::<u64>::lengths_for(DEFAULT_TRIM_K);
+        let mut tally = Tally::new(min_len, max_len, DEFAULT_TRIM_K, reference.sha256(), &territory.digest()).unwrap();
+        let mut unplaced = 0;
+        let bed = crate::bed::get_reader(&panel.dir.path().join("S.bed.gz")).unwrap();
+        for line in std::io::BufRead::lines(bed) {
+            let line = line.unwrap();
+            let field: Vec<&str> = line.split('\t').collect();
+            let (start, end): (u64, u64) = (field[1].parse().unwrap(), field[2].parse().unwrap());
+            let gc: Option<u16> = field[4].parse().ok();
+            let on_target = panel.targets.overlaps(field[0], start, end);
+            let captured = panel.mask.overlaps(field[0], start, end);
+            assert_eq!(field[5], if captured { "1" } else { "0" }, "{line}");
+            // Off target, a fragment on a captured repeat counts as 1, with a key or without.
+            let weighed = on_target || !captured;
+            if on_target == (territory.population() == "on-target") && weighed && (gc.is_none() || end - start > 1_000) {
+                unplaced += 1;
+            }
+            match gc {
+                _ if !territory.contains(field[0], start, end) => {}
+                Some(gc) => {
+                    tally.add(GcKey { length: (end - start) as u16, gc }, 1).unwrap();
+                }
+                None => tally.add_without_key(1),
+            }
+        }
+        (tally, unplaced)
+    }
+
+    /// The two territories of the panel, each written out by its rule.
+    fn territories(panel: &Panel, reference: &ModelReference) -> [(&'static str, Territory); 2] {
+        let lists = |lists: &[&Blacklist]| lists.iter().flat_map(|list| list.intervals()).collect();
+        [
+            ("off_target", off_target_territory(reference.names(), Some(&panel.targets),
+                                                &[&panel.blacklist, &panel.mask]).unwrap()),
+            ("on_target", Territory::on_target(reference.names(), &panel.targets.intervals().collect(),
+                                               &lists(&[&panel.blacklist])).unwrap()),
+        ]
+    }
+
+    /// Each model is the one its own BED gives, bit for bit: fitted on the lines that lie in its
+    /// territory and on nothing else. Those it has no weight for are counted wherever they lie.
     #[test]
-    fn on_target_expected_counts_each_fragment_extraction_could_count_on_target() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("blacklist.bed");
-        std::fs::write(&path, "1\t1250\t1600\n").unwrap();
-        let blacklist = Blacklist::read(&path).unwrap();
-        let layouts = [
-            ("one block", "chr1\t1000\t1200\n"),
-            ("two blocks closer than a fragment", "chr1\t800\t900\nchr1\t950\t1100\n"),
-            ("blocks at the contig's start and end", "chr1\t0\t100\nchr1\t2400\t2500\n"),
-            ("a block under the blacklist", "chr1\t1100\t1400\n"),
-            ("a target on a contig the reference lacks", "chr9\t0\t100\nchr1\t500\t700\n"),
-            (
-                "a target inside another, one given twice, and one reaching back over them",
-                "chr1\t1000\t1300\nchr1\t1050\t1100\nchr1\t1000\t1300\nchr1\t1200\t1500\n",
-            ),
-            ("targets without chr", "1\t1000\t1200\n"),
-        ];
-        let mut wrong = Vec::new();
-        for contig in ["chr1", "1"] {
-            let fasta = dir.path().join(format!("{contig}.fa"));
-            write_varied_fasta(&fasta, contig, 2_500);
-            let fa = open_reference(&fasta).unwrap();
-            let names = ContigNames::from_faidx(&fa);
-            for (layout, bed) in layouts {
-                let path = dir.path().join("targets.bed");
-                std::fs::write(&path, bed).unwrap();
-                let targets = Targets::read(&path).unwrap();
-                let want = brute_force_expected(&fa, contig, &targets, &blacklist);
-                assert!(!want.is_empty(), "{layout}, reference {contig}: the brute force counts nothing");
-                match on_target_expected(&fa, &names, &targets, Some(&blacklist)) {
-                    Ok(got) if got == want => {}
-                    Ok(got) => wrong.push(format!(
-                        "{layout}, reference {contig}: {} fragments in {} cells, want {} in {}",
-                        got.values().sum::<u64>(), got.len(), want.values().sum::<u64>(), want.len()
-                    )),
-                    Err(e) => wrong.push(format!("{layout}, reference {contig}: {e}")),
-                }
-            }
+    fn the_model_is_the_one_the_bed_gives() {
+        let panel = panel();
+        let reference = ModelReference::open(&panel.dir.path().join("ref.fa")).unwrap();
+        let (min_len, max_len) = GcGrid::<u64>::lengths_for(DEFAULT_TRIM_K);
+        for (population, territory) in territories(panel, &reference) {
+            let (tally, unplaced) = tally_of_the_bed(panel, &reference, &territory);
+            assert!(tally.without_key() > 0 && tally.outside_lengths() > 0, "{population}: nothing it cannot fit");
+            // Every on-target line of the BED lies in the on-target territory.
+            assert_eq!(unplaced > tally.without_key() + tally.outside_lengths(), population == "off_target");
+            assert_eq!(panel.models[population].unweighted_fragments(), unplaced, "{population}");
+            let expected =
+                ExpectedTable::count(&reference, "synthetic", &territory, min_len, max_len, DEFAULT_TRIM_K).unwrap();
+            let support = CellSet::from_expected(&expected, SUPPORT_SHARE).unwrap();
+            let files = [panel.dir.path().join("extracted.parquet"), panel.dir.path().join("again.parquet")];
+            panel.models[population].write_parquet(&files[0]).unwrap();
+            let config = FitConfig::of_population(population == "on_target");
+            fit(&tally, &expected, &support, &config).unwrap().write_parquet(&files[1]).unwrap();
+            let [extracted, again] = files.map(|path| std::fs::read(path).unwrap());
+            assert!(extracted == again, "{population}: {} fragments in the BED's tally, {} in the run's",
+                    tally.total(), panel.models[population].fit_fragments());
         }
-        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    /// Each population's own bias is taken out by its own model, though the other's is opposite.
+    #[test]
+    fn an_injected_bias_is_removed_in_each_population() {
+        let panel = panel();
+        let reference = ModelReference::open(&panel.dir.path().join("ref.fa")).unwrap();
+        let file = panel.dir.path().join("model.parquet");
+        for (population, territory) in territories(panel, &reference) {
+            let (tally, _) = tally_of_the_bed(panel, &reference, &territory);
+            panel.models[population].write_parquet(&file).unwrap();
+            let model = GcModel::load_parquet(&file).unwrap();
+            let recovered = |on: bool| share_recovered(&model, &tally, &|_, x| injected(on, x), 0.05);
+            let (own, other) = (recovered(population == "on_target"), recovered(population != "on_target"));
+            assert!(own >= TRUTH_SHARE, "{population}: its own bias in cells of {own:.4} of the fragments");
+            assert!(other < 0.5, "{population}: the other population's bias in {other:.4}");
+        }
     }
 }

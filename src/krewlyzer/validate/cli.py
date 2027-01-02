@@ -381,7 +381,10 @@ def check_pon_for_run(
         resolve_pon_model,
         resolve_target_regions,
     )
-    from krewlyzer.core.pon_integration import load_pon_model
+    from krewlyzer.core.pon_integration import (
+        load_pon_model,
+        refuse_uncorrected_scoring,
+    )
 
     # Each raises ValueError, UnusablePonError and ConfigurationMismatch included, as run-all
     # reports them.
@@ -413,6 +416,7 @@ def check_pon_for_run(
             )
             return
         pon = load_pon_model(path, assay=assay, targets=targets)
+        refuse_uncorrected_scoring(pon, gc_correct=True, skip_pon=False)
     except ValueError as e:
         console.print(f"[bold red]❌ ERROR:[/bold red] {escape(str(e))}")
         raise typer.Exit(1)

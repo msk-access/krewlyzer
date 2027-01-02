@@ -1,18 +1,18 @@
 """`--gc-correct/--no-gc-correct` decides every corrected table, in both modes (invariant #1, #6).
 
-`--gc_correct false` reached only `fsc`, `fsr`, `ocf` and `wps` in tool-level mode: `extract` still
-wrote its factor tables, so `fsd` and `region-entropy` stayed corrected and one sample's tables
-mixed the two; run-all's CLI had no such option, so run-all mode ignored the parameter. A switch
-that changes nothing is a constant (invariant #1): here each mode runs with it on and off, and every
-table GC correction weights must change, and nothing else.
+`--gc_correct false` reached only `fsc`, `fsr`, `ocf` and `wps` in tool-level mode, so one sample's
+tables mixed the two; run-all's CLI had no such option, so run-all mode ignored the parameter. A
+switch that changes nothing is a constant (invariant #1): here each mode runs with it on and off,
+and every table GC correction weights must change, and nothing else.
 
-On `GC_FIT`, which is large enough for extract to fit factors. On BASELINE nothing is fitted, the
+On `GC_FIT`, which is large enough for extract to fit a model. On BASELINE nothing is fitted, the
 corrected tables are uncorrected either way, and this test would pass for nothing.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import json
 import logging
 import shutil
 from pathlib import Path
@@ -20,14 +20,16 @@ from typing import Dict, Optional
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 import nextflow_modules as nf
 from conftest import clean_commit, requires_data
+from krewlyzer.core.gc_assets import POPULATIONS, gc_model_path
 from krewlyzer.pon.provenance import MIN_PON_VERSION, format_version
-from krewlyzer.core.gc_assets import POPULATIONS
 
-from .pon_donor import factor_tables
+from .pon_donor import gc_models
 from .runall import (
     SAMPLE,
     SPARSE,
@@ -38,14 +40,19 @@ from .runall import (
     write_arms,
     write_vcf,
 )
-from .synth import GC_FIT, make_sample
+from .synth import GC_FIT, gc_models_cell, make_sample
 from .tool_level import mode_options, run_bed_tools, run_extract, run_tools
 
-pytestmark = [pytest.mark.invariant, pytest.mark.slow, requires_data]
+pytestmark = [
+    pytest.mark.invariant,
+    pytest.mark.slow,
+    requires_data,
+    pytest.mark.usefixtures("no_repeats"),
+]
 
 #: The tables GC correction weights that the BED tools write: every fragment count behind them is
-#: multiplied by its factor. The panel-only ones (gene FSC, panel WPS, on-target TFBS/ATAC) take
-#: the on-target table.
+#: a sum of weights. The panel-only ones (gene FSC, panel WPS, on-target TFBS/ATAC) take the
+#: on-target model.
 CORRECTED_FROM_BED = (
     "*.FSC.parquet",
     "*.FSC.ontarget.parquet",
@@ -87,7 +94,7 @@ UNCORRECTED = (
     "*.MDS.exon.parquet",
     "*.MDS.gene.parquet",
     "*.UXM.parquet",
-    # `WpsBackgroundConsumer::new` takes no factor table: the Alu background is stacked from raw
+    # `WpsBackgroundConsumer::new` takes no GC model: the Alu background is stacked from raw
     # fragments while the foreground WPS is weighted. If that changes, move it to CORRECTED.
     "*.WPS_background.parquet",
 )
@@ -129,7 +136,7 @@ def _tables(folder_of: Dict[str, Path]) -> Dict[str, pd.DataFrame]:
         for name, folder in folder_of.items()
         if name.endswith(".parquet")
         and ".metadata." not in name
-        and ".correction_factors" not in name  # written only with it on: the first test
+        and ".gc_model." not in name  # written only with it on: the first test
     }
 
 
@@ -201,12 +208,10 @@ def on_and_off(request, sample, tmp_path_factory):
     )
 
 
-def test_gc_correct_writes_factor_tables_and_no_gc_correct_none(on_and_off):
+def test_gc_correct_writes_models_and_no_gc_correct_none(on_and_off):
     on, off = on_and_off[:2]
-    assert any(
-        "correction_factors" in n for n in on
-    ), "nothing was fitted: the test is void"
-    assert not [n for n in off if "correction_factors" in n]
+    assert any(".gc_model." in n for n in on), "nothing was fitted: the test is void"
+    assert not [n for n in off if ".gc_model." in n]
 
 
 def test_every_table_is_classified(on_and_off):
@@ -274,28 +279,35 @@ def _model(name: str) -> str:
 
 
 def _perturb(folder: Path, population: str) -> None:
-    """Multiply each of ``population``'s factors by its own number between 0.5 and 2. A constant
-    would not do: every proportion, ratio and entropy cancels it."""
-    (name,) = factor_tables(folder, population)
-    assert name.endswith(".parquet"), name
-    table = pd.read_parquet(folder / name)
-    rng = np.random.default_rng(0)
-    table["correction_factor"] *= rng.uniform(0.5, 2.0, len(table))
-    table.to_parquet(folder / name, index=False)
+    """Multiply the weights of each length of ``population``'s model by the length's own number
+    between 0.5 and 2. One number for all would not do: every proportion, ratio and entropy cancels
+    it. One for each weight would not either: a model whose capped weights are not its length's
+    largest or smallest is refused. The model's hash is of what it was fitted against and how, so
+    the record beside it still names it."""
+    path = gc_model_path(folder, SAMPLE, population)
+    table = pq.read_table(path)
+    column = table.schema.get_field_index("weight")
+    of_length = np.random.default_rng(0).uniform(0.5, 2.0, 1_001)
+    weights = table["weight"].to_numpy() * of_length[table["length"].to_numpy()]
+    changed = table.set_column(column, table.schema.field(column), pa.array(weights))
+    # The model's own keys are in the footer, which the table's schema does not carry
+    footer = pq.read_metadata(path).metadata
+    footer = {k: v for k, v in footer.items() if k != b"ARROW:schema"}
+    pq.write_table(changed.replace_schema_metadata(footer), path)
 
 
 @pytest.fixture(scope="module")
 def by_model(sample, tmp_path_factory):
     """``{"fitted" | population: {table name: table}}``: the panel layout's BED tools over one
-    extraction, and over copies of it with that population's factor table perturbed."""
+    extraction, and over copies of it with that population's model perturbed."""
     s, _ = sample
     root = tmp_path_factory.mktemp("by_model")
     fmt = ["--output-format", "parquet"]
     runs = ("fitted",) + POPULATIONS
     with panel_layout(s, "panel") as (s, _):
         extracted = run_extract(s, root / "fitted" / "extract", fmt, panel=True)
-        fitted = factor_tables(extracted, *POPULATIONS)
-        assert len(fitted) == 2, f"both populations' tables, not {fitted}: void"
+        fitted = gc_models(extracted)
+        assert len(fitted) == 2, f"both populations' models, not {fitted}: void"
         for population in POPULATIONS:
             shutil.copytree(extracted, root / population / "extract")
             _perturb(root / population / "extract", population)
@@ -335,8 +347,7 @@ def without_on_target_model(sample, tmp_path_factory):
             run = root / ("on" if gc_correct else "off")
             extracted = run_extract(s, run / "extract", fmt, True, gc_correct)
             if gc_correct:
-                assert factor_tables(extracted, "off_target"), "no model at all: void"
-                assert not factor_tables(extracted, "on_target"), "an on-target model"
+                assert gc_models(extracted) == ["off_target"]
             runs[gc_correct] = _tables(
                 _published(run_bed_tools(s, extracted, run, fmt, True, gc_correct))
             )
@@ -397,7 +408,7 @@ def test_the_record_says_whether_gc_correction_ran(sample, tmp_path):
         assert synth_run_all(s, out, gc_correct=gc_correct) in (None, 0)
         row = record(out)
         assert bool(row["gc_correction_applied_offtarget"]) is gc_correct
-        named = str(row["gc_factors_offtarget"])
+        named = str(row["gc_model_offtarget"])
         assert named.startswith("none:gc correction disabled") is not gc_correct, named
 
 
@@ -421,7 +432,7 @@ def _corrected_tables(out: Path) -> Dict[str, pd.DataFrame]:
     }
 
 
-#: Every stage a rerun can reach with factor tables beside the BED, region entropy included.
+#: Every stage a rerun can reach with GC models beside the BED, region entropy included.
 ALL_STAGES = dict(no_tfbs=False, no_atac=False)
 
 
@@ -430,11 +441,12 @@ ALL_STAGES = dict(no_tfbs=False, no_atac=False)
 def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
     sample, tmp_path, monkeypatch, layout
 ):
-    """The rerun that reaches `run_features` with factor tables beside the BED: run-all corrected
-    the folder, and run-all `--no-gc-correct` reuses that BED, whose tables a fresh extraction
-    would have cleared. Only the setting handed to `run_features` keeps them unused, by every
-    stage and by mFSD, which takes the feature pass's choice. The one test in which a stage that
-    found its table beside the BED for itself would correct: in a fresh folder there is none.
+    """The rerun that reaches `run_features` with GC models beside the BED: run-all corrected the
+    folder, and run-all `--no-gc-correct` reuses that BED, whose models a fresh extraction would
+    have cleared. Only the setting handed to `run_features` keeps them unused, by every stage and
+    by mFSD, which takes the feature pass's choice. The one test in which a stage that found its
+    model beside the BED for itself would correct: in a fresh folder there is none. The record
+    still names the model beside the BED, and says the features were not corrected.
     """
     import krewlyzer.mfsd
 
@@ -444,25 +456,24 @@ def test_run_all_switched_off_over_its_own_folder_corrects_nothing(
         krewlyzer.mfsd,
         "mfsd_stage",
         lambda **kwargs: given.append(
-            (kwargs["correction_factors"], kwargs["correction_factors_ontarget"])
+            (kwargs["gc_model"], kwargs["gc_model_ontarget"])
         ),
     )
     out, fresh = tmp_path / "out", tmp_path / "fresh"
     _run_all(s, out, layout, variants=vcf, gc_correct=True, **ALL_STAGES)
     before = _corrected_tables(out)
     assert before, "no corrected table was written"
-    assert sorted(
-        out.glob("*.correction_factors*")
-    ), "the corrected run fitted no table"
+    assert gc_models(out), "the corrected run fitted no model"
     _run_all(s, out, layout, variants=vcf, gc_correct=False, **ALL_STAGES)
-    assert sorted(out.glob("*.correction_factors*")), "the BED was not reused: void"
-    assert given[0][0] is not None, "mFSD was given no factors with GC correction on"
+    assert gc_models(out), "the BED was not reused: void"
+    assert given[0][0] is not None, "mFSD was given no model with GC correction on"
     assert given[1] == (
         None,
         None,
     ), f"mFSD corrected with {given[1]} under --no-gc-correct"
     row = record(out)
-    assert str(row["gc_factors_offtarget"]).startswith("none:gc correction disabled")
+    assert not str(row["gc_model_offtarget"]).startswith("none")
+    assert not row["gc_correction_applied_offtarget"]
     after = _corrected_tables(out)
     still = [n for n in before if n in after and _same(before[n], after[n])]
     assert not still, f"still corrected after the switch: {still}"
@@ -476,45 +487,42 @@ def test_run_all_switched_on_over_its_own_folder_corrects(
     sample, tmp_path, caplog, layout
 ):
     """The other way: run-all `--no-gc-correct`, then run-all into the same folder. The BED it
-    reuses was extracted without a factor table, so reusing it ran uncorrected (with a warning)
+    reuses was extracted without a GC model, so reusing it ran uncorrected (with a warning)
     a run that asked for correction. It must equal a corrected run into a fresh folder.
     """
     s, _ = sample
     out, fresh = tmp_path / "out", tmp_path / "fresh"
     _run_all(s, out, layout, gc_correct=False, **ALL_STAGES)
-    assert not sorted(out.glob("*.correction_factors*"))
+    assert not gc_models(out)
     extracted = _bed_written(out)
     with caplog.at_level(logging.INFO):
         _run_all(s, out, layout, gc_correct=True, **ALL_STAGES)
-    assert _bed_written(out) != extracted, "the BED without a factor table was reused"
-    assert "has no GC factor table to correct with; extracting it again" in caplog.text
+    assert _bed_written(out) != extracted, "the BED without a GC model was reused"
+    assert "has no GC model to correct with; extracting it again" in caplog.text
     _run_all(s, fresh, layout, gc_correct=True, **ALL_STAGES)
     _assert_as(out, fresh, layout, corrected=True)
 
 
 @clean_commit
 @pytest.mark.parametrize("layout", LAYOUTS)
-def test_run_all_on_off_on_reuses_a_bed_that_has_its_tables(
+def test_run_all_on_off_on_reuses_a_bed_that_has_its_models(
     sample, tmp_path, caplog, layout
 ):
     """run-all, run-all `--no-gc-correct`, run-all, into one folder. The second run leaves the
-    tables the first fitted beside the BED (and says so in the record: extraction wrote one), so
-    the third reuses the BED and corrects with them. Extracting it again cost a whole BAM pass,
+    models the first fitted beside the BED (and the record names them still), so the third reuses the BED and corrects with them. Extracting it again cost a whole BAM pass,
     hours for a genome, and was logged as a BED "extracted without GC correction"."""
 
     s, _ = sample
     out, fresh = tmp_path / "out", tmp_path / "fresh"
     _run_all(s, out, layout, gc_correct=True, **ALL_STAGES)
     _run_all(s, out, layout, gc_correct=False, **ALL_STAGES)
-    assert sorted(
-        out.glob("*.correction_factors*")
-    ), "the switch-off left no table: void"
+    assert gc_models(out), "the switch-off left no model: void"
     extracted = _bed_written(out)
     with caplog.at_level(logging.INFO):
         _run_all(s, out, layout, gc_correct=True, **ALL_STAGES)
     assert (
         _bed_written(out) == extracted
-    ), "a BED with its factor tables was extracted again"
+    ), "a BED with its GC models was extracted again"
     assert "extracting it again" not in caplog.text
     _run_all(s, fresh, layout, gc_correct=True, **ALL_STAGES)
     _assert_as(out, fresh, layout, corrected=True)
@@ -535,7 +543,7 @@ def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
     sides = ("offtarget", "ontarget") if layout == "panel" else ("offtarget",)
     for side in sides:
         applied = bool(row[f"gc_correction_applied_{side}"])
-        assert applied is corrected, (side, row[f"gc_factors_{side}"])
+        assert applied is corrected, (side, row[f"gc_model_{side}"])
     rerun, expected = _corrected_tables(out), _corrected_tables(fresh)
     assert expected and set(rerun) == set(expected)
     differ = []
@@ -549,9 +557,21 @@ def _assert_as(out: Path, fresh: Path, layout: str, *, corrected: bool) -> None:
     assert not differ, f"the rerun is not the fresh run, exactly: {differ}"
 
 
-def _pon(path: Path, targets: Optional[Path] = None) -> Path:
+#: ``gc_models`` of a PON whose donors were corrected as no sample here is.
+OTHER_MODELS = json.dumps(
+    {
+        population: dict.fromkeys(
+            ("sha256", "reference_sha256", "territory_sha256"), "0" * 64
+        )
+        for population in POPULATIONS
+    }
+)
+
+
+def _pon(path: Path, targets: Optional[Path] = None, donor: Optional[Path] = None):
     """A PON that loads: every PON is built from GC-corrected donors (`from_outputs.gc_reason`).
-    With ``targets``, a panel PON built on them."""
+    With ``targets``, a panel PON built on them. Its donors were corrected with the models in the
+    folder ``donor``; without one, with models no sample here has."""
     from krewlyzer._core import Targets
 
     row = {
@@ -560,6 +580,7 @@ def _pon(path: Path, targets: Optional[Path] = None) -> Path:
         "assay": "xs1",
         "n_samples": 21.0,
         "krewlyzer_version": format_version(MIN_PON_VERSION),
+        "gc_models": gc_models_cell(donor, SAMPLE) if donor else OTHER_MODELS,
     }
     if targets is not None:
         row.update(
@@ -594,13 +615,15 @@ def test_a_panel_wps_score_that_fails_fails_its_stage_alone(
     out = tmp_path / "out"
     with panel_layout(s, "panel") as (s, panel), pytest.MonkeyPatch.context() as mp:
         mp.setattr(wps_pon, "apply_wps_pon", fails_for_the_panel)
-        pon = _pon(tmp_path / "p.pon.parquet", targets=s.assets.targets)
+        fmt = ["--output-format", "parquet"]
+        extracted = run_extract(s, tmp_path / "extracted", fmt, panel=True)
+        pon = _pon(
+            tmp_path / "p.pon.parquet", targets=s.assets.targets, donor=extracted
+        )
         if route == "run-all":
             code = synth_run_all(s, out, pon_model=pon, skip_pon=False, **panel)
             assert code is None, caplog.text
         else:
-            fmt = ["--output-format", "parquet"]
-            extracted = run_extract(s, out, fmt, panel=True)
             args = ["wps", "-i", extracted / f"{SAMPLE}.bed.gz", "-o", extracted]
             args += ["-s", SAMPLE, "--wps-anchors", s.assets.anchors, "-P", pon]
             args += [*mode_options(s, True), *fmt]
@@ -651,9 +674,11 @@ def test_run_all_refuses_to_score_uncorrected_features_against_a_pon(sample, tmp
     # Passing with --skip-pon, which writes them unscored (`-P` and `--skip-pon` exclude each
     # other on the CLI, so the auto-PON is the case it serves).
     from krewlyzer.core.pon_integration import refuse_uncorrected_scoring
+    from krewlyzer.pon.model import PonModel
 
-    refuse_uncorrected_scoring(object(), gc_correct=False, skip_pon=True)
-    refuse_uncorrected_scoring(object(), gc_correct=True, skip_pon=False)
+    loaded = PonModel.load(pon)
+    refuse_uncorrected_scoring(loaded, gc_correct=False, skip_pon=True)
+    refuse_uncorrected_scoring(loaded, gc_correct=True, skip_pon=False)
     refuse_uncorrected_scoring(None, gc_correct=False, skip_pon=False)
 
 
@@ -722,8 +747,7 @@ def test_a_missing_population_model_refuses_scoring(sample, tmp_path, capsys, ro
         scored = [
             f.name
             for f in refused.glob("*.parquet")
-            if not f.name.endswith(".metadata.parquet")
-            and ".correction_factors" not in f.name
+            if not f.name.endswith(".metadata.parquet") and ".gc_model." not in f.name
         ]
         assert not scored, f"a refused run wrote {scored}"
 
@@ -737,7 +761,7 @@ def test_a_missing_population_model_refuses_scoring(sample, tmp_path, capsys, ro
             )
             assert again.exit_code == 0, again.output[-2000:]
     assert (unscored / f"{SAMPLE}.{WRITES[route]}.parquet").exists()
-    assert str(record(extracted)["gc_factors_ontarget"]).startswith("none:")
+    assert str(record(extracted)["gc_model_ontarget"]).startswith("none:")
 
 
 def test_motif_and_region_mds_score_against_a_pon_after_an_uncorrected_extract(
@@ -764,9 +788,7 @@ def test_motif_and_region_mds_score_against_a_pon_after_an_uncorrected_extract(
         "--skip-target-regions",
         "--no-gc-correct",
     )
-    assert str(record(out)["gc_factors_offtarget"]).startswith(
-        "none:gc correction disabled"
-    )
+    assert record(out)["gc_model_offtarget"] == "none:gc correction disabled"
     run(
         "motif",
         *("-i", s.bam, "-r", s.reference, "-o", out, "-x", s.assets.blacklist),

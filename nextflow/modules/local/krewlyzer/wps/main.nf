@@ -19,9 +19,9 @@ process KREWLYZER_WPS {
 
     input:
     // The sample's PON, targets and WPS anchors, resolved once by INPUT_CHECK as run-all's are
-    // ([] if none). gc_factors: extract's tables, staged beside the BED ([] if none). No FASTA:
-    // `krewlyzer wps` takes no reference; extract's tables are the only GC correction it uses.
-    tuple val(meta), path(bed), path(gc_factors), path(pon), path(targets), path(wps_anchors)
+    // ([] if none). gc_models: extract's GC models, staged beside the BED ([] if none). No
+    // FASTA: `krewlyzer wps` takes no reference, and corrects with extract's models only.
+    tuple val(meta), path(bed), path(gc_models), path(pon), path(targets), path(wps_anchors)
     path wps_background
 
     output:

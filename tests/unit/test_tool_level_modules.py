@@ -314,13 +314,13 @@ def test_each_process_is_called_with_one_argument_per_input(module):
 
 #: A path input a module's command never names, and why it need not: the tool looks for it beside
 #: another input, which the entry names. It is exempt only in a tuple that declares that input:
-#: `gc_factors` in a module that reads no BED is dead.
+#: `gc_models` in a module that reads no BED is dead.
 _FOUND_BESIDE = {
     "bai": ("bam", "the BAM's index: htslib looks for it beside the BAM"),
-    "gc_factors": (
+    "gc_models": (
         "bed",
-        "extract's GC factor tables: the tool looks beside the BED, and through a linked BED "
-        "beside extraction's own (`gc_assets.resolve_gc_factors`), never by name",
+        "extract's GC models: the tool looks beside the BED, and through a linked BED beside "
+        "extraction's own (`gc_assets.resolve_gc_models`), never by name",
     ),
 }
 
@@ -467,10 +467,10 @@ _TOOL_ONLY = {
         "region_mds",
         "--silent",
     ): "logging only; run-all has no quiet mode, and no table changes",
-    # Run-all hands mFSD the factor tables its feature pass chose, inside the CLI, and takes the
+    # Run-all hands mFSD the GC models its feature pass chose, inside the CLI, and takes the
     # reference as `-r`, which `flags` does not read.
-    ("mfsd", "--correction-factors"): "run-all hands mFSD the feature pass's tables",
-    ("mfsd", "--correction-factors-ontarget"): "as --correction-factors",
+    ("mfsd", "--gc-model"): "run-all hands mFSD the feature pass's models",
+    ("mfsd", "--gc-model-ontarget"): "as --gc-model",
     ("mfsd", "--reference"): "run-all's module passes the reference as `-r`",
 }
 
@@ -572,7 +572,7 @@ def _refusal() -> str:
 
 def test_tool_level_refuses_a_sample_run_all_published():
     """Every module publishes into `{outdir}/{sample}/`, so over a run-all sample tool-level mode
-    replaced the BED, the factor tables and the feature tables under run-all's record, which
+    replaced the BED, the GC models and the feature tables under run-all's record, which
     still said `ran`. Each task starts in an empty work folder and never sees the published
     folder, so the CLI's refusal cannot fire: the subworkflow lists that folder for a record, in
     every format the record is written in, and stops when it finds one."""

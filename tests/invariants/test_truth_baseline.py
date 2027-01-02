@@ -28,10 +28,6 @@ pytestmark = [pytest.mark.invariant, pytest.mark.rust]
 #: Cases where extraction deviates from the truth, and the gc of each row it
 #: writes at the case's interval.
 KNOWN_DEVIATIONS = {
-    # gc is 0.0 where the insert has no A/C/G/T base to resolve it. Nothing tells
-    # that 0.0 from a measured one.
-    "all_n_insert": [0.0],
-    "contig_absent_from_fasta": [0.0],
     # Lost: a fragment is written from its R1 alone. The same fault in R2
     # (mate_missing, mate_low_mapq) loses no fragment.
     "r1_missing": [],
@@ -92,7 +88,7 @@ def test_how_each_cases_reads_joined_is_counted(sample):
         max_len=1000,
         require_proper_pair=False,
         silent=True,
-    )[7]
+    )[5]
     expected = Counter(row["joined"] for row in sample.truth)
     assert set(expected) == {
         "pairs_agree",
@@ -116,8 +112,15 @@ NOT_IN_THE_FILE = {
     "family_source",
     "reference_available",
 }
-#: Columns every case has alike. ``test_extraction_rules.py`` varies them.
-ALIKE = {"left_reverse", "right_reverse", "proper_pair", "is_duplicate"}
+#: Columns every case has alike. ``test_extraction_rules.py`` varies the reads' own, and
+#: ``test_gc_model_writes.py`` the captured repeats.
+ALIKE = {
+    "left_reverse",
+    "right_reverse",
+    "proper_pair",
+    "is_duplicate",
+    "captured_repeat",
+}
 
 
 def _as_exported(name, value):
@@ -174,6 +177,7 @@ def test_the_export_holds_the_truth_of_every_fragment(sample):
         # Its cases come from two consensus callers.
         "bases_trimmed": "mixed",
         "family_source": "mixed",
+        "gc_count_trim": "10",
         "row_group_rows": "1000000",
         "sort_key": "contigs in the BAM's order; start; read 1's place in the BAM",
     }

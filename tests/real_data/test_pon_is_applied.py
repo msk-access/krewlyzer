@@ -31,7 +31,6 @@ EXPECTED_PON_COLUMNS = {
     ".MDS.gene.parquet": ["mds_z"],
     ".TFBS.parquet": ["z_score"],
     ".ATAC.parquet": ["z_score"],
-    ".correction_factors.parquet": ["expected"],
 }
 
 

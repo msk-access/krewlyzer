@@ -1,8 +1,8 @@
 """Drive the real `build-pon` CLI over a synthetic sample, or over the whole synthetic cohort.
 
-`synth_build_pon` builds from one synthetic sample. No GC factor can be fitted for its genome, so a
-build stops at the first donor's missing GC factor table -- after extraction has written the
-donor's BED into `--keep-sample-outputs`. Extraction starts only once the bundled GC reference is
+`synth_build_pon` builds from one synthetic sample. It has too few fragments to fit a GC model, so a
+build stops at the first donor's missing model -- after extraction has written the donor's BED into
+`--keep-sample-outputs`. Extraction starts only once the bundled lists its GC models leave out are
 found, so a test that reads that BED is `requires_data`. Tests of it are about what extraction
 applied, so they read that BED and not the exit code, unless the build is refused before
 extraction.
@@ -128,17 +128,21 @@ BUILD_PON_FILTERS = {"require_proper_pair": False}
 
 
 def bed_donor(
-    sample: SynthSample, folder: Path, blacklist, *, record: bool = True, **filters
+    sample: SynthSample,
+    folder: Path,
+    blacklist,
+    *,
+    name: str = "BEDDONOR",
+    record: bool = True,
+    **filters,
 ) -> Path:
-    """A donor BED as `extract` leaves it: `{name}.bed.gz` beside its record, extracted with
+    """A donor BED as `extract` leaves it: ``{name}.bed.gz`` beside its record, extracted with
     the file ``blacklist`` (None for none) and the read filters build-pon extracts with, or ``filters``.
 
-    Its record says extraction fitted an off-target GC factor table, as a fitted extraction's
-    does. The synthetic genome fits none, so none is beside it: the build judges a BED donor's
-    record before it reads any donor, and only the record is read then.
+    Its record names an off-target GC model, as a fitted extraction's does. The sample has too few
+    fragments to fit one, so none is beside it: the build judges a BED donor's record before it
+    reads any donor, and only the record is read then.
     """
-    from krewlyzer.core.gc_assets import GcFactorsChoice, factor_table_path
-    from krewlyzer.core.output_provenance import gc_fields
     from krewlyzer.core.sample_processor import extract_sample, write_extraction_outputs
 
     result = extract_sample(
@@ -148,32 +152,24 @@ def bed_donor(
         blacklist=None if blacklist is None else Blacklist.read(blacklist),
         write_bed=True,
         output_dir=folder,
-        sample_name="BEDDONOR",
+        sample_name=name,
+        gc_correct=False,
         **{**BUILD_PON_FILTERS, **filters},
     )
-    write_extraction_outputs(result, folder, compute_gc_factors=False)
-    fitted = GcFactorsChoice(factor_table_path(folder, "BEDDONOR", "off_target"), "tsv")
-    edit_record(
-        folder / "BEDDONOR.bed.gz",
-        gc_correction_computed=True,
-        **gc_fields(
-            {
-                "off_target": fitted,
-                "on_target": GcFactorsChoice(None, "none", "not panel mode"),
-            }
-        ),
-    )
+    write_extraction_outputs(result, folder)
+    bed = folder / f"{name}.bed.gz"
+    edit_record(bed, gc_model_offtarget="0" * 64, gc_correction_applied_offtarget=True)
     if not record:
-        for written in folder.glob("BEDDONOR.metadata.*"):
+        for written in folder.glob(f"{name}.metadata.*"):
             written.unlink()
-    return folder / "BEDDONOR.bed.gz"
+    return bed
 
 
 def edit_record(bed: Path, drop: Sequence[str] = (), **columns) -> None:
     """Remove ``drop`` from the record `bed_donor` wrote beside ``bed``, and set ``columns``."""
     import pandas as pd
 
-    path = bed.parent / "BEDDONOR.metadata.tsv"
+    path = bed.parent / f"{bed.name.removesuffix('.bed.gz')}.metadata.tsv"
     frame = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
     frame = frame.drop(columns=list(drop))
     for column, value in columns.items():
@@ -182,10 +178,11 @@ def edit_record(bed: Path, drop: Sequence[str] = (), **columns) -> None:
 
 
 def build_with_a_bed_donor(
-    sample: SynthSample, tmp_path: Path, bed: Path, caplog, *extra
+    sample: SynthSample, tmp_path: Path, bed: Path, caplog, *extra, beds=()
 ):
-    """`build-pon` in ``tmp_path / "build"`` on the sample's BAM and the donor ``bed``, with the
-    sample's blacklist. Returns the CLI result and the build's log."""
+    """`build-pon` in ``tmp_path / "build"`` on the sample's BAM and the donor ``bed``, with any
+    further ``beds`` and the sample's blacklist. Returns the CLI result and the build's log.
+    """
     with caplog.at_level(logging.INFO, logger="build-pon"):
         result = synth_build_pon(
             sample,
@@ -193,6 +190,6 @@ def build_with_a_bed_donor(
             "--exclude-regions",
             sample.assets.blacklist,
             *extra,
-            donors=[bed],
+            donors=[bed, *beds],
         )
     return result, caplog.text

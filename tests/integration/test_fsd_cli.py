@@ -21,7 +21,7 @@ def sample_bedgz(tmp_path):
         for i in range(20):
             start = 1000 + i * 100
             length = 150 + (i % 5) * 20  # Varying sizes
-            f.write(f"chr1\t{start}\t{start + length}\t0.50\n")
+            f.write(f"chr1\t{start}\t{start + length}\t0.50\t{length // 2 - 10}\t0\n")
 
     bedgz = tmp_path / "sample.bed.gz"
     pysam.tabix_compress(str(bed), str(bedgz), force=True)

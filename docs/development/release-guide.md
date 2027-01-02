@@ -248,7 +248,7 @@ Stamping a model that predates the change would launder exactly the
 incompatibility the floor exists to catch.
 
 Raising it also refuses, when scored against a PON, every sample an older release
-extracted: its GC factor tables are held to the same floor, by the release recorded
+extracted: its GC models are held to the same floor, by the release recorded
 beside its BED. Cohorts scored against the rebuilt PONs are re-extracted, not only
 re-scored.
 

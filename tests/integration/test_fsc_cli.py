@@ -18,10 +18,10 @@ def sample_bedgz(tmp_path):
     bed = tmp_path / "sample.bed"
     with open(bed, "w") as f:
         # Fragments in different size categories
-        f.write("chr1\t100\t180\t0.45\n")  # 80bp - ultra-short
-        f.write("chr1\t200\t340\t0.50\n")  # 140bp - short
-        f.write("chr1\t400\t600\t0.48\n")  # 200bp - intermediate
-        f.write("chr1\t700\t1000\t0.52\n")  # 300bp - long
+        f.write("chr1\t100\t180\t0.45\t27\t0\n")  # 80bp - ultra-short
+        f.write("chr1\t200\t340\t0.50\t60\t0\n")  # 140bp - short
+        f.write("chr1\t400\t600\t0.48\t86\t0\n")  # 200bp - intermediate
+        f.write("chr1\t700\t1000\t0.52\t146\t0\n")  # 300bp - long
 
     bedgz = tmp_path / "sample.bed.gz"
     pysam.tabix_compress(str(bed), str(bedgz), force=True)

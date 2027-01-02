@@ -41,7 +41,7 @@ features.
 
 | Command | Purpose |
 |---------|---------|
-| [`validate`](#validate) | Check input **assets** before a run — BEDs, anchors, GC factors |
+| [`validate`](#validate) | Check input **assets** before a run — BEDs, anchors, GC models |
 | [`describe-output`](#describe-output) | What is in each output file — shape, columns, ranges |
 | [`report`](#report) | Single-sample HTML report: verdict, charts, interpretation |
 | [`validate-output`](#validate-output) | Check one sample against the output contract |
@@ -73,7 +73,7 @@ krewlyzer validate --gene-bed my_genes.bed          # one custom file
 | `--arms-bed` | Chromosome arms: chrom, start, end, arm |
 | `--wps-anchors` | WPS anchors, BED6 |
 | `--ocr-file` | OCF open-chromatin regions |
-| `--gc-factors` | GC correction factor table (`.parquet`, `.tsv.gz` or `.tsv`; six columns) |
+| `--gc-model` | A [GC model](../reference/output-files.md#gc-models) `extract` wrote |
 | `--bin-file` | Genomic bins, BED3 |
 
 Use `-G` before reporting a bundled-asset problem: a partial `git lfs pull`
@@ -173,10 +173,10 @@ the OCF `.sync` tables are the exception: kreview does not read them, but every
 run with OCF writes the genome-wide table and its `.sync`, and the on- and
 off-target `.sync` come with the on- and off-target summaries kreview reads, so
 an absent one is an ERROR. A run without targets writes no on- or off-target
-table, and is reported missing them all the same. Nine tables have no
+table, and is reported missing them all the same. Ten tables have no
 column rules yet and are only listed: `mFSD`, `FSC.regions.e1only`, `fsc_counts`,
-`fsc_counts.ontarget`, `correction_factors`, and the TFBS and ATAC `.sync` tables
-and their on-target copies. All but `fsc_counts` and `correction_factors` belong to
+`fsc_counts.ontarget`, the two GC models, and the TFBS and ATAC `.sync` tables
+and their on-target copies. All but `fsc_counts`, its copy and the GC models belong to
 a stage, and a run that did not run that stage is not asked for them.
 
 Every name column a table has (`chrom`, `gene`, `tissue` and the rest of
@@ -332,9 +332,12 @@ appear.
 Every run resolves its PON and loads it before any work, and stops on one it cannot score
 against: a `--pon-model` that is not there, a PON it cannot load, one older than the version
 floor ([Version compatibility](../reference/pon-models.md#version-compatibility)), one built
-for another assay, or one built on other targets than the run's. `check-pon` takes run-all's PON
-and targets options, resolves them and loads the PON by the same code, and makes that refusal
-once, so a pipeline can make it before any sample starts: the
+for another assay, one built on other targets than the run's, or one that does not name the GC
+models its donors were corrected with
+([GC model compatibility](../reference/pon-models.md#gc-model-compatibility)). `check-pon` takes
+run-all's PON and targets options, resolves them and loads the PON by the same code, and makes that
+refusal once, so a pipeline can make it before any sample starts. It cannot compare a sample's own
+GC models, which extraction fits: each sample is held to them once it is extracted. The
 Nextflow pipeline runs it before any sample, and a refusal stops the run. Refused by each sample
 instead, a retry-then-ignore policy turned it into a run that finished with no samples.
 
