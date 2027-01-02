@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -1680,10 +1680,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#gc-reference-assets" class="md-nav__link">
+  <a href="#gc-assets" class="md-nav__link">
     <span class="md-ellipsis">
       
-        GC Reference Assets
+        GC Assets
       
     </span>
   </a>
@@ -1807,10 +1807,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#dual-correction-factor-files" class="md-nav__link">
+  <a href="#two-gc-models" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Dual Correction Factor Files
+        Two GC Models
       
     </span>
   </a>
@@ -2664,10 +2664,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#gc-reference-assets" class="md-nav__link">
+  <a href="#gc-assets" class="md-nav__link">
     <span class="md-ellipsis">
       
-        GC Reference Assets
+        GC Assets
       
     </span>
   </a>
@@ -2791,10 +2791,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#dual-correction-factor-files" class="md-nav__link">
+  <a href="#two-gc-models" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Dual Correction Factor Files
+        Two GC Models
       
     </span>
   </a>
@@ -2966,13 +2966,16 @@
 <li><strong>Coverage Splitting</strong>: On-target fragments behave differently than off-target fragments</li>
 </ol>
 <p>Panel mode addresses both by:
-- Correcting each fragment with its own population's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model: off-target fragments with one fitted on them against the genome's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>, on-target fragments with one fitted on them against the targets' <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>
+- Correcting each fragment with its own population's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model: off-target fragments with one fitted against the genome away from the targets, on-target fragments with one fitted against the targets
 - Computing <strong>dual baselines</strong> for on-target and off-target regions separately</p>
 <h2 id="enabling-panel-mode">Enabling Panel Mode</h2>
-<h3 id="gc-reference-assets"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Reference Assets</h3>
-<p>A panel needs no <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> assets of its own. The genome's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference, shipped for GRCh37 and GRCh38,
-is what the off-target model is fitted against; the on-target model is fitted at extraction, against the fragments the panel's targets
-could yield. A new panel needs only its targets <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.</p>
+<h3 id="gc-assets"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Assets</h3>
+<p>XS1 and XS2 on hg19 come with the list of repeats their probes also capture, and with the counts the
+off-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model is fitted against. That model leaves those repeats out, and an off-target fragment
+on one <a href="../gc-correction/#how-it-works">counts as 1</a>. Another panel needs only its
+targets <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>: its off-target model is then fitted without such a list, which the log says, and weighs
+every off-target fragment. Each run makes the counts, which takes minutes, unless
+<a href="../gc-correction/#building-gc-reference-assets"><code>build-gc-reference</code></a> has saved them.</p>
 <h3 id="at-pon-build-time">At <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> Build Time</h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>krewlyzer<span class="w"> </span>build-pon<span class="w"> </span>samples.txt<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">    </span>--assay<span class="w"> </span>msk-access-v2<span class="w"> </span><span class="se">\</span>
@@ -3121,27 +3124,28 @@ for all of its donors.</p>
 <p>Each population has its own <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model because:
 - On-target fragments carry the probes' capture <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias, which off-target fragments do not
 - The targets' <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> composition is not the genome's, so the on-target model is fitted against the
-  fragments its targets could yield, and the off-target one against the genome's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference</p>
-<h3 id="dual-correction-factor-files">Dual Correction Factor Files</h3>
-<p>In panel mode, <code>krewlyzer extract</code> generates TWO correction factor files:</p>
+  windows that overlap a target, and the off-target one against the genome 1,000 bases and more from
+  one, without the repeats the probes also capture</p>
+<h3 id="two-gc-models">Two <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Models</h3>
+<p>In panel mode, <code>krewlyzer extract</code> writes two <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models:</p>
 <table>
 <thead>
 <tr>
 <th>File</th>
-<th>Source</th>
-<th>Used For</th>
+<th>Fitted on</th>
+<th>Weights</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>{sample}.correction_factors.tsv</code></td>
+<td><code>{sample}.gc_model.parquet</code></td>
 <td>Off-target fragments</td>
-<td>Primary biomarker analysis</td>
+<td>Every fragment that touches no target</td>
 </tr>
 <tr>
-<td><code>{sample}.correction_factors.ontarget.tsv</code></td>
+<td><code>{sample}.gc_model.ontarget.parquet</code></td>
 <td>On-target fragments</td>
-<td>Copy number, variant calling</td>
+<td>Every fragment that touches a target</td>
 </tr>
 </tbody>
 </table>
@@ -3206,9 +3210,9 @@ table only, from every fragment:</p>
 background hold the off-target fragments, over the anchors and elements no captured one reaches.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>Each fragment is corrected with its own population's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> table: on-target fragments with
-<code>.correction_factors.ontarget.*</code> (any format), every other fragment with
-<code>.correction_factors.*</code>. See <a href="../gc-correction/#panel-data-target-regions"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction</a>.</p>
+<p>Each fragment is corrected with its own population's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model: on-target fragments with
+<code>.gc_model.ontarget.parquet</code>, every other fragment with
+<code>.gc_model.parquet</code>. See <a href="../gc-correction/#panel-data-target-regions"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction</a>.</p>
 </div>
 <p><strong>Note on <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr></strong>: <code>.OCF.tsv</code> holds the off-target fragments and <code>.OCF.ontarget.tsv</code> the on-target ones, over the same <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> regions. See <a href="../../features/regulatory/ocf/#panel-mode"><abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> Feature</a> for details.</p>
 <p><strong>Note on <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>/<abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr></strong>: 
@@ -3341,7 +3345,7 @@ features unscored. See <a href="../../reference/pon-models/#targets-compatibilit
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 15:01:42 UTC"><span class="timeago" datetime="2026-12-31T15:01:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 15:01:42 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 16:11:22 UTC"><span class="timeago" datetime="2027-01-01T16:11:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 16:11:22 UTC">2027-01-01</span>
   </span>
 
     

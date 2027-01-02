@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -2264,38 +2264,16 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#gc-factors-tsv" class="md-nav__link">
+  <a href="#gc-model" class="md-nav__link">
     <span class="md-ellipsis">
       
-        GC Factors table
+        GC Model
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="GC Factors table">
+    <nav class="md-nav" aria-label="GC Model">
       <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#format_7" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Format
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#example_6" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Example
-      
-    </span>
-  </a>
-  
-</li>
         
           <li class="md-nav__item">
   <a href="#used-by_6" class="md-nav__link">
@@ -3252,38 +3230,16 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#gc-factors-tsv" class="md-nav__link">
+  <a href="#gc-model" class="md-nav__link">
     <span class="md-ellipsis">
       
-        GC Factors table
+        GC Model
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="GC Factors table">
+    <nav class="md-nav" aria-label="GC Model">
       <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#format_7" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Format
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#example_6" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Example
-      
-    </span>
-  </a>
-  
-</li>
         
           <li class="md-nav__item">
   <a href="#used-by_6" class="md-nav__link">
@@ -3447,10 +3403,10 @@
 <td><code>chr1\t500\t800\tLiver</code></td>
 </tr>
 <tr>
-<td><a href="#gc-factors-tsv"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Factors table</a></td>
-<td>length_bin_min, length_bin_max, gc_percent, observed, expected, correction_factor</td>
-<td><code>--correction-factors</code>, <code>validate --gc-factors</code></td>
-<td><code>170\t175\t50\t100\t90\t1.25</code></td>
+<td><a href="#gc-model"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model</a></td>
+<td>Parquet, as <code>extract</code> wrote it</td>
+<td><code>mfsd --gc-model</code>, <code>mfsd --gc-model-ontarget</code>, <code>validate --gc-model</code></td>
+<td></td>
 </tr>
 </tbody>
 </table>
@@ -3889,82 +3845,34 @@ anchors, all with a target within reach, stops the run.</p>
 <li><code>--atac-regions</code> - <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr>-seq peaks</li>
 </ul>
 <hr>
-<h2 id="gc-factors-tsv"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Factors table</h2>
-<p>The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction factors <code>extract</code> and <code>run-all</code> write as <code>{sample}.correction_factors.*</code>
-(and <code>.ontarget.*</code> in panel mode): <code>.parquet</code>, <code>.tsv.gz</code> or <code>.tsv</code>, per <code>--output-format</code> and
-<code>--compress</code>. Any of the three is accepted wherever a factor table is read.</p>
-<h3 id="format_7">Format</h3>
-<table>
-<thead>
-<tr>
-<th>Column</th>
-<th>Type</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>length_bin_min</code></td>
-<td>int</td>
-<td>Fragment-length bin start (bp); bins are 5 bp, 60-999</td>
-</tr>
-<tr>
-<td><code>length_bin_max</code></td>
-<td>int</td>
-<td>Bin end, exclusive</td>
-</tr>
-<tr>
-<td><code>gc_percent</code></td>
-<td>int</td>
-<td>Fragment <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>, rounded to a whole percent (0-100)</td>
-</tr>
-<tr>
-<td><code>observed</code></td>
-<td>int</td>
-<td>The sample's fragment count in this cell</td>
-</tr>
-<tr>
-<td><code>expected</code></td>
-<td>int</td>
-<td>The reference count for this cell (<code>gc_reference</code> asset)</td>
-</tr>
-<tr>
-<td><code>correction_factor</code></td>
-<td>float</td>
-<td>The weight a fragment in this cell contributes</td>
-</tr>
-</tbody>
-</table>
-<p>Columns are matched by name. A table that has no factor rows, misses a column or carries a
-non-finite factor is refused, not silently treated as "no correction".</p>
-<h3 id="example_6">Example</h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>length_bin_min  length_bin_max  gc_percent  observed    expected    correction_factor
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>170 175 45  1532    1490    0.9731
-<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>170 175 50  1688    1520    0.9004
-</code></pre></div>
+<h2 id="gc-model"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Model</h2>
+<p>The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models <code>extract</code> and <code>run-all</code> write as <code>{sample}.gc_model.parquet</code> and, for a panel,
+<code>{sample}.gc_model.ontarget.parquet</code> (<a href="../output-files/#gc-models">columns</a>). Always Parquet. The file's
+metadata names what the model was fitted against and how. A file without it, one cut short, or one whose
+rows contradict each other is refused, not silently treated as "no correction".</p>
 <h3 id="used-by_6">Used By</h3>
 <ul>
 <li>Every feature step that corrects (<code>run-all</code>, the tools on the unified pipeline, and
-  <code>region-entropy</code>): the tables <code>extract</code> wrote beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>. No option names another.</li>
-<li><code>--correction-factors</code> and <code>--correction-factors-ontarget</code> (<code>mfsd</code>).</li>
-<li><code>--gc-factors</code> (<code>validate</code>): checks a table.</li>
+  <code>region-entropy</code>): the models <code>extract</code> wrote beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>. No option names another.</li>
+<li><code>--gc-model</code> and <code>--gc-model-ontarget</code> (<code>mfsd</code>).</li>
+<li><code>--gc-model</code> (<code>validate</code>): checks one.</li>
 </ul>
 <hr>
 <h2 id="compression-support">Compression Support</h2>
 <p>All <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> files can be gzip-compressed (<code>.bed.gz</code>). Krewlyzer automatically detects and handles compression.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># Both work</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>krewlyzer<span class="w"> </span>validate<span class="w"> </span>--arms-bed<span class="w"> </span>my_arms.bed
-<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>krewlyzer<span class="w"> </span>validate<span class="w"> </span>--arms-bed<span class="w"> </span>my_arms.bed.gz
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="c1"># Both work</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>krewlyzer<span class="w"> </span>validate<span class="w"> </span>--arms-bed<span class="w"> </span>my_arms.bed
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>krewlyzer<span class="w"> </span>validate<span class="w"> </span>--arms-bed<span class="w"> </span>my_arms.bed.gz
 </code></pre></div>
 <hr>
 <h2 id="validation">Validation</h2>
 <p>Validate your files before analysis:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="c1"># Validate specific files</span>
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>krewlyzer<span class="w"> </span>validate<span class="w"> </span>--gene-bed<span class="w"> </span>my_genes.bed
-<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>krewlyzer<span class="w"> </span>validate<span class="w"> </span>--arms-bed<span class="w"> </span>my_arms.bed<span class="w"> </span>--wps-anchors<span class="w"> </span>my_anchors.bed
-<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>
-<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="c1"># Validate bundled assets</span>
-<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>krewlyzer<span class="w"> </span>validate<span class="w"> </span>--genome<span class="w"> </span>hg19
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># Validate specific files</span>
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>krewlyzer<span class="w"> </span>validate<span class="w"> </span>--gene-bed<span class="w"> </span>my_genes.bed
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>krewlyzer<span class="w"> </span>validate<span class="w"> </span>--arms-bed<span class="w"> </span>my_arms.bed<span class="w"> </span>--wps-anchors<span class="w"> </span>my_anchors.bed
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="c1"># Validate bundled assets</span>
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>krewlyzer<span class="w"> </span>validate<span class="w"> </span>--genome<span class="w"> </span>hg19
 </code></pre></div>
 <p>If validation fails, you'll see:
 - Expected format and columns
@@ -3995,7 +3903,7 @@ non-finite factor is refused, not silently treated as "no correction".</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 22, 2026 20:52:22 UTC"><span class="timeago" datetime="2026-12-22T20:52:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 22, 2026 20:52:22 UTC">2026-12-22</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 16:45:41 UTC"><span class="timeago" datetime="2026-12-31T16:45:41+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 16:45:41 UTC">2026-12-31</span>
   </span>
 
     

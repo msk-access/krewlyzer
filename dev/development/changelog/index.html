@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -3251,7 +3251,7 @@
 <h3 id="added">Added</h3>
 <ul>
 <li><strong><code>--fragment-export</code> on <code>extract</code> and <code>run-all</code>: a file with a row for each fragment (#92).</strong>
-<code>{sample}.fragments.parquet</code> has one row for each line of the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, in its order, and 48 columns
+<code>{sample}.fragments.parquet</code> has one row for each line of the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, in its order, and 50 columns
   with what the fragment's two reads say of it: how they joined, their spans, indels, MAPQ, base
   quality, <code>NM</code> and <code>AS</code>; the soft- and hard-clipped bases at each end; the first 8 bases of each
   read, and how many differ from the reference; the raw reads of each strand behind a consensus read
@@ -3273,30 +3273,48 @@
   Marianas trimmed their reads, and <code>end_motif_source</code>: <code>reads</code>, <code>reference</code>, <code>mixed</code> when the
   EndMotif tables hold letters of both, or <code>none</code> when they hold no motif. <code>validate-output</code>
   reports a sample where only some fragments were restored, or where the two disagree.</li>
-<li><strong>A <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model by exact fragment length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count, which no feature uses yet (#92).</strong> No output
-  changes. <code>gc_model.rs</code> fits one weight per length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count, against every window of the
-  regions the fragments were counted over (<code>gc_reference.rs</code>, <code>ExpectedTable</code>), smoothed over
+<li><strong>A <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model by exact fragment length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count (#92).</strong> Every <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-corrected feature uses it (see
+  Changed). <code>gc_model.rs</code> fits one weight per length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count, against every window of the
+  regions the fragments were counted over (<code>gc_reference.rs</code>, <code>ExpectedTable</code>; off target, from 1,000
+  bases past a target on, where capture is over), smoothed over
   neighbouring lengths and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> counts: over more of them where fewer than 2,512 fragments are behind
   a length. It covers 40-1,000 bp. A length keeps its total weight, or, where it borrows, the
-  fragments behind it keep theirs. Today's factors do not: on one length bin with genome-shaped
+  fragments behind it keep theirs. The factors it replaces did not: on one length bin with genome-shaped
   expected counts, a moderate <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias (<code>exp(4 GC)</code>) raises the bin's total by 21% at 100,000
   fragments and 39% at 10,000,000. A fragment the model cannot place, one with an N in its trimmed
-  window among them, has no weight. Today's code ignores the N and looks up a factor by the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> of
-  the other bases; it gives 1 where its table has no entry.
+  window among them, has no weight. The factors ignored the N and went by the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> of
+  the other bases, and a fragment without an entry in the table weighed 1.
   On a synthetic 600 kb reference, an injected bias is recovered within 5% in cells holding 99.2% of
   2,000,000 fragments; at a tenth of that depth, 97.9%, short of the 98% asked for, which a test
   pins. <code>docs/guides/gc-correction.md</code> describes the model.
   The data folder gains what it leaves out of its regions: for a whole genome, the places a
   100-base read cannot be placed in (hg19 and hg38, from UCSC's tracks); for XS1 and XS2, the
-  off-target repeats their probes also capture (hg19). It also gains the counted windows of XS1,
+  off-target repeats their probes also capture (hg19), on chromosomes 1-22, X and Y, with the 375
+  families they are of (<code>captured_families.txt</code>, <code>scripts/add_captured_repeats.py</code>). It also gains the counted windows of XS1,
   XS2 and whole genomes on hg19, so that a run need not count them.</li>
+<li><strong>Extraction fits that <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model for each population of fragments (#92).</strong> With <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction on it
+  writes <code>{sample}.gc_model.parquet</code> and, for a panel, <code>{sample}.gc_model.ontarget.parquet</code>, fitted on
+  the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s own lines, and warns of a population without one, with the reason. The record gains, for
+  each population, the model's hash or <code>none:&lt;reason&gt;</code>, how many fragments it was fitted on and has
+  no weight for, and three shares that say where the fit is thin; and <code>gc_mask</code>, the list its
+  regions leave out. Without a saved count of the model's windows (hg38, or targets krewlyzer does
+  not ship) the run counts them, which takes minutes for a whole genome;
+  <code>krewlyzer build-gc-reference</code> saves them.</li>
 <li><strong>Simulated BAMs with known answers, and extraction scored on them (#92).</strong> Each of 31 fragments
   is one case extraction can get wrong (<code>tests/invariants/truth.py</code>): clips, indels, either mate
   missing or of low MAPQ, mates across a chunk boundary, end-motif mismatches, family tags, a
   target's edge, an insert of N only, a contig the FASTA lacks. Extraction places 29 of them
   correctly. It loses the two whose R1 is missing or of low MAPQ, because it writes a fragment from
-  its R1 alone; the same fault in R2 loses no fragment. For the insert of N and the absent contig it
-  writes a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> of 0.0, though they have none. All four are pinned, so a fix has to say so.</li>
+  its R1 alone; the same fault in R2 loses no fragment. Both are pinned, so a fix has to say so.</li>
+<li><strong>A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> names the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models its donors were corrected with, and scores only samples corrected with
+  the same (#92, breaking).</strong> build-pon stops when its donors' models differ, saying how many have
+  each, and writes the ones they agree on into the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> (<code>gc_models</code>). A sample corrected with others
+  was scored all the same, under <code>pon_applied=True</code>. run-all, the tools on the unified pipeline and
+  <code>region-entropy</code> now refuse it before any table is scored, and say whether the models differ in
+  the reference, in the regions they are fitted on, or in how they are fitted. For that the record
+  gains <code>gc_reference_sha256</code>, <code>gc_territory_offtarget</code> and <code>gc_territory_ontarget</code>. A <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> that
+  names no models is refused before any work, by run-all and by <code>check-pon</code>, which is every <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>
+  built before this one: rebuild it, pass <code>--skip-pon</code>, or set <code>KREWLYZER_ALLOW_OLD_PON=1</code>.</li>
 <li><strong>build-pon admits only donors made by its own code, and the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> records the commit (#99).</strong>
   A donor folder or a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> whose record names another commit, names none (a package built
   without one, or a source tree git could not name), says its code had uncommitted changes, or
@@ -3399,6 +3417,12 @@
 </ul>
 <h3 id="removed">Removed</h3>
 <ul>
+<li><strong>The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables and all that read them (#92, breaking).</strong> <code>{sample}.correction_factors.*</code> and
+  its <code>.ontarget</code> copy are no longer written, and with them go <code>mfsd --correction-factors</code>,
+  <code>--correction-factors-ontarget</code> and <code>-F</code>, <code>validate --gc-factors</code>, the <code>gc_factors</code> section of
+  <code>features.json</code>, the record's <code>gc_correction_computed</code> and <code>gc_factors_*</code>, and the data folder's
+  <code>ref_genome_GC_*.parquet</code> and <code>valid_regions_*.bed.gz</code>. The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models take their place (see Changed).
+  Tables an earlier version left in a folder stay there, and nothing reads them.</li>
 <li><strong><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> code nothing called.</strong> <code>gc_correction::correct_gc_bias</code> and <code>correct_gc_bias_wps</code>, a LOESS
   correction per region, with their tests, and <code>gc_reference::GcCorrectionFactors</code>, a factor table
   nothing built or read, with <code>get_length_bin_index</code>, which only it called. No output changes.</li>
@@ -3498,10 +3522,42 @@
   CLI's app is now the only one, and <code>tests/unit/test_cli_tracebacks.py</code> covers it.</p>
 <h3 id="changed">Changed</h3>
 <ul>
+<li><strong>Every <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-corrected feature uses the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model; the LOESS factors are gone (#92, breaking).</strong> <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>,
+  <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, <abbr title="Transcription Factor Binding Sites - DNA sequences bound by TFs">TFBS</abbr>, <abbr title="Assay for Transposase-Accessible Chromatin - Open chromatin assay">ATAC</abbr>, gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> weight a fragment by its exact length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count, with
+  the model of its own population (<code>gc_models.rs</code>, <code>GcModels::weight</code>). <strong>Every <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-weighted value
+  changes, and values from before and after cannot be compared: extract samples again.</strong> What else
+  changes:</li>
+<li>A fragment without a weight (an unknown base among those counted, or a length outside 40-1,000 bp)
+    is left out of <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-weighted values. It counted as 1. <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>'s raw counts still hold it, and the record
+    says how many there were.</li>
+<li><strong>XS1 and XS2: off target, a fragment on a repeat that the probes also capture counts as 1.</strong> How
+    many such fragments a sample holds follows the capture, which differs several-fold between samples,
+    and the off-target model is fitted on other DNA. Most off-target fragments of these panels are on
+    such repeats. <code>krewlyzer mfsd</code> finds the list by <code>--assay</code>, and warns without one.</li>
+<li>A model needs 25,000 fragments for a whole genome or off target, and 100,000 on target. Below that
+    the population has none.</li>
+<li>Gene <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> of a whole genome is corrected, with the genome-wide model.</li>
+<li>A population without a model is warned about once for each run, with the reason, by whichever
+    command finds it. A model whose hash is not the one the sample's record names stops the run.</li>
+<li>The record names the models (<code>gc_model_*</code>), and <code>gc_correction_applied_*</code> says whether the features
+    were corrected with them. <code>build-pon</code> refuses a donor whose record names none.</li>
+<li><code>krewlyzer mfsd</code> takes <code>--gc-model</code> and <code>--gc-model-ontarget</code>, and <code>krewlyzer validate</code> takes
+    <code>--gc-model</code>.</li>
+<li>Entries of this section that speak of <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables describe what the models replaced. Their
+    rules hold for the models: only extraction fits one, beside its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and none outlives that <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.</li>
+<li><strong>The fragment <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> has two more columns, and a fragment of unknown <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> no longer has <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> 0 (#92,
+  breaking).</strong> <code>captured_repeat</code> is 1 where the fragment shares a base with a repeat that the panel's
+  probes also capture. <code>gc_count</code> is how many of the fragment's bases are G or C,
+  without the outer 10 on each side: with the length, what the new <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model looks a fragment up by.
+  It is <code>.</code> where the reference does not know one of those bases. The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> fraction beside it is <code>NA</code>
+  where the reference knows none of the fragment's bases; it was 0, which nothing told from a
+  measured 0. <code>mean_gc</code> in <code>fsc_counts</code> leaves such fragments out, and is empty for a bin without a
+  known <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>, where it was 0. <strong>A <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> of an earlier version is refused: extract the sample again.</strong> A
+  line that cannot be read is an error that names it. Such lines were skipped, or counted at <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> 0,
+  without a word. <code>{sample}.fragments.parquet</code> has both columns too.</li>
 <li><strong><code>build-gc-reference</code> counts what the new <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model is fitted against (breaking).</strong> It writes one
   file, <code>{genome}.{assay}.gc_expected.parquet</code>, in place of <code>valid_regions_{genome}.bed.gz</code> and
-  <code>ref_genome_GC_{genome}.parquet</code>, which stay shipped for today's factors until the model replaces
-  them. <code>--genome</code>, <code>--assay</code> and <code>--target-regions</code> say which regions it is for; <code>--bin-size</code> and
+  <code>ref_genome_GC_{genome}.parquet</code>. <code>--genome</code>, <code>--assay</code> and <code>--target-regions</code> say which regions it is for; <code>--bin-size</code> and
   <code>--genome-name</code> are gone. It took the blacklist's genome from the FASTA's file name and went on
   without a blacklist when it found none; both are errors now.</li>
 <li><strong>XS1: the 3 bases that Marianas trims from each end of a fragment are put back (#92). Every XS1
@@ -3976,6 +4032,8 @@ this release has none, and no later tool adds them: re-extract it before
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>An assay's bundled files are found however its name is written.</strong> <code>--assay XS1</code> looked for
+  <code>XS1.targets.bed.gz</code> and the like, which a disk that tells upper from lower case does not have.</li>
 <li><strong>A Parquet table of <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> or the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factors is written whole or not at all (#92).</strong> The table
   was written in place, so a write that failed part way, on a full disk for one, left an empty or
   cut file where an earlier run's table had been. It is now written beside the table, under a name

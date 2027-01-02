@@ -80,7 +80,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -2526,10 +2526,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#asset-gc_reference-not-found-gc-reference-is-a-git-lfs-pointer-gc-reference-cannot-be-read-or-failed-to-load-gc-reference" class="md-nav__link">
+  <a href="#the-gc-model-cannot-be-fitted-without" class="md-nav__link">
     <span class="md-ellipsis">
       
-        "Asset 'gc_reference' not found", "GC reference ... is a Git LFS pointer", "GC reference ... cannot be read" or "Failed to load GC reference"
+        "The GC model cannot be fitted without ..."
       
     </span>
   </a>
@@ -2537,10 +2537,21 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#correction-factors-look-wrong" class="md-nav__link">
+  <a href="#no-off-target-gc-model-or-no-on-target-gc-model" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Correction factors look wrong
+        "No off-target GC model" or "No on-target GC model"
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-gc-weights-look-extreme" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The GC weights look extreme
       
     </span>
   </a>
@@ -2962,10 +2973,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#asset-gc_reference-not-found-gc-reference-is-a-git-lfs-pointer-gc-reference-cannot-be-read-or-failed-to-load-gc-reference" class="md-nav__link">
+  <a href="#the-gc-model-cannot-be-fitted-without" class="md-nav__link">
     <span class="md-ellipsis">
       
-        "Asset 'gc_reference' not found", "GC reference ... is a Git LFS pointer", "GC reference ... cannot be read" or "Failed to load GC reference"
+        "The GC model cannot be fitted without ..."
       
     </span>
   </a>
@@ -2973,10 +2984,21 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#correction-factors-look-wrong" class="md-nav__link">
+  <a href="#no-off-target-gc-model-or-no-on-target-gc-model" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Correction factors look wrong
+        "No off-target GC model" or "No on-target GC model"
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-gc-weights-look-extreme" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The GC weights look extreme
       
     </span>
   </a>
@@ -3281,7 +3303,7 @@ empty or cut-short reference used to crash with a segmentation fault (exit 139).
 was cut short, usually by an interrupted copy; one with a block that cannot be decoded was damaged
 there. fsc, fsr, fsd, wps, ocf, region-entropy and run-all (reusing its <code>.bed.gz</code>) stop before
 writing a table. They used to count the fragments before the damage and write every table, exit
-0. The same check refuses a bin, region, target or marker <code>.bed.gz</code>, a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction factor table
+0. The same check refuses a bin, region, target or marker <code>.bed.gz</code>, a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model
 and an mfsd variant file (<code>-V</code>) cut short.</p>
 <p><strong>Solution</strong>: Run extract again from the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>, into a new folder or after deleting the sample's
 outputs. <code>bgzip -t S.bed.gz</code> fails on a damaged block, but on a file cut between two blocks it
@@ -3381,30 +3403,33 @@ the <abbr title="Binary Alignment Map - Compressed sequence alignment file forma
 </table>
 <hr>
 <h2 id="gc-correction"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Correction Issues</h2>
-<h3 id="asset-gc_reference-not-found-gc-reference-is-a-git-lfs-pointer-gc-reference-cannot-be-read-or-failed-to-load-gc-reference">"Asset 'gc_reference' not found", "<abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference ... is a Git LFS pointer", "<abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference ... cannot be read" or "Failed to load <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference"</h3>
-<p><strong>Cause</strong>: Extraction (<code>extract</code>, run-all, <code>build-pon</code>) fits <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction factors with the
-genome's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference, and the data folder has none for that genome, has only its unfetched Git
-LFS pointer, has one this user may not read, or has a file the fit cannot use ("Failed to load
-<abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference", then the reason: a download cut short, say, "gc_percent ... is outside 0-100", or
-"has no entries in the length bins the fit uses"). The extraction
-fails before its pass over the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>, rather than writing no factor table.</p>
+<h3 id="the-gc-model-cannot-be-fitted-without">"The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model cannot be fitted without ..."</h3>
+<p><strong>Cause</strong>: Extraction (<code>extract</code>, run-all, <code>build-pon</code>) fits a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model for each population, and the
+off-target one leaves out a bundled list: the places no read can be placed in (a whole genome), or the
+repeats the panel's probes also capture (XS1 and XS2). The data folder has no such file, has only its
+unfetched Git LFS pointer, or has one that cannot be read; the message says which. The extraction fails
+before its pass over the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr>, rather than writing no model.</p>
 <p><strong>Solutions</strong>:
 1. Point <code>KREWLYZER_DATA_DIR</code> at a data clone with the LFS files fetched (a pip install carries
    no data folder), and check the genome build:
    </p><div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>krewlyzer<span class="w"> </span>extract<span class="w"> </span>-i<span class="w"> </span>sample.bam<span class="w"> </span>-r<span class="w"> </span>hg19.fa<span class="w"> </span>-o<span class="w"> </span>output/<span class="w"> </span>-G<span class="w"> </span>hg19
 </code></pre></div>
 2. Use <code>--no-gc-correct</code> to extract without <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction (<code>extract</code> and <code>run-all</code> only: a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>
-   is built from <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-corrected features, so <code>build-pon</code> needs the reference):
+   is built from <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-corrected features, so <code>build-pon</code> needs the list):
    <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>krewlyzer<span class="w"> </span>extract<span class="w"> </span>-i<span class="w"> </span>sample.bam<span class="w"> </span>-r<span class="w"> </span>hg19.fa<span class="w"> </span>-o<span class="w"> </span>output/<span class="w"> </span>--no-gc-correct
 </code></pre></div><p></p>
-<h3 id="correction-factors-look-wrong">Correction factors look wrong</h3>
-<p><strong>Cause</strong>: Insufficient coverage or extreme <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias.</p>
-<p><strong>Diagnosis</strong>: Check <code>correction_factors.tsv</code>:
-- Factors should be ~0.5-2.0 for most bins
-- Extreme factors (&gt;10 or &lt;0.1) indicate problems</p>
+<h3 id="no-off-target-gc-model-or-no-on-target-gc-model">"No off-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model" or "No on-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model"</h3>
+<p><strong>Cause</strong>: The warning says why: most often too few fragments in the regions the model is fitted
+against (100,000 are needed on target, 25,000 otherwise). That population's fragments then count uncorrected in every table, and a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> is
+refused for the sample.</p>
 <p><strong>Solutions</strong>:
-1. Increase coverage (&gt;1M fragments recommended)
-2. Check <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> for quality issues (duplicates, low MAPQ)</p>
+1. Look at <code>gc_fit_fragments_*</code> in <code>{sample}.metadata</code>: how many fragments there were for a fit
+2. Add <code>--skip-pon</code> to write the features unscored</p>
+<h3 id="the-gc-weights-look-extreme">The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> weights look extreme</h3>
+<p><strong>Diagnosis</strong>: <code>gc_capped_share_*</code> in <code>{sample}.metadata</code> is the share of the sample's weight in cells
+held at 10 times up or down, and <code>gc_widened_share_*</code> the share of its fragments at lengths with too
+few of them. <code>krewlyzer report</code> draws the weights.</p>
+<p><strong>Solution</strong>: Check the <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> for quality issues (duplicates, low MAPQ) and for its depth.</p>
 <hr>
 <h2 id="hg38">hg38 / GRCh38 Issues</h2>
 <h3 id="ocf-regions-not-available-for-hg38">"<abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> regions not available for hg38"</h3>
@@ -3557,7 +3582,7 @@ the bundled one), or <code>--skip-pon</code> to write the features unscored:
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 05:21:20 UTC"><span class="timeago" datetime="2026-12-19T05:21:20+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 05:21:20 UTC">2026-12-19</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 16:11:22 UTC"><span class="timeago" datetime="2027-01-01T16:11:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 16:11:22 UTC">2027-01-01</span>
   </span>
 
     

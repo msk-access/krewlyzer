@@ -37,7 +37,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
 <body data-md-color-accent="custom" data-md-color-primary="custom" data-md-color-scheme="default" dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox">
 <input autocomplete="off" class="md-toggle" data-md-toggle="search" id="__search" type="checkbox">
@@ -1821,9 +1821,14 @@ Use mouse to pan and zoom
 <td>Mutant fragment size analysis</td>
 </tr>
 <tr>
-<td><code>gc_correction.rs</code></td>
-<td>20KB</td>
-<td>LOESS-based <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias correction</td>
+<td><code>gc_model.rs</code></td>
+<td>125KB</td>
+<td>The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model by exact length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count: the fit and its file</td>
+</tr>
+<tr>
+<td><code>gc_models.rs</code></td>
+<td>12KB</td>
+<td>A run's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models: the one lookup every feature weights a fragment with</td>
 </tr>
 <tr>
 <td><code>pon_model.rs</code></td>
@@ -1832,8 +1837,8 @@ Use mouse to pan and zoom
 </tr>
 <tr>
 <td><code>gc_reference.rs</code></td>
-<td>20KB</td>
-<td>Pre-computed <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference generation</td>
+<td>45KB</td>
+<td>The regions a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model is fitted against, and the windows expected there</td>
 </tr>
 <tr>
 <td><code>filters.rs</code></td>
@@ -1853,8 +1858,7 @@ Use mouse to pan and zoom
 </tbody>
 </table>
 <h3 id="one-reader-for-every-input-file-bedrs">One Reader for Every Input File (<code>bed.rs</code>)</h3>
-<p><code>get_reader()</code> opens every <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, fragment file, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction factor table, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference regions
-file and <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> variant file the Rust core reads:</p>
+<p><code>get_reader()</code> opens every <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, fragment file and <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> variant file the Rust core reads:</p>
 <div class="panzoom-box panzoom-has-controls" data-key="none" id="panzoom0" oncontextmenu="return false;">
 <nav class="panzoom-nav">
 <button class="panzoom-info panzoom-button">
@@ -2001,7 +2005,7 @@ read with the same rules (<code>reader_over()</code>).</p>
 <a href="#__codelineno-1-10" id="__codelineno-1-10" name="__codelineno-1-10"></a>
 <a href="#__codelineno-1-11" id="__codelineno-1-11" name="__codelineno-1-11"></a><span class="c1"># Unified pipeline</span>
 <a href="#__codelineno-1-12" id="__codelineno-1-12" name="__codelineno-1-12"></a><span class="n">_core</span><span class="o">.</span><span class="n">run_unified_pipeline</span><span class="p">(</span>
-<a href="#__codelineno-1-13" id="__codelineno-1-13" name="__codelineno-1-13"></a>    <span class="n">bed_path</span><span class="p">,</span> <span class="n">correction_input_path</span><span class="p">,</span>
+<a href="#__codelineno-1-13" id="__codelineno-1-13" name="__codelineno-1-13"></a>    <span class="n">bed_path</span><span class="p">,</span> <span class="n">gc_model</span><span class="p">,</span> <span class="n">gc_model_ontarget</span><span class="p">,</span>
 <a href="#__codelineno-1-14" id="__codelineno-1-14" name="__codelineno-1-14"></a>    <span class="n">fsc_bins</span><span class="p">,</span> <span class="n">fsc_output</span><span class="p">,</span>
 <a href="#__codelineno-1-15" id="__codelineno-1-15" name="__codelineno-1-15"></a>    <span class="n">wps_regions</span><span class="p">,</span> <span class="n">wps_output</span><span class="p">,</span> <span class="n">wps_panel_output</span><span class="p">,</span>
 <a href="#__codelineno-1-16" id="__codelineno-1-16" name="__codelineno-1-16"></a>    <span class="n">wps_background_regions</span><span class="p">,</span> <span class="n">wps_background_output</span><span class="p">,</span> <span class="n">wps_empty</span><span class="p">,</span>
@@ -2010,9 +2014,6 @@ read with the same rules (<code>reader_over()</code>).</p>
 <a href="#__codelineno-1-19" id="__codelineno-1-19" name="__codelineno-1-19"></a>    <span class="n">targets</span><span class="p">,</span>
 <a href="#__codelineno-1-20" id="__codelineno-1-20" name="__codelineno-1-20"></a>    <span class="n">output_format</span><span class="p">,</span> <span class="n">compress</span><span class="p">,</span> <span class="n">silent</span>
 <a href="#__codelineno-1-21" id="__codelineno-1-21" name="__codelineno-1-21"></a><span class="p">)</span>
-<a href="#__codelineno-1-22" id="__codelineno-1-22" name="__codelineno-1-22"></a>
-<a href="#__codelineno-1-23" id="__codelineno-1-23" name="__codelineno-1-23"></a><span class="c1"># GC correction</span>
-<a href="#__codelineno-1-24" id="__codelineno-1-24" name="__codelineno-1-24"></a><span class="n">_core</span><span class="o">.</span><span class="n">gc</span><span class="o">.</span><span class="n">compute_and_write_gc_factors</span><span class="p">(</span><span class="o">...</span><span class="p">)</span>
 </code></pre></div>
 <h3 id="run_unified_pipeline-parameters">run_unified_pipeline Parameters</h3>
 <table>
@@ -2030,9 +2031,9 @@ read with the same rules (<code>reader_over()</code>).</p>
 <td>Input .bed.gz file path</td>
 </tr>
 <tr>
-<td><code>correction_input_path</code></td>
+<td><code>gc_model</code>, <code>gc_model_ontarget</code></td>
 <td>Option<pathbuf></pathbuf></td>
-<td>The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table extraction wrote beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, any format (<code>None</code>: uncorrected; the pipeline fits none)</td>
+<td>The <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models extraction wrote beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> (<code>None</code>: that population is uncorrected; the pipeline fits none)</td>
 </tr>
 <tr>
 <td><code>fsc_bins</code></td>
@@ -2265,16 +2266,6 @@ read with the same rules (<code>reader_over()</code>).</p>
 <td><abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr></td>
 </tr>
 <tr>
-<td><code>gc_ref</code></td>
-<td><code>gc/{genome}/ref_genome_GC_{prefix}.parquet</code></td>
-<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction</td>
-</tr>
-<tr>
-<td><code>valid_regions</code></td>
-<td><code>gc/{genome}/valid_regions_{prefix}.bed.gz</code></td>
-<td>Building the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference (<code>gc_ref</code> is built from it); correction does not read it</td>
-</tr>
-<tr>
 <td><code>not_unique</code></td>
 <td><code>gc/{genome}/{prefix}.not_unique.bed.gz</code></td>
 <td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model, off target: left out of a whole genome</td>
@@ -2282,7 +2273,7 @@ read with the same rules (<code>reader_over()</code>).</p>
 <tr>
 <td><code>gc_mask(assay)</code></td>
 <td><code>gc/{genome}/{assay}.gc_mask.bed.gz</code></td>
-<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model, off target: left out of a panel (XS1 and XS2, hg19)</td>
+<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model, off target: left out of a panel (XS1 and XS2, hg19); there a fragment counts as 1</td>
 </tr>
 <tr>
 <td><code>gc_expected(assay)</code></td>
@@ -2436,19 +2427,19 @@ read with the same rules (<code>reader_over()</code>).</p>
 <td><code>fsd.rs</code>, <code>extract_motif.rs</code></td>
 </tr>
 <tr>
-<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> observation collection</td>
+<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count of each fragment</td>
 <td><strong>Rust</strong></td>
 <td><code>extract_motif.rs</code></td>
 </tr>
 <tr>
-<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> LOESS fitting</td>
+<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model fit</td>
 <td><strong>Rust</strong></td>
-<td><code>gc_correction.rs</code></td>
+<td><code>gc_model.rs</code></td>
 </tr>
 <tr>
-<td>Correction factor application</td>
+<td>Weight of each fragment</td>
 <td><strong>Rust</strong></td>
-<td>Consumers in <code>pipeline.rs</code></td>
+<td><code>gc_models.rs</code>, used by every feature</td>
 </tr>
 <tr>
 <td><abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>/<abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>/<abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>/<abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> counting</td>
@@ -2600,17 +2591,17 @@ read with the same rules (<code>reader_over()</code>).</p>
         CONFIG --&gt; EXTRACT["_core.extract_motif.process_bam_parallel()"]
         EXTRACT --&gt; BED["sample.bed.gz"]
         EXTRACT --&gt; MOTIF["EndMotif.tsv, MDS.tsv"]
-        EXTRACT --&gt; GC_OBS["GC observations"]
+        EXTRACT --&gt; GC_OBS["GC count of each fragment"]
     end
 
     subgraph "4. GC Correction (Rust)"
-        GC_OBS --&gt; GC_LOESS["_core.gc.compute_gc_factors()"]
-        GC_LOESS --&gt; GC_FACTORS["correction_factors.tsv"]
+        GC_OBS --&gt; GC_FIT["One fit per population"]
+        GC_FIT --&gt; GC_MODEL["gc_model.parquet"]
     end
 
     subgraph "5. Unified Pipeline (Rust)"
         BED --&gt; UNIFIED["_core.run_unified_pipeline()"]
-        GC_FACTORS --&gt; UNIFIED
+        GC_MODEL --&gt; UNIFIED
         UNIFIED --&gt; FSC_RAW["fsc_counts.tsv"]
         UNIFIED --&gt; FSD_RAW["FSD.tsv"]
         UNIFIED --&gt; WPS_RAW["WPS.parquet"]
@@ -2675,7 +2666,7 @@ Use mouse to pan and zoom
 <p><strong>Key Points:</strong></p>
 <ol>
 <li><strong>Single <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> Read</strong>: Extraction reads <abbr title="Binary Alignment Map - Compressed sequence alignment file format">BAM</abbr> once, outputs <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz + motifs</li>
-<li><strong><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Correction First</strong>: LOESS-based correction computed before features</li>
+<li><strong><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Correction First</strong>: the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models are fitted at extraction, before any feature</li>
 <li><strong>Single <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> Pass</strong>: <code>run_unified_pipeline()</code> processes <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>.gz once for all features</li>
 <li><strong>Python Post-processing</strong>: <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> normalization and z-scores added in Python</li>
 <li><strong>Parallel Features</strong>: <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr> computed simultaneously in Rust</li>
@@ -2712,9 +2703,9 @@ Use mouse to pan and zoom
 <td>Single-pass I/O</td>
 </tr>
 <tr>
-<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction</td>
-<td>Rust LOESS</td>
-<td>Per-fragment-type</td>
+<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model fit</td>
+<td>Rust</td>
+<td>Rayon parallel over lengths</td>
 </tr>
 <tr>
 <td><abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr></td>
@@ -2782,7 +2773,7 @@ Use mouse to pan and zoom
 <span class="md-icon" title="Last update">
 <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
 </span>
-<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 15:01:42 UTC"><span class="timeago" datetime="2026-12-31T15:01:42+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 15:01:42 UTC">2026-12-31</span>
+<span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 16:11:22 UTC"><span class="timeago" datetime="2027-01-01T16:11:22+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 16:11:22 UTC">2027-01-01</span>
 </span>
 <span class="md-source-file__fact">
 <span class="md-icon" title="Created">

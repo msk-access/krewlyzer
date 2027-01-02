@@ -82,7 +82,7 @@
             body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
             body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
         </style><meta name="panzoom-theme" content="material">
-<meta name="panzoom-data" content='{"selectors": [".d2", ".mermaid"], "initial_zoom_level": 1.0}'> </head>
+<meta name="panzoom-data" content='{"selectors": [".mermaid", ".d2"], "initial_zoom_level": 1.0}'> </head>
   
   
     
@@ -3208,15 +3208,15 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#gc-correction-factors" class="md-nav__link">
+  <a href="#gc-models" class="md-nav__link">
     <span class="md-ellipsis">
       
-        GC Correction Factors
+        GC Models
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="GC Correction Factors">
+    <nav class="md-nav" aria-label="GC Models">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -5100,15 +5100,15 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#gc-correction-factors" class="md-nav__link">
+  <a href="#gc-models" class="md-nav__link">
     <span class="md-ellipsis">
       
-        GC Correction Factors
+        GC Models
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="GC Correction Factors">
+    <nav class="md-nav" aria-label="GC Models">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -5426,10 +5426,10 @@
 <td>None by itself: the raw material of single-fragment models</td>
 </tr>
 <tr>
-<td><a href="#gc-correction-factors"><code>{s}.correction_factors.tsv</code></a></td>
+<td><a href="#gc-models"><code>{s}.gc_model.parquet</code></a></td>
 <td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr></td>
-<td>Per (len, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>) bin</td>
-<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias weights</td>
+<td>Per length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count</td>
+<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias weights by exact length</td>
 </tr>
 <tr>
 <td><a href="#metadata-tsv"><code>{s}.metadata.tsv</code></a></td>
@@ -5681,8 +5681,8 @@ JSON generation is independent of <code>--output-format</code> — you can use b
 <td>—</td>
 </tr>
 <tr>
-<td><code>{s}.correction_factors.tsv</code></td>
-<td><code>{s}.correction_factors.ontarget.tsv</code></td>
+<td><code>{s}.gc_model.parquet</code></td>
+<td><code>{s}.gc_model.ontarget.parquet</code></td>
 <td>—</td>
 </tr>
 </tbody>
@@ -5709,8 +5709,8 @@ can leave an earlier run's copy beside the new record, where <code>validate-outp
 (<a href="../../nextflow/">Nextflow</a>).</p>
 <h3 id="gc-correction-and-on-target"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Correction and On-Target</h3>
 <p>Extraction fits one <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model per pool:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>Off-target reads → correction_factors.tsv
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>On-target reads  → correction_factors.ontarget.tsv
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>Off-target fragments → gc_model.parquet
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>On-target fragments  → gc_model.ontarget.parquet
 </code></pre></div>
 <p>The on-target model accounts for probe-specific capture bias. Each fragment is corrected with its
 own pool's model in every table of the unified pipeline (<abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, <abbr title="Orientation-aware cfDNA Fragmentation - Fragment end patterns near open chromatin">OCF</abbr>, <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr>); <code>FSC.gene.tsv</code>,
@@ -5987,7 +5987,7 @@ baseline.</p>
 <tr>
 <td><code>mean_gc</code></td>
 <td>float</td>
-<td>Mean <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> fraction of fragments in window</td>
+<td>Mean <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> fraction of the window's fragments, without those of unknown <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>; empty when none is known</td>
 </tr>
 <tr>
 <td><code>*_log2</code></td>
@@ -6208,7 +6208,7 @@ for the old bands.</p>
 <hr>
 <h3 id="fsc-counts"><abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> Counts</h3>
 <p><strong>File:</strong> <code>{sample}.fsc_counts.tsv</code> / <code>{sample}.fsc_counts.ontarget.tsv</code> (panel mode)</p>
-<p>The fragment counts <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr> are computed from: the six size channels, <code>total</code> and <code>mean_gc</code> for each 100 kb bin. With <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction on, each fragment adds its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction factor rather than 1, so the counts are <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-weighted and not whole numbers. Each count is written as the shortest decimal that reads back to the same float, so a bin's channels add up to its <code>total</code> to float precision.</p>
+<p>The fragment counts <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr> are computed from: the six size channels, <code>total</code> and <code>mean_gc</code> for each 100 kb bin. With <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction on, each fragment adds its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> weight rather than 1, so the counts are not whole numbers, and one without a weight is left out. Each count is written as the shortest decimal that reads back to the same float, so a bin's channels add up to its <code>total</code> to float precision.</p>
 <h4 id="purpose-use-cases_6">Purpose &amp; Use Cases</h4>
 <ul>
 <li><strong>Evidence behind a ratio</strong>: <code>total</code> says how many (weighted) fragments each bin contributes to <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr> and <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr></li>
@@ -7131,8 +7131,12 @@ never 0, where there is nothing to measure.</p>
 <td>Read 1's fgbio <code>cD</code>, <code>cM</code> and <code>cE</code></td>
 </tr>
 <tr>
-<td><code>gc</code></td>
-<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> fraction of the fragment on the reference, to the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s 4 decimals. Empty where the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> says 0 because the reference has no A, C, G or T there</td>
+<td><code>gc</code>, <code>gc_count</code></td>
+<td>The <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s <a href="../../features/core/extract/#the-fragment-bed"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> fraction and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count</a>, empty where the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> says <code>NA</code> and <code>.</code></td>
+</tr>
+<tr>
+<td><code>captured_repeat</code></td>
+<td>The <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s <a href="../../features/core/extract/#the-fragment-bed">mark</a> of a repeat that the panel's probes also capture</td>
 </tr>
 <tr>
 <td><code>target_overlap_bp</code></td>
@@ -7203,11 +7207,15 @@ fragment that reaches into <code>[a, b)</code> can start up to <code>max_len</co
 <a id="__codelineno-22-9" name="__codelineno-22-9" href="#__codelineno-22-9"></a><span class="n">rows</span> <span class="o">=</span> <span class="n">rows</span><span class="p">[</span><span class="n">rows</span><span class="p">[</span><span class="s2">"end"</span><span class="p">]</span> <span class="o">&gt;</span> <span class="n">a</span><span class="p">]</span>
 </code></pre></div>
 <hr>
-<h3 id="gc-correction-factors"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Correction Factors</h3>
-<p><strong>File:</strong> <code>{sample}.correction_factors.tsv</code> / <code>{sample}.correction_factors.ontarget.tsv</code></p>
-<p><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-bias correction weights per (fragment length bin, <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> content) pair, one table per fragment
-population: the off-target model fitted against the genome's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference, the <code>.ontarget</code> one
-against the fragments its targets could yield (<a href="../../guides/gc-correction/#how-it-works"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction</a>).</p>
+<h3 id="gc-models"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> Models</h3>
+<p><strong>File:</strong> <code>{sample}.gc_model.parquet</code> / <code>{sample}.gc_model.ontarget.parquet</code></p>
+<p>The <a href="../../guides/gc-correction/"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model</a> extraction fitted on each population of the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s
+fragments: those that overlap a target (<code>.ontarget</code>) and those that do not. A whole genome has the
+first file only. Always Parquet, whatever <code>--output-format</code> says: the file's metadata names the
+reference and the regions the model was fitted against, by which a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> refuses a sample corrected
+otherwise than its donors. <code>krewlyzer mfsd</code> takes the files you name, and does not check that they are
+the sample's own or of the right population. A population with too few fragments to fit it on has no file (25,000 are needed, and 100,000 on target); the log and
+the record say why.</p>
 <h4 id="columns_15">Columns</h4>
 <table>
 <thead>
@@ -7218,40 +7226,44 @@ against the fragments its targets could yield (<a href="../../guides/gc-correcti
 </thead>
 <tbody>
 <tr>
-<td><code>length_bin_min</code></td>
-<td>Fragment length bin lower bound (bp)</td>
+<td><code>length</code></td>
+<td>Fragment length (bp), 40 to 1,000</td>
 </tr>
 <tr>
-<td><code>length_bin_max</code></td>
-<td>Fragment length bin upper bound (bp)</td>
+<td><code>gc</code></td>
+<td>G and C bases between the fragment's outer 10 bases on each side, as the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>'s <code>gc_count</code></td>
 </tr>
 <tr>
-<td><code>gc_percent</code></td>
-<td><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> content percentage (0–100)</td>
+<td><code>weight</code></td>
+<td>What a fragment of this length and <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> counts for. Held between 0.1 and 10, then divided by the length's mean weight, so that the weights do not change the length's total</td>
 </tr>
 <tr>
-<td><code>observed</code></td>
-<td>Fragments extraction counted in the cell</td>
+<td><code>in_support</code></td>
+<td>Whether the cell is one the fit used. The rest take the weight of the nearest <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count that is</td>
 </tr>
 <tr>
-<td><code>expected</code></td>
-<td>The cell's expected count: the genome's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> reference (off-target table) or the fragments the targets could yield (<code>.ontarget</code> table)</td>
+<td><code>capped</code></td>
+<td>Whether the weight was held at 0.1 or 10, before that division</td>
 </tr>
 <tr>
-<td><code>correction_factor</code></td>
-<td>The fragment's weight: the bin's mean observed/expected ratio over the smoothed ratio at this <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr></td>
+<td><code>bandwidth_bp</code></td>
+<td>How far the length borrowed from its neighbours (bp, the kernel's SD)</td>
+</tr>
+<tr>
+<td><code>fragments_behind</code></td>
+<td>How many fragments the length's weights stand on</td>
 </tr>
 </tbody>
 </table>
 <h4 id="purpose-use-cases_16">Purpose &amp; Use Cases</h4>
 <ul>
-<li><strong>Library QC</strong>: Values far from 1.0 indicate <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias in sequencing/capture</li>
-<li><strong>Batch effect debugging</strong>: Compare correction factors across runs to detect systematic issues</li>
-<li><strong><abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> donors</strong>: <code>build-pon</code> refuses a donor without them, since every baseline is fitted to corrected donors; it does not read the factors</li>
+<li><strong>Library QC</strong>: a weight far from 1 is <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> bias of the sequencing or the capture. Compare models across runs to find a batch that differs</li>
+<li><strong><abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr> on its own</strong>: <code>krewlyzer mfsd</code> takes the two files by name (<code>--gc-model</code>, <code>--gc-model-ontarget</code>)</li>
+<li><strong><abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> donors</strong>: <code>build-pon</code> refuses a donor without them, since every baseline is fitted to corrected donors</li>
 </ul>
 <div class="admonition note">
 <p class="admonition-title">Not for ML features</p>
-<p><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction is already applied to <abbr title="Fragment Size Coverage - Coverage depth by fragment size across genomic bins">FSC</abbr>, <abbr title="Fragment Size Ratio - Ratio of short to long fragments">FSR</abbr>, <abbr title="Fragment Size Distribution - Distribution of fragment lengths across chromosome arms">FSD</abbr>, and <abbr title="Windowed Protection Score - Nucleosome positioning signal around regulatory sites">WPS</abbr> outputs. Use those corrected values. <code>correction_factors.tsv</code> is diagnostic data.</p>
+<p>Every <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-corrected table already holds the weights. The model is diagnostic data.</p>
 </div>
 <hr>
 <h3 id="metadata-tsv">Metadata <abbr title="Tab-Separated Values - Plain text tabular data format">TSV</abbr></h3>
@@ -7344,19 +7356,54 @@ no warning, no error. Never delete it to "clean up" a directory.</p>
 <td>The SHA-256 of the blacklist file the extraction applied (<code>--exclude-regions</code>, else the genome's bundled one), by its bytes: the same file at another path gives the same value, an edited one another. Empty when none was applied. New in this release</td>
 </tr>
 <tr>
-<td><code>gc_correction_computed</code></td>
-<td>bool</td>
-<td>Whether extraction wrote an off-target <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table for this sample. <code>False</code> also when <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction ran but no length bin had enough fragments to fit, which writes no table (before this release that case recorded <code>True</code>). No feature step fits one, so the features then correct nothing with an off-target table (<code>gc_correction_applied_offtarget=False</code>)</td>
+<td><code>gc_model_offtarget</code> / <code>gc_model_ontarget</code></td>
+<td>str</td>
+<td>The <a href="#gc-models"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model</a> of each population, by the SHA-256 of what it was fitted against and how: the reference, the regions, the trim and the fit. Two samples whose values differ were not corrected alike. <code>none:&lt;reason&gt;</code> for a population without one. Written by extraction; a later tool whose models differ stops before writing (<a href="../../guides/gc-correction/#which-model-a-feature-uses"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction</a>). New in this release, as are the rows on the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model that follow</td>
 </tr>
 <tr>
-<td><code>gc_factors_offtarget</code> / <code>gc_factors_ontarget</code></td>
+<td><code>gc_reference_sha256</code></td>
 <td>str</td>
-<td>Which factor table each population's features correct with, by kind: <code>parquet</code>, <code>tsv.gz</code>, <code>tsv</code> (the table extraction wrote beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>), or <code>none:&lt;reason&gt;</code>. Written by extraction; a later tool whose tables differ stops before writing (<a href="../../guides/gc-correction/"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction</a>)</td>
+<td>The reference the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models were fitted against, by the SHA-256 of its autosomes' names (without <code>chr</code>), lengths and bases. With the next row, what says why two samples' models differ: samples that agree on both were fitted in different ways. Empty without a model, as is the next row</td>
+</tr>
+<tr>
+<td><code>gc_territory_offtarget</code> / <code>gc_territory_ontarget</code></td>
+<td>str</td>
+<td>The regions each population's model was fitted on, by the SHA-256 of their intervals: they follow from the targets, the blacklist and, off target, <code>gc_mask</code></td>
 </tr>
 <tr>
 <td><code>gc_correction_applied_offtarget</code> / <code>gc_correction_applied_ontarget</code></td>
 <td>bool</td>
-<td>Whether that population's <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-weighted features are corrected, with the three exceptions the <a href="../../guides/gc-correction/"><abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> correction</a> guide names</td>
+<td>Whether that population's features are corrected with that model. <code>False</code> without one, and where run-all's <code>--no-gc-correct</code> left one unused. It does not describe a single <code>mfsd</code>, which takes its models by name</td>
+</tr>
+<tr>
+<td><code>gc_fit_fragments_offtarget</code> / <code>gc_fit_fragments_ontarget</code></td>
+<td>int</td>
+<td>The fragments the model was fitted on, or that there were for one: those in the regions it is fitted against, with a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count and a length from 40 to 1,000 bp</td>
+</tr>
+<tr>
+<td><code>gc_unweighted_fragments_offtarget</code> / <code>gc_unweighted_fragments_ontarget</code></td>
+<td>int</td>
+<td>The population's fragments that the model has no weight for: the reference does not know all the bases that count, or the length is outside 40-1,000 bp. They are left out of every <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr>-weighted value; <abbr title="Mutant Fragment Size Distribution - Size distribution around somatic mutations">mFSD</abbr>'s raw counts hold them. Off-target fragments on a captured repeat are not among them: they count as 1. 0 without a model</td>
+</tr>
+<tr>
+<td><code>gc_capped_share_offtarget</code> / <code>gc_capped_share_ontarget</code></td>
+<td>float</td>
+<td>The share of the fitted fragments' weight in cells held at 0.1 or 10. Empty without a model, as are the next two</td>
+</tr>
+<tr>
+<td><code>gc_clamped_share_offtarget</code> / <code>gc_clamped_share_ontarget</code></td>
+<td>float</td>
+<td>The share of it in cells the fit did not use, which take the nearest <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> count's weight</td>
+</tr>
+<tr>
+<td><code>gc_widened_share_offtarget</code> / <code>gc_widened_share_ontarget</code></td>
+<td>float</td>
+<td>The share of the fitted fragments at lengths that borrowed from more neighbours than usual, for want of fragments</td>
+</tr>
+<tr>
+<td><code>gc_mask</code></td>
+<td>str</td>
+<td>The list the off-target model leaves out beside the blacklist, by its SHA-256: for a whole genome the places a 100-base read cannot be placed in, for a panel the repeats its probes also capture, on which an off-target fragment counts as 1. <code>none</code> for targets krewlyzer has no such list for, and with <code>--no-gc-correct</code></td>
 </tr>
 <tr>
 <td><code>fragments_on_missing_contig</code></td>
@@ -7386,7 +7433,7 @@ no warning, no error. Never delete it to "clean up" a directory.</p>
 <tr>
 <td><code>extraction_krewlyzer_version</code></td>
 <td>str</td>
-<td>The release that extracted the sample: its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor tables fitted with it. A run scored against a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> refuses tables whose extraction recorded no release, or one below the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s floor (<a href="../pon-models/#version-compatibility">Version compatibility</a>). Absent from a record written before it was recorded</td>
+<td>The release that extracted the sample: its <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models fitted with it. A run scored against a <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr> refuses models whose extraction recorded no release, or one below the <abbr title="Panel of Normals - Reference model from healthy plasma samples">PON</abbr>'s floor (<a href="../pon-models/#version-compatibility">Version compatibility</a>). Absent from a record written before it was recorded</td>
 </tr>
 </tbody>
 </table>
@@ -7478,25 +7525,25 @@ refuses tables with no record beside them, since the record it writes would vouc
 single tool writes no record into such a folder, and runs. A tool reading the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> from another
 folder (<code>fsd -i a/S.bed.gz -o b</code>) compares the genome, assay, targets, read filters, blacklist and
 the code that made it (<code>krewlyzer_commit</code>, <code>krewlyzer_dirty</code>) recorded beside that <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> with the
-output folder's record (the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> comes with it), and refuses other ones, a record on either side that cannot name the filters, or one
+output folder's record (the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> come with it), and refuses other ones, a record on either side that cannot name the filters, or one
 beside the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> that cannot be read. It refuses a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> not named for the sample
 (<code>fsd -i b/T.bed.gz -s S</code>) whatever made it. A link to a <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> is followed to its end, as the reader
-follows it, and judged, with the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table beside it, at the last file along it that an
+follows it, and judged, with the <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models beside it, at the last file along it that an
 extraction claims: one of the same name, or a renamed one with a record of its name beside the link
 or any record (a file named <code>*.metadata.*</code>) in its own folder if that is another. A file of another
 name no extraction claims (a versioned <code>S.v1.bed.gz</code> beside the link with no record of that name,
 or a git-annex, DataLad or DVC object in a store that holds no record) holds the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> of the link's
-own folder, read with the table beside the link; a renamed file in another folder holding any
+own folder, read with the models beside the link; a renamed file in another folder holding any
 record is refused as not named for the sample. Into a folder without a record the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> tool runs.
 <code>extract</code> and run-all refuse a folder where a file extraction writes -- the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, its index, the
-record, a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> factor table -- is a link (as Nextflow stages inputs, or <code>ln -s</code>): every check would
+record, a <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> model -- is a link (as Nextflow stages inputs, or <code>ln -s</code>): every check would
 read it as this folder's own, and the record is stamped in place, through a link into the file it
 points to in another folder. Extraction itself moves its files in, replacing a link rather than
 writing through it. A link to a feature table is not refused: a
 tool that writes the table writes through it.</p>
 <p><strong><code>extract</code> rewrites this table only in a folder it wrote alone.</strong> It refuses, before writing
 anything, a folder holding any table the output contract declares (in any format) other than those
-extraction writes itself (its record, its factor table and the fragments file) and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>'s, which never
+extraction writes itself (its record, its <abbr title="Guanine-Cytosine content - Percentage of G and C nucleotides">GC</abbr> models and the fragments file) and <abbr title="Fragment-level Methylation - Unmethylated, Mixed and Methylated shares of the reads over each marker">UXM</abbr>'s, which never
 reads the <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>. It also refuses a record holding a provenance column or a stage status other than
 <code>fragment_export</code>'s, which is extraction's own (see <em>Optional stages</em> below). Either means something
 read this <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr>, and a new <abbr title="Browser Extensible Data - Genomic interval file format">BED</abbr> would leave that table under its recorded <code>ran</code>. The record alone is not
@@ -7684,7 +7731,7 @@ produced by one build against one baseline.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 30, 2026 16:03:43 UTC"><span class="timeago" datetime="2026-12-30T16:03:43+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 30, 2026 16:03:43 UTC">2026-12-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="January 1, 2027 22:14:08 UTC"><span class="timeago" datetime="2027-01-01T22:14:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="January 1, 2027 22:14:08 UTC">2027-01-01</span>
   </span>
 
     
