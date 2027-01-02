@@ -531,7 +531,7 @@ def gc_reason(sample_dir: Path, stem: str) -> Optional[str]:
             "written before extraction fitted GC models (no gc_model_offtarget in its metadata); "
             f"{again}"
         )
-    row = meta.iloc[0]
+    row: Dict[Any, Any] = meta.iloc[0].to_dict()
     # A panel donor needs both models: its on-target features are corrected with their own.
     for population in gc_populations_needed(bool(row.get("panel_mode", False))):
         tag, label = population.replace("_", ""), population.replace("_", "-")
